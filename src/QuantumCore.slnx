@@ -23,6 +23,7 @@
         <Project Path="Tests/Core.Networking.Generators.Tests/Core.Networking.Generators.Tests.csproj" />
         <Project Path="Tests/Core.Tests/Core.Tests.csproj" />
         <Project Path="Tests/Data.Auth.Tests/Data.Auth.Tests.csproj" />
+        <Project Path="Tests/E2E/E2E.csproj" />
         <Project Path="Tests/Game.Commands.Tests/Game.Commands.Tests.csproj" />
         <Project Path="Tests/Game.Tests/Game.Tests.csproj" />
         <Project Path="Tests/HeadlessClient.Tests/HeadlessClient.Tests.csproj" />
