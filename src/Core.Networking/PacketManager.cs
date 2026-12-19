@@ -60,13 +60,7 @@ public class PacketManager : IPacketManager
     public bool TryGetPacketInfo(IPacketSerializable packet, out PacketInfo packetInfo)
     {
         ArgumentNullException.ThrowIfNull(packet);
-        if (_infosByType.TryGetValue(packet.GetType(), out packetInfo))
-        {
-            return true;
-        }
-
-        // Not a registered type: resolve by header without caching, so no connection thread ever writes here
-        return _infos.TryGetValue(GetHeaders(packet.GetType()), out packetInfo);
+        return _infosByType.TryGetValue(packet.GetType(), out packetInfo);
     }
 
     public bool IsSubPacketDefinition(in byte header)
