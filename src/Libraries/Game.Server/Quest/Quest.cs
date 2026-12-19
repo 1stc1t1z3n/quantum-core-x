@@ -4,7 +4,6 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Quest;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets.Quest;
-using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Quest;
 
@@ -13,7 +12,6 @@ public abstract class Quest : IQuest
     public QuestState State { get; }
     public IPlayerEntity Player { get; }
 
-    private readonly PlayerEntity _player;
     private string _questScript = "";
     private QuestSkin _currentSkin = QuestSkin.NORMAL;
 
@@ -24,14 +22,33 @@ public abstract class Quest : IQuest
     {
         State = state;
         Player = player;
-        _player = (PlayerEntity)player;
     }
+
+    // Written by Init (player load), read by GameEventManager on this player's packets; dies with the player.
+    internal List<GameEventManager.NpcClickEvent> NpcClickEvents { get; } = [];
+    internal List<GameEventManager.NpcGiveEvent> NpcGiveEvents { get; } = [];
 
     public abstract void Init();
 
+    /// <summary>NPC click event for this quest's player only</summary>
+    protected void RegisterNpcClickEvent(string name, uint npcId, Func<IPlayerEntity, uint, Task> callback,
+        Func<IPlayerEntity, bool>? condition = null) =>
+        NpcClickEvents.Add(new GameEventManager.NpcClickEvent
+        {
+            Name = name, NpcId = npcId, Callback = callback, Condition = condition
+        });
+
+    /// <summary>NPC give event for this quest's player only</summary>
+    protected void RegisterNpcGiveEvent(string name, uint npcId, Func<IPlayerEntity, ItemInstance, Task> callback,
+        Func<IPlayerEntity, ItemInstance, bool>? condition = null) =>
+        NpcGiveEvents.Add(new GameEventManager.NpcGiveEvent
+        {
+            Name = name, NpcId = npcId, Callback = callback, Condition = condition
+        });
+
     protected void SendScript()
     {
-        _player.Connection.Send(new QuestScript { Skin = (byte)_currentSkin, Source = _questScript });
+        Player.Connection.Send(new QuestScript { Skin = (byte)_currentSkin, Source = _questScript });
 
         _currentSkin = QuestSkin.NORMAL;
         _questScript = "";
@@ -66,7 +83,7 @@ public abstract class Quest : IQuest
         _questScript += "[NEXT]";
         SendScript();
 
-        _player.CurrentQuest = this;
+        Player.CurrentQuest = this;
     }
 
     protected async Task<byte> ChoiceAsync(bool done = false, params string[] options)
@@ -101,7 +118,7 @@ public abstract class Quest : IQuest
 
         SendScript();
 
-        _player.CurrentQuest = this;
+        Player.CurrentQuest = this;
 #pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
         return await _currentChoiceTask.Task;
 #pragma warning restore VSTHRD003

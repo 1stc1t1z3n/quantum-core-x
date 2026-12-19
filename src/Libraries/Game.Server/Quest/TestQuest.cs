@@ -4,7 +4,10 @@ using QuantumCore.API.Game.World;
 
 namespace QuantumCore.Game.Quest;
 
-[Quest]
+/// <summary>
+/// Example of the quest API. Not marked <see cref="QuestAttribute"/>: it would take over the click on NPC 20354
+/// and the give on NPC 20016 (blacksmith) for every player. Register it explicitly to try it.
+/// </summary>
 public class TestQuest : Quest
 {
     private readonly IItemManager _itemManager;
@@ -16,10 +19,8 @@ public class TestQuest : Quest
 
     public override void Init()
     {
-        // todo invent api for register npc click event on player
-        GameEventManager.RegisterNpcClickEvent("Test Quest", 20354, (player, _) => TestAsync(player), player => player.Vid == Player.Vid);
-        GameEventManager.RegisterNpcGiveEvent("Test Quest", 20016,
-            async (player, item) => { await TestGiveAsync(player, item); }, (player, _) => player.Vid == Player.Vid);
+        RegisterNpcClickEvent("Test Quest", 20354, (player, _) => TestAsync(player));
+        RegisterNpcGiveEvent("Test Quest", 20016, async (player, item) => { await TestGiveAsync(player, item); });
     }
 
     private async Task TestAsync(IPlayerEntity player)
