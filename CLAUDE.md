@@ -49,6 +49,15 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 
 - Branches: `feat/...`, `fix/...`, `perf/...`, `test/...`. Nunca commitar direto em `main`.
 - Cada PR: descrição do problema, solução, como foi testado, impacto em desempenho.
+- **Quem faz o quê em cada item do backlog:**
+  1. O **dono** do item (coluna "Dono" do BACKLOG) trabalha num branch próprio, faz os commits
+     (com a linha `Agent: <papel>` na mensagem) e abre o PR para `main`. Não faz merge.
+  2. O `code-reviewer` revê o PR; o `security-engineer` também, se tocar em pacotes, itens,
+     autenticação ou comandos. Os achados "bloqueia" e "deve corrigir" voltam ao dono.
+  3. O `tech-lead` aprova e faz merge (merge commit) quando a revisão não tem nada a bloquear
+     e o CI está verde. Como o PR sai da mesma conta do GitHub, a aprovação fica num comentário
+     de revisão ("Aprovado pelo tech-lead"), não numa aprovação formal.
+  4. O dono atualiza o estado do item no BACKLOG no próprio PR.
 - Antes de dizer que algo está feito: build sem avisos, testes verdes e, se tocar em gameplay
   ou rede, o cenário E2E correspondente a passar (`/verify`).
 - Mantém o upstream por perto: `git fetch upstream && git merge upstream/main` uma vez por
