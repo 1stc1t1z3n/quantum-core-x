@@ -617,11 +617,14 @@ public class PlayerSkills : IPlayerSkills
 
     /// <summary>
     /// Cooldown after cast speed (100 = normal): above 100 it shrinks in proportion (200 halves it),
-    /// below 100 every missing point adds 1 %.
+    /// below 100 every missing point adds 1 %. The percentage is a whole number first, as in the original
+    /// (speed 130 gives 76 %).
     /// </summary>
-    internal static int CooldownForCastSpeed(int milliseconds, int castSpeed) => castSpeed >= 100
-        ? (int)((long)milliseconds * 100 / castSpeed)
-        : (int)((long)milliseconds * (200 - castSpeed) / 100);
+    internal static int CooldownForCastSpeed(int milliseconds, int castSpeed)
+    {
+        var percent = castSpeed >= 100 ? 10000 / castSpeed : 200 - castSpeed;
+        return (int)((long)milliseconds * percent / 100);
+    }
 
     private SkillFormulaVariables BuildVariables(double k) => new()
     {

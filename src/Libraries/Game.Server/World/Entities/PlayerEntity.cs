@@ -1121,10 +1121,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// Does nothing - if you want to persist the player use <see cref="OnDespawnAsync"/>
+    /// Stops the affect timers; every despawn (logout, quit, kick, phase select, warp, lost connection) ends
+    /// here through the map. To persist the player use <see cref="OnDespawnAsync"/>
     /// </summary>
     public override void OnDespawn()
     {
+        ClearAffects();
     }
 
     public async Task OnDespawnAsync()
@@ -1428,7 +1430,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     if (--secondsLeft > 0) return OneSecond;
                 }
 
-                RemoveAffect(type, applyOn);
+                RemoveAffect(affect);
                 return TimeSpan.Zero;
             }, OneSecond);
         }
@@ -1436,7 +1438,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
             {
-                RemoveAffect(type, applyOn);
+                RemoveAffect(affect);
                 return TimeSpan.Zero;
             }, TimeSpan.FromSeconds(duration));
         }
@@ -1469,7 +1471,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             var affect = _activeAffects[i];
             if (affect.Type != type || affect.IsPassive) continue;
 
-            RemoveAffect(type, affect.ApplyOn);
+            RemoveAffect(affect);
             removed = true;
         }
 
@@ -1480,13 +1482,32 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public void RemoveAffect(uint type, EApplyType applyOn)
     {
         var affect = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
-        if (affect is null) return;
+        if (affect is not null) RemoveAffect(affect);
+    }
+
+    /// <summary>Remove this affect instance (not another one with the same type, such as a passive).</summary>
+    private void RemoveAffect(ActiveAffect affect)
+    {
+        if (!_activeAffects.Remove(affect)) return;
 
         if (affect.ExpiryEventId >= 0) EventSystem.CancelEvent(affect.ExpiryEventId);
-        _activeAffects.Remove(affect);
-        Connection.Send(new AffectRemove { Type = type, ApplyOn = (byte)applyOn });
+        Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+    }
+
+    /// <summary>
+    /// Drop every affect and cancel their timers (expiry and SP drain) without telling the client; called when
+    /// the player leaves the world, so no event keeps running on an entity that is gone.
+    /// </summary>
+    public void ClearAffects()
+    {
+        foreach (var affect in _activeAffects)
+        {
+            if (affect.ExpiryEventId >= 0) EventSystem.CancelEvent(affect.ExpiryEventId);
+        }
+
+        _activeAffects.Clear();
     }
 
     /// <summary>Server-side (window, position) to the slot id the original client expects

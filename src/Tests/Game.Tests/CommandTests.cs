@@ -1037,10 +1037,88 @@ public class CommandTests : IAsyncLifetime
         AttackSpeedBonus.Should().Be(0);
     }
 
+    [Fact]
+    public void UseActiveSkill_ToggleOnAgainDuringCooldownFailsWithoutCost()
+    {
+        var proto = PrepareBerserk();
+        proto.Flags |= ESkillFlags.TOGGLE;
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+
+        // switched off, but the cooldown of the first cast still runs
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+        _player.Mana.Should().Be(380);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
+    [Fact]
+    public void UseActiveSkill_ToggleOffKeepsPassiveAffectOfTheSameType()
+    {
+        var proto = PrepareBerserk();
+        proto.Flags |= ESkillFlags.TOGGLE;
+        var player = (PlayerEntity)_player;
+        player.AddAffect((uint)ESkill.BERSERKER_FURY, EApplyType.MOV_SPEED, 7, 0, -1, 0, isPassive: true);
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+
+        AttackSpeedBonus.Should().Be(0);
+        player.GetAffectBonus(EApplyType.MOV_SPEED).Should().Be(7);
+    }
+
+    [Fact]
+    public void UseActiveSkill_PaysWithHpWhenTheSkillUsesHp()
+    {
+        var proto = PrepareBerserk();
+        proto.Flags |= ESkillFlags.USE_HP_AS_COST;
+        _player.Mana = 500;
+        _player.Health = 121;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+
+        _player.Health.Should().Be(1);
+        _player.Mana.Should().Be(500);
+        AttackSpeedBonus.Should().Be(25);
+    }
+
+    [Fact]
+    public void UseActiveSkill_WithHpAtOrBelowTheCostFailsWithoutEffect()
+    {
+        var proto = PrepareBerserk();
+        proto.Flags |= ESkillFlags.USE_HP_AS_COST;
+        _player.Mana = 500;
+        _player.Health = 120;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+
+        _player.Health.Should().Be(120);
+        _player.Mana.Should().Be(500);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
+    [Fact]
+    public void Despawn_StopsTheSpDrain()
+    {
+        var proto = PrepareBerserk();
+        proto.DurationSpCostPoly = "10";
+        _player.Mana = 500;
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+
+        ((PlayerEntity)_player).OnDespawn();
+        EventSystem.Update(Tick(1000));
+
+        _player.Mana.Should().Be(380);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(68000, 100, 68000)]
     [InlineData(68000, 200, 34000)]
     [InlineData(68000, 125, 54400)]
+    [InlineData(68000, 130, 51680)]
     [InlineData(68000, 80, 81600)]
     public void CooldownShrinksWithCastSpeed(int milliseconds, int castSpeed, int expected)
     {
