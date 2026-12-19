@@ -6,7 +6,6 @@ using QuantumCore.API.Game.World;
 namespace QuantumCore.Game.Commands;
 
 [Command("reload_perms", "Reloads the permissions of the target player or all players if no target is specified")]
-[CommandNoPermission]
 public class ReloadPermissionsCommand : ICommandHandler<ReloadPermissionsCommandOptions>
 {
     private readonly IWorld _world;

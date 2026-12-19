@@ -4,4 +4,7 @@ public class Token
 {
     public Guid AccountId { get; set; }
     public string Username { get; set; } = "";
+
+    /// <summary>Client IP that logged in at auth (normalized, see Connection.RemoteIpAddress); only it may use the token.</summary>
+    public string Ip { get; set; } = "";
 }

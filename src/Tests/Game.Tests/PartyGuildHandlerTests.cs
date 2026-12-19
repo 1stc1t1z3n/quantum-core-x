@@ -1,4 +1,4 @@
-﻿using AwesomeAssertions;
+using AwesomeAssertions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
@@ -8,6 +8,7 @@ using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Guild;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.Game;
@@ -467,5 +468,41 @@ public class PartyGuildHandlerTests
         await guildManager.Received(1).SetLeaderAsync(5, 2, true, Arg.Any<CancellationToken>());
         member.Connection.Received(1)
             .Send(Arg.Is<GuildMemberLeaderChangePacket>(p => p.PlayerId == 2 && p.IsLeader));
+    }
+
+    // S1-29: like the original, a guild leader deletes any news of the guild, other members only their own
+    [Theory]
+    [InlineData(false, 2u)]
+    [InlineData(true, null)]
+    public async Task GuildNewsDelete_ScopesByAuthorUnlessLeaderAsync(bool isLeader, uint? expectedAuthor)
+    {
+        var player = Player(pid: 2, vid: 12, guildId: 5);
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.IsLeaderAsync(2, Arg.Any<CancellationToken>()).Returns(isLeader);
+        guildManager.DeleteNewsAsync(5, 7, expectedAuthor, Arg.Any<CancellationToken>()).Returns(true);
+        guildManager.GetGuildNewsAsync(5, Arg.Any<CancellationToken>()).Returns([]);
+
+        await new GuildNewsDeleteHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildNewsDelete>(new GuildNewsDelete { Id = 7 }, player.Connection),
+            TestContext.Current.CancellationToken);
+
+        await guildManager.Received(1).DeleteNewsAsync(5, 7, expectedAuthor, Arg.Any<CancellationToken>());
+        player.Connection.Received(1).Send(Arg.Any<GuildNewsPacket>());
+    }
+
+    [Fact]
+    public async Task GuildNewsDelete_NotDeleted_SendsOriginalMessageAsync()
+    {
+        var player = Player(pid: 2, vid: 12, guildId: 5);
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.DeleteNewsAsync(5, 7, 2, Arg.Any<CancellationToken>()).Returns(false);
+
+        await new GuildNewsDeleteHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildNewsDelete>(new GuildNewsDelete { Id = 7 }, player.Connection),
+            TestContext.Current.CancellationToken);
+
+        player.Connection.Received(1)
+            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] This message cannot be deleted."));
+        player.Connection.DidNotReceive().Send(Arg.Any<GuildNewsPacket>());
     }
 }

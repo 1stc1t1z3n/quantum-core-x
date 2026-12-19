@@ -16,7 +16,8 @@ public interface IGuildManager
     Task<uint> CreateNewsAsync(uint guildId, string message, uint playerId, CancellationToken token = default);
     Task<bool> HasPermissionAsync(uint playerId, GuildRankPermissions perm, CancellationToken token = default);
     Task<ImmutableArray<GuildNewsData>> GetGuildNewsAsync(uint guildId, CancellationToken token = default);
-    Task<bool> DeleteNewsAsync(uint guildId, uint newsId, CancellationToken token = default);
+    /// <param name="authorId">only delete the news if this player wrote it; <c>null</c> deletes any news of the guild</param>
+    Task<bool> DeleteNewsAsync(uint guildId, uint newsId, uint? authorId, CancellationToken token = default);
     Task<bool> IsLeaderAsync(uint playerId, CancellationToken token = default);
     Task<ImmutableArray<GuildRankData>> GetRanksAsync(uint guildId, CancellationToken token = default);
     Task RenameRankAsync(uint guildId, byte position, string packetName, CancellationToken token = default);
