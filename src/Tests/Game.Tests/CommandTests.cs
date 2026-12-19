@@ -82,6 +82,7 @@ internal sealed class MockedGameConnection : IGameConnection
 
     public IServerBase Server { get; } = Substitute.For<IServerBase>();
     public IPAddress BoundIpAddress { get; } = IPAddress.Loopback;
+    public IPAddress RemoteIpAddress { get; } = IPAddress.Loopback;
     public Guid? AccountId { get; set; } = Guid.NewGuid();
     public string Username { get; set; } = "";
     public string Locale { get; set; } = "";
