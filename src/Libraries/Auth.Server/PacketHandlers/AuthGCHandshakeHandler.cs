@@ -1,3 +1,4 @@
+using QuantumCore.API.Game.Types;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.PluginTypes;
@@ -5,6 +6,7 @@ using QuantumCore.Core.Packets;
 
 namespace QuantumCore.Auth.PacketHandlers;
 
+[PacketPhase(EPhase.HANDSHAKE, EPhase.AUTH)]
 public class AuthGcHandshakeHandler : IAuthPacketHandler<GcHandshake>
 {
     public Task ExecuteAsync(AuthPacketContext<GcHandshake> ctx, CancellationToken token = default)

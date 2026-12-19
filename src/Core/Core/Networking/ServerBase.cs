@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Reflection;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,6 +9,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.PluginTypes;
 using QuantumCore.Networking;
 
 namespace QuantumCore.Core.Networking;
@@ -25,6 +29,13 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private readonly string _serverMode;
     protected IServiceScope Scope { get; }
 
+    // Packet type -> bit per EPhase in which its handler runs / is ignored (PacketPhaseAttribute), built at startup
+    private readonly FrozenDictionary<Type, (ulong Accepted, ulong Ignored)> _phases;
+    private long _outOfPhaseCount;
+    private long _outOfPhaseLastLog;
+    private long _noHandlerCount;
+    private long _noHandlerLastLog;
+
     public ServerClock Clock { get; }
     public ushort Port { get; }
     public IPAddress IpAddress { get; }
@@ -33,6 +44,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     protected ServerBase(IPacketManager packetManager, ILogger logger,
         IServiceProvider serviceProvider, ServerClock clock, string mode)
     {
+        ArgumentNullException.ThrowIfNull(packetManager);
         _logger = logger;
         _serviceProvider = serviceProvider;
         _serverMode = mode;
@@ -51,6 +63,20 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             ? advertisedIp
             : IpAddress;
         Listener = new TcpListener(IpAddress, Port);
+        _phases = packetManager.Packets
+            .Where(x => x.PacketHandlerType is not null)
+            .ToFrozenDictionary(x => x.PacketType, GetPhases);
+    }
+
+    private static (ulong Accepted, ulong Ignored) GetPhases(PacketInfo info)
+    {
+        // A plugin that replaces e.g. TokenLoginHandler without [PacketPhase] keeps the phases of the replaced one
+        var attribute = info.PacketHandlerType!.GetCustomAttribute<PacketPhaseAttribute>() ??
+                        info.ReplacedHandlerTypes.Select(x => x.GetCustomAttribute<PacketPhaseAttribute>())
+                            .LastOrDefault(x => x is not null);
+        return (Mask(attribute?.Phases ?? [EPhase.GAME]), Mask(attribute?.IgnoredIn ?? []));
+
+        static ulong Mask(EPhase[] phases) => phases.Aggregate(0UL, (mask, phase) => mask | (1UL << (int)phase));
     }
 
     public void RemoveConnection(IConnection connection)
@@ -112,7 +138,25 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         ArgumentNullException.ThrowIfNull(packet);
         if (!PacketManager.TryGetPacketInfo(packet, out var details) || details.PacketHandlerType is null)
         {
-            _logger.LogWarning("Could not find a handler for packet {PacketType}", packet.GetType());
+            var count = Interlocked.Increment(ref _noHandlerCount);
+            if (ShouldLog(ref _noHandlerLastLog))
+            {
+                _logger.LogWarning("Could not find a handler for packet {PacketType} ({Count} since start)",
+                    packet.GetType().Name, count);
+            }
+
+            return;
+        }
+
+        var phaseBit = 1UL << (int)connection.Phase;
+        var phases = _phases.GetValueOrDefault(details.PacketType);
+        if ((phases.Accepted & phaseBit) == 0)
+        {
+            if ((phases.Ignored & phaseBit) == 0)
+            {
+                RejectOutOfPhase(connection, details.PacketType);
+            }
+
             return;
         }
 
@@ -143,6 +187,36 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             _logger.LogError(e, "Failed to execute packet handler");
             connection.Close();
         }
+    }
+
+    /// <summary>
+    /// Before login there is no session to keep: anything but login traffic is a bot, so the connection closes
+    /// (SEC-16). After login the real client can still have packets in flight across a phase change (moves after
+    /// /phase_select, for example): dropped (SEC-15). Logged at most once a second, without payload.
+    /// </summary>
+    private void RejectOutOfPhase(IConnection connection, Type packetType)
+    {
+        var phase = connection.Phase;
+        var count = Interlocked.Increment(ref _outOfPhaseCount);
+        if (ShouldLog(ref _outOfPhaseLastLog))
+        {
+            _logger.LogWarning(
+                "Packet {PacketType} out of phase {Phase} on connection {ConnectionId} ({Count} since start)",
+                packetType.Name, phase, connection.Id, count);
+        }
+
+        if (phase is EPhase.UNKNOWN or EPhase.HANDSHAKE or EPhase.LOGIN or EPhase.AUTH)
+        {
+            connection.Close();
+        }
+    }
+
+    /// <summary>At most once a second per kind of warning, from any connection</summary>
+    private static bool ShouldLog(ref long lastLog)
+    {
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref lastLog);
+        return now - last >= 1000 && Interlocked.CompareExchange(ref lastLog, now, last) == last;
     }
 
     private static object GetGameContextPacket(IConnection connection, object packet, Type packetType)

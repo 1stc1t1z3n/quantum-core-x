@@ -25,14 +25,16 @@ public class PacketManager : IPacketManager
             var (header, subHeader) = GetHeaders(packetType);
 
             // last or default so it can be overriden via plugins - last one is chosen
-            var packetHandlerType = packetHandlerTypes?
-                .LastOrDefault(x =>
+            var candidates = packetHandlerTypes?
+                .Where(x =>
                     x is { IsAbstract: false, IsInterface: false } &&
                     x
                         .GetInterfaces()
                         .Any(i => i.IsGenericType && i.GenericTypeArguments.First() == packetType)
-                );
-            var info = new PacketInfo(packetType, packetHandlerType);
+                )
+                .ToArray() ?? [];
+            var packetHandlerType = candidates.LastOrDefault();
+            var info = new PacketInfo(packetType, packetHandlerType, candidates.Length > 1 ? candidates[..^1] : null);
             infos.Add((header, subHeader), info);
             infosByType.Add(packetType, info);
             if (subHeader.HasValue)
@@ -68,6 +70,8 @@ public class PacketManager : IPacketManager
         // Not a registered type: resolve by header without caching, so no connection thread ever writes here
         return _infos.TryGetValue(GetHeaders(packet.GetType()), out packetInfo);
     }
+
+    public IEnumerable<PacketInfo> Packets => _infosByType.Values;
 
     public bool IsSubPacketDefinition(in byte header)
     {

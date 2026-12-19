@@ -966,6 +966,47 @@ public class CommandTests : IAsyncLifetime
             .NotContain(x => x.Message.StartsWith("Failed to execute command"));
     }
 
+    // First skill of group A per job (warrior, ninja, sura, shaman)
+    private static readonly ESkill[] FirstSkillOfJob =
+        [ESkill.THREE_WAY_CUT, ESkill.AMBUSH, ESkill.FINGER_STRIKE, ESkill.FLYING_TALISMAN];
+
+    [Theory]
+    [InlineData(EPlayerClassGendered.WARRIOR_MALE)]
+    [InlineData(EPlayerClassGendered.NINJA_FEMALE)]
+    [InlineData(EPlayerClassGendered.SURA_MALE)]
+    [InlineData(EPlayerClassGendered.SHAMAN_FEMALE)]
+    [InlineData(EPlayerClassGendered.WARRIOR_FEMALE)]
+    [InlineData(EPlayerClassGendered.NINJA_MALE)]
+    [InlineData(EPlayerClassGendered.SURA_FEMALE)]
+    [InlineData(EPlayerClassGendered.SHAMAN_MALE)]
+    public async Task SkillUpCommand_EveryGenderedClassUsesAndRaisesOnlyItsOwnSkillsAsync(
+        EPlayerClassGendered playerClass)
+    {
+        var job = (int)playerClass % 4; // 0..3 male/female, 4..7 the other gender, same job order
+        var own = FirstSkillOfJob[job];
+        var other = FirstSkillOfJob[(job + 1) % 4];
+        foreach (var (skillId, skillJob) in new[] { (own, job), (other, (job + 1) % 4) })
+        {
+            _skillManager.GetSkill(skillId).Returns(new SkillData
+            {
+                Id = skillId, Type = (ESkillCategoryType)(skillJob + 1), Flags = ESkillFlags.ATTACK
+            });
+        }
+
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = playerClass;
+        _player.Skills.SetSkillGroup(ESkillGroup.BRANCH_A);
+
+        _player.Skills.CanUse(own).Should().BeTrue();
+        _player.Skills.CanUse(other).Should().BeFalse();
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)own}");
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)other}");
+
+        _player.Skills[own]!.Level.Should().Be(ESkillLevel.NORMAL01);
+        (_player.Skills[other]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(ESkillLevel.UNLEARNED);
+    }
+
     [Fact]
     public async Task SkillUpCommand_MasterSkillAsync()
     {

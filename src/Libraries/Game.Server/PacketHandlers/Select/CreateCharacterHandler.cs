@@ -1,3 +1,4 @@
+using QuantumCore.API.Game.Types;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Game.World;
@@ -7,6 +8,7 @@ using QuantumCore.Game.Extensions;
 
 namespace QuantumCore.Game.PacketHandlers.Select;
 
+[PacketPhase(EPhase.SELECT)]
 public class CreateCharacterHandler : IGamePacketHandler<CreateCharacter>
 {
     private readonly ILogger<CreateCharacterHandler> _logger;
