@@ -12,6 +12,7 @@ public class GroundItem : Entity, IGroundItem
     private readonly ItemInstance _item;
     private readonly uint _amount;
     private readonly string? _ownerName;
+    private int _claimed;
 
     public ItemInstance Item => _item;
     public uint Amount => _amount;
@@ -24,6 +25,11 @@ public class GroundItem : Entity, IGroundItem
         _amount = amount;
         _ownerName = ownerName;
     }
+
+    // Atomic because pickup handlers still run on the connection threads (ADR-001 not done yet).
+    public bool TryClaim() => Interlocked.Exchange(ref _claimed, 1) == 0;
+
+    public void ReleaseClaim() => Volatile.Write(ref _claimed, 0);
 
     public override EEntityType Type { get; }
 

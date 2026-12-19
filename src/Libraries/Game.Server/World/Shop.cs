@@ -4,6 +4,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets.Shop;
 using QuantumCore.Core.Utils;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Packets.General;
 using QuantumCore.Game.World.Entities;
 using ShopItem = QuantumCore.API.Core.Models.ShopItem;
@@ -15,6 +16,8 @@ public class Shop : IShop
     // todo: implement player shop, this require to remove an item on purchase
     //       and we also have to make sure to only execute one buy at a time
     //       to prevent an item from getting sold multiple times
+
+    private const int SHOP_MAX_DISTANCE = 1000; // same as the original (shop.h)
 
     public uint Vid { get; set; }
     public string Name { get; set; } = "";
@@ -60,6 +63,12 @@ public class Shop : IShop
     public void Open(IPlayerEntity player, uint npcVid)
     {
         if (player is not PlayerEntity p)
+        {
+            return;
+        }
+
+        var npc = p.Map?.GetEntity(npcVid);
+        if (npc is null || p.DistanceTo(npc) >= SHOP_MAX_DISTANCE)
         {
             return;
         }
