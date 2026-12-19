@@ -43,11 +43,10 @@ Capacidades do bot que cada cenário pede (para o S0-04):
    `PermUser` (`src/Data/Game.Persistence/Entities/PermUser.cs`) dá o grupo `Operator` ao `PlayerId = 1`.
    Desde o S1-19 (PR #18), o arranque fora de Development tira-lhe esse grupo
    (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, também no `SingleHost.MigrateAsync`). O
-   `Tests/E2E` corre em Production, por isso lá o `Admin` é um jogador normal. Numa BD SQLite nova, as
-   personagens que os bots criam começam no PID 2 e não têm grupos (verificado no `Tests/E2E`, S0-05). Para
-   ter um GM de controlo (útil para dar itens e ouro), o `TestServer` arranca em Development (ou dá o grupo
-   `Operator` pelo `IServiceProvider`) e um bot entra com a conta `admin` e seleciona `Admin`; os outros bots
-   são jogadores normais.
+   `TestServer` do `Tests/E2E` arranca em Development, por isso lá o `Admin` continua GM. Numa BD SQLite nova,
+   as personagens que os bots criam começam no PID 2 e não têm grupos (verificado no `Tests/E2E`, S0-05). Para
+   ter um GM de controlo (útil para dar itens e ouro), um bot entra com a conta `admin` e seleciona `Admin`; os
+   outros bots são jogadores normais.
 2. **Cache em memória.** No `Single`, `PersistAsync` em
    `src/Data/Core.Caching/InMemory/InMemoryRedisStore.cs` não faz nada (o TTL da chave mantém-se) e o
    pub/sub funciona dentro do processo. Os cenários de token (SEC-12, SEC-13) têm de respeitar estes

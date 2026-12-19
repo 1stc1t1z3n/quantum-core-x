@@ -204,7 +204,10 @@ public sealed class TestServer : IAsyncLifetime
             throw new InvalidOperationException("No place in inventory");
         }
 
-        await instance.PersistAsync(Services.GetRequiredService<IItemRepository>());
+        using (var scope = Services.CreateScope())
+        {
+            await instance.PersistAsync(scope.ServiceProvider.GetRequiredService<IItemRepository>());
+        }
         player.SendItem(instance);
         return instance;
     }
