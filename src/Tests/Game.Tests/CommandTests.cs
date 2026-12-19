@@ -820,6 +820,20 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LoadAsync_NewCharacterWithoutSkillGroupAsync()
+    {
+        // found by the headless client (S0-04): selecting a freshly created character threw
+        // IndexOutOfRangeException in AssignDefaultActiveSkills and closed the connection
+        var data = _playerDataFaker.Generate();
+        data.SkillGroup = ESkillGroup.UNKNOWN;
+        using var player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, data);
+
+        await player.LoadAsync();
+
+        player.Player.SkillGroup.Should().Be(ESkillGroup.UNKNOWN);
+    }
+
+    [Fact]
     public async Task SetJobCommand_ValidLevelAsync()
     {
         // Prepare

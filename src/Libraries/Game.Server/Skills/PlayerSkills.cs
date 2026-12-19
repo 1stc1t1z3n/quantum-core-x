@@ -741,6 +741,9 @@ public class PlayerSkills : IPlayerSkills
 
     private void AssignDefaultActiveSkills()
     {
+        // a new character has no skill group yet (UNKNOWN = 0, which IsDefined() accepts)
+        if (_player.Player.SkillGroup is not (ESkillGroup.BRANCH_A or ESkillGroup.BRANCH_B)) return;
+
         for (var i = 0; i < SKILL_COUNT; i++)
         {
             var skill = SkillList[(int)_player.Player.PlayerClass.GetClass(), (byte)_player.Player.SkillGroup - 1, i];
