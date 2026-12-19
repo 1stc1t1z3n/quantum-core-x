@@ -342,12 +342,6 @@ public class World : IWorld
             _players[e.Name] = e;
     }
 
-    public void RemovePlayer(IPlayerEntity e)
-    {
-        ArgumentNullException.ThrowIfNull(e);
-        TryRemovePlayer(e);
-    }
-
     /// <summary>
     /// Removes this exact instance: after a quick reconnect the old session must not remove the new one.
     /// False when it was already removed (despawn paths call this more than once).

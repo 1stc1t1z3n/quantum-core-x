@@ -33,6 +33,7 @@ namespace E2E;
 /// <remarks>
 /// The migration seed already has the account <c>admin</c> with the character <c>Admin</c> as PID 1, which is
 /// the only player in the <c>Operator</c> group (<c>PermUser</c>). Characters the bots create start at PID 2.
+/// The server runs in <c>Development</c>: outside it the seeded Operator grant of PID 1 is removed at startup.
 /// </remarks>
 public sealed class TestServer : IAsyncLifetime
 {
@@ -136,7 +137,7 @@ public sealed class TestServer : IAsyncLifetime
     private IHost BuildHost(ushort authPort, ushort gamePort)
     {
         // console/file logs only from Error up (the player load logs hundreds of warnings); Logs keeps Information
-        var builder = SingleHost.CreateBuilder(["--Serilog:MinimumLevel:Default=Error"]);
+        var builder = SingleHost.CreateBuilder(["--environment=Development", "--Serilog:MinimumLevel:Default=Error"]);
         // database.db and the game data are read through the content root
         builder.Environment.ContentRootPath = _dataDir;
         // The appsettings.json of Single (copied to bin) also lists b1 and c1; only the maps in atlasinfo.txt

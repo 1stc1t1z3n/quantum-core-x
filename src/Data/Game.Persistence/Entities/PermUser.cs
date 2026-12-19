@@ -5,6 +5,9 @@ namespace QuantumCore.Game.Persistence.Entities;
 
 public class PermUser
 {
+    /// <summary>The seeded character "Admin" (account admin/admin) that the migrations put in the Operator group</summary>
+    public const uint SeedOperatorPlayerId = 1;
+
     public required Guid GroupId { get; init; }
     public required uint PlayerId { get; init; }
 
@@ -17,7 +20,7 @@ public class PermUser
         builder.HasData([
             new PermUser
             {
-                PlayerId = 1,
+                PlayerId = SeedOperatorPlayerId,
                 GroupId = PermGroup.OperatorGroup
             }
         ]);
