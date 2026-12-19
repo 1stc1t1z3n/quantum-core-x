@@ -30,7 +30,6 @@ public interface IWorld : ILoadable
     Task DespawnPlayerAsync(IPlayerEntity player);
 
     uint GenerateVid();
-    void RemovePlayer(IPlayerEntity e);
     IPlayerEntity? GetPlayer(string playerName);
     IList<IPlayerEntity> GetPlayers();
     /// <summary>Finds an online player by VID (the entity id the client sends).</summary>
