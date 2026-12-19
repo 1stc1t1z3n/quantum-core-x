@@ -104,6 +104,7 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
                 PlayerClass = 0,
                 Empire = empire,
                 Ht = 4,
+                BodyPart = 1, // appearance passed to CreateAsync (fork: a1c795a0)
                 PositionX = (int)_gameOptions.Empire[empire].X,
                 PositionY = (int)_gameOptions.Empire[empire].Y
             }, cfg => cfg.Excluding(x => x.Id));
