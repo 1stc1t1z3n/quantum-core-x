@@ -23,9 +23,12 @@ public static class ServiceExtensions
     /// </summary>
     /// <param name="services"></param>
     /// <param name="mode"></param>
+    /// <param name="direction">Packets the reader accepts: the server reads <see cref="EDirection.INCOMING"/>,
+    /// the headless client reads <see cref="EDirection.OUTGOING"/></param>
     /// <typeparam name="T"></typeparam>
     /// <returns></returns>
-    public static IServiceCollection AddPacketProvider<T>(this IServiceCollection services, string mode)
+    public static IServiceCollection AddPacketProvider<T>(this IServiceCollection services, string mode,
+        EDirection direction = EDirection.INCOMING)
         where T : class, IPacketLocationProvider
     {
         services.AddKeyedSingleton<IPacketLocationProvider, T>(mode);
@@ -37,7 +40,7 @@ public static class ServiceExtensions
             var assemblyTypes = assemblies.SelectMany(x => x.DefinedTypes).ToArray();
             var packetTypes = assemblyTypes
                 .Where(x => x.IsAssignableTo(typeof(IPacketSerializable)) &&
-                            x.GetCustomAttribute<PacketAttribute>()?.Direction.HasFlag(EDirection.INCOMING) == true)
+                            x.GetCustomAttribute<PacketAttribute>()?.Direction.HasFlag(direction) == true)
                 .OrderBy(x => x.FullName)
                 .ToArray();
             var handlerTypes = assemblyTypes
