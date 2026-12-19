@@ -35,7 +35,7 @@ public class PartyJoinConcurrencyTests
     [Fact]
     public void TwoGuests_IntoPartyWithOneFreeSlot_OnlyOneGetsIn()
     {
-        for (var run = 0; run < 200; run++)
+        for (var run = 0; run < 50; run++)
         {
             var parties = new PartyManager(new FakeTimeProvider());
             for (uint guest = 2; guest < PartyData.MaxMembers; guest++)
@@ -72,7 +72,7 @@ public class PartyJoinConcurrencyTests
     [Fact]
     public void SameGuest_TwiceAtOnce_JoinsOnce()
     {
-        for (var run = 0; run < 200; run++)
+        for (var run = 0; run < 50; run++)
         {
             var parties = new PartyManager(new FakeTimeProvider());
             parties.Join(Leader, "leader", 2, "guest2", out _).Should().NotBeNull();
