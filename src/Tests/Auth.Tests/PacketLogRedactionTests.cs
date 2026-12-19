@@ -121,7 +121,7 @@ public class PacketLogRedactionTests
         protected override ServerClock GetClock() => _clock;
     }
 
-    private sealed class ListLoggerProvider : ILoggerProvider, ILogger
+    internal sealed class ListLoggerProvider : ILoggerProvider, ILogger
     {
         public ConcurrentQueue<string> Messages { get; } = new();
         public ILogger CreateLogger(string categoryName) => this;
