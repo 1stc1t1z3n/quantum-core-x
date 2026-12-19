@@ -7,6 +7,7 @@ using QuantumCore.Extensions;
 
 namespace QuantumCore.Game.PacketHandlers.Select;
 
+[PacketPhase(EPhase.SELECT)]
 public class SelectGameCharacterHandler : IGamePacketHandler<SelectCharacter>
 {
     private readonly ILogger<SelectGameCharacterHandler> _logger;

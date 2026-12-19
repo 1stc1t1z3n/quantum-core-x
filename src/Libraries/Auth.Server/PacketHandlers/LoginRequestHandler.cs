@@ -1,3 +1,4 @@
+using QuantumCore.API.Game.Types;
 using System.Runtime.Serialization;
 using EnumsNET;
 using QuantumCore.API;
@@ -29,6 +30,7 @@ public enum LoginFailedBecause
     [EnumMember(Value = "FULL")] FULL,
 }
 
+[PacketPhase(EPhase.AUTH)]
 public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 {
     private readonly IAccountRepository _accountRepository;
