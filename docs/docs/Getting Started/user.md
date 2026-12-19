@@ -106,6 +106,15 @@ username: admin
 password: admin
 ```
 
+Its character `Admin` (PID 1) is seeded in the `Operator` group, i.e. a GM with a known password. The game
+executable (`QuantumCore.Game`, also the Docker image) removes that grant on every start unless the environment is
+`Development` (`DOTNET_ENVIRONMENT=Development`, which Aspire and the `launchSettings.json` of the game use).
+`QuantumCore.Single` keeps the grant (local development and the E2E tests rely on it): do not expose it to the
+internet without changing the admin password and removing the grant
+(`DELETE FROM PermissionUsers WHERE PlayerId = 1`). To make your own character a GM, add a row with its PID and the
+`Operator` group id (`45bff707-1836-42b7-956d-00b9b69e0ee0`) to `PermissionUsers` and run `/reload_perms` as a GM (or
+restart).
+
 ## Next steps
 
 By default, the server will start fine but many configurations may be missing. Please add them to add additional

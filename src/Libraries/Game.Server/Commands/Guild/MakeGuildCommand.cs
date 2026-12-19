@@ -7,7 +7,6 @@ using QuantumCore.Game.Extensions;
 namespace QuantumCore.Game.Commands.Guild;
 
 [Command("makeguild", "Create guild")]
-[CommandNoPermission]
 public class GuildCreateCommand : ICommandHandler<GuildCreateCommandOptions>
 {
     private readonly IGuildManager _guildManager;

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using NSubstitute;
 using QuantumCore;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
 using Serilog;
 using Testcontainers.MySql;
@@ -50,9 +51,34 @@ public class MigrateTests
         Assert.True(true);
     }
 
+    [Fact]
+    public async Task RevokeSeedOperatorAsync()
+    {
+        var fileName = $"{Guid.NewGuid()}.testdb";
+        await using var services = BuildServices(DatabaseProvider.SQLITE, $"Data Source={fileName};");
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        var seedGrant = db.PermissionUsers.Where(x =>
+            x.PlayerId == PermUser.SeedOperatorPlayerId && x.GroupId == PermGroup.OperatorGroup);
+        Assert.Equal(1, await seedGrant.CountAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(1, await db.RevokeSeedOperatorAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(0, await seedGrant.CountAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(0, await db.RevokeSeedOperatorAsync(TestContext.Current.CancellationToken));
+    }
+
     private static async Task ExecuteMigrateAsync(DatabaseProvider provider, string connectionString)
     {
-        var services = new ServiceCollection()
+        await using var services = BuildServices(provider, connectionString);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        await db.Database.MigrateAsync();
+    }
+
+    private static ServiceProvider BuildServices(DatabaseProvider provider, string connectionString)
+    {
+        return new ServiceCollection()
             .AddLogging(cfg =>
             {
                 cfg.ClearProviders();
@@ -71,8 +97,5 @@ public class MigrateTests
                 opts.Provider = provider;
             })
             .BuildServiceProvider();
-        await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        await db.Database.MigrateAsync();
     }
 }

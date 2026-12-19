@@ -50,6 +50,17 @@ public abstract class GameDbContext : DbContext
         Entities.Guilds.GuildNews.Configure(modelBuilder.Entity<GuildNews>(), Database);
     }
 
+    /// <summary>
+    /// Removes the seeded character "Admin" (PID 1, account admin/admin) from the Operator group.
+    /// Returns the number of rows removed (0 if it was already gone).
+    /// </summary>
+    public Task<int> RevokeSeedOperatorAsync(CancellationToken token = default)
+    {
+        return PermissionUsers
+            .Where(x => x.PlayerId == PermUser.SeedOperatorPlayerId && x.GroupId == PermGroup.OperatorGroup)
+            .ExecuteDeleteAsync(token);
+    }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
