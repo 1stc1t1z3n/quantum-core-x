@@ -39,6 +39,7 @@ public class ServiceTests
             .AddLoadable<INpcShopProvider, TsvShopProvider>()
             .AddLoadable<ISkillManager, SkillManager>()
             .AddLoadable<IWorld, World>()
+            .AddSingleton(Substitute.For<QuantumCore.API.Game.Party.IPartyManager>())
             .AddSingleton<ILoadable, SessionManager>()
             .BuildServiceProvider(new ServiceProviderOptions
             {

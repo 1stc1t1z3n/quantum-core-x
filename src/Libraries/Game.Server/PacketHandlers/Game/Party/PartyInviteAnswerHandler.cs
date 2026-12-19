@@ -23,44 +23,66 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
         // The client answers with the leader's VID (it got it in PartyInvite); pending invites are kept by PID
         var world = invitee.Map!.World;
         var leader = world.GetPlayerById(ctx.Packet.LeaderVid);
-        var pendingLeaderId = _partyManager.GetPendingInvite(invitee.Player.Id);
-        if (leader is null || pendingLeaderId != leader.Player.Id)
-            return Task.CompletedTask;
-
-        _partyManager.ClearPendingInvite(invitee.Player.Id);
-
-        if (ctx.Packet.Accept == 0)
-            return Task.CompletedTask;
-
-        // Get or create party
-        var party = _partyManager.GetPartyByMemberId(leader.Player.Id)
-                    ?? _partyManager.CreateParty(leader.Player.Id);
-
-        _partyManager.AddMember(party.Id, invitee.Player.Id);
-
-        // Notify all current members (including the new one) of every member
-        var members = party.MemberIds
-            .Select(id => world.GetPlayerByPid(id))
-            .Where(p => p is not null)
-            .ToList();
-
-        foreach (var member in members)
+        if (leader is null)
         {
-            member!.SetParty(party);
-
-            // Tell this member about all others
-            foreach (var other in members.Where(o => o!.Player.Id != member.Player.Id))
-            {
-                member.Connection.Send(new PartyAdd { Pid = other!.Player.Id, Name = other.Player.Name });
-                member.Connection.Send(new PartyLink { Pid = other.Player.Id, Vid = other.Vid });
-                member.Connection.Send(new PartyUpdate
-                {
-                    Pid = other.Player.Id,
-                    PercentHp = other.HealthPercentage
-                });
-            }
+            invitee.SendChatInfo("<Party> The player who invited you could not be found.");
+            return Task.CompletedTask;
         }
 
+        // Not invited, or the invite is older than 10 s
+        if (!_partyManager.TakePendingInvite(invitee.Player.Id, leader.Player.Id)) return Task.CompletedTask;
+
+        if (ctx.Packet.Accept == 0)
+        {
+            leader.SendChatInfo($"<Party> {invitee.Player.Name} declined the party invitation.");
+            return Task.CompletedTask;
+        }
+
+        var leaderParty = _partyManager.GetPartyByMemberId(leader.Player.Id);
+        if (leaderParty is not null && leaderParty.LeaderId != leader.Player.Id)
+        {
+            leader.SendChatInfo("<Party> You do not have permission to invite party members.");
+            return Task.CompletedTask;
+        }
+
+        PartyData? party = null;
+        var created = false;
+        var error = PartyRules.CheckJoin(leader, invitee, _partyManager);
+        if (error == PartyJoinError.None)
+        {
+            // Join re-checks "already in a party" and "full" under the lock, in case another answer got there first
+            party = _partyManager.Join(leader.Player.Id, leader.Player.Name, invitee.Player.Id, invitee.Player.Name,
+                out created);
+            if (party is null) error = PartyJoinError.AlreadyInParty;
+        }
+
+        switch (error)
+        {
+            case PartyJoinError.None:
+                break;
+            case PartyJoinError.LevelGap:
+                invitee.SendChatInfo("<Party> You can only invite players within -30 ~ +30 levels.");
+                return Task.CompletedTask;
+            case PartyJoinError.PartyFull:
+                leader.SendChatInfo("<Party> You cannot invite any more party members.");
+                invitee.SendChatInfo("<Party> The party is full, you cannot join it.");
+                return Task.CompletedTask;
+            default:
+                invitee.SendChatInfo("<Party> You cannot accept the party invitation.");
+                return Task.CompletedTask;
+        }
+
+        if (created)
+        {
+            PartyRules.Link(party!, leader, world);
+        }
+        else
+        {
+            leader.SendChatInfo($"<Party> {invitee.Player.Name} joined the party.");
+            invitee.SendChatInfo($"<Party> You joined {leader.Player.Name}'s party.");
+        }
+
+        PartyRules.Link(party!, invitee, world);
         return Task.CompletedTask;
     }
 }

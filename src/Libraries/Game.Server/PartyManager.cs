@@ -1,75 +1,106 @@
-using System.Collections.Concurrent;
 using QuantumCore.API.Game.Party;
 
 namespace QuantumCore.Game;
 
+/// <summary>
+/// Party state. Packet handlers still run on the connection threads (ADR-001 step 1 is not done yet), so every
+/// change goes through one lock and <see cref="PartyData.Members"/> is replaced, never changed in place.
+/// </summary>
+// ponytail: parties live in this process only; members on another core (channel or map server) are not seen.
+// Multi-core parties need the state shared via the cache/DB, like the original's P2P party packets.
 public class PartyManager : IPartyManager
 {
-    // partyId → party
-    private readonly ConcurrentDictionary<Guid, PartyData> _parties = new();
-    // playerId → partyId
-    private readonly ConcurrentDictionary<uint, Guid> _memberIndex = new();
-    // inviteeId → leaderId
-    private readonly ConcurrentDictionary<uint, uint> _pendingInvites = new();
+    public static readonly TimeSpan InviteTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly TimeProvider _time;
+    private readonly Lock _lock = new();
+    private readonly Dictionary<uint, PartyData> _memberIndex = new();
+
+    // No timer per invite: the timestamp is checked when the answer arrives, and the entries are dropped on
+    // answer, on re-invite after expiry, or when either player logs out.
+    private readonly Dictionary<(uint Invitee, uint Leader), long> _pendingInvites = new();
+
+    public PartyManager(TimeProvider time)
+    {
+        _time = time;
+    }
 
     public PartyData? GetPartyByMemberId(uint playerId)
     {
-        if (_memberIndex.TryGetValue(playerId, out var partyId) &&
-            _parties.TryGetValue(partyId, out var party))
+        lock (_lock) return _memberIndex.GetValueOrDefault(playerId);
+    }
+
+    public PartyData? Join(uint leaderId, string leaderName, uint guestId, string guestName, out bool created)
+    {
+        lock (_lock)
+        {
+            created = false;
+            if (_memberIndex.ContainsKey(guestId)) return null;
+
+            if (!_memberIndex.TryGetValue(leaderId, out var party))
+            {
+                party = new PartyData { LeaderId = leaderId, Members = [new PartyMember(leaderId, leaderName)] };
+                _memberIndex[leaderId] = party;
+                created = true;
+            }
+            else if (party.LeaderId != leaderId || party.Members.Count >= PartyData.MaxMembers)
+            {
+                return null;
+            }
+
+            party.Members = [.. party.Members, new PartyMember(guestId, guestName)];
+            _memberIndex[guestId] = party;
             return party;
-        return null;
-    }
-
-    public PartyData CreateParty(uint leaderId)
-    {
-        var party = new PartyData { LeaderId = leaderId };
-        party.MemberIds.Add(leaderId);
-        _parties[party.Id] = party;
-        _memberIndex[leaderId] = party.Id;
-        return party;
-    }
-
-    public void AddMember(Guid partyId, uint playerId)
-    {
-        if (!_parties.TryGetValue(partyId, out var party)) return;
-        if (_memberIndex.ContainsKey(playerId)) return;
-        party.MemberIds.Add(playerId);
-        _memberIndex[playerId] = partyId;
-    }
-
-    public void RemoveMember(uint playerId)
-    {
-        if (!_memberIndex.TryRemove(playerId, out var partyId)) return;
-        if (!_parties.TryGetValue(partyId, out var party)) return;
-
-        party.MemberIds.Remove(playerId);
-
-        if (party.MemberIds.Count <= 1)
-        {
-            // Disband — remove the last member too
-            foreach (var id in party.MemberIds)
-                _memberIndex.TryRemove(id, out _);
-            _parties.TryRemove(partyId, out _);
-        }
-        else if (party.LeaderId == playerId)
-        {
-            // Promote first remaining member to leader
-            party.LeaderId = party.MemberIds[0];
         }
     }
 
-    public void SetDistributeMode(Guid partyId, byte mode)
+    public (IReadOnlyList<PartyMember> Before, bool Disbanded) RemoveMember(PartyData party, uint playerId)
     {
-        if (_parties.TryGetValue(partyId, out var party))
-            party.DistributeMode = mode;
+        ArgumentNullException.ThrowIfNull(party);
+        lock (_lock)
+        {
+            if (!_memberIndex.TryGetValue(playerId, out var current) || current != party) return ([], false);
+
+            var before = party.Members;
+            if (party.LeaderId == playerId || before.Count <= 2)
+            {
+                foreach (var member in before) _memberIndex.Remove(member.Id);
+                party.Members = [];
+                return (before, true);
+            }
+
+            _memberIndex.Remove(playerId);
+            party.Members = [.. before.Where(m => m.Id != playerId)];
+            return (before, false);
+        }
     }
 
-    public void SetPendingInvite(uint inviteeId, uint leaderId) =>
-        _pendingInvites[inviteeId] = leaderId;
+    public bool TryAddPendingInvite(uint inviteeId, uint leaderId)
+    {
+        lock (_lock)
+        {
+            if (_pendingInvites.TryGetValue((inviteeId, leaderId), out var since) && !Expired(since)) return false;
+            _pendingInvites[(inviteeId, leaderId)] = _time.GetTimestamp();
+            return true;
+        }
+    }
 
-    public uint? GetPendingInvite(uint inviteeId) =>
-        _pendingInvites.TryGetValue(inviteeId, out var leaderId) ? leaderId : null;
+    public bool TakePendingInvite(uint inviteeId, uint leaderId)
+    {
+        lock (_lock) return _pendingInvites.Remove((inviteeId, leaderId), out var since) && !Expired(since);
+    }
 
-    public void ClearPendingInvite(uint inviteeId) =>
-        _pendingInvites.TryRemove(inviteeId, out _);
+    public void ClearPendingInvites(uint playerId)
+    {
+        lock (_lock)
+        {
+            // Dictionary.Remove does not invalidate the enumerator (.NET Core 3.0+)
+            foreach (var key in _pendingInvites.Keys)
+            {
+                if (key.Invitee == playerId || key.Leader == playerId) _pendingInvites.Remove(key);
+            }
+        }
+    }
+
+    private bool Expired(long since) => _time.GetElapsedTime(since) >= InviteTimeout;
 }
