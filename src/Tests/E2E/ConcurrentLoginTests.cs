@@ -13,17 +13,16 @@ public sealed class ConcurrentLoginTests(TestServer server) : IClassFixture<Test
     private const int Bots = 8;
 
     /// <summary>
-    /// Players that log in at the same moment must all get in. Today packets are handled on the connection
-    /// threads, and two shared dictionaries are written there without a lock:
-    /// <list type="bullet">
-    /// <item><c>PacketManager._typeCache</c> (<c>TryGetPacketInfo</c>), filled on the first use of each packet
-    /// type: "An item with the same key has already been added", then "Operations that change non-concurrent
-    /// collections must have exclusive access" for every later packet, and the connections are closed;</item>
-    /// <item>the static <c>GameEventManager</c>, where every player load registers the NPC events of
-    /// <c>TestQuest.Init</c> (never removed, so each login also leaks its PlayerEntity).</item>
-    /// </list>
+    /// Players that log in at the same moment must all get in. Regression for S1-22 (the packet type cache of
+    /// <c>PacketManager</c>, filled from the connection threads, got corrupted and every later packet failed)
+    /// and S1-23 (every player load wrote quest NPC events into the static, unlocked <c>GameEventManager</c>).
+    /// Still fails (2 of 3 runs) on a third shared dictionary: <c>InMemoryRedisStore</c>, the cache of
+    /// <c>Single</c>, is a plain <c>Dictionary</c> written from the connection threads. Concurrent
+    /// <c>Empire</c>/<c>CreateCharacter</c> lose the temporary empire ("No empire has been selected before") or
+    /// corrupt it ("Operations that change non-concurrent collections must have exclusive access" in
+    /// <c>SetAsync</c>), and the connection is closed.
     /// </summary>
-    [Fact(Skip = "Known failure until S1-22 (PacketManager._typeCache) and S1-23 (GameEventManager)")]
+    [Fact(Skip = "Known failure: InMemoryRedisStore is not thread-safe (see the S1-04 PR)")]
     public async Task ManyBots_SelectCharacterAtTheSameTime_AllEnterTheWorldAsync()
     {
         var ct = TestContext.Current.CancellationToken;

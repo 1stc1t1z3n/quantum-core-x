@@ -57,11 +57,6 @@ public sealed class TestServer : IAsyncLifetime
     public static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan ConditionTimeout = TimeSpan.FromSeconds(10);
 
-    // ponytail: workaround, not a fix (S1-23). Loading a player registers quest events in the static,
-    // non-thread-safe GameEventManager (TestQuest.Init), shared by every server in this process; two loads at once
-    // corrupt it. Remove with S1-23 and un-skip ConcurrentLoginTests (with S1-22).
-    private static readonly SemaphoreSlim CharacterLoadLock = new(1, 1);
-
     private readonly string _dataDir = Directory.CreateTempSubdirectory("qc-e2e-").FullName;
     private readonly CapturingLoggerProvider _logs = new();
     private IHost? _host;
@@ -181,20 +176,9 @@ public sealed class TestServer : IAsyncLifetime
             cancellationToken: cancellationToken);
         try
         {
-            Character character;
-            await CharacterLoadLock.WaitAsync(cancellationToken);
-            try
-            {
-                character = await bot.CreateOrSelectCharacterAsync(characterName, EPlayerClassGendered.SURA_MALE,
-                    cancellationToken);
-                // GcPhase(GAME) means the SelectCharacter handler (player load) has finished
-                await bot.EnterGameAsync(cancellationToken);
-            }
-            finally
-            {
-                CharacterLoadLock.Release();
-            }
-
+            var character = await bot.CreateOrSelectCharacterAsync(characterName, EPlayerClassGendered.SURA_MALE,
+                cancellationToken);
+            await bot.EnterGameAsync(cancellationToken);
             await bot.WaitForAsync<SkillLevels>(null, HeadlessClient.DefaultTimeout, cancellationToken);
             return (bot, character);
         }
