@@ -25,6 +25,16 @@ public static class GuildExtensions
         return EGuildJoinStatusCode.SUCCESS;
     }
 
+    /// <summary>Message of the original when an invite is refused because of a penalty, else <c>null</c></summary>
+    public static string? GetInviteRefusal(this GuildJoinPenalty penalty)
+    {
+        if (penalty.WithdrawDays > 0)
+            return $"[Guild] This player can be invited again after {penalty.WithdrawDays} day(s).";
+        if (penalty.DisbandDays > 0)
+            return $"[Guild] After the rearrangement you can invite members again after {penalty.DisbandDays} days.";
+        return null;
+    }
+
     // TODO cache
     public static IEnumerable<IPlayerEntity> GetGuildMembers(this IWorld world, uint guildId)
     {

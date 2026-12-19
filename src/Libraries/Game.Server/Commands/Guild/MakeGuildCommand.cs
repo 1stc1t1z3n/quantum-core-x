@@ -25,6 +25,21 @@ public class GuildCreateCommand : ICommandHandler<GuildCreateCommandOptions>
             return;
         }
 
+        var penalty = await _guildManager.GetJoinPenaltyAsync(context.Player.Player.Id);
+        if (penalty.DisbandDays > 0)
+        {
+            context.Player.SendChatInfo(
+                $"[Guild] After disbanding a guild, you cannot create a new one for {penalty.DisbandDays} days.");
+            return;
+        }
+
+        if (penalty.WithdrawDays > 0)
+        {
+            context.Player.SendChatInfo(
+                $"[Guild] After leaving a guild, you cannot create a new one for {penalty.WithdrawDays} days.");
+            return;
+        }
+
         if (await _guildManager.GetGuildByNameAsync(context.Arguments.Name) is not null)
         {
             context.Player.SendChatInfo("Guild name already in use");
