@@ -1038,7 +1038,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             RemoveItem(item);
             this.SendRemoveItem(item.Window, (ushort)item.Position);
-            await _itemRepository.DeletePlayerItemAsync(_cacheManager, item.PlayerId, item.ItemId);
+            // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
+            await item.DestroyAsync(_cacheManager, _itemRepository);
+            // Its row is gone, so the ground item is a new unsaved instance (like the partial drop below):
+            // pickup inserts it again instead of updating a row that no longer exists.
+            item.Id = Guid.Empty;
         }
         else
         {

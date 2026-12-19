@@ -31,6 +31,7 @@ Estados: `por fazer` · `em curso` · `em revisão` · `feito`. Estimativa: S (�
 | S1-09 | Skills: verificar e gastar SP (custo de grão-mestre), toggle, bónus de mestre, drenagem de SP por tick, cooldown ajustado pela velocidade de lançamento e sem cooldown quando o buff falha | gameplay-engineer | M | Testes: sem SP a skill falha; com SP gasta o custo certo; toggle desliga sem custo | por fazer |
 | S1-10 | Party como o original: máximo 8, convite bloqueado entre impérios, nível ±30, dungeon e já em party; convite pendente expira em 10 s; dissolver quando o líder sai ou ficam 2; unlink ao desligar; `MemberIds` só alterado no tick ou com lock | gameplay-engineer | M | Testes por regra; desligar e voltar não deixa o jogador "preso" numa party | por fazer |
 | S1-11 | `/pvp` com pedido e aceitação e estado no servidor (pedido, luta, vingança; expira após 10 min sem combate) | gameplay-engineer | S | Teste: um só `/pvp` não põe ninguém em luta; os dois `/pvp` sim | por fazer |
+| S1-12 | Itens apagados/alterados pela instância e não pelo vnum (achado SEC-23 da matriz de segurança), e largar+apanhar a pilha inteira deixa o item na BD | persistence-engineer | S | Teste: largar uma pilha não apaga outras pilhas do mesmo item; largar a única pilha e apanhá-la deixa a linha na BD com o dono certo | feito: o drop apaga só a instância (por `Guid`, via `DestroyAsync`) e o item no chão passa a instância nova, que o pickup volta a inserir; removido o `DeletePlayerItemAsync` por vnum |
 
 ## Sprint 2 — "Rápido" (ADR-001 passos 3 a 5)
 

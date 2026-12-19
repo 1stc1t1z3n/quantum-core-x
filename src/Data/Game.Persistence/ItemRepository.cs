@@ -45,11 +45,6 @@ public class ItemRepository : IItemRepository
         await _db.Items.Where(x => x.Id == id).ExecuteDeleteAsync();
     }
 
-    public async Task DeletePlayerItemAsync(uint playerId, uint itemId)
-    {
-        await _db.Items.Where(x => x.PlayerId == playerId && x.ItemId == itemId).ExecuteDeleteAsync();
-    }
-
     public async Task SaveItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
