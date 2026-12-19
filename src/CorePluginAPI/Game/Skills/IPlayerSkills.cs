@@ -25,6 +25,9 @@ public interface IPlayerSkills
     bool LearnSkillByBook(ESkill skillId);
     void SetSkillNextReadTime(ESkill skillId, int time);
 
-    /// <summary>Cast an active (non-passive) skill. Returns false if on cooldown or unavailable.</summary>
+    /// <summary>
+    /// Cast an active (non-passive) skill, paying its SP (or HP) cost. Using an active toggle skill switches it
+    /// off for free. Returns false if unavailable, on cooldown, unaffordable or if its buff would give nothing.
+    /// </summary>
     bool UseActiveSkill(ESkill skillId);
 }

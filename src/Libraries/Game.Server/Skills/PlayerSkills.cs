@@ -538,41 +538,90 @@ public class PlayerSkills : IPlayerSkills
     {
         var proto = _skillManager.GetSkill(skillId);
         if (proto is null || proto.Type == ESkillCategoryType.PASSIVE_SKILLS) return false;
-        if (!CanUse(skillId)) return false;
+        if (!CanUse(skillId) || !_skills.TryGetValue(skillId, out var skill)) return false;
 
         var level = (int)GetSkillLevel(skillId);
         if (level == 0) return false;
+
+        // Using a toggle skill that is on switches it off, with no cost and no cooldown
+        if ((proto.Flags & ESkillFlags.TOGGLE) != 0 && _player.RemoveAffects((uint)skillId)) return true;
 
         if (_cooldownExpiry.TryGetValue(skillId, out var expiry) && DateTimeOffset.UtcNow < expiry)
             return false;
 
         var vars = BuildVariables(SkillFormula.ClassSkillK(level, proto.MaxLevel));
+        // The client always asks for the grand master version; it only changes something from G1 up
+        var grandMaster = skill.MasterType >= ESkillMasterType.GRAND_MASTER;
 
-        // Apply buff component (present on pure-buff skills AND on hybrid attack/buff skills like Berserk)
+        // Everything is worked out before paying: a formula that does not evaluate, or a buff that gives
+        // nothing, fails the cast without spending SP or starting the cooldown
+        int value = 0, duration = 0, drain = 0, value2 = 0, duration2 = 0;
+        if (proto.PointOnType != EApplyType.NONE &&
+            (!TryEvaluate(grandMaster && !string.IsNullOrEmpty(proto.MasterBonusPoly)
+                     ? proto.MasterBonusPoly
+                     : proto.PointPoly, vars, out value)
+             || !TryEvaluate(proto.DurationPoly, vars, out duration)
+             || !TryEvaluate(proto.DurationSpCostPoly, vars, out drain)))
+            return false;
+
+        if (proto.PointOnType2 != EApplyType.NONE &&
+            (!TryEvaluate(proto.PointPoly2, vars, out value2)
+             || !TryEvaluate(string.IsNullOrEmpty(proto.DurationPoly2) ? proto.DurationPoly : proto.DurationPoly2,
+                 vars, out duration2)))
+            return false;
+
+        var isBuff = (proto.Flags & ESkillFlags.ATTACK) == 0 &&
+                     (proto.PointOnType != EApplyType.NONE || proto.PointOnType2 != EApplyType.NONE);
+        if (isBuff && value == 0 && value2 == 0) return false;
+
+        if (!TryEvaluate(proto.CooldownPoly, vars, out var cooldown)) return false;
+
+        // The server checks and takes the cost; the client may ask for a skill the player cannot pay for
+        var payWithHp = (proto.Flags & ESkillFlags.USE_HP_AS_COST) != 0;
+        var costVars = vars with { MaxV = vars.MaxSp, V = payWithHp ? _player.Health : _player.Mana };
+        if (!TryEvaluate(grandMaster && !string.IsNullOrEmpty(proto.GrandMasterAddSpCostPoly)
+                ? proto.GrandMasterAddSpCostPoly
+                : proto.SpCostPoly, costVars, out var cost)) return false;
+        cost = Math.Max(0, cost);
+
+        if (payWithHp)
+        {
+            // stricter than the original (HP < cost): paying with the last HP would leave the player alive at 0
+            if (_player.Health <= cost) return false;
+            _player.Health -= cost;
+        }
+        else
+        {
+            if (_player.Mana < cost) return false;
+            _player.Mana -= cost;
+        }
+
         if (proto.PointOnType != EApplyType.NONE)
-        {
-            var value = Evaluate(proto.PointPoly, vars);
-            var duration = Evaluate(proto.DurationPoly, vars);
-            if (value != 0)
-                _player.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration, 0);
-        }
-
+            _player.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration, drain);
         if (proto.PointOnType2 != EApplyType.NONE)
-        {
-            var value2 = Evaluate(proto.PointPoly2, vars);
-            var duration2 = Evaluate(
-                string.IsNullOrEmpty(proto.DurationPoly2) ? proto.DurationPoly : proto.DurationPoly2, vars);
-            if (value2 != 0)
-                _player.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
-        }
+            _player.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
 
         // Attack component handled client-side; server damage formula is Sprint 2.A
 
-        var cooldown = Evaluate(proto.CooldownPoly, vars);
         if (cooldown > 0)
-            _cooldownExpiry[skillId] = DateTimeOffset.UtcNow.AddSeconds(cooldown);
+        {
+            // ponytail: cast speed only counts affects; add item bonuses once equipment applies go through points
+            var castSpeed = 100 + _player.GetAffectBonus(EApplyType.CAST_SPEED);
+            _cooldownExpiry[skillId] =
+                DateTimeOffset.UtcNow.AddMilliseconds(CooldownForCastSpeed(cooldown * 1000, castSpeed));
+        }
+
+        if (cost > 0) _player.SendPoints();
         return true;
     }
+
+    /// <summary>
+    /// Cooldown after cast speed (100 = normal): above 100 it shrinks in proportion (200 halves it),
+    /// below 100 every missing point adds 1 %.
+    /// </summary>
+    internal static int CooldownForCastSpeed(int milliseconds, int castSpeed) => castSpeed >= 100
+        ? (int)((long)milliseconds * 100 / castSpeed)
+        : (int)((long)milliseconds * (200 - castSpeed) / 100);
 
     private SkillFormulaVariables BuildVariables(double k) => new()
     {
@@ -600,13 +649,22 @@ public class PlayerSkills : IPlayerSkills
     };
 
     /// <summary>Evaluates a skill formula truncated to an integer; an invalid formula gives 0.</summary>
-    private int Evaluate(string formula, in SkillFormulaVariables vars)
-    {
-        if (SkillFormula.TryEvaluate(formula, vars, out var value)) return (int)value;
+    private int Evaluate(string formula, in SkillFormulaVariables vars) =>
+        TryEvaluate(formula, vars, out var value) ? value : 0;
 
+    /// <summary>Evaluates a skill formula truncated to an integer; logs and returns false if it is invalid.</summary>
+    private bool TryEvaluate(string formula, in SkillFormulaVariables vars, out int value)
+    {
+        if (SkillFormula.TryEvaluate(formula, vars, out var result))
+        {
+            value = (int)result;
+            return true;
+        }
+
+        value = 0;
         if (_logger.IsEnabled(LogLevel.Warning))
-            _logger.LogWarning("Invalid skill formula '{Formula}' (k={K}), using 0", formula, vars.K);
-        return 0;
+            _logger.LogWarning("Invalid skill formula '{Formula}' (k={K})", formula, vars.K);
+        return false;
     }
 
     public bool LearnSkillByBook(ESkill skillId)

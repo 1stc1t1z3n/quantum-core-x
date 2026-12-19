@@ -26,12 +26,14 @@ using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
+using QuantumCore.Core.Event;
 using QuantumCore.Core.Packets;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Game.Skills;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Networking;
@@ -916,6 +918,133 @@ public class CommandTests : IAsyncLifetime
         skill.Should().NotBeNull();
         skill.Level.Should().Be(ESkillLevel.MASTER_M1);
         skill.MasterType.Should().Be(ESkillMasterType.MASTER);
+    }
+
+    // Berserk (vnum 3) formulas from the original skill_proto; at M1 it costs 120 SP (validacao-ulthar-v2.md)
+    private SkillData PrepareBerserk(ESkillLevel level = ESkillLevel.MASTER_M1,
+        ESkillMasterType masterType = ESkillMasterType.MASTER)
+    {
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        var proto = new SkillData
+        {
+            Id = ESkill.BERSERKER_FURY, Type = ESkillCategoryType.WARRIOR_SKILLS, MaxLevel = 1,
+            Flags = ESkillFlags.SELF_ONLY, PointOnType = EApplyType.ATTACK_SPEED, PointPoly = "50*k",
+            SpCostPoly = "50+140*k", DurationPoly = "60+90*k", CooldownPoly = "63+10*k"
+        };
+        _skillManager.GetSkill(ESkill.BERSERKER_FURY).Returns(proto);
+        _player.Skills.SetSkillGroup(ESkillGroup.BRANCH_A);
+        _player.Skills[ESkill.BERSERKER_FURY]!.Level = level;
+        _player.Skills[ESkill.BERSERKER_FURY]!.MasterType = masterType;
+        return proto;
+    }
+
+    private int AttackSpeedBonus => ((PlayerEntity)_player).GetAffectBonus(EApplyType.ATTACK_SPEED);
+
+    [Fact]
+    public void UseActiveSkill_WithoutEnoughSp_FailsWithoutCooldown()
+    {
+        PrepareBerserk();
+        _player.Mana = 119;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+        _player.Mana.Should().Be(119);
+        AttackSpeedBonus.Should().Be(0);
+
+        // the failed cast did not start the cooldown
+        _player.Mana = 120;
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Mana.Should().Be(0);
+    }
+
+    [Fact]
+    public void UseActiveSkill_SpendsSpCostAndAppliesBuff()
+    {
+        PrepareBerserk();
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+
+        _player.Mana.Should().Be(380);
+        AttackSpeedBonus.Should().Be(25);
+        // on cooldown: no second cast and no second payment
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+        _player.Mana.Should().Be(380);
+    }
+
+    [Fact]
+    public void UseActiveSkill_GrandMasterUsesGrandMasterCostAndMasterBonus()
+    {
+        var proto = PrepareBerserk(ESkillLevel.GRAND_MASTER_G1, ESkillMasterType.GRAND_MASTER);
+        proto.GrandMasterAddSpCostPoly = "100+150*k";
+        proto.MasterBonusPoly = "60*k";
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+
+        // k at G1 = 0.82: 100 + 150 * 0.82 = 223 (the normal cost would be 164); 60 * 0.82 = 49
+        _player.Mana.Should().Be(277);
+        AttackSpeedBonus.Should().Be(49);
+    }
+
+    [Fact]
+    public void UseActiveSkill_ToggleSwitchesOffWithoutCost()
+    {
+        var proto = PrepareBerserk();
+        proto.Flags |= ESkillFlags.TOGGLE;
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Mana.Should().Be(380);
+        AttackSpeedBonus.Should().Be(25);
+
+        // a second use switches it off even while the cooldown runs, and costs nothing
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Mana.Should().Be(380);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
+    [Fact]
+    public void UseActiveSkill_InvalidBuffFormulaFailsWithoutCostOrCooldown()
+    {
+        var proto = PrepareBerserk();
+        proto.PointPoly = "50*k+unknown";
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+        _player.Mana.Should().Be(500);
+
+        proto.PointPoly = "50*k";
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+    }
+
+    [Fact]
+    public void UseActiveSkill_DrainsSpEverySecondAndEndsWhenItRunsOut()
+    {
+        var proto = PrepareBerserk();
+        proto.DurationSpCostPoly = "10";
+        _player.Mana = 135;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Mana.Should().Be(15);
+
+        EventSystem.Update(Tick(1000));
+        _player.Mana.Should().Be(5);
+        AttackSpeedBonus.Should().Be(25);
+
+        EventSystem.Update(Tick(1000));
+        _player.Mana.Should().Be(5);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(68000, 100, 68000)]
+    [InlineData(68000, 200, 34000)]
+    [InlineData(68000, 125, 54400)]
+    [InlineData(68000, 80, 81600)]
+    public void CooldownShrinksWithCastSpeed(int milliseconds, int castSpeed, int expected)
+    {
+        PlayerSkills.CooldownForCastSpeed(milliseconds, castSpeed).Should().Be(expected);
     }
 
     private TickContext Tick(double elapsedMilliseconds = 0)

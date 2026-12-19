@@ -1375,8 +1375,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>Sum of all active affect bonuses for the given stat (passive + timed).</summary>
-    public int GetAffectBonus(EApplyType applyOn) =>
-        _activeAffects.Where(a => a.ApplyOn == applyOn).Sum(a => a.Value);
+    public int GetAffectBonus(EApplyType applyOn)
+    {
+        var sum = 0;
+        foreach (var affect in _activeAffects)
+        {
+            if (affect.ApplyOn == applyOn) sum += affect.Value;
+        }
+
+        return sum;
+    }
 
     /// <summary>Remove all passive (IsPassive=true) affects from the list without sending AffectRemove
     /// — caller will immediately re-add them with fresh values.</summary>
@@ -1407,7 +1415,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpCost = spCost, IsPassive = isPassive
         };
 
-        if (duration > 0)
+        if (spCost > 0)
+        {
+            // An affect with an SP cost drains it every second and ends when the SP runs out or the time is up
+            var secondsLeft = duration > 0 ? duration : int.MaxValue;
+            affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
+            {
+                if (Mana >= spCost)
+                {
+                    Mana -= spCost;
+                    this.SendPoints();
+                    if (--secondsLeft > 0) return OneSecond;
+                }
+
+                RemoveAffect(type, applyOn);
+                return TimeSpan.Zero;
+            }, OneSecond);
+        }
+        else if (duration > 0)
         {
             affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
             {
@@ -1430,6 +1455,25 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Recalculate defence if the affect modifies it
         if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+    }
+
+    private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>Remove every non-passive affect of the given type (e.g. all buffs of one skill).</summary>
+    /// <returns>True if at least one affect was removed.</returns>
+    public bool RemoveAffects(uint type)
+    {
+        var removed = false;
+        for (var i = _activeAffects.Count - 1; i >= 0; i--)
+        {
+            var affect = _activeAffects[i];
+            if (affect.Type != type || affect.IsPassive) continue;
+
+            RemoveAffect(type, affect.ApplyOn);
+            removed = true;
+        }
+
+        return removed;
     }
 
     /// <summary>Remove an affect by type+applyOn, cancel its expiry event, and notify the client.</summary>
