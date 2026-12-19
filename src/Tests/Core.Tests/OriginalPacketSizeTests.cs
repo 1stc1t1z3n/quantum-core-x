@@ -1,0 +1,424 @@
+using AwesomeAssertions;
+using Core.Tests.Extensions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Guild;
+using QuantumCore.API.Packets.Party;
+using QuantumCore.Extensions;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.Networking;
+using Xunit;
+
+namespace Core.Tests;
+
+/// <summary>
+/// Total size and field offsets of the packets that match the original protocol
+/// (docs/qa/validacao-ulthar-v2.md, "Tamanhos esperados"). Sizes include the header;
+/// packets sent by the client carry one extra sequence byte at the end.
+/// </summary>
+public class OriginalPacketSizeTests
+{
+    private readonly IPacketSerializer _serializer;
+
+    public OriginalPacketSizeTests()
+    {
+        var services = new ServiceCollection()
+            .AddCoreServices(new ConfigurationBuilder().Build())
+            .AddSingleton<IPacketSerializer, DefaultPacketSerializer>()
+            .AddQuantumCoreTestLogger()
+            .BuildServiceProvider();
+        _serializer = services.GetRequiredService<IPacketSerializer>();
+    }
+
+    /// <summary>Serializes, checks header, sub header and size (plus sequence byte for CG packets).</summary>
+    private byte[] Serialize<T>(T packet, int originalSize) where T : IPacketSerializable
+    {
+        var bytes = _serializer.Serialize(packet);
+        bytes.Should().HaveCount(originalSize + (T.HasSequence ? 1 : 0));
+        bytes[0].Should().Be(T.Header);
+        if (T.SubHeader is { } subHeader)
+        {
+            bytes[1].Should().Be(subHeader);
+        }
+
+        if (T.HasSequence)
+        {
+            bytes[^1].Should().Be(0, "the sequence byte comes after the original struct");
+        }
+
+        return bytes;
+    }
+
+    /// <summary>The server reads the payload (after header and sub header) back into the same values.</summary>
+    private void ReadsBack<T>(T packet, byte[] bytes) where T : IPacketSerializable
+    {
+        var offset = T.SubHeader is null ? 1 : 2;
+        _serializer.Deserialize<T>(bytes, offset).Should().BeEquivalentTo(packet);
+    }
+
+    private static uint U32(byte[] b, int o) => BitConverter.ToUInt32(b, o);
+    private static int I32(byte[] b, int o) => BitConverter.ToInt32(b, o);
+    private static ushort U16(byte[] b, int o) => BitConverter.ToUInt16(b, o);
+    private static short I16(byte[] b, int o) => BitConverter.ToInt16(b, o);
+
+    // TPacketCGSyncPosition: header, WORD wSize, then N x {DWORD dwVID, long lX, long lY}
+    [Fact]
+    public void SyncPosition_Is3Plus12PerElement()
+    {
+        var data = BitConverter.GetBytes(0x11223344u).Concat(BitConverter.GetBytes(1000)).Concat(BitConverter.GetBytes(2000))
+            .Concat(BitConverter.GetBytes(0x55667788u)).Concat(BitConverter.GetBytes(3000)).Concat(BitConverter.GetBytes(4000))
+            .ToArray();
+        var bytes = Serialize(new SyncPosition { Data = data }, 3 + 12 * 2);
+
+        U16(bytes, 1).Should().Be(3 + 12 * 2, "wSize counts the header and excludes the sequence");
+        U32(bytes, 3).Should().Be(0x11223344u);
+        I32(bytes, 7).Should().Be(1000);
+        I32(bytes, 11).Should().Be(2000);
+        U32(bytes, 15).Should().Be(0x55667788u);
+        I32(bytes, 19).Should().Be(3000);
+        I32(bytes, 23).Should().Be(4000);
+    }
+
+    // TPacketGCAffectAdd: header, DWORD dwType, BYTE bPointIdxApplyOn, long lApplyValue, DWORD dwFlag, long lDuration, long lSPCost
+    [Fact]
+    public void AffectAdd_Is22()
+    {
+        var bytes = Serialize(new AffectAdd
+        {
+            Type = 101, PointApplyOn = 17, ApplyValue = -250, Flag = 0x0A0B0C0D, Duration = 300, SpCost = 45
+        }, 22);
+
+        U32(bytes, 1).Should().Be(101);
+        bytes[5].Should().Be(17);
+        I32(bytes, 6).Should().Be(-250);
+        U32(bytes, 10).Should().Be(0x0A0B0C0D);
+        I32(bytes, 14).Should().Be(300);
+        I32(bytes, 18).Should().Be(45);
+    }
+
+    // TPacketGCAffectRemove: header, DWORD dwType, BYTE bApplyOn
+    [Fact]
+    public void AffectRemove_Is6()
+    {
+        var bytes = Serialize(new AffectRemove { Type = 0x01020304, ApplyOn = 9 }, 6);
+
+        U32(bytes, 1).Should().Be(0x01020304);
+        bytes[5].Should().Be(9);
+    }
+
+    // TPacketGCPartyInvite: header, DWORD leader_vid
+    [Fact]
+    public void PartyInvite_Is5()
+    {
+        var bytes = Serialize(new PartyInvite { LeaderVid = 0xCAFE0001 }, 5);
+
+        U32(bytes, 1).Should().Be(0xCAFE0001);
+    }
+
+    // TPacketCGPartyInvite: header, DWORD vid
+    [Fact]
+    public void PartyInviteRequest_Is5()
+    {
+        var packet = new PartyInviteRequest { Vid = 0xCAFE0002 };
+        var bytes = Serialize(packet, 5);
+
+        U32(bytes, 1).Should().Be(0xCAFE0002);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGPartyInviteAnswer: header, DWORD leader_vid, BYTE accept
+    [Fact]
+    public void PartyInviteAnswer_Is6()
+    {
+        var packet = new PartyInviteAnswer { LeaderVid = 0xCAFE0003, Accept = 1 };
+        var bytes = Serialize(packet, 6);
+
+        U32(bytes, 1).Should().Be(0xCAFE0003);
+        bytes[5].Should().Be(1);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGPartyRemove: header, DWORD pid
+    [Fact]
+    public void PartyLeave_Is5()
+    {
+        var packet = new PartyLeave { Pid = 4242 };
+        var bytes = Serialize(packet, 5);
+
+        U32(bytes, 1).Should().Be(4242);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketGCPartyAdd: header, DWORD pid, char name[CHARACTER_NAME_MAX_LEN + 1]
+    [Fact]
+    public void PartyAdd_Is30()
+    {
+        var bytes = Serialize(new PartyAdd { Pid = 777, Name = "Helder" }, 30);
+
+        U32(bytes, 1).Should().Be(777);
+        bytes[5..11].Should().Equal("Helder"u8.ToArray());
+        bytes[11..30].Should().AllBeEquivalentTo(0, "the name is null padded to 25 bytes");
+    }
+
+    // TPacketGCPartyUpdate: header, DWORD pid, BYTE state, BYTE percent_hp, short affects[7]
+    [Fact]
+    public void PartyUpdate_Is21()
+    {
+        var bytes = Serialize(new PartyUpdate
+        {
+            Pid = 888, State = 3, PercentHp = 75, Affects = [11, 12, 13, 14, 15, 16, -17]
+        }, 21);
+
+        U32(bytes, 1).Should().Be(888);
+        bytes[5].Should().Be(3);
+        bytes[6].Should().Be(75);
+        I16(bytes, 7).Should().Be(11);
+        I16(bytes, 19).Should().Be(-17);
+    }
+
+    // TPacketGCPartyRemove: header, DWORD pid
+    [Fact]
+    public void PartyRemove_Is5()
+    {
+        var bytes = Serialize(new PartyRemove { Pid = 999 }, 5);
+
+        U32(bytes, 1).Should().Be(999);
+    }
+
+    // TPacketGCPartyLink: header, DWORD pid, DWORD vid
+    [Fact]
+    public void PartyLink_Is9()
+    {
+        var bytes = Serialize(new PartyLink { Pid = 1001, Vid = 0xBEEF0001 }, 9);
+
+        U32(bytes, 1).Should().Be(1001);
+        U32(bytes, 5).Should().Be(0xBEEF0001);
+    }
+
+    // TPacketGCPartyUnlink: header, DWORD pid, DWORD vid
+    [Fact]
+    public void PartyUnlink_Is9()
+    {
+        var bytes = Serialize(new PartyUnlink { Pid = 1002, Vid = 0xBEEF0002 }, 9);
+
+        U32(bytes, 1).Should().Be(1002);
+        U32(bytes, 5).Should().Be(0xBEEF0002);
+    }
+
+    // TPacketCGPartyParameter: header, BYTE bDistributeMode
+    [Fact]
+    public void PartyParameterIn_Is2()
+    {
+        var packet = new PartyParameterIn { DistributeMode = 2 };
+        var bytes = Serialize(packet, 2);
+
+        bytes[1].Should().Be(2);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketGCPartyParameter: header, BYTE bDistributeMode
+    [Fact]
+    public void PartyParameterOut_Is2()
+    {
+        var bytes = Serialize(new PartyParameterOut { DistributeMode = 1 }, 2);
+
+        bytes[1].Should().Be(1);
+    }
+
+    // TPacketGCPVP: header, DWORD dwVIDSrc, DWORD dwVIDDst, BYTE bMode
+    [Fact]
+    public void Pvp_Is10()
+    {
+        var bytes = Serialize(new Pvp { VidSrc = 0xA0000001, VidDst = 0xA0000002, Mode = 4 }, 10);
+
+        U32(bytes, 1).Should().Be(0xA0000001);
+        U32(bytes, 5).Should().Be(0xA0000002);
+        bytes[9].Should().Be(4);
+    }
+
+    // TPacketCGItemDestroy: header, TItemPos pos (BYTE window_type, WORD cell)
+    [Fact]
+    public void ItemDestroy_Is4()
+    {
+        var packet = new ItemDestroy { Window = WindowType.INVENTORY, Position = 0x0102 };
+        var bytes = Serialize(packet, 4);
+
+        bytes[1].Should().Be((byte)WindowType.INVENTORY);
+        U16(bytes, 2).Should().Be(0x0102);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGFlyTargeting: header, DWORD dwTargetVID, long x, long y
+    [Fact]
+    public void FlyTargeting_Is13()
+    {
+        var packet = new FlyTargeting { TargetVid = 0xD0000001, X = 12345, Y = -6789 };
+        var bytes = Serialize(packet, 13);
+
+        U32(bytes, 1).Should().Be(0xD0000001);
+        I32(bytes, 5).Should().Be(12345);
+        I32(bytes, 9).Should().Be(-6789);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGFlyTargeting (HEADER_CG_ADD_FLY_TARGETING): header, DWORD dwTargetVID, long x, long y
+    [Fact]
+    public void AddFlyTargeting_Is13()
+    {
+        var packet = new AddFlyTargeting { TargetVid = 0xD0000002, X = 23456, Y = -7890 };
+        var bytes = Serialize(packet, 13);
+
+        U32(bytes, 1).Should().Be(0xD0000002);
+        I32(bytes, 5).Should().Be(23456);
+        I32(bytes, 9).Should().Be(-7890);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGShoot: header, BYTE bType
+    [Fact]
+    public void Shoot_Is2()
+    {
+        var packet = new Shoot { Type = 7 };
+        var bytes = Serialize(packet, 2);
+
+        bytes[1].Should().Be(7);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGTargetInfoLoad: header, DWORD dwVID
+    [Fact]
+    public void TargetInfoLoad_Is5()
+    {
+        var packet = new TargetInfoLoad { Vid = 0xE0000001 };
+        var bytes = Serialize(packet, 5);
+
+        U32(bytes, 1).Should().Be(0xE0000001);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGTarget: header, DWORD dwVID
+    [Fact]
+    public void TargetChange_Is5()
+    {
+        var packet = new TargetChange { TargetVid = 0xE0000002 };
+        var bytes = Serialize(packet, 5);
+
+        U32(bytes, 1).Should().Be(0xE0000002);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketGCCharacterUpdate: header, DWORD dwVID, WORD awPart[5], BYTE bMovingSpeed, BYTE bAttackSpeed,
+    // BYTE bStateFlag, DWORD dwAffectFlag[2], DWORD dwGuildID, short sAlignment, DWORD dwLevel, BYTE bPKMode,
+    // DWORD dwMountVnum
+    [Fact]
+    public void CharacterUpdate_Is41()
+    {
+        var bytes = Serialize(new CharacterUpdate
+        {
+            Vid = 0xF0000001, Parts = [101, 102, 103, 104, 105], MoveSpeed = 150, AttackSpeed = 120,
+            State = (ESpawnStateFlags)1, Affects = 0x0102030405060708, GuildId = 55, RankPoints = -1200,
+            Level = 99, PvpMode = (EPvpMode)2, MountVnum = 20110
+        }, 41);
+
+        U32(bytes, 1).Should().Be(0xF0000001);
+        U16(bytes, 5).Should().Be(101);
+        U16(bytes, 13).Should().Be(105);
+        bytes[15].Should().Be(150);
+        bytes[16].Should().Be(120);
+        bytes[17].Should().Be(1);
+        BitConverter.ToUInt64(bytes, 18).Should().Be(0x0102030405060708);
+        U32(bytes, 26).Should().Be(55);
+        I16(bytes, 30).Should().Be(-1200);
+        U32(bytes, 32).Should().Be(99);
+        bytes[36].Should().Be(2);
+        U32(bytes, 37).Should().Be(20110);
+    }
+
+    // TPacketGCCharacterAdditionalInfo: header, DWORD dwVID, char name[CHARACTER_NAME_MAX_LEN + 1], WORD awPart[5],
+    // BYTE bEmpire, DWORD dwGuildID, DWORD dwLevel, short sAlignment, BYTE bPKMode, DWORD dwMountVnum
+    [Fact]
+    public void CharacterInfo_Is56()
+    {
+        var bytes = Serialize(new CharacterInfo
+        {
+            Vid = 0xF0000002, Name = "Guerreiro", Parts = [201, 202, 203, 204, 205], Empire = (EEmpire)2,
+            GuildId = 66, Level = 75, RankPoints = 1500, PvpMode = (EPvpMode)1, MountVnum = 20111
+        }, 56);
+
+        U32(bytes, 1).Should().Be(0xF0000002);
+        bytes[5..14].Should().Equal("Guerreiro"u8.ToArray());
+        U16(bytes, 30).Should().Be(201);
+        U16(bytes, 38).Should().Be(205);
+        bytes[40].Should().Be(2);
+        U32(bytes, 41).Should().Be(66);
+        U32(bytes, 45).Should().Be(75);
+        I16(bytes, 49).Should().Be(1500);
+        bytes[51].Should().Be(1);
+        U32(bytes, 52).Should().Be(20111);
+    }
+
+    // TPacketGCCharacterAdd: header, DWORD dwVID, DWORD dwLevel, DWORD dwAIFlag, float angle, long x, long y, long z,
+    // BYTE bType, WORD wRaceNum, BYTE bMovingSpeed, BYTE bAttackSpeed, BYTE bStateFlag, DWORD dwAffectFlag[2]
+    [Fact]
+    public void SpawnCharacter_Is43()
+    {
+        var bytes = Serialize(new SpawnCharacter
+        {
+            Vid = 0xF0000003, Level = 42, AiFlag = 0x10, Angle = 90.5f, PositionX = 470000, PositionY = 960000,
+            PositionZ = 300, CharacterType = (EEntityType)1, Class = 101, MoveSpeed = 140, AttackSpeed = 110,
+            State = (ESpawnStateFlags)1, Affects = 0x1112131415161718
+        }, 43);
+
+        U32(bytes, 1).Should().Be(0xF0000003);
+        U32(bytes, 5).Should().Be(42);
+        U32(bytes, 9).Should().Be(0x10);
+        BitConverter.ToSingle(bytes, 13).Should().Be(90.5f);
+        I32(bytes, 17).Should().Be(470000);
+        I32(bytes, 21).Should().Be(960000);
+        I32(bytes, 25).Should().Be(300);
+        bytes[29].Should().Be(1);
+        U16(bytes, 30).Should().Be(101);
+        bytes[32].Should().Be(140);
+        bytes[33].Should().Be(110);
+        bytes[34].Should().Be(1);
+        BitConverter.ToUInt64(bytes, 35).Should().Be(0x1112131415161718);
+    }
+
+    // TPacketGCTarget (ENABLE_VIEW_TARGET_DECIMAL_HP): header, DWORD dwVID, BYTE bHPPercent, int iMinHP, int iMaxHP
+    [Fact]
+    public void SetTarget_Is14()
+    {
+        var bytes = Serialize(new SetTarget { TargetVid = 0xF0000004, Percentage = 64, MinHp = 3200, MaxHp = 5000 }, 14);
+
+        U32(bytes, 1).Should().Be(0xF0000004);
+        bytes[5].Should().Be(64);
+        I32(bytes, 6).Should().Be(3200);
+        I32(bytes, 10).Should().Be(5000);
+    }
+
+    // TPacketCGGuild (GUILD_SUBHEADER_CG_ADD_MEMBER): header, BYTE subheader, DWORD vid
+    [Fact]
+    public void GuildInvite_Is6()
+    {
+        var packet = new GuildInviteIncoming { InvitedPlayerId = 0xF0000005 };
+        var bytes = Serialize(packet, 6);
+
+        U32(bytes, 2).Should().Be(0xF0000005);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGGuild (GUILD_SUBHEADER_CG_GUILD_INVITE_ANSWER): header, BYTE subheader, DWORD guild_id, BYTE accept
+    [Fact]
+    public void GuildInviteResponse_Is7()
+    {
+        var packet = new GuildInviteResponse { GuildId = 314, WantsToJoin = true };
+        var bytes = Serialize(packet, 7);
+
+        U32(bytes, 2).Should().Be(314);
+        bytes[6].Should().Be(1);
+        ReadsBack(packet, bytes);
+    }
+}
