@@ -98,7 +98,8 @@ public static class PacketDocsGenerator
                 sb.AppendLine("```");
 
                 var relatedPackets = packetTypes
-                    .Where(x => x.Header == packetInfo.Header)
+                    // A sub-packet family shares header and direction: GC 0x50 (PartyRemove) is not a guild packet
+                    .Where(x => x.Header == packetInfo.Header && x.Direction == packetInfo.Direction)
                     .ToArray();
                 if (packetInfo.SubHeader is not null && relatedPackets.Length > 0)
                 {
