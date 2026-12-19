@@ -27,7 +27,8 @@ public interface IGuildManager
 
     Task AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default);
     Task RemoveMemberAsync(uint playerId, CancellationToken token = default);
-    Task SetLeaderAsync(uint playerId, bool toggle, CancellationToken token = default);
+    /// <returns><c>false</c> if the player is not a member of the guild (nothing changed)</returns>
+    Task<bool> SetLeaderAsync(uint guildId, uint playerId, bool toggle, CancellationToken token = default);
 
     /// <summary>
     /// Checks for level up and raises the guild level accordingly

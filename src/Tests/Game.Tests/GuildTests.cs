@@ -108,6 +108,19 @@ public class GuildTests
             .Including(x => x.Members));
     }
 
+    [Fact]
+    public async Task SetLeader_OtherGuild_DoesNotChangeMemberAsync()
+    {
+        var gm = await SetupGuildAsync();
+        var guild = (await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken))!;
+
+        (await gm.SetLeaderAsync(guild.Id + 1, 1, false, TestContext.Current.CancellationToken)).Should().BeFalse();
+        (await gm.IsLeaderAsync(1, TestContext.Current.CancellationToken)).Should().BeTrue();
+
+        (await gm.SetLeaderAsync(guild.Id, 1, false, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await gm.IsLeaderAsync(1, TestContext.Current.CancellationToken)).Should().BeFalse();
+    }
+
     private static async Task<IGuildManager> SetupGuildAsync()
     {
         var serviceCollection = new ServiceCollection();

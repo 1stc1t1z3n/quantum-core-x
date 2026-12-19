@@ -40,8 +40,14 @@ public class GuildMemberMakeLeaderHandler : IGamePacketHandler<GuildMemberMakeLe
             return;
         }
 
+        // the target must belong to the requester's guild, else a leader of A could edit guild B (SEC-51)
         var isLeader = ctx.Packet.IsLeader;
-        await _guildManager.SetLeaderAsync(targetPlayerId, isLeader, token);
+        if (guild.Members.All(x => x.Id != targetPlayerId) ||
+            !await _guildManager.SetLeaderAsync(guildId.Value, targetPlayerId, isLeader, token))
+        {
+            ctx.Connection.Player.SendChatInfo("The target is not a member of your guild.");
+            return;
+        }
         var members = ctx.Connection.Player.Map!.World.GetGuildMembers(guildId.Value);
         foreach (var member in members)
         {
