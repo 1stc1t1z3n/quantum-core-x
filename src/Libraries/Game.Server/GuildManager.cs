@@ -125,10 +125,11 @@ public class GuildManager : IGuildManager
         ];
     }
 
-    public async Task<bool> DeleteNewsAsync(uint guildId, uint newsId, CancellationToken token = default)
+    public async Task<bool> DeleteNewsAsync(uint guildId, uint newsId, uint? authorId,
+        CancellationToken token = default)
     {
         return await _db.GuildNews
-            .Where(x => x.GuildId == guildId && x.Id == newsId)
+            .Where(x => x.GuildId == guildId && x.Id == newsId && (authorId == null || x.PlayerId == authorId))
             .ExecuteDeleteAsync(token) == 1;
     }
 
