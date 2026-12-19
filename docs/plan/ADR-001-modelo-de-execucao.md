@@ -58,3 +58,12 @@ Análise do código em dezembro de 2026 (após o merge do upstream):
 5. Despacho gerado em compile time; analisador anti-async no tick.
 
 Cada passo entra com um teste de carga antes/depois.
+
+## Discussão no upstream
+
+- **19 dez. 2026:** proposta publicada na issue #385 do upstream
+  ([comentário](https://github.com/MeikelLP/quantum-core-x/issues/385#issuecomment-7874861419)),
+  com referência a #399, #29 e #363. Perguntámos ao maintainer se a direção lhe serve e se prefere
+  PRs pequenos ao upstream (passos 1 a 3 do plano de migração) ou que fique no fork.
+  Estado: **à espera de resposta**. Nota: em #401 o maintainer disse preferir funcionalidades
+  antes de desempenho; por isso o comentário apresenta o passo 1 como correção dos desligamentos.
