@@ -753,6 +753,41 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ReloadPermissionsCommand_NormalPlayer_IsRefusedWithoutDatabaseQueriesAsync()
+    {
+        // SEC-40: a player without groups spams /reload_perms
+        _player.Groups.Clear();
+        var commandRepo = _services.GetRequiredService<ICommandPermissionRepository>();
+        commandRepo.ClearReceivedCalls();
+        var cacheManager = _services.GetRequiredService<ICacheManager>();
+        cacheManager.ClearReceivedCalls();
+
+        for (var i = 0; i < 50; i++)
+        {
+            await _commandManager.HandleAsync(_connection, "/reload_perms");
+        }
+
+        await commandRepo.DidNotReceive().GetGroupsAsync();
+        await commandRepo.DidNotReceive().GetGroupsForPlayerAsync(Arg.Any<uint>());
+        await cacheManager.DidNotReceive().KeysAsync(Arg.Any<string>());
+        var messages = ((MockedGameConnection)_connection).SentMessages.Select(x => x.Message).ToList();
+        messages.Should().HaveCount(50).And.OnlyContain(x => x == "You don't have enough permission to use this command");
+    }
+
+    [Fact]
+    public async Task MakeGuildCommand_NormalPlayer_IsRefusedAsync()
+    {
+        // GM command in the original (GM_HIGH_WIZARD); players create guilds through the NPC
+        _commandManager.Register("QuantumCore.Game.Commands.Guild", typeof(SpawnCommand).Assembly);
+        _player.Groups.Clear();
+
+        await _commandManager.HandleAsync(_connection, "/makeguild Test");
+
+        ((MockedGameConnection)_connection).SentMessages.Should().ContainSingle(x =>
+            x.Message == "You don't have enough permission to use this command");
+    }
+
+    [Fact]
     public async Task InGameShopCommandAsync()
     {
         // Prepare
