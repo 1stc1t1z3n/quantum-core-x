@@ -3,5 +3,5 @@ description: Revisão completa do branch atual pelo code-reviewer e pelo securit
 ---
 
 Usa o agente `code-reviewer` sobre `git diff main...HEAD` e, se o diff tocar em handlers de pacotes,
-autenticação ou itens, também o `security-engineer`. Junta as conclusões numa lista única
+autenticação, itens ou comandos de chat, também o `security-engineer`. Junta as conclusões numa lista única
 ordenada por gravidade, em português. Contexto adicional: $ARGUMENTS
