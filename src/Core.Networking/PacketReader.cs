@@ -79,8 +79,9 @@ public class PacketReader : IPacketReader
                 if (_env.IsDevelopment())
                 {
                     var bytes = await GetAsMuchDataAsPossibleAsync(stream);
-                    _logger.LogDebug("Received unknown header: 0x{Header:X2}{SubHeader}. Payload: {Payload}", header,
-                        subHeaderString, bytes);
+                    // Only the size: the bytes after an unknown header may hold a login packet (password)
+                    _logger.LogDebug("Received unknown header: 0x{Header:X2}{SubHeader}. Payload: {Length} bytes",
+                        header, subHeaderString, bytes.Length);
                 }
 
                 throw new NotImplementedException($"Received unknown header 0x{headerString}{subHeaderString}");
@@ -91,7 +92,11 @@ public class PacketReader : IPacketReader
             try
             {
                 packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(stream);
-                if (_logger.IsEnabled(LogLevel.Debug))
+                if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                {
+                    _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
+                }
+                else if (_logger.IsEnabled(LogLevel.Debug))
                 {
                     packet.Serialize(buffer);
                     var bytes = string.Join("", buffer[..packet.GetSize()].Select(x => x.ToString("X2")));

@@ -75,7 +75,7 @@ public class TokenLoginHandlerTests
                 AccountId = accountId, Username = USERNAME
             }));
             sharedStore.GetAsync<uint>(accountTokenKey).Returns(new ValueTask<uint>(0));
-            serverStore.PersistAsync(tokenCacheKey).Returns(new ValueTask<long>(1));
+            serverStore.DelAsync(tokenCacheKey).Returns(new ValueTask<long>(1));
             sharedStore.ExpireAsync(accountTokenKey, Arg.Any<TimeSpan>()).Returns(new ValueTask<long>(1));
             serverStore.SetAsync(Arg.Any<string>(), Arg.Any<object>()).Returns(new ValueTask<string>("OK"));
 #pragma warning restore CA2012

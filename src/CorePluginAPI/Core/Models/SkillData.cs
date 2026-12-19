@@ -21,6 +21,9 @@ public class SkillData
     public string DurationSpCostPoly { get; set; } = "";
     public string CooldownPoly { get; set; } = "";
     public string MasterBonusPoly { get; set; } = "";
+
+    /// <summary>SP cost from grand master up; empty means the normal <see cref="SpCostPoly"/>.</summary>
+    public string GrandMasterAddSpCostPoly { get; set; } = "";
     public string AttackGradePoly { get; set; } = "";
     public ESkillFlags Flags { get; set; }
     public EAffectFlags AffectFlag { get; set; } = EAffectFlags.YMIR;
