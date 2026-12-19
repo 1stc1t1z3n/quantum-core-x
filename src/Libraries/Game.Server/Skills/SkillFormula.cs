@@ -76,7 +76,9 @@ public static class SkillFormula
     {
         private readonly ReadOnlySpan<char> _s;
         private readonly SkillFormulaVariables _vars;
+        private const int MaxDepth = 64;
         private int _pos;
+        private int _depth;
         private bool _failed;
 
         public Parser(ReadOnlySpan<char> s, SkillFormulaVariables vars)
@@ -95,6 +97,8 @@ public static class SkillFormula
         // expression := term (('+' | '-') term)*
         private double Expression()
         {
+            // nesting only grows through here (parentheses and function arguments)
+            if (++_depth > MaxDepth) return Fail();
             var value = Term();
             while (!_failed)
             {
@@ -103,6 +107,7 @@ public static class SkillFormula
                 else break;
             }
 
+            _depth--;
             return value;
         }
 
@@ -120,19 +125,37 @@ public static class SkillFormula
             return value;
         }
 
-        // unary := ('-' | '+') unary | power
+        // unary := sign* power
         private double Unary()
         {
-            if (Accept('-')) return -Unary();
-            if (Accept('+')) return Unary();
-            return Power();
+            var negative = Signs();
+            var value = Power();
+            return negative ? -value : value;
         }
 
-        // power := primary ('^' unary)?   (right associative)
+        // power := primary ('^' sign* primary)*   (left associative, as the original: 2^3^2 = 64)
         private double Power()
         {
             var value = Primary();
-            return Accept('^') ? Math.Pow(value, Unary()) : value;
+            while (!_failed && Accept('^'))
+            {
+                var negative = Signs();
+                var exponent = Primary();
+                value = Math.Pow(value, negative ? -exponent : exponent);
+            }
+
+            return value;
+        }
+
+        // Consumes a run of '+'/'-' and tells whether it negates
+        private bool Signs()
+        {
+            var negative = false;
+            while (true)
+            {
+                if (Accept('-')) negative = !negative;
+                else if (!Accept('+')) return negative;
+            }
         }
 
         // primary := number | '(' expression ')' | identifier | identifier '(' args ')'
@@ -212,8 +235,10 @@ public static class SkillFormula
             _ => Fail()
         };
 
-        private static double RandomBetween(double a, double b)
+        private double RandomBetween(double a, double b)
         {
+            // GenerateInt32 takes an exclusive upper bound, so max + 1 must still fit in an int
+            if (!(a >= int.MinValue && a < int.MaxValue && b >= int.MinValue && b < int.MaxValue)) return Fail();
             var min = (int)Math.Min(a, b);
             var max = (int)Math.Max(a, b);
             return CoreRandom.GenerateInt32(min, max + 1);

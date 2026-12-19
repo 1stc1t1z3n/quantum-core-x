@@ -19,7 +19,9 @@ public class SkillFormulaTests
     [InlineData("(1+2)*3", 9)]
     [InlineData("10-4-3", 3)]
     [InlineData("64/4/2", 8)]
-    [InlineData("2^3^2", 512)]
+    [InlineData("2^3^2", 64)] // left associative, as the original
+    [InlineData("2^-1", 0.5)]
+    [InlineData("-2^2", -4)]
     [InlineData("-(1+9*k)", -5.5)]
     [InlineData("2*-3", -6)]
     [InlineData(" 50 +  140 * k ", 120)]
@@ -59,10 +61,26 @@ public class SkillFormulaTests
     [InlineData("1/0")]
     [InlineData("2 3")]
     [InlineData("1..2")]
+    [InlineData("number(0, 1/0)")]
+    [InlineData("number(1, 3000000000)")]
     public void RejectsInvalid(string formula)
     {
         SkillFormula.TryEvaluate(formula, Vars, out var value).Should().BeFalse();
         value.Should().Be(0);
+    }
+
+    [Fact]
+    public void LimitsNestingDepth()
+    {
+        var shallow = new string('(', 50) + "1" + new string(')', 50);
+        var signs = new string('-', 10_000) + "1"; // even count of minus signs
+        var deep = new string('(', 10_000) + "1" + new string(')', 10_000);
+
+        SkillFormula.TryEvaluate(shallow, Vars, out var value).Should().BeTrue();
+        value.Should().Be(1);
+        SkillFormula.TryEvaluate(deep, Vars, out _).Should().BeFalse();
+        SkillFormula.TryEvaluate(signs, Vars, out value).Should().BeTrue();
+        value.Should().Be(1);
     }
 
     [Theory]

@@ -585,12 +585,15 @@ public class PlayerSkills : IPlayerSkills
         // ponytail: the original uses the computed melee/magic damage against self here; attack grade is
         // close enough for buffs, switch to the real damage formula when skill damage lands on the server
         Atk = _player.GetPoint(EPoint.ATTACK_GRADE),
+        // ponytail: the original uses the weapon's magic value; only damage formulas use it
         Mwep = _player.GetPoint(EPoint.MAGIC_ATTACK_GRADE),
-        Ar = 1, // attack rating against self; only damage formulas use it
+        // ponytail: the original computes the attack rating against self; only damage formulas use it
+        Ar = 1,
         Def = _player.GetPoint(EPoint.DEFENCE_GRADE),
         Odef = (double)_player.GetPoint(EPoint.DEFENCE_GRADE) - _player.GetPoint(EPoint.DEFENCE_BONUS),
         MaxHp = _player.GetPoint(EPoint.MAX_HP),
         MaxSp = _player.GetPoint(EPoint.MAX_SP),
+        // ponytail: the original uses the movement speed limit (only for MOV_SPEED skills), not the current speed
         MaxV = _player.GetPoint(EPoint.MOVE_SPEED),
         Chain = 0,
         HorseLevel = 0 // no horse levels yet
