@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using NSubstitute;
 using QuantumCore;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
 using Serilog;
 using Testcontainers.MySql;
@@ -50,9 +51,40 @@ public class MigrateTests
         Assert.True(true);
     }
 
+    [Theory]
+    [InlineData("Production", 1)]
+    [InlineData("Development", 0)]
+    public async Task RevokeSeedOperatorOutsideDevelopmentAsync(string environment, int removed)
+    {
+        var fileName = $"{Guid.NewGuid()}.testdb";
+        var hostEnvironment = Substitute.For<IHostEnvironment>();
+        hostEnvironment.EnvironmentName.Returns(environment);
+        await using var services = BuildServices(DatabaseProvider.SQLITE, $"Data Source={fileName};", hostEnvironment);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        var seedGrant = db.PermissionUsers.Where(x =>
+            x.PlayerId == PermUser.SeedOperatorPlayerId && x.GroupId == PermGroup.OperatorGroup);
+        Assert.Equal(1, await seedGrant.CountAsync(TestContext.Current.CancellationToken));
+
+        var ct = TestContext.Current.CancellationToken;
+        Assert.Equal(removed, await db.RevokeSeedOperatorOutsideDevelopmentAsync(ct));
+        Assert.Equal(1 - removed, await seedGrant.CountAsync(ct));
+        Assert.Equal(0, await db.RevokeSeedOperatorOutsideDevelopmentAsync(ct)); // idempotent
+    }
+
     private static async Task ExecuteMigrateAsync(DatabaseProvider provider, string connectionString)
     {
-        var services = new ServiceCollection()
+        await using var services = BuildServices(provider, connectionString);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        await db.Database.MigrateAsync();
+    }
+
+    private static ServiceProvider BuildServices(DatabaseProvider provider, string connectionString,
+        IHostEnvironment? hostEnvironment = null)
+    {
+        return new ServiceCollection()
             .AddLogging(cfg =>
             {
                 cfg.ClearProviders();
@@ -62,7 +94,7 @@ public class MigrateTests
                     .MinimumLevel.Debug()
                     .CreateLogger());
             })
-            .AddSingleton(Substitute.For<IHostEnvironment>())
+            .AddSingleton(hostEnvironment ?? Substitute.For<IHostEnvironment>())
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().Build())
             .AddGameDatabase()
             .Configure<DatabaseOptions>(HostingOptions.MODE_GAME, opts =>
@@ -71,8 +103,5 @@ public class MigrateTests
                 opts.Provider = provider;
             })
             .BuildServiceProvider();
-        await using var scope = services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        await db.Database.MigrateAsync();
     }
 }

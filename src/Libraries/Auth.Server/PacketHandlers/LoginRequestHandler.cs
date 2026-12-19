@@ -1,3 +1,4 @@
+using QuantumCore.API.Game.Types;
 using System.Runtime.Serialization;
 using EnumsNET;
 using QuantumCore.API;
@@ -29,6 +30,7 @@ public enum LoginFailedBecause
     [EnumMember(Value = "FULL")] FULL,
 }
 
+[PacketPhase(EPhase.AUTH)]
 public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 {
     private readonly IAccountRepository _accountRepository;
@@ -110,7 +112,10 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 
         // Store auth token
         await _cacheManager.Server.SetAsync($"token:{authToken}",
-            new Token { Username = account.Username, AccountId = account.Id });
+            new Token
+            {
+                Username = account.Username, AccountId = account.Id, Ip = ctx.Connection.RemoteIpAddress.ToString()
+            });
         // Set expiration on token
         await _cacheManager.Server.ExpireAsync($"token:{authToken}", ExpiresIn.ThirtySeconds);
 

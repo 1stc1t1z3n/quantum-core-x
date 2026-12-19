@@ -13,6 +13,7 @@ using QuantumCore.Game.Extensions;
 
 namespace QuantumCore.Game.PacketHandlers;
 
+[PacketPhase(EPhase.LOGIN)]
 public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
 {
     private readonly ILogger<TokenLoginHandler> _logger;
@@ -63,7 +64,14 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
             return;
         }
 
-        // todo verify ip address
+        // Only the client that logged in at auth (or warped) may use the key. Checked before the key is consumed,
+        // so someone else who captured it cannot burn it either. A token without an IP fails closed.
+        if (!IPAddress.TryParse(token.Ip, out var tokenIp) || !tokenIp.Equals(ctx.Connection.RemoteIpAddress))
+        {
+            _logger.LogWarning("Received auth token for {Username} from another IP address", token.Username);
+            ctx.Connection.Close();
+            return;
+        }
 
         // The token is single use: whoever deletes it owns the session, so a replay or a second connection
         // with the same key finds nothing. GameConnection.OnCloseAsync issues it again only for a warp.

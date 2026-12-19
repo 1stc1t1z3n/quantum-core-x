@@ -27,6 +27,8 @@ public static class GameEventManager
         public Func<IPlayerEntity, ItemInstance, bool>? Condition { get; set; }
     }
 
+    // ponytail: the shared registry (shops) is still static, so several hosts in one process (E2E) pile their
+    // shops together and a shop click shows N choices. Make GameEventManager a singleton per host if that matters.
     // Copy-on-write arrays: lock-free reads from any connection thread, atomic registration.
     private static readonly ConcurrentDictionary<uint, NpcClickEvent[]> NpcClickEvents = new();
     private static readonly ConcurrentDictionary<uint, NpcGiveEvent[]> NpcGiveEvents = new();

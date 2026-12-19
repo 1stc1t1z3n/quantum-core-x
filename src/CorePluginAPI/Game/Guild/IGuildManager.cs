@@ -21,13 +21,16 @@ public interface IGuildManager
     Task<bool> IsLeaderAsync(uint playerId, CancellationToken token = default);
     Task<ImmutableArray<GuildRankData>> GetRanksAsync(uint guildId, CancellationToken token = default);
     Task RenameRankAsync(uint guildId, byte position, string packetName, CancellationToken token = default);
+    /// <summary>Removes the guild, starts the withdraw penalty of every member and the disband penalty of the owner</summary>
     Task RemoveGuildAsync(uint guildId, CancellationToken token = default);
 
     Task ChangePermissionAsync(uint guildId, byte position, GuildRankPermissions permissions,
         CancellationToken token = default);
 
     Task AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default);
+    /// <summary>Removes the member and starts its withdraw penalty</summary>
     Task RemoveMemberAsync(uint playerId, CancellationToken token = default);
+    Task<GuildJoinPenalty> GetJoinPenaltyAsync(uint playerId, CancellationToken token = default);
     /// <returns><c>false</c> if the player is not a member of the guild (nothing changed)</returns>
     Task<bool> SetLeaderAsync(uint guildId, uint playerId, bool toggle, CancellationToken token = default);
 

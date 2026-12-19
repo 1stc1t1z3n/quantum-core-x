@@ -77,6 +77,7 @@ public static class SingleHost
         var gameDb = serviceScope.ServiceProvider.GetRequiredService<GameDbContext>();
         var accountDb = serviceScope.ServiceProvider.GetRequiredService<AuthDbContext>();
         await gameDb.Database.MigrateAsync();
+        await gameDb.RevokeSeedOperatorOutsideDevelopmentAsync();
         await accountDb.Database.MigrateAsync();
     }
 }
