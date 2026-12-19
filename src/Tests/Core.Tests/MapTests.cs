@@ -11,7 +11,6 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
 using QuantumCore.Core.Event;
 using QuantumCore.Game;
 using QuantumCore.Game.Services;
@@ -19,19 +18,19 @@ using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Networking;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Core.Tests;
 
 public class MapTests
 {
-    private SpawnPoint[] _spawnPoints = Array.Empty<SpawnPoint>();
+    private SpawnPoint[] _spawnPoints = [];
     private readonly FakeTimeProvider _timeProvider = new();
     private readonly ServerClock _clock;
     private readonly Map _map;
     private readonly IWorld _world;
+    private readonly GameServer _gameServer;
 
-    public MapTests(ITestOutputHelper testOutputHelper)
+    public MapTests()
     {
         var npcShopProvider = Substitute.For<INpcShopProvider>();
         npcShopProvider.Shops.Returns([]);
@@ -52,7 +51,7 @@ public class MapTests
             {
                 var mock = Substitute.For<ICacheManager>();
                 mock.Subscribe().Returns(Substitute.For<IRedisSubscriber>());
-                mock.Keys(Arg.Any<string>()).Returns(_ => Array.Empty<string>());
+                mock.KeysAsync(Arg.Any<string>()).Returns(_ => []);
                 return mock;
             })
             .AddSingleton(npcShopProvider)
@@ -60,11 +59,10 @@ public class MapTests
             .AddSingleton(Substitute.For<IItemManager>())
             .AddSingleton(Substitute.For<IDropProvider>())
             .AddSingleton(Substitute.For<IMapAttributeProvider>())
-            .AddSingleton<PluginExecutor>()
             .AddSingleton<IAtlasProvider>(_ =>
             {
                 var mock = Substitute.For<IAtlasProvider>();
-                mock.GetAsync(Arg.Any<IWorld>()).Returns(_ => new[] { _map }!);
+                mock.GetAsync(Arg.Any<IWorld>()).Returns(_ => [_map!]);
                 return mock;
             })
             .AddSingleton<TimeProvider>(_ => _timeProvider)
@@ -73,39 +71,39 @@ public class MapTests
             .AddSingleton<ISpawnGroupProvider>(_ =>
             {
                 var mock = Substitute.For<ISpawnGroupProvider>();
-                mock.GetSpawnGroupsAsync().Returns(_ => new[]
-                {
+                mock.GetSpawnGroupsAsync().Returns(_ =>
+                [
                     new SpawnGroup
                     {
                         Id = 101,
                         Name = "TestGroup1",
                         Leader = 101,
-                        Members = { new SpawnMember { Id = 101 }, new SpawnMember { Id = 101 } }
+                        Members = [new SpawnMember { Id = 101 }, new SpawnMember { Id = 101 }]
                     }
-                });
-                mock.GetSpawnGroupCollectionsAsync().Returns(_ => new[]
-                {
+                ]);
+                mock.GetSpawnGroupCollectionsAsync().Returns(_ =>
+                [
                     // equal items but only one will be spawned
                     new SpawnGroupCollection
                     {
                         Id = 101,
                         Name = "TestGroupCollection",
-                        Groups = { new SpawnGroupCollectionMember { Id = 101, Probability = 1 } }
+                        Groups = [new SpawnGroupCollectionMember { Id = 101, Probability = 1 }]
                     },
                     new SpawnGroupCollection
                     {
                         Id = 101,
                         Name = "TestGroupCollection",
-                        Groups = { new SpawnGroupCollectionMember { Id = 101, Probability = 1 } }
+                        Groups = [new SpawnGroupCollectionMember { Id = 101, Probability = 1 }]
                     }
-                });
+                ]);
                 return mock;
             })
             .AddSingleton<IWorld, World>()
             .AddSingleton<ISpawnPointProvider>(_ =>
             {
                 var mock = Substitute.For<ISpawnPointProvider>();
-                mock.GetSpawnPointsForMap(Arg.Any<string>()).Returns(_ => Task.FromResult(_spawnPoints));
+                mock.GetSpawnPointsForMapAsync(Arg.Any<string>()).Returns(_ => Task.FromResult(_spawnPoints));
                 return mock;
             })
             .AddOptions<HostingOptions>(HostingOptions.MODE_GAME)
@@ -116,31 +114,30 @@ public class MapTests
             })
             .Services
             .AddOptions<HostingOptions>().Services
-            .AddQuantumCoreTestLogger(testOutputHelper)
+            .AddQuantumCoreTestLogger()
             .BuildServiceProvider();
         _clock = provider.GetRequiredService<ServerClock>();
-        ActivatorUtilities.CreateInstance<GameServer>(provider);
+        _gameServer = ActivatorUtilities.CreateInstance<GameServer>(provider);
         var monsterManager = provider.GetRequiredService<IMonsterManager>();
         var animationManager = provider.GetRequiredService<IAnimationManager>();
         var cacheManager = provider.GetRequiredService<ICacheManager>();
         var spawnPointProvider = provider.GetRequiredService<ISpawnPointProvider>();
         var attributeProvider = provider.GetRequiredService<IMapAttributeProvider>();
         var dropProvider = provider.GetRequiredService<IDropProvider>();
-        var itemManager = provider.GetRequiredService<IItemManager>();
         var server = provider.GetRequiredService<IServerBase>();
         server.Clock.Returns(_clock);
         var logger = provider.GetRequiredService<ILogger<MapTests>>();
         _world = provider.GetRequiredService<IWorld>();
         _map = new Map(monsterManager, animationManager, cacheManager, _world, logger, spawnPointProvider,
-            attributeProvider, dropProvider, itemManager, server,
+            attributeProvider, dropProvider, server,
             "Test", new Coordinates(), 4096, 4096, null, provider);
     }
 
     [Fact]
-    public async Task Spawn_SingleEntity()
+    public async Task Spawn_SingleEntityAsync()
     {
-        _spawnPoints = new[]
-        {
+        _spawnPoints =
+        [
             new SpawnPoint
             {
                 Type = ESpawnPointType.MONSTER,
@@ -149,8 +146,8 @@ public class MapTests
                 Y = 500,
                 RespawnTime = 0,
             }
-        };
-        await _world.LoadAsync();
+        ];
+        await _world.LoadAsync(TestContext.Current.CancellationToken);
         await _world.InitAsync();
         var ctx = Tick();
         EventSystem.Update(ctx);
@@ -163,10 +160,10 @@ public class MapTests
     }
 
     [Fact]
-    public async Task Spawn_Group()
+    public async Task Spawn_GroupAsync()
     {
-        _spawnPoints = new[]
-        {
+        _spawnPoints =
+        [
             new SpawnPoint
             {
                 Type = ESpawnPointType.GROUP,
@@ -175,8 +172,8 @@ public class MapTests
                 Y = 500,
                 RespawnTime = 0,
             }
-        };
-        await _world.LoadAsync();
+        ];
+        await _world.LoadAsync(TestContext.Current.CancellationToken);
         await _world.InitAsync();
         var ctx = Tick();
         EventSystem.Update(ctx);
@@ -188,10 +185,10 @@ public class MapTests
     }
 
     [Fact]
-    public async Task Spawn_GroupCollection()
+    public async Task Spawn_GroupCollectionAsync()
     {
-        _spawnPoints = new[]
-        {
+        _spawnPoints =
+        [
             new SpawnPoint
             {
                 Type = ESpawnPointType.GROUP_COLLECTION,
@@ -200,8 +197,8 @@ public class MapTests
                 Y = 500,
                 RespawnTime = 0,
             }
-        };
-        await _world.LoadAsync();
+        ];
+        await _world.LoadAsync(TestContext.Current.CancellationToken);
         await _world.InitAsync();
         var ctx = Tick();
         EventSystem.Update(ctx);

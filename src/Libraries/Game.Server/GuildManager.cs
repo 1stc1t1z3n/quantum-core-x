@@ -16,7 +16,8 @@ public class GuildManager : IGuildManager
 {
     private readonly GameDbContext _db;
     private readonly IGuildExperienceManager _experienceManager;
-    private readonly ConcurrentDictionary<uint, (uint GuildId, uint InviterId)> _pendingInvites = new();
+    // static: GuildManager is scoped (one instance per packet), invites must outlive the scope
+    private static readonly ConcurrentDictionary<uint, (uint GuildId, uint InviterId)> _pendingInvites = new();
 
     public GuildManager(GameDbContext db, IGuildExperienceManager experienceManager)
     {
@@ -43,6 +44,7 @@ public class GuildManager : IGuildManager
     public async Task<GuildData?> GetGuildForPlayerAsync(uint playerId, CancellationToken token = default)
     {
         return await _db.Guilds
+            .AsSplitQuery()
             .Where(x => x.Members.Any(m => m.PlayerId == playerId))
             .SelectData()
             .FirstOrDefaultAsync(token);
@@ -50,12 +52,7 @@ public class GuildManager : IGuildManager
 
     public async Task<GuildData> CreateGuildAsync(string name, uint leaderId, CancellationToken token = default)
     {
-        var leaderRank = new GuildRank
-        {
-            Position = 1,
-            Name = "Leader",
-            Permissions = GuildRankPermissions.ALL
-        };
+        var leaderRank = new GuildRank { Position = 1, Name = "Leader", Permissions = GuildRankPermissions.ALL };
         var guild = new Guild
         {
             Name = name,
@@ -63,24 +60,17 @@ public class GuildManager : IGuildManager
             Level = 1,
             Members = new List<GuildMember>
             {
-                new GuildMember
-                {
-                    PlayerId = leaderId,
-                    IsLeader = true,
-                    Rank = leaderRank
-                }
+                new GuildMember { PlayerId = leaderId, IsLeader = true, Rank = leaderRank }
             },
             Ranks = Enumerable.Range(2, GuildConstants.RANKS_LENGTH - 1)
-                .Select(rank => new GuildRank
-                {
-                    Position = (byte) rank,
-                    Name = "Member"
-                })
+                .Select(rank => new GuildRank { Position = (byte)rank, Name = "Member" })
                 .Prepend(leaderRank)
                 .ToList(),
             MaxMemberCount = GuildConstants.MEMBERS_MAX_DEFAULT
         };
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
         _db.Guilds.Add(guild);
+#pragma warning restore VSTHRD103
         await _db.SaveChangesAsync(token);
         await _db.Players
             .Where(x => x.Id == leaderId)
@@ -102,12 +92,11 @@ public class GuildManager : IGuildManager
     {
         var guildNews = new GuildNews
         {
-            Message = message,
-            PlayerId = playerId,
-            CreatedAt = DateTime.UtcNow,
-            GuildId = guildId
+            Message = message, PlayerId = playerId, CreatedAt = DateTime.UtcNow, GuildId = guildId
         };
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
         _db.GuildNews.Add(guildNews);
+#pragma warning restore VSTHRD103
         await _db.SaveChangesAsync(token);
         return guildNews.Id;
     }
@@ -127,7 +116,7 @@ public class GuildManager : IGuildManager
     {
         return
         [
-            ..await _db.GuildNews
+            .. await _db.GuildNews
                 .OrderByDescending(x => x.CreatedAt)
                 .Where(x => x.GuildId == guildId)
                 .Take(GuildConstants.MAX_NEWS_LOAD)
@@ -154,16 +143,11 @@ public class GuildManager : IGuildManager
     {
         return
         [
-            ..await _db.GuildRanks
+            .. await _db.GuildRanks
                 .Where(x => x.GuildId == guildId)
                 .OrderBy(x => x.Position)
                 .Take(GuildConstants.RANKS_LENGTH)
-                .Select(x => new GuildRankData
-                {
-                    Name = x.Name,
-                    Permissions = x.Permissions,
-                    Position = x.Position
-                })
+                .Select(x => new GuildRankData { Name = x.Name, Permissions = x.Permissions, Position = x.Position })
                 .ToArrayAsync(token)
         ];
     }
@@ -192,12 +176,9 @@ public class GuildManager : IGuildManager
 
     public async Task AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default)
     {
-        _db.GuildMembers.Add(new GuildMember
-        {
-            PlayerId = inviteeId,
-            GuildId = guildId,
-            RankPosition = rank
-        });
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
+        _db.GuildMembers.Add(new GuildMember { PlayerId = inviteeId, GuildId = guildId, RankPosition = rank });
+#pragma warning restore VSTHRD103
         await _db.SaveChangesAsync(token);
     }
 

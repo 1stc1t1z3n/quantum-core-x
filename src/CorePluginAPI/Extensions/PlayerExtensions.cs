@@ -1,6 +1,16 @@
-﻿using QuantumCore.API.Game.Types.Players;
+﻿using System.Diagnostics;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 
-namespace QuantumCore.API.Extensions;
+// ReSharper disable once CheckNamespace
+namespace QuantumCore.Game;
 
 public static class PlayerExtensions
 {
@@ -34,5 +44,175 @@ public static class PlayerExtensions
             EPlayerClassGendered.SHAMAN_MALE => EPlayerGender.MALE,
             _ => throw new ArgumentOutOfRangeException(nameof(playerClass), playerClass, null)
         };
+    }
+
+    extension(IPlayerEntity player)
+    {
+        public void SendBasicData()
+        {
+            var details = new CharacterDetails
+            {
+                Vid = player.Vid,
+                Name = player.Name,
+                Class = player.Player.PlayerClass,
+                PositionX = player.PositionX,
+                PositionY = player.PositionY,
+                Empire = player.Empire,
+                SkillGroup = player.Player.SkillGroup
+            };
+            player.Connection.Send(details);
+        }
+
+        public void SendPoints()
+        {
+            var points = new CharacterPoints();
+            for (var i = 0; i < points.Points.Length; i++)
+            {
+                points.Points[i] = player.GetPoint((EPoint)i);
+            }
+
+            player.Connection.Send(points);
+        }
+
+        public void SendInventory()
+        {
+            foreach (var item in player.Inventory.Items)
+            {
+                player.SendItem(item);
+            }
+
+            player.Inventory.EquipmentWindow.Send(player);
+        }
+
+        public void SendItem(ItemInstance item)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            Debug.Assert(item.PlayerId == player.Player.Id);
+
+            var (window, position) = player.ToClientItemPosition(item.Window, item.Position);
+            var p = new SetItem { Window = window, Position = position, ItemId = item.ItemId, Count = item.Count };
+            player.Connection.Send(p);
+        }
+
+        public void SendRemoveItem(WindowType window, ushort position)
+        {
+            var (internalWindow, internalPosition) = player.ToInternalItemPosition(window, position);
+            var (clientWindow, clientPosition) = player.ToClientItemPosition(internalWindow, internalPosition);
+            player.Connection.Send(new SetItem
+            {
+                Window = clientWindow, Position = clientPosition, ItemId = 0, Count = 0
+            });
+        }
+
+        public void SendCharacter(IConnection connection)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            connection.Send(new SpawnCharacter
+            {
+                Vid = player.Vid,
+                Level = 0, // players: level is sent in CharacterInfo, not here
+                AiFlag = 0,
+                CharacterType = EEntityType.PLAYER,
+                Angle = 0,
+                PositionX = player.PositionX,
+                PositionY = player.PositionY,
+                Class = (ushort)player.Player.PlayerClass,
+                MoveSpeed = player.MovementSpeed,
+                AttackSpeed = player.AttackSpeed
+            });
+        }
+
+        public void SendCharacterAdditional(IConnection connection)
+        {
+            ArgumentNullException.ThrowIfNull(connection);
+            connection.Send(new CharacterInfo
+            {
+                Vid = player.Vid,
+                Name = player.Player.Name,
+                Empire = player.Player.Empire,
+                Level = player.Player.Level,
+                GuildId = player.Player.GuildId ?? 0,
+                Parts =
+                [
+                    (ushort)(player.Inventory.EquipmentWindow.Body?.ItemId ?? 0),
+                    (ushort)(player.Inventory.EquipmentWindow.Weapon?.ItemId ?? 0), 0,
+                    (ushort)player.Inventory.EquipmentWindow.Hair.GetHairPartOffsetForClient(player.Player.PlayerClass
+                        .GetClass()),
+                    0 // SashPart
+                ]
+            });
+        }
+
+        public void SendCharacterUpdate()
+        {
+            var packet = new CharacterUpdate
+            {
+                Vid = player.Vid,
+                Parts =
+                [
+                    (ushort)(player.Inventory.EquipmentWindow.Body?.ItemId ?? 0),
+                    (ushort)(player.Inventory.EquipmentWindow.Weapon?.ItemId ?? 0), 0,
+                    (ushort)player.Inventory.EquipmentWindow.Hair.GetHairPartOffsetForClient(player.Player.PlayerClass
+                        .GetClass()),
+                    0 // SashPart
+                ],
+                MoveSpeed = player.MovementSpeed,
+                AttackSpeed = player.AttackSpeed,
+                GuildId = player.Player.GuildId ?? 0,
+                Level = player.Player.Level
+            };
+
+            player.Connection.Send(packet);
+
+            foreach (var entity in player.NearbyEntities)
+            {
+                if (entity is IPlayerEntity p)
+                {
+                    p.Connection.Send(packet);
+                }
+            }
+        }
+
+        public void SendChatMessage(string message)
+        {
+            var chat = new ChatOutcoming
+            {
+                MessageType = ChatMessageType.NORMAL, Vid = player.Vid, Empire = player.Empire, Message = message
+            };
+            player.Connection.Send(chat);
+        }
+
+        public void SendChatCommand(string message)
+        {
+            var chat = new ChatOutcoming
+            {
+                MessageType = ChatMessageType.COMMAND, Vid = 0, Empire = player.Empire, Message = message
+            };
+            player.Connection.Send(chat);
+        }
+
+        public void SendChatInfo(string message)
+        {
+            var chat = new ChatOutcoming
+            {
+                MessageType = ChatMessageType.INFO, Vid = 0, Empire = player.Empire, Message = message
+            };
+            player.Connection.Send(chat);
+        }
+
+        public void SendTarget()
+        {
+            // An empty SetTarget (vid 0) clears the target bar on the client, so always send it
+            var packet = new SetTarget();
+            if (player.Target is not null)
+            {
+                packet.TargetVid = player.Target.Vid;
+                packet.Percentage = player.Target.HealthPercentage;
+                packet.MinHp = (int)player.Target.Health;
+                packet.MaxHp = (int)player.Target.GetPoint(EPoint.MAX_HP);
+            }
+
+            player.Connection.Send(packet);
+        }
     }
 }

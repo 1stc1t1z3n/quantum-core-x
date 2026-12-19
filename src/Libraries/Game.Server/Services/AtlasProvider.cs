@@ -5,7 +5,6 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
 using QuantumCore.Game.World;
 
 namespace QuantumCore.Game.Services;
@@ -27,7 +26,6 @@ internal partial class AtlasProvider : IAtlasProvider
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly ICacheManager _cacheManager;
     private readonly ILogger<AtlasProvider> _logger;
-    private readonly IItemManager _itemManager;
     private readonly IFileProvider _fileProvider;
     private readonly IServerBase _server;
     private readonly IServiceProvider _serviceProvider;
@@ -42,7 +40,7 @@ internal partial class AtlasProvider : IAtlasProvider
 
     public AtlasProvider(IConfiguration configuration, IMonsterManager monsterManager,
         IAnimationManager animationManager, ISpawnPointProvider spawnPointProvider,
-        ICacheManager cacheManager, ILogger<AtlasProvider> logger, IItemManager itemManager,
+        ICacheManager cacheManager, ILogger<AtlasProvider> logger,
         IFileProvider fileProvider, IServerBase server, IServiceProvider serviceProvider,
         IMapAttributeProvider attributeProvider)
     {
@@ -52,7 +50,6 @@ internal partial class AtlasProvider : IAtlasProvider
         _spawnPointProvider = spawnPointProvider;
         _cacheManager = cacheManager;
         _logger = logger;
-        _itemManager = itemManager;
         _fileProvider = fileProvider;
         _server = server;
         _serviceProvider = serviceProvider;
@@ -68,8 +65,8 @@ internal partial class AtlasProvider : IAtlasProvider
         var fileInfo = _fileProvider.GetFileInfo("atlasinfo.txt");
         if (!fileInfo.Exists)
         {
-            atlasValues = [..DefaultAtlasValues];
-            _logger.LogWarning("Not atlasinfo.txt found. Using default values.");
+            atlasValues = [.. DefaultAtlasValues];
+            _logger.LogWarning("Not atlasinfo.txt found. Using default values");
         }
         else
         {
@@ -125,7 +122,7 @@ internal partial class AtlasProvider : IAtlasProvider
                 townCoordsDict.TryGetValue(mapName, out var coords);
 
                 map = new Map(_monsterManager, _animationManager, _cacheManager, world, _logger, _spawnPointProvider,
-                    _attributeProvider, _serviceProvider.GetRequiredService<IDropProvider>(), _itemManager, _server,
+                    _attributeProvider, _serviceProvider.GetRequiredService<IDropProvider>(), _server,
                     mapName, position,
                     width,
                     height, coords, _serviceProvider);
@@ -152,10 +149,8 @@ internal partial class AtlasProvider : IAtlasProvider
             var i = 0;
             try
             {
-                while (!sr.EndOfStream)
+                while (await sr.ReadLineAsync() is { } line)
                 {
-                    var line = await sr.ReadLineAsync();
-
                     var splitted = line.Split(' ');
                     list.Add(new Coordinates(uint.Parse(splitted[0]), uint.Parse(splitted[1])));
                     i++;
@@ -169,11 +164,11 @@ internal partial class AtlasProvider : IAtlasProvider
 
         if (list.Count >= 4)
         {
-            return new TownCoordinates {Jinno = list[0], Shinsoo = list[1], Chunjo = list[2], Common = list[3]};
+            return new TownCoordinates { Jinno = list[0], Shinsoo = list[1], Chunjo = list[2], Common = list[3] };
         }
         else if (list.Count == 1)
         {
-            return new TownCoordinates {Jinno = list[0], Shinsoo = list[0], Chunjo = list[0], Common = list[0]};
+            return new TownCoordinates { Jinno = list[0], Shinsoo = list[0], Chunjo = list[0], Common = list[0] };
         }
         else
         {

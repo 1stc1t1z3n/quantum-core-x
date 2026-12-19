@@ -1,4 +1,6 @@
-namespace QuantumCore.Core.Types;
+using System.Security;
+
+namespace QuantumCore.Game.Types;
 
 /// <summary>
 /// LZO1Z implementation based on lzokay.
@@ -6,8 +8,6 @@ namespace QuantumCore.Core.Types;
 /// </summary>
 public class Lzo
 {
-    private const uint M1_MARKER = 0x0;
-    private const uint M2_MARKER = 0x40;
     private const uint M3_MARKER = 0x20;
     private const uint M4_MARKER = 0x10;
 
@@ -35,7 +35,7 @@ public class Lzo
         return buffer;
     }
 
-    private int ConsumeZeroByteLength(MemoryStream src)
+    private static int ConsumeZeroByteLength(MemoryStream src)
     {
         var pos = src.Position;
         while (src.ReadByte() == 0)
@@ -44,10 +44,10 @@ public class Lzo
 
         src.Seek(-1, SeekOrigin.Current);
 
-        return (int) src.Position - (int) pos;
+        return (int)src.Position - (int)pos;
     }
 
-    private void Decompress(MemoryStream src, byte[] dest)
+    private static void Decompress(MemoryStream src, byte[] dest)
     {
         var srcSize = src.Length;
         var destSize = src.Length;
@@ -72,7 +72,7 @@ public class Lzo
             var length = src.ReadByte() - 17;
             for (var i = 0; i < length; i++)
             {
-                dest[destPos++] = (byte) src.ReadByte();
+                dest[destPos++] = (byte)src.ReadByte();
             }
 
             state = 4;
@@ -87,7 +87,7 @@ public class Lzo
             state = nstate;
             for (var i = 0; i < nstate; i++)
             {
-                dest[destPos++] = (byte) src.ReadByte();
+                dest[destPos++] = (byte)src.ReadByte();
             }
         }
 
@@ -192,7 +192,7 @@ public class Lzo
 
                     for (var i = 0; i < len; i++)
                     {
-                        dest[destPos++] = (byte) src.ReadByte();
+                        dest[destPos++] = (byte)src.ReadByte();
                     }
 
                     state = 4;
@@ -238,7 +238,7 @@ public class Lzo
             //Console.WriteLine($"lbcur {lbcur} lblen {lblen} destpos {destPos} srcPos {src.Position - 4}");
             if (lbcur < 0)
             {
-                throw new Exception("LookbehindOverrun");
+                throw new SecurityException("LookbehindOverrun");
             }
 
             /* Copy lookbehind */
@@ -252,13 +252,13 @@ public class Lzo
             /* Copy literal */
             for (var i = 0; i < nstate; ++i)
             {
-                dest[destPos++] = (byte) src.ReadByte();
+                dest[destPos++] = (byte)src.ReadByte();
             }
         }
 
         if (lblen != 3)
         {
-            throw new Exception("Ensure terminating M4 was encountered");
+            throw new SecurityException("Ensure terminating M4 was encountered");
         }
     }
 }

@@ -5,10 +5,10 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 using QuantumCore.Core.Constants;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets;
 
 namespace QuantumCore.Game.World.Entities;
 
@@ -87,7 +87,7 @@ public abstract class Entity : IEntity
     private bool _positionChanged;
     protected PlayerEntity? LastAttacker { get; private set; }
 
-    public Entity(IAnimationManager animationManager, uint vid)
+    protected Entity(IAnimationManager animationManager, uint vid)
     {
         _animationManager = animationManager;
         Vid = vid;
@@ -197,6 +197,7 @@ public abstract class Entity : IEntity
 
     public void Attack(IEntity victim)
     {
+        ArgumentNullException.ThrowIfNull(victim);
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
             return;
@@ -234,7 +235,7 @@ public abstract class Entity : IEntity
         var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + GetPoint(EPoint.LEVEL) * 2) / 6);
         var victimRating = Math.Min(90, (victim.GetPoint(EPoint.DX) * 4 + victim.GetPoint(EPoint.LEVEL) * 2) / 6);
         var attackRating = (attackerRating + 210.0) / 300.0 -
-                           (victimRating * 2 + 5) / (victimRating + 95) * 3.0 / 10.0;
+                           (victimRating * 2 + 5f) / (victimRating + 95) * 3.0 / 10.0;
 
         var minDamage = GetMinDamage();
         var maxDamage = GetMaxDamage();
@@ -275,7 +276,7 @@ public abstract class Entity : IEntity
         var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + GetPoint(EPoint.LEVEL) * 2) / 6);
         var victimRating = Math.Min(90, (victim.GetPoint(EPoint.DX) * 4 + victim.GetPoint(EPoint.LEVEL) * 2) / 6);
         var attackRating = (attackerRating + 210.0) / 300.0 -
-                           (victimRating * 2 + 5) / (victimRating + 95) * 3.0 / 10.0;
+                           (victimRating * 2 + 5f) / (victimRating + 95) * 3.0 / 10.0;
 
         var minDamage = GetMinDamage();
         var maxDamage = GetMaxDamage();
@@ -327,7 +328,7 @@ public abstract class Entity : IEntity
     /// <param name="victim">The victim of the damage</param>
     /// <param name="attack">The current attack value</param>
     /// <returns>The new attack value with the bonus</returns>
-    private int CalculateAttackBonus(IEntity victim, int attack)
+    private static int CalculateAttackBonus(IEntity victim, int attack)
     {
         // todo implement bonus attack against animals etc...
         // todo implement bonus attack against warriors etc...
@@ -362,14 +363,14 @@ public abstract class Entity : IEntity
 
     public virtual int Damage(IEntity attacker, EDamageType damageType, int damage)
     {
-
+        ArgumentNullException.ThrowIfNull(attacker);
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
             SendDebugDamage(attacker,
                 $"{attacker}->{this} Ignoring damage inside NoPvP zone -> {damage} (should never happen)");
             return -1;
         }
-            
+
         if (damageType is not EDamageType.NORMAL and not EDamageType.NORMAL_RANGE)
         {
             throw new NotImplementedException();
@@ -452,7 +453,7 @@ public abstract class Entity : IEntity
             }
         }
 
-        this.Health -= damage;
+        Health -= damage;
         if (victimPlayer is not null)
         {
             victimPlayer.SendPoints();
@@ -498,6 +499,7 @@ public abstract class Entity : IEntity
 
     public void ForEachNearbyEntity(Action<IEntity> action)
     {
+        ArgumentNullException.ThrowIfNull(action);
         foreach (var entity in _nearbyEntities)
         {
             action(entity);

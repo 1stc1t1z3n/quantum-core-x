@@ -1,15 +1,14 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Text;
 using CommandLine;
 using CommandLine.Text;
-using Microsoft.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 
@@ -68,6 +67,14 @@ internal class CommandManager : ICommandManager, ILoadable
             }
         }
 
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug(
+                "Found {Count:d} in assembly {Assembly} command handlers:\n{CommandHandlerTypes}", types.Length,
+                assembly.FullName,
+                types.Select(x => x.FullName));
+        }
+
         void ProcessCommandAttribute(Type type, CommandAttribute? cmdAttr)
         {
             if (cmdAttr is null)
@@ -96,11 +103,11 @@ internal class CommandManager : ICommandManager, ILoadable
     public async Task LoadAsync(CancellationToken token = default)
     {
         _logger.LogInformation("Initialize permissions");
-        var permissionKeys = await _cacheManager.Keys("perm:*");
+        var permissionKeys = await _cacheManager.KeysAsync("perm:*");
 
         foreach (var p in permissionKeys)
         {
-            await _cacheManager.Del(p);
+            await _cacheManager.DelAsync(p);
         }
 
         await using (var scope = _serviceProvider.CreateAsyncScope())
@@ -123,12 +130,10 @@ internal class CommandManager : ICommandManager, ILoadable
 
     public bool HavePerm(Guid group, string cmd)
     {
-        if (!Groups.ContainsKey(group))
+        if (!Groups.TryGetValue(group, out var g))
         {
             return false;
         }
-
-        var g = Groups[group];
 
         foreach (var p in g.Permissions)
         {
@@ -163,7 +168,7 @@ internal class CommandManager : ICommandManager, ILoadable
         return false;
     }
 
-    public async Task Handle(IGameConnection connection, string chatline)
+    public async Task HandleAsync(IGameConnection connection, string chatline)
     {
         if (connection.Player is null)
         {
@@ -171,7 +176,7 @@ internal class CommandManager : ICommandManager, ILoadable
             return;
         }
 
-        var args = CommandLineParser.SplitCommandLineIntoArguments(chatline.TrimStart('/'), false).ToArray();
+        var args = SplitArgs(chatline.TrimStart('/'));
         var command = args[0];
         var argsWithoutCommand = args.Skip(1).ToArray();
 
@@ -214,14 +219,14 @@ internal class CommandManager : ICommandManager, ILoadable
                     {
                         var resultType = typeof(ParserResult<>).MakeGenericType(commandCache.OptionsType);
                         var errors =
-                            (IEnumerable<Error>)resultType.GetProperty(nameof(ParserResult<object>.Errors))!.GetValue(
+                            (IEnumerable<Error>)resultType.GetProperty(nameof(ParserResult<>.Errors))!.GetValue(
                                 parserResult)!;
 
                         if (_options.Value.StrictMode)
                         {
                             throw new CommandValidationException(command)
                             {
-                                Errors = [..errors.Select(e => e.GetType().Name)]
+                                Errors = [.. errors.Select(e => e.GetType().Name)]
                             };
                         }
                         else
@@ -239,13 +244,13 @@ internal class CommandManager : ICommandManager, ILoadable
                             var maxDisplayWidth = 80;
                             var helpTextMethod = typeof(HelpText)
                                 .GetMethods(BindingFlags.Static | BindingFlags.Public)
-                                .First(x => x.Name == nameof(HelpText.AutoBuild) && x.GetParameters().Length == 5)!
+                                .First(x => x.Name == nameof(HelpText.AutoBuild) && x.GetParameters().Length == 5)
                                 .MakeGenericMethod(commandCache.OptionsType);
                             var help = (HelpText)helpTextMethod.Invoke(null,
                                 [parserResult, helpTextFunc, exampleFunc, verbsIndex, maxDisplayWidth])!;
                             var messages = help.ToString().Split(Environment.NewLine)
                                 .Where(x => !string.IsNullOrWhiteSpace(x));
-                            connection.Player.SendChatInfo("Comannd validation failed:");
+                            connection.Player.SendChatInfo("Command validation failed:");
                             foreach (var message in messages)
                             {
                                 connection.Player.SendChatInfo(message);
@@ -272,7 +277,7 @@ internal class CommandManager : ICommandManager, ILoadable
                                param3.IsGenericType &&
                                param3.GetGenericTypeDefinition() == typeof(Func<,>) &&
                                param3.GenericTypeArguments[0] == typeof(IEnumerable<Error>);
-                    })!;
+                    });
                     var genericMethod =
                         methodInfo.MakeGenericMethod(commandCache.OptionsType, commandCache.OptionsType);
                     var successParam = Expression.Parameter(commandCache.OptionsType, "x");
@@ -282,19 +287,19 @@ internal class CommandManager : ICommandManager, ILoadable
                     var errorExpression = Expression.Lambda(errorConstant, errorParam);
                     var options =
                         genericMethod.Invoke(null,
-                            new object[] {parserResult, successExpression.Compile(), errorExpression.Compile()})!;
+                            [parserResult, successExpression.Compile(), errorExpression.Compile()])!;
 
                     var ctx = Activator.CreateInstance(
                         typeof(CommandContext<>).MakeGenericType(commandCache.OptionsType),
-                        new object[] {connection.Player, options})!;
+                        new[] { connection.Player, options })!;
                     var cmdExecuteMethodInfo = typeof(ICommandHandler<>).MakeGenericType(commandCache.OptionsType)
-                        .GetMethod(nameof(ICommandHandler<object>.ExecuteAsync))!;
+                        .GetMethod(nameof(ICommandHandler<>.ExecuteAsync))!;
                     await using var scope = _serviceProvider.CreateAsyncScope();
                     var cmd = ActivatorUtilities.CreateInstance(scope.ServiceProvider, commandCache.Type);
 
                     try
                     {
-                        await (Task)cmdExecuteMethodInfo.Invoke(cmd, new object[] {ctx})!;
+                        await (Task)cmdExecuteMethodInfo.Invoke(cmd, [ctx])!;
                     }
                     catch (Exception e)
                     {
@@ -319,5 +324,80 @@ internal class CommandManager : ICommandManager, ILoadable
                 connection.Player.SendChatInfo($"Unknown command {command}");
             }
         }
+    }
+
+    private static string[] SplitArgs(ReadOnlySpan<char> input)
+    {
+        var args = new List<string>();
+        StringBuilder? builder = null;
+        var tokenStart = 0;
+        var segmentStart = 0;
+        var inQuotes = false;
+        var tokenStarted = false;
+
+        for (var i = 0; i < input.Length; i++)
+        {
+            var c = input[i];
+
+            if (c == '\\' && i + 1 < input.Length &&
+                (input[i + 1] == '"' || input[i + 1] == '\\'))
+            {
+                builder ??= new StringBuilder();
+                builder.Append(input[segmentStart..i]);
+                builder.Append(input[i + 1]);
+
+                i++;
+                segmentStart = i + 1;
+                tokenStarted = true;
+            }
+            else if (c == '"')
+            {
+                builder ??= new StringBuilder();
+                builder.Append(input[segmentStart..i]);
+
+                inQuotes = !inQuotes;
+                segmentStart = i + 1;
+                tokenStarted = true; // Preserves empty quoted args: ""
+            }
+            else if (char.IsWhiteSpace(c) && !inQuotes)
+            {
+                if (tokenStarted)
+                {
+                    if (builder is null)
+                        args.Add(input[tokenStart..i].ToString());
+                    else
+                    {
+                        builder.Append(input[segmentStart..i]);
+                        args.Add(builder.ToString());
+                        builder = null;
+                    }
+
+                    tokenStarted = false;
+                }
+
+                tokenStart = i + 1;
+                segmentStart = i + 1;
+            }
+            else
+            {
+                tokenStarted = true;
+            }
+        }
+
+        if (inQuotes)
+            throw new FormatException("Unclosed double quote.");
+
+        if (tokenStarted)
+        {
+            if (builder is null)
+                args.Add(input[tokenStart..].ToString());
+            else
+            {
+                builder.Append(input[segmentStart..]);
+                args.Add(builder.ToString());
+            }
+        }
+
+        return [.. args];
     }
 }

@@ -1,12 +1,19 @@
+﻿using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
-using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
 public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
 {
+    private readonly ILogger<WhisperHandler> _logger;
+
+    public WhisperHandler(ILogger<WhisperHandler> logger)
+    {
+        _logger = logger;
+    }
+
     public Task ExecuteAsync(GamePacketContext<WhisperIncoming> ctx, CancellationToken token = default)
     {
         var sender = ctx.Connection.Player;
@@ -19,19 +26,21 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
         {
             sender.Connection.Send(new WhisperOutcoming
             {
-                Type = 1, // WHISPER_TYPE_NOT_EXIST
+                Type = WhisperType.UNKNOWN_RECIPIENT,
                 NameFrom = ctx.Packet.NameTo,
                 Message = ""
             });
+            _logger.LogDebug("Player tried to send a message to {Target}, but it does not exist", ctx.Packet.NameTo);
             return Task.CompletedTask;
         }
 
         target.Connection.Send(new WhisperOutcoming
         {
-            Type = 0, // WHISPER_TYPE_CHAT
+            Type = WhisperType.CHAT,
             NameFrom = sender.Name,
             Message = ctx.Packet.Message
         });
+        _logger.LogDebug("Player sent a message to {Target}", ctx.Packet.NameTo);
 
         return Task.CompletedTask;
     }

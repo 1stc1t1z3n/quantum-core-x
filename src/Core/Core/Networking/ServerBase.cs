@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
-using QuantumCore.API.PluginTypes;
 using QuantumCore.Networking;
 
 namespace QuantumCore.Core.Networking;
@@ -17,12 +16,11 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
 {
     private readonly ILogger _logger;
     protected IPacketManager PacketManager { get; }
-    private readonly List<Func<IConnection, bool>> _connectionListeners = new();
-    protected readonly ConcurrentDictionary<Guid, IConnection> Connections = new();
+    private readonly List<Func<IConnection, bool>> _connectionListeners = [];
+    protected ConcurrentDictionary<Guid, IConnection> Connections { get; } = new();
     private readonly CancellationTokenSource _stoppingToken = new();
     protected TcpListener Listener { get; }
 
-    private readonly PluginExecutor _pluginExecutor;
     private readonly IServiceProvider _serviceProvider;
     private readonly string _serverMode;
     protected IServiceScope Scope { get; }
@@ -32,11 +30,10 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     public IPAddress IpAddress { get; }
     public IPAddress AdvertisedIpAddress { get; }
 
-    public ServerBase(IPacketManager packetManager, ILogger logger, PluginExecutor pluginExecutor,
+    protected ServerBase(IPacketManager packetManager, ILogger logger,
         IServiceProvider serviceProvider, ServerClock clock, string mode)
     {
         _logger = logger;
-        _pluginExecutor = pluginExecutor;
         _serviceProvider = serviceProvider;
         _serverMode = mode;
         PacketManager = packetManager;
@@ -56,54 +53,51 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         Listener = new TcpListener(IpAddress, Port);
     }
 
-    public async Task RemoveConnection(IConnection connection)
+    public void RemoveConnection(IConnection connection)
     {
+        ArgumentNullException.ThrowIfNull(connection);
         Connections.Remove(connection.Id, out _);
-
-        await _pluginExecutor.ExecutePlugins<IConnectionLifetimeListener>(_logger,
-            x => x.OnDisconnectedAsync(_stoppingToken.Token));
     }
 
-    public override Task StartAsync(CancellationToken token)
+    public async override Task StartAsync(CancellationToken token)
     {
-        base.StartAsync(token);
+        await base.StartAsync(token);
 
         Listener.Start();
         Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
 
         _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
             _serverMode);
-
-        return Task.CompletedTask;
     }
 
+#pragma warning disable VSTHRD100 // do not use async void - how to use async Task with tcp accept tcp client?
     private async void OnClientAccepted(IAsyncResult ar)
+#pragma warning restore VSTHRD100
     {
-        var listener = (TcpListener) ar.AsyncState!;
-        var client = listener.EndAcceptTcpClient(ar);
-
-        // will dispose once connection finished executing (canceled or disconnect)
-        await using var scope = _serviceProvider.CreateAsyncScope();
-
-        // cannot inject tcp client here
-        var connection = ActivatorUtilities.CreateInstance<T>(scope.ServiceProvider, client, (IServerBase) this);
-        Connections.TryAdd(connection.Id, connection);
-
-        await _pluginExecutor.ExecutePlugins<IConnectionLifetimeListener>(_logger,
-            x => x.OnConnectedAsync(_stoppingToken.Token));
-
-        // accept new connections on another thread
-        Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
-
-        await connection.StartAsync(_stoppingToken.Token);
-        await connection.ExecuteTask.ConfigureAwait(false);
-    }
-
-    public void ForAllConnections(Action<IConnection> callback)
-    {
-        foreach (var connection in Connections.Values)
+        try
         {
-            callback(connection);
+            var listener = (TcpListener) ar.AsyncState!;
+            var client = listener.EndAcceptTcpClient(ar);
+
+            // will dispose once connection finished executing (canceled or disconnect)
+            await using var scope = _serviceProvider.CreateAsyncScope();
+
+            // cannot inject tcp client here
+            var connection = ActivatorUtilities.CreateInstance<T>(scope.ServiceProvider, client, this);
+            Connections.TryAdd(connection.Id, connection);
+
+            // accept new connections on another thread
+            Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
+
+            await connection.StartAsync(_stoppingToken.Token);
+            if (connection.ExecuteTask is not null)
+            {
+                await connection.ExecuteTask.ConfigureAwait(false);
+            }
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Failed to accept TCP connection");
         }
     }
 
@@ -112,8 +106,10 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         _connectionListeners.Add(listener);
     }
 
-    public async Task CallListener(IConnection connection, IPacketSerializable packet)
+    public async Task CallListenerAsync(IConnection connection, IPacketSerializable packet)
     {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(packet);
         if (!PacketManager.TryGetPacketInfo(packet, out var details) || details.PacketHandlerType is null)
         {
             _logger.LogWarning("Could not find a handler for packet {PacketType}", packet.GetType());
@@ -140,7 +136,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
 
             var packetHandler = ActivatorUtilities.CreateInstance(scope.ServiceProvider, details.PacketHandlerType);
             var handlerExecuteMethod = details.PacketHandlerType.GetMethod("ExecuteAsync")!;
-            await (Task) handlerExecuteMethod.Invoke(packetHandler, new[] {context, new CancellationToken()})!;
+            await (Task) handlerExecuteMethod.Invoke(packetHandler, [context, new CancellationToken()])!;
         }
         catch (Exception e)
         {
@@ -153,9 +149,9 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         // TODO caching
         var contextPacketProperty = typeof(GamePacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(GamePacketContext<object>.Packet))!;
+            .GetProperty(nameof(GamePacketContext<>.Packet))!;
         var contextConnectionProperty = typeof(GamePacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(GamePacketContext<object>.Connection))!;
+            .GetProperty(nameof(GamePacketContext<>.Connection))!;
 
         var context = Activator.CreateInstance(typeof(GamePacketContext<>).MakeGenericType(packetType))!;
         contextPacketProperty.SetValue(context, packet);
@@ -167,9 +163,9 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         // TODO caching
         var contextPacketProperty = typeof(AuthPacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(AuthPacketContext<object>.Packet))!;
+            .GetProperty(nameof(AuthPacketContext<>.Packet))!;
         var contextConnectionProperty = typeof(AuthPacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(AuthPacketContext<object>.Connection))!;
+            .GetProperty(nameof(AuthPacketContext<>.Connection))!;
 
         var context = Activator.CreateInstance(typeof(AuthPacketContext<>).MakeGenericType(packetType))!;
         contextPacketProperty.SetValue(context, packet);
@@ -194,5 +190,12 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         await base.StopAsync(cancellationToken);
         _stoppingToken.Dispose();
         Scope.Dispose();
+    }
+
+    public override void Dispose()
+    {
+        GC.SuppressFinalize(this);
+        base.Dispose();
+        _stoppingToken.Dispose();
     }
 }

@@ -1,23 +1,24 @@
 ﻿using QuantumCore.API;
+using QuantumCore.API.Packets.Shop;
 using QuantumCore.API.PluginTypes;
-using QuantumCore.Game.Packets.Shop;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
 public class ShopBuyHandler : IGamePacketHandler<ShopBuy>
 {
-    public Task ExecuteAsync(GamePacketContext<ShopBuy> ctx, CancellationToken token = default)
+    public async Task ExecuteAsync(GamePacketContext<ShopBuy> ctx, CancellationToken token = default)
     {
         var player = ctx.Connection.Player;
         if (player is null)
         {
             ctx.Connection.Close();
 
-            return Task.CompletedTask;
+            return;
         }
 
-        player.Shop?.Buy(player, ctx.Packet.Position, ctx.Packet.Count);
-
-        return Task.CompletedTask;
+        if (player.Shop is not null)
+        {
+            await player.Shop.BuyAsync(player, ctx.Packet.Position, ctx.Packet.Count);
+        }
     }
 }

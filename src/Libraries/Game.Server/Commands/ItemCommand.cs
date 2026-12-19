@@ -2,16 +2,16 @@ using CommandLine;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Persistence;
 
 namespace QuantumCore.Game.Commands;
 
 [Command("item", "Puts the given item in the inventory")]
-public class ItemCommand : ICommandHandler<ItemCommandOptions>
+internal class ItemCommand : ICommandHandler<ItemCommandOptions>
 {
     private readonly IItemManager _itemManager;
     private readonly IItemRepository _itemRepository;
@@ -72,13 +72,13 @@ public class ItemCommand : ICommandHandler<ItemCommandOptions>
         {
             ItemId = item.Id, Count = context.Arguments.Count, PlayerId = context.Player.Player.Id,
         };
-        if (!await context.Player.Inventory.PlaceItem(instance))
+        if (!await context.Player.Inventory.PlaceItemAsync(instance))
         {
             context.Player.SendChatInfo("No place in inventory");
             return;
         }
 
-        await instance.Persist(_itemRepository);
+        await instance.PersistAsync(_itemRepository);
         context.Player.SendItem(instance);
     }
 }

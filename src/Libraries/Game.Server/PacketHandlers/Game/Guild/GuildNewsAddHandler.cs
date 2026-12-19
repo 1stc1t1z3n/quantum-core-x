@@ -2,18 +2,18 @@
 using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types.Guild;
+using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets.Guild;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Guild;
 
 public class GuildNewsAddHandler : IGamePacketHandler<GuildNewsAddPacket>
 {
-    private readonly ILogger<GuildNewsAddPacket> _logger;
+    private readonly ILogger<GuildNewsAddHandler> _logger;
     private readonly IGuildManager _guildManager;
 
-    public GuildNewsAddHandler(ILogger<GuildNewsAddPacket> logger, IGuildManager guildManager)
+    public GuildNewsAddHandler(ILogger<GuildNewsAddHandler> logger, IGuildManager guildManager)
     {
         _logger = logger;
         _guildManager = guildManager;
@@ -37,7 +37,7 @@ public class GuildNewsAddHandler : IGamePacketHandler<GuildNewsAddPacket>
             return;
         }
 
-        if (!await _guildManager.HasPermissionAsync(player.Id, GuildRankPermissions.MODIFY_NEWS))
+        if (!await _guildManager.HasPermissionAsync(player.Id, GuildRankPermissions.MODIFY_NEWS, token))
         {
             ctx.Connection.Player.SendChatInfo("You don't have permission to create guild news.");
             return;

@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 using EnumsNET;
 using Microsoft.Extensions.FileProviders;
@@ -21,7 +20,6 @@ public partial class ParserService : IParserService
 {
     private readonly IFileProvider _fileProvider;
     private static readonly NumberFormatInfo InvNum = NumberFormatInfo.InvariantInfo;
-    private static readonly Encoding DefaultEncoding = Encoding.GetEncoding("EUC-KR");
     private const StringComparison INV_CUL = StringComparison.InvariantCultureIgnoreCase;
 
     private readonly ILogger<ParserService> _logger;
@@ -58,13 +56,14 @@ public partial class ParserService : IParserService
     public async Task<ImmutableArray<CommonDropEntry>> GetCommonDropsAsync(TextReader sr,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(sr);
         var list = new List<CommonDropEntry>();
         while (await sr.ReadLineAsync(cancellationToken) is { } line)
         {
             ParseCommonDropAndAdd(line, list);
         }
 
-        return list.ToImmutableArray();
+        return [.. list];
     }
 
     public async Task<ImmutableArray<SkillData>> GetSkillsAsync(string path, CancellationToken token = default)
@@ -79,9 +78,8 @@ public partial class ParserService : IParserService
         var list = new List<SkillData>();
         await using var fs = file.CreateReadStream();
         using var sr = new StreamReader(fs);
-        while (!sr.EndOfStream)
+        while (await sr.ReadLineAsync(token).ConfigureAwait(false) is { } line)
         {
-            var line = await sr.ReadLineAsync(token).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(line) || !StartsWithNumberRegex().IsMatch(line)) continue;
 
             // parse line
@@ -139,15 +137,17 @@ public partial class ParserService : IParserService
 
         _logger.LogInformation("Loaded {Count} skills", list.Count);
 
-        return [..list];
+        return [.. list];
     }
 
-    public async Task<List<DataFileGroup>> ParseFileGroups(StreamReader sr, CancellationToken token = default)
+    public async Task<ImmutableArray<DataFileGroup>> ParseFileGroupsAsync(StreamReader sr,
+        CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(sr);
         var groups = new List<DataFileGroup>();
         DataFileGroup? currentGroup = null;
 
-        while (await sr.ReadLineAsync(token) is { } line && sr.EndOfStream == false)
+        while (await sr.ReadLineAsync(token) is { } line)
         {
             if (line.Trim().All(c => c == '\t') || string.IsNullOrWhiteSpace(line.Trim()))
             {
@@ -164,7 +164,7 @@ public partial class ParserService : IParserService
 
                 // remove empty or whitespace entries
                 line = SplitByWhitespaceOrTabRegex().Replace(line, " ");
-                currentGroup = new DataFileGroup {Name = line.Split()[1]};
+                currentGroup = new DataFileGroup { Name = line.Split()[1] };
             }
             else if (!string.IsNullOrWhiteSpace(line) && currentGroup is not null)
             {
@@ -196,11 +196,13 @@ public partial class ParserService : IParserService
             groups.Add(currentGroup);
         }
 
-        return groups;
+        return [.. groups];
     }
 
     public MonsterDropContainer? ParseMobGroup(DataFileGroup group, IItemManager itemManager)
     {
+        ArgumentNullException.ThrowIfNull(group);
+        ArgumentNullException.ThrowIfNull(itemManager);
         uint minKillCount = 0;
         uint levelLimit = 0;
 
@@ -245,7 +247,7 @@ public partial class ParserService : IParserService
 
         if (type.Equals("Kill", INV_CUL)) // MobItemGroup
         {
-            var entry = new MonsterItemGroup {MonsterProtoId = monsterProtoId, MinKillCount = minKillCount,};
+            var entry = new MonsterItemGroup { MonsterProtoId = monsterProtoId, MinKillCount = minKillCount, };
 
             foreach (var dropData in group.Data)
             {
@@ -284,7 +286,7 @@ public partial class ParserService : IParserService
 
         if (type.Equals("Drop", INV_CUL)) // DropItemGroup
         {
-            var entry = new DropItemGroup {MonsterProtoId = monsterProtoId,};
+            var drops = new List<DropItemGroup.Drop>();
 
             foreach (var dropData in group.Data)
             {
@@ -308,16 +310,19 @@ public partial class ParserService : IParserService
 
                 chance *= 10000.0f; // to make it 0-1000
 
-                entry.Drops.Add(new DropItemGroup.Drop {ItemProtoId = itemProtoId, Amount = count, Chance = chance});
+                drops.Add(new DropItemGroup.Drop { ItemProtoId = itemProtoId, Amount = count, Chance = chance });
             }
 
-            return entry;
+            return new DropItemGroup
+            {
+                MonsterProtoId = monsterProtoId,
+                Drops = [.. drops]
+            };
         }
 
         if (type.Equals("Limit", INV_CUL)) // LevelItemGroup
         {
-            var entry = new LevelItemGroup {LevelLimit = levelLimit};
-
+            var drops = new List<LevelItemGroup.Drop>();
             foreach (var dropData in group.Data)
             {
                 uint itemProtoId = uint.TryParse(dropData[1], InvNum, out var id) ? id : 0;
@@ -346,10 +351,14 @@ public partial class ParserService : IParserService
 
                 chance *= 10000.0f; // to make it 0-1000
 
-                entry.Drops.Add(new LevelItemGroup.Drop {ItemProtoId = itemProtoId, Amount = count, Chance = chance});
+                drops.Add(new LevelItemGroup.Drop { ItemProtoId = itemProtoId, Amount = count, Chance = chance });
             }
 
-            return entry;
+            return new LevelItemGroup
+            {
+                LevelLimit = levelLimit,
+                Drops = [.. drops]
+            };
         }
 
         return null;
@@ -416,7 +425,7 @@ public partial class ParserService : IParserService
         return result;
     }
 
-    private static void ParseCommonDropAndAdd(ReadOnlySpan<char> line, ICollection<CommonDropEntry> list)
+    private static void ParseCommonDropAndAdd(ReadOnlySpan<char> line, List<CommonDropEntry> list)
     {
         var trimmedLine = line.Trim();
         if (trimmedLine.StartsWith("PAWN")) return; // skip if first line - headers
@@ -505,18 +514,20 @@ public partial class ParserService : IParserService
     private static bool IsEmptyOrContainsNewlineOrTab(string str)
     {
         return string.IsNullOrEmpty(str)
-               || str.Contains("\n")
-               || str.Contains("\t")
-               || str.Contains("{")
-               || str.Contains("}");
+               || str.Contains('\n')
+               || str.Contains('\t')
+               || str.Contains('{')
+               || str.Contains('}');
     }
 
     [DebuggerDisplay("{Name} | {Fields.Count} - {Data.Count}")]
     public class DataFileGroup
     {
-        public string Name { get; set; }
+        public string Name { get; set; } = "";
         public Dictionary<string, string> Fields { get; } = new(StringComparer.InvariantCultureIgnoreCase);
+#pragma warning disable CA1002 // do not use lists - hard to implement correctly right now
         public List<List<string>> Data { get; } = new();
+#pragma warning restore CA1002
 
         public T? GetField<T>(string key)
         {

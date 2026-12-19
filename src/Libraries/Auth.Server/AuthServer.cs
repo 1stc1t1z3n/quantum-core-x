@@ -1,7 +1,6 @@
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
-using QuantumCore.Caching;
 using QuantumCore.Core.Networking;
 using QuantumCore.Extensions;
 using QuantumCore.Networking;
@@ -15,8 +14,8 @@ public class AuthServer : ServerBase<AuthConnection>
 
     public AuthServer([FromKeyedServices(HostingOptions.MODE_AUTH)] IPacketManager packetManager,
         ILogger<AuthServer> logger,
-        PluginExecutor pluginExecutor, IServiceProvider serviceProvider, ServerClock clock, ICacheManager cacheManager)
-        : base(packetManager, logger, pluginExecutor, serviceProvider, clock, HostingOptions.MODE_AUTH)
+        IServiceProvider serviceProvider, ServerClock clock, ICacheManager cacheManager)
+        : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_AUTH)
     {
         _logger = logger;
         _cacheManager = cacheManager;
@@ -27,7 +26,7 @@ public class AuthServer : ServerBase<AuthConnection>
         // Register auth server features
         RegisterNewConnectionListener(NewConnection);
 
-        var pong = await _cacheManager.Ping();
+        var pong = await _cacheManager.PingAsync();
         if (!pong)
         {
             _logger.LogError("Failed to ping redis server");

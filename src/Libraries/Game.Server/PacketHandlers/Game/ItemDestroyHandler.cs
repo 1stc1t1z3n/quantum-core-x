@@ -1,8 +1,7 @@
 using QuantumCore.API;
 using QuantumCore.API.PluginTypes;
-using QuantumCore.Caching;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets;
+using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
@@ -35,6 +34,6 @@ public class ItemDestroyHandler : IGamePacketHandler<ItemDestroy>
 
         player.RemoveItem(item);
         player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
-        await item.Destroy(_cacheManager, _itemRepository);
+        await item.DestroyAsync(_cacheManager, _itemRepository);
     }
 }

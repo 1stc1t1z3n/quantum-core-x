@@ -1,13 +1,10 @@
 using System.Collections.ObjectModel;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
-using QuantumCore.Caching;
 using QuantumCore.Core.Utils;
-using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Persistence;
 using Serilog;
-using ILogger = Microsoft.Extensions.Logging.ILogger;
 
 namespace QuantumCore.Game.PlayerUtils;
 
@@ -42,8 +39,8 @@ public class Inventory : IInventory
             if (position < 0) return null;
             if (position >= _width * _height) return null;
 
-            var x = (uint) (position % _width);
-            var y = (uint) (position / _width);
+            var x = (uint)(position % _width);
+            var y = (uint)(position / _width);
 
             return _grid.Get(x, y);
         }
@@ -53,8 +50,8 @@ public class Inventory : IInventory
             if (position < 0) return false;
             if (position >= _width * _height) return false;
 
-            var x = (uint) (position % _width);
-            var y = (uint) (position / _width);
+            var x = (uint)(position % _width);
+            var y = (uint)(position / _width);
 
             var item = _grid.Get(x, y);
             if (item is null) return false;
@@ -112,8 +109,8 @@ public class Inventory : IInventory
             if (position < 0) return false;
             if (position >= _width * _height) return false;
 
-            var x = (uint) (position % _width);
-            var y = (uint) (position / _width);
+            var x = (uint)(position % _width);
+            var y = (uint)(position / _width);
 
             return Place(item, x, y);
         }
@@ -123,8 +120,8 @@ public class Inventory : IInventory
             if (position < 0) return false;
             if (position >= _width * _height) return false;
 
-            var x = (uint) (position % _width);
-            var y = (uint) (position / _width);
+            var x = (uint)(position % _width);
+            var y = (uint)(position / _width);
 
             var proto = _itemManager.GetItem(item.ItemId);
             if (proto is null) return false;
@@ -172,10 +169,9 @@ public class Inventory : IInventory
     private ushort _height;
     private readonly List<ItemInstance> _items = new List<ItemInstance>();
     private readonly ICacheManager _cacheManager;
-    private readonly ILogger _logger;
     private readonly IItemRepository _itemRepository;
 
-    public Inventory(IItemManager itemManager, ICacheManager cacheManager, ILogger logger,
+    public Inventory(IItemManager itemManager, ICacheManager cacheManager,
         IItemRepository itemRepository, uint owner, WindowType window, ushort width, ushort height, ushort pages)
     {
         Owner = owner;
@@ -183,7 +179,6 @@ public class Inventory : IInventory
 
         _itemManager = itemManager;
         _cacheManager = cacheManager;
-        _logger = logger;
         _itemRepository = itemRepository;
         _width = width;
         _height = height;
@@ -199,7 +194,7 @@ public class Inventory : IInventory
         EquipmentWindow = new Equipment(Owner, Size);
     }
 
-    public async Task Load()
+    public async Task LoadAsync()
     {
         _items.Clear();
 
@@ -207,10 +202,10 @@ public class Inventory : IInventory
         // Redis snapshot are not silently lost. GetItems() uses the list as a fast-path
         // and skips the DB entirely when the list looks valid — deleting it here forces
         // the DB-authoritative rebuild path every time a player logs in.
-        await _cacheManager.Server.Del($"items:{Owner}:{(byte)Window}");
+        await _cacheManager.Server.DelAsync($"items:{Owner}:{(byte)Window}");
 
         var pageSize = _width * _height;
-        await foreach (var item in _itemRepository.GetItems(_cacheManager, Owner, Window))
+        await foreach (var item in _itemRepository.GetItemsAsync(_cacheManager, Owner, Window))
         {
             // Calculate page
             var page = item.Position / pageSize;
@@ -242,8 +237,9 @@ public class Inventory : IInventory
     /// </summary>
     /// <param name="item"></param>
     /// <returns>True if placement was successful. False if no space is available</returns>
-    public async Task<bool> PlaceItem(ItemInstance item)
+    public async Task<bool> PlaceItemAsync(ItemInstance item)
     {
+        ArgumentNullException.ThrowIfNull(item);
         for (var i = 0; i < _pages.Length; i++)
         {
             var page = _pages[i];
@@ -251,7 +247,7 @@ public class Inventory : IInventory
             var position = page.Place(item);
             if (position != -1)
             {
-                await item.Set(_cacheManager, Owner, Window, (uint) (position + i * _width * _height),
+                await item.SetAsync(_cacheManager, Owner, Window, (uint)(position + i * _width * _height),
                     _itemRepository);
                 _items.Add(item);
 
@@ -278,8 +274,9 @@ public class Inventory : IInventory
     /// <param name="item">Instance to place in inventory</param>
     /// <param name="position">Where to place it</param>
     /// <returns>True if placement was successful. May be false if the slot is occupied</returns>
-    public async Task<bool> PlaceItem(ItemInstance item, ushort position)
+    public async Task<bool> PlaceItemAsync(ItemInstance item, ushort position)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var pageSize = _width * _height;
         var page = position / pageSize;
         if (page >= _pages.Length)
@@ -290,7 +287,7 @@ public class Inventory : IInventory
         if (_pages[page].Place(item, position - page * pageSize))
         {
             _items.Add(item);
-            await item.Set(_cacheManager, Owner, Window, position, _itemRepository);
+            await item.SetAsync(_cacheManager, Owner, Window, position, _itemRepository);
             return true;
         }
 
@@ -299,6 +296,7 @@ public class Inventory : IInventory
 
     public void RemoveItem(ItemInstance item)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var pageSize = _width * _height;
         var page = item.Position / pageSize;
         if (page >= _pages.Length)
@@ -324,6 +322,7 @@ public class Inventory : IInventory
 
     public bool IsSpaceAvailable(ItemInstance item, ushort position)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var pageSize = _width * _height;
         var page = position / pageSize;
         if (page >= _pages.Length)
@@ -365,6 +364,7 @@ public class Inventory : IInventory
 
     public void SetEquipment(ItemInstance item, ushort position)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var equippedSuccesfully = EquipmentWindow.SetItem(item, position);
 
         if (equippedSuccesfully)
@@ -372,9 +372,10 @@ public class Inventory : IInventory
             OnSlotChanged?.Invoke(this, new SlotChangedEventArgs(item, _itemManager.GetWearSlot(item.ItemId)!.Value));
         }
     }
-        
+
     public void RemoveEquipment(ItemInstance item)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var removedSuccessfully = EquipmentWindow.RemoveItem(item);
 
         if (removedSuccessfully)
@@ -382,5 +383,4 @@ public class Inventory : IInventory
             OnSlotChanged?.Invoke(this, new SlotChangedEventArgs(null, _itemManager.GetWearSlot(item.ItemId)!.Value));
         }
     }
-
 }

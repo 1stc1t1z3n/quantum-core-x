@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Monsters;
@@ -18,7 +19,7 @@ using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Services;
 
-public class DropProvider : IDropProvider, ILoadable
+internal sealed class DropProvider : IDropProvider, ILoadable
 {
     private static readonly Encoding FileEncoding = Encoding.GetEncoding("EUC-KR");
     private readonly Dictionary<uint, MonsterItemGroup> _monsterDrops = new();
@@ -27,12 +28,6 @@ public class DropProvider : IDropProvider, ILoadable
     private const string COMMON_DROP_ITEM_FILE = "common_drop_item.txt";
     private const string ETC_DROP_ITEM_FILE = "etc_drop_item.txt";
     private const string MOB_DROP_ITEM_FILE = "mob_drop_item.txt";
-
-#if DEBUG
-    private const bool DROP_DEBUG = true;
-#else
-    private const bool DROP_DEBUG = false;
-#endif
 
     private readonly ILogger<DropProvider> _logger;
     private readonly IItemManager _itemManager;
@@ -43,6 +38,7 @@ public class DropProvider : IDropProvider, ILoadable
     public DropProvider(ILogger<DropProvider> logger, IOptions<GameOptions> gameOptions, IItemManager itemManager,
         IParserService parserService, IFileProvider fileProvider)
     {
+        ArgumentNullException.ThrowIfNull(gameOptions);
         _logger = logger;
         _options = gameOptions.Value.Drops;
         _itemManager = itemManager;
@@ -165,7 +161,7 @@ public class DropProvider : IDropProvider, ILoadable
         await using var fs = file.CreateReadStream();
         using var sr = new StreamReader(fs, FileEncoding);
         var parsedGroups = new List<MonsterDropContainer>();
-        var mobGroups = await _parserService.ParseFileGroups(sr, token);
+        var mobGroups = await _parserService.ParseFileGroupsAsync(sr, token);
 
         foreach (var mobGroup in mobGroups)
         {
@@ -202,21 +198,21 @@ public class DropProvider : IDropProvider, ILoadable
             _itemDrops[dropItem.MonsterProtoId] = dropItem;
         }
 
-        LevelDrops = [..parsedGroups.OfType<LevelItemGroup>()];
+        LevelDrops = [.. parsedGroups.OfType<LevelItemGroup>()];
 
-        _logger.LogDebug("Found {Count:D} group drops", parsedGroups.Count());
+        _logger.LogDebug("Found {Count:D} group drops", parsedGroups.Count);
     }
 
     #endregion
 
     public (int deltaPercentage, int dropRange) CalculateDropPercentages(IPlayerEntity player, MonsterEntity monster)
     {
-        var deltaPercentage = 0;
-        var dropRange = 0;
+        ArgumentNullException.ThrowIfNull(monster);
+        ArgumentNullException.ThrowIfNull(player);
 
         var levelDropDelta = (int)(monster.GetPoint(EPoint.LEVEL) + 15 - player.GetPoint(EPoint.LEVEL));
 
-        deltaPercentage = monster is { IsStone: false, Rank: >= EMonsterLevel.BOSS }
+        var deltaPercentage = monster is { IsStone: false, Rank: >= EMonsterLevel.BOSS }
             ? (int)_options.Delta.Boss[MathUtils.MinMax(0, levelDropDelta, _options.Delta.Boss.Count - 1)]
             : (int)_options.Delta.Normal[MathUtils.MinMax(0, levelDropDelta, _options.Delta.Normal.Count - 1)];
 
@@ -267,7 +263,7 @@ public class DropProvider : IDropProvider, ILoadable
 
         var empireBonusDrop = 0; // todo: implement server / empire rates
 
-        dropRange = 4_000_000;
+        var dropRange = 4_000_000;
         dropRange = dropRange * 100 / (100 + empireBonusDrop + bonus + itemDropBonus);
 
         return (deltaPercentage, dropRange);
@@ -275,9 +271,11 @@ public class DropProvider : IDropProvider, ILoadable
 
     #region Drop Calculations
 
-    public List<ItemInstance> CalculateCommonDropItems(IPlayerEntity player, MonsterEntity monster, int delta,
+    public ImmutableArray<ItemInstance> CalculateCommonDropItems(IPlayerEntity player, MonsterEntity monster, int delta,
         int range)
     {
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
 
         var commonDrops = this.GetPossibleCommonDropsForPlayer(player);
@@ -286,10 +284,10 @@ public class DropProvider : IDropProvider, ILoadable
             var percent = (drop.Chance * delta) / 100;
             var target = CoreRandom.GenerateInt32(1, range + 1);
 
-            if (DROP_DEBUG)
+            if (_logger.IsEnabled(LogLevel.Debug))
             {
                 var realPercent = percent / range * 100;
-                _logger.LogTrace("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
+                _logger.LogDebug("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
                     monster.Proto.TranslatedName, monster.Proto.Id, realPercent);
             }
 
@@ -319,11 +317,12 @@ public class DropProvider : IDropProvider, ILoadable
             }
         }
 
-        return items;
+        return [.. items];
     }
 
-    public List<ItemInstance> CalculateDropItemGroupItems(MonsterEntity monster, int delta, int range)
+    public ImmutableArray<ItemInstance> CalculateDropItemGroupItems(MonsterEntity monster, int delta, int range)
     {
+        ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
 
         var mobItemGroupDrops = GetDropItemsGroupForMob(monster.Proto.Id);
@@ -334,10 +333,10 @@ public class DropProvider : IDropProvider, ILoadable
                 var percent = drop.Chance * delta / 100;
                 var target = CoreRandom.GenerateInt32(1, range + 1);
 
-                if (DROP_DEBUG)
+                if (_logger.IsEnabled(LogLevel.Debug))
                 {
                     var realPercent = percent / range * 100;
-                    _logger.LogTrace("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
+                    _logger.LogDebug("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
                         monster.Proto.TranslatedName, monster.Proto.Id, realPercent);
                 }
 
@@ -367,24 +366,25 @@ public class DropProvider : IDropProvider, ILoadable
             }
         }
 
-        return items;
+        return [.. items];
     }
 
-    public List<ItemInstance> CalculateMobDropItemGroupItems(IPlayerEntity player, MonsterEntity monster, int delta,
+    public ImmutableArray<ItemInstance> CalculateMobDropItemGroupItems(IPlayerEntity player, MonsterEntity monster,
+        int delta,
         int range)
     {
-        var items = new List<ItemInstance>();
-
+        ArgumentNullException.ThrowIfNull(monster);
         var mobDrops = this.GetPossibleMobDropsForPlayer(monster.Proto.Id);
-        if (mobDrops is not { IsEmpty: false }) return items;
+        if (mobDrops is not { IsEmpty: false }) return [];
 
+        var items = new List<ItemInstance>();
         var percent = 40000 * delta / mobDrops.MinKillCount;
         var target = CoreRandom.GenerateInt32(1, range + 1);
 
-        if (DROP_DEBUG)
+        if (_logger.IsEnabled(LogLevel.Debug))
         {
             var realPercent = (float)percent / range * 100;
-            _logger.LogTrace("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
+            _logger.LogDebug("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
                 monster.Proto.TranslatedName, monster.Proto.Id, realPercent);
         }
 
@@ -405,11 +405,13 @@ public class DropProvider : IDropProvider, ILoadable
             }
         }
 
-        return items;
+        return [.. items];
     }
 
-    public List<ItemInstance> CalculateLevelDropItems(IPlayerEntity player, MonsterEntity monster, int delta, int range)
+    public ImmutableArray<ItemInstance> CalculateLevelDropItems(IPlayerEntity player, MonsterEntity monster, int delta,
+        int range)
     {
+        ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
 
         var levelDrops = this.GetPossibleLevelDropsForPlayer(player);
@@ -421,10 +423,10 @@ public class DropProvider : IDropProvider, ILoadable
                 var percent = drop.Chance;
                 var target = CoreRandom.GenerateInt32(1, 1_000_000 + 1);
 
-                if (DROP_DEBUG)
+                if (_logger.IsEnabled(LogLevel.Debug))
                 {
                     var realPercent = percent / range * 100;
-                    _logger.LogTrace("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
+                    _logger.LogDebug("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
                         monster.Proto.TranslatedName, monster.Proto.Id, realPercent);
                 }
 
@@ -446,11 +448,12 @@ public class DropProvider : IDropProvider, ILoadable
             }
         }
 
-        return items;
+        return [.. items];
     }
 
-    public List<ItemInstance> CalculateEtcDropItems(MonsterEntity monster, int delta, int range)
+    public ImmutableArray<ItemInstance> CalculateEtcDropItems(MonsterEntity monster, int delta, int range)
     {
+        ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
         var etcDrops = EtcDrops.Where(x => x.ItemProtoId == monster.Proto.DropItemId);
         foreach (var drop in etcDrops)
@@ -458,10 +461,10 @@ public class DropProvider : IDropProvider, ILoadable
             var percent = drop.Multiplier * delta / 100;
             var target = CoreRandom.GenerateInt32(1, range + 1);
 
-            if (DROP_DEBUG)
+            if (_logger.IsEnabled(LogLevel.Debug))
             {
                 var realPercent = percent / range * 100;
-                _logger.LogTrace("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
+                _logger.LogDebug("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
                     monster.Proto.TranslatedName, monster.Proto.Id, realPercent);
             }
 
@@ -482,7 +485,7 @@ public class DropProvider : IDropProvider, ILoadable
             }
         }
 
-        return items;
+        return [.. items];
     }
 
     private (int SpiritStoneId, int Chance) DetermineDropMetinStone(MonsterEntity monster)
@@ -531,8 +534,9 @@ public class DropProvider : IDropProvider, ILoadable
         return (spiritStoneId, stoneInfo.DropChance);
     }
 
-    public List<ItemInstance> CalculateMetinDropItems(MonsterEntity monster, int delta, int range)
+    public ImmutableArray<ItemInstance> CalculateMetinDropItems(MonsterEntity monster, int delta, int range)
     {
+        ArgumentNullException.ThrowIfNull(monster);
         if (!monster.IsStone) return [];
 
         var (spiritStoneId, chance) = DetermineDropMetinStone(monster);
@@ -542,10 +546,10 @@ public class DropProvider : IDropProvider, ILoadable
         var percent = chance * delta * 400;
         var target = CoreRandom.GenerateInt32(1, range + 1);
 
-        if (DROP_DEBUG)
+        if (_logger.IsEnabled(LogLevel.Debug))
         {
             var realPercent = percent / range * 100;
-            _logger.LogTrace("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
+            _logger.LogDebug("Drop chance for {Name} ({MobProtoId}) is {RealPercent}%",
                 monster.Proto.TranslatedName, monster.Proto.Id, realPercent);
         }
 

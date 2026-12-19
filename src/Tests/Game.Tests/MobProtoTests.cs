@@ -25,7 +25,7 @@ public class MobProtoTests
             {
                 var mock = Substitute.For<IFileProvider>();
                 mock.GetFileInfo(Arg.Any<string>()).ReturnsForAnyArgs(call =>
-                    new PhysicalFileInfo(new FileInfo(Path.Combine("Fixtures", call.Arg<string>()))));
+                    new PhysicalFileInfo(new FileInfo(Path.Combine("Fixtures", call.Arg<string>()!))));
                 return mock;
             })
             .BuildServiceProvider()
@@ -33,9 +33,9 @@ public class MobProtoTests
     }
 
     [Fact]
-    public async Task CanRead()
+    public async Task CanReadAsync()
     {
-        await _monsterManager.LoadAsync();
+        await _monsterManager.LoadAsync(TestContext.Current.CancellationToken);
         var monsters = _monsterManager.GetMonsters();
         // map to another type so we don't include any library properties
         new MonsterData
@@ -81,7 +81,7 @@ public class MobProtoTests
             DrainSp = monsters[0].DrainSp,
             MonsterColor = monsters[0].MonsterColor,
             PolymorphItemId = monsters[0].PolymorphItemId,
-            Skills = monsters[0].Skills.Select(x => new MonsterSkillData { Id = x.Id, Level = x.Level }).ToList(),
+            Skills = [.. monsters[0].Skills.Select(x => new MonsterSkillData { Id = x.Id, Level = x.Level })],
             BerserkPoint = monsters[0].BerserkPoint,
             StoneSkinPoint = monsters[0].StoneSkinPoint,
             GodSpeedPoint = monsters[0].GodSpeedPoint,

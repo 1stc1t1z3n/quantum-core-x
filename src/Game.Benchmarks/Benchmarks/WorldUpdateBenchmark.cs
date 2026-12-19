@@ -12,11 +12,10 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
-using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
 using QuantumCore.Caching.Extensions;
 using QuantumCore.Extensions;
 using QuantumCore.Game;
@@ -24,13 +23,13 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
-using Weikio.PluginFramework.Catalogs;
 
 namespace Game.Benchmarks.Benchmarks;
 
 [MemoryDiagnoser]
 [MediumRunJob]
-public class WorldUpdateBenchmark
+#pragma warning disable CA1063 // implement IDisposable correctly - not requried here
+public class WorldUpdateBenchmark : IDisposable
 {
     [Params(0, 100, 1000)] public int _mobAmount;
 
@@ -39,6 +38,8 @@ public class WorldUpdateBenchmark
     private World _world = null!;
     private readonly FakeTimeProvider _timeProvider = new();
     private ServerClock _clock = null!;
+    private GameServer _server = null!;
+    private static readonly string[] returnThis = ["maps:test_map"];
 
     [GlobalSetup]
     public void GlobalSetup()
@@ -49,7 +50,7 @@ public class WorldUpdateBenchmark
         var services = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IConfiguration>(_ => config)
-            .AddCoreServices(new EmptyPluginCatalog(), config)
+            .AddCoreServices(config)
             .AddQuantumCoreCaching()
             .AddGameCaching()
             .AddQuantumCoreDatabase(HostingOptions.MODE_GAME)
@@ -57,49 +58,48 @@ public class WorldUpdateBenchmark
             .Replace(new ServiceDescriptor(typeof(IAtlasProvider), provider =>
             {
                 var mock = Substitute.For<IAtlasProvider>();
-                mock.GetAsync(Arg.Any<IWorld>()).Returns(
-                    callInfo => new[]
-                    {
-                        new Map(provider.GetRequiredService<IMonsterManager>(),
-                            provider.GetRequiredService<IAnimationManager>(),
-                            provider.GetRequiredService<ICacheManager>(), callInfo.Arg<IWorld>(),
-                            provider.GetRequiredService<ILogger<Map>>(),
-                            provider.GetRequiredService<ISpawnPointProvider>(),
-                            provider.GetRequiredService<IMapAttributeProvider>(),
-                            provider.GetRequiredService<IDropProvider>(),
-                            provider.GetRequiredService<IItemManager>(),
-                            provider.GetRequiredService<IServerBase>(),
-                            "test_map", new Coordinates(), 1024, 1024, null, provider
-                        )
-                    });
+                mock.GetAsync(Arg.Any<IWorld>()).Returns(callInfo =>
+                [
+                    new Map(provider.GetRequiredService<IMonsterManager>(),
+                        provider.GetRequiredService<IAnimationManager>(),
+                        provider.GetRequiredService<ICacheManager>(), callInfo.Arg<IWorld>()!,
+                        provider.GetRequiredService<ILogger<Map>>(),
+                        provider.GetRequiredService<ISpawnPointProvider>(),
+                        provider.GetRequiredService<IMapAttributeProvider>(),
+                        provider.GetRequiredService<IDropProvider>(),
+                        provider.GetRequiredService<IServerBase>(),
+                        "test_map", new Coordinates(), 1024, 1024, null, provider
+                    )
+                ]);
 
                 return mock;
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(ICacheManager), _ =>
             {
                 var mock = Substitute.For<ICacheManager>();
-                mock.Keys("maps:*").Returns(new[] {"maps:test_map"});
+                mock.KeysAsync("maps:*").Returns(returnThis);
                 mock.Subscribe().Returns(Substitute.For<IRedisSubscriber>());
                 return mock;
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(ISpawnPointProvider), _ =>
             {
                 var mock = Substitute.For<ISpawnPointProvider>();
-                mock.GetSpawnPointsForMap("test_map").Returns(Enumerable
-                    .Range(0, _mobAmount)
-                    .Select(_ =>
-                        new SpawnPoint
-                        {
-                            Chance = 100,
-                            Type = ESpawnPointType.MONSTER,
-                            Monster = 42,
-                            X = 1,
-                            Y = 1,
-                            RangeX = 0,
-                            RangeY = 0
-                        }
-                    )
-                    .ToArray()
+                mock.GetSpawnPointsForMapAsync("test_map").Returns([
+                        .. Enumerable
+                            .Range(0, _mobAmount)
+                            .Select(_ =>
+                                new SpawnPoint
+                                {
+                                    Chance = 100,
+                                    Type = ESpawnPointType.MONSTER,
+                                    Monster = 42,
+                                    X = 1,
+                                    Y = 1,
+                                    RangeX = 0,
+                                    RangeY = 0
+                                }
+                            )
+                    ]
                 );
                 return mock;
             }, ServiceLifetime.Singleton))
@@ -112,15 +112,18 @@ public class WorldUpdateBenchmark
             .Replace(new ServiceDescriptor(typeof(IMonsterManager), _ =>
             {
                 var mock = Substitute.For<IMonsterManager>();
-                mock.GetMonster(42).Returns(new MonsterData {Type = (byte)EEntityType.MONSTER});
+                mock.GetMonster(42).Returns(new MonsterData { Type = (byte)EEntityType.MONSTER });
                 return mock;
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .BuildServiceProvider();
         _clock = services.GetRequiredService<ServerClock>();
         _world = ActivatorUtilities.CreateInstance<World>(services);
-        ActivatorUtilities.CreateInstance<GameServer>(services); // for setting the singleton GameServer.Instance
+        _server = ActivatorUtilities
+            .CreateInstance<GameServer>(services); // for setting the singleton GameServer.Instance
+#pragma warning disable VSTHRD002 // await
         _world.LoadAsync().Wait();
+#pragma warning restore VSTHRD002
 
         foreach (var i in Enumerable.Range(0, _playerAmount))
         {
@@ -130,13 +133,15 @@ public class WorldUpdateBenchmark
             };
             var conn = Substitute.For<IGameConnection>();
             conn.BoundIpAddress.Returns(IPAddress.Loopback);
+#pragma warning disable CA2000 // dispose
             var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(services, _world, player, conn);
+#pragma warning restore CA2000
             _world.SpawnEntity(entity);
         }
 
         foreach (var e in _world.GetMapAt(0, 0)!.Entities)
         {
-            e?.Goto(0, 0, Tick(0).Timestamp);
+            e.Goto(0, 0, Tick(0).Timestamp);
         }
 
         _world.Update(Tick(0.2)); // spawn entities
@@ -155,4 +160,6 @@ public class WorldUpdateBenchmark
         var now = _clock.Now;
         return new TickContext(_clock, delta, now);
     }
+
+    public void Dispose() => _server.Dispose();
 }

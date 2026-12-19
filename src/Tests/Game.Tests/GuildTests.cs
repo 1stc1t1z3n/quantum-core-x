@@ -1,7 +1,9 @@
 ﻿using AwesomeAssertions;
+using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using QuantumCore;
 using QuantumCore.API;
@@ -15,10 +17,10 @@ namespace Game.Tests;
 public class GuildTests
 {
     [Fact]
-    public async Task AddExperience_Clean()
+    public async Task AddExperience_CleanAsync()
     {
-        var gm = await SetupGuild();
-        var guild = await gm.AddExperienceAsync(1, 600_000);
+        var gm = await SetupGuildAsync();
+        var guild = await gm.AddExperienceAsync(1, 600_000, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
             Level = 2,
@@ -45,11 +47,11 @@ public class GuildTests
     }
 
     [Fact]
-    public async Task AddExperience_Existing()
+    public async Task AddExperience_ExistingAsync()
     {
-        var gm = await SetupGuild();
-        await gm.AddExperienceAsync(1, 300_000);
-        var guild = await gm.AddExperienceAsync(1, 600_000);
+        var gm = await SetupGuildAsync();
+        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
+        var guild = await gm.AddExperienceAsync(1, 600_000, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
             Level = 2,
@@ -76,11 +78,11 @@ public class GuildTests
     }
 
     [Fact]
-    public async Task AddExperience_Existing_AddPerfect()
+    public async Task AddExperience_Existing_AddPerfectAsync()
     {
-        var gm = await SetupGuild();
-        await gm.AddExperienceAsync(1, 300_000);
-        var guild = await gm.AddExperienceAsync(1, 300_000);
+        var gm = await SetupGuildAsync();
+        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
+        var guild = await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
             Level = 2,
@@ -106,7 +108,7 @@ public class GuildTests
             .Including(x => x.Members));
     }
 
-    private static async Task<IGuildManager> SetupGuild()
+    private static async Task<IGuildManager> SetupGuildAsync()
     {
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddOptions<DatabaseOptions>(HostingOptions.MODE_GAME).Configure(x =>
@@ -124,6 +126,7 @@ public class GuildTests
         var services = serviceCollection
             .AddLogging()
             .AddGameDatabase()
+            .AddSingleton(Substitute.For<IHostEnvironment>())
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .AddSingleton(guildExperienceManager)
             .AddSingleton<IGuildManager, GuildManager>()

@@ -1,7 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
-using QuantumCore.Game.Packets;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -37,6 +37,6 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
         }
 
         _logger.LogInformation("Item give to {Entity}", entity);
-        await GameEventManager.OnNpcGive(entity.EntityClass, player, item);
+        await GameEventManager.OnNpcGiveAsync(entity.EntityClass, player, item);
     }
 }

@@ -1,16 +1,14 @@
 using System.Collections.Concurrent;
-using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using EnumsNET;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
-using QuantumCore.API.Game.Types.Monsters;
-using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
@@ -39,7 +37,6 @@ public class Map : IMap
     public IWorld World => _world;
     public IReadOnlyCollection<IEntity> Entities => _entities;
 
-    private readonly ObservableGauge<int> _entityGauge;
     private readonly List<IEntity> _entities = new();
     private readonly QuadTree _quadTree;
     private readonly List<SpawnPoint> _spawnPoints = new();
@@ -56,14 +53,13 @@ public class Map : IMap
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
-    private readonly IItemManager _itemManager;
     private readonly IServerBase _server;
     private readonly IServiceProvider _serviceProvider;
     private IMapAttributeSet? _attributes;
 
     public Map(IMonsterManager monsterManager, IAnimationManager animationManager, ICacheManager cacheManager,
         IWorld world, ILogger logger, ISpawnPointProvider spawnPointProvider,
-        IMapAttributeProvider attributeProvider, IDropProvider dropProvider, IItemManager itemManager,
+        IMapAttributeProvider attributeProvider, IDropProvider dropProvider,
         IServerBase server, string name, Coordinates position, uint width, uint height,
         TownCoordinates? townCoordinates, IServiceProvider serviceProvider)
     {
@@ -75,7 +71,6 @@ public class Map : IMap
         _spawnPointProvider = spawnPointProvider;
         _attributeProvider = attributeProvider;
         _dropProvider = dropProvider;
-        _itemManager = itemManager;
         _server = server;
         _serviceProvider = serviceProvider;
         Name = name;
@@ -95,30 +90,30 @@ public class Map : IMap
 
         _quadTree = new QuadTree((int)position.X, (int)position.Y, (int)(width * MAP_UNIT),
             (int)(height * MAP_UNIT), 20);
-        _entityGauge = GameServer.Meter.CreateObservableGauge($"Map:{name}:EntityCount", () => Entities.Count);
+        GameServer.Meter.CreateObservableGauge($"Map:{name}:EntityCount", () => Entities.Count);
     }
 
-    public async Task Initialize()
+    public async Task InitializeAsync()
     {
         _logger.LogDebug("Load map {Name} at {Position} (size {Width}x{Height})", Name, Position, Width, Height);
 
-        await _cacheManager.Set($"maps:{Name}", $"{_server.AdvertisedIpAddress}:{_server.Port}");
-        await _cacheManager.Publish("maps", $"{Name} {_server.AdvertisedIpAddress}:{_server.Port}");
+        await _cacheManager.SetAsync($"maps:{Name}", $"{_server.AdvertisedIpAddress}:{_server.Port}");
+        await _cacheManager.PublishAsync("maps", $"{Name} {_server.AdvertisedIpAddress}:{_server.Port}");
 
         var loadAttributesTask = _attributeProvider.GetAttributesAsync(Name, Position, Width, Height);
-        var loadSpawnPointsTask = _spawnPointProvider.GetSpawnPointsForMap(Name);
-            
+        var loadSpawnPointsTask = _spawnPointProvider.GetSpawnPointsForMapAsync(Name);
+
         await Task.WhenAll(loadAttributesTask, loadSpawnPointsTask);
 
-        _attributes = loadAttributesTask.Result;
-        _spawnPoints.AddRange(loadSpawnPointsTask.Result);
+        _attributes = await loadAttributesTask;
+        _spawnPoints.AddRange(await loadSpawnPointsTask);
 
         _logger.LogDebug("Loaded {SpawnPointsCount} spawn points for map {MapName}", _spawnPoints.Count, Name);
 
         // Populate map
         foreach (var spawnPoint in _spawnPoints)
         {
-            var monsterGroup = new MonsterGroup {SpawnPoint = spawnPoint};
+            var monsterGroup = new MonsterGroup { SpawnPoint = spawnPoint };
             SpawnGroup(monsterGroup);
         }
     }
@@ -250,14 +245,14 @@ public class Map : IMap
                 var groupCollection = _world.GetGroupCollection(spawnPoint.Monster);
                 if (groupCollection is not null)
                 {
-                    var index = Random.Shared.Next(0, groupCollection.Groups.Count);
+                    var index = RandomNumberGenerator.GetInt32(0, groupCollection.Groups.Length);
                     var collectionGroup = groupCollection.Groups[index];
                     var group = _world.GetGroup(collectionGroup.Id);
                     if (group is not null)
                     {
                         if (collectionGroup.Probability < 1)
                         {
-                            var rand = Random.Shared.NextSingle();
+                            var rand = RandomNumberGenerator.GetInt32(1, 100_000_001) / 100_000_000f;
                             if (rand > collectionGroup.Probability)
                             {
                                 SpawnGroup(groupInstance, spawnPoint, group);
@@ -272,26 +267,26 @@ public class Map : IMap
 
                 break;
             case ESpawnPointType.GROUP:
+            {
+                var group = _world.GetGroup(spawnPoint.Monster);
+                if (group is not null)
                 {
-                    var group = _world.GetGroup(spawnPoint.Monster);
-                    if (group is not null)
-                    {
-                        SpawnGroup(groupInstance, spawnPoint, group);
-                    }
-
-                    break;
+                    SpawnGroup(groupInstance, spawnPoint, group);
                 }
+
+                break;
+            }
             case ESpawnPointType.MONSTER:
-                {
-                    if (!TrySpawnMonster(spawnPoint.Monster, spawnPoint, out var monster))
-                        break;
-
-                    spawnPoint.CurrentGroup = groupInstance;
-                    groupInstance.Monsters.Add(monster);
-                    monster.Group = groupInstance;
-
+            {
+                if (!TrySpawnMonster(spawnPoint.Monster, spawnPoint, out var monster))
                     break;
-                }
+
+                spawnPoint.CurrentGroup = groupInstance;
+                groupInstance.Monsters.Add(monster);
+                monster.Group = groupInstance;
+
+                break;
+            }
             default:
                 _logger.LogWarning("Unknown spawn point type: {SpawnPointType}", spawnPoint.Type);
                 break;
@@ -321,14 +316,14 @@ public class Map : IMap
     {
         monster = new MonsterEntity(_monsterManager, _dropProvider, _animationManager, _serviceProvider, this,
             _logger,
-            _itemManager,
             id,
             0,
             0
         );
 
         var ignoreAttrCheck =
-            (EEntityType)monster.Proto.Type is EEntityType.NPC or EEntityType.WARP or EEntityType.GOTO or EEntityType.METIN_STONE;
+            (EEntityType)monster.Proto.Type is EEntityType.NPC or EEntityType.WARP
+            or EEntityType.GOTO or EEntityType.METIN_STONE; // TODO: mining ore
 
         var foundValidPositionAttr = ignoreAttrCheck;
 
@@ -357,11 +352,13 @@ public class Map : IMap
 
         if (!foundValidPositionAttr)
         {
-            _logger.LogWarning("Cannot spawn mob on {Map}: failed to find spawn position with valid attr for {MonsterName} (id={MonsterId} {SpawnPointSummary})",
-                Name, monster.Proto.TranslatedName, id, $"x={spawnPoint.X} y={spawnPoint.Y}, rangeX={spawnPoint.RangeX} rangeY={spawnPoint.RangeY}");
+            _logger.LogWarning(
+                "Cannot spawn mob on {Map}: failed to find spawn position with valid attr for {MonsterName} (id={MonsterId} {SpawnPointSummary})",
+                Name, monster.Proto.TranslatedName, id,
+                $"x={spawnPoint.X} y={spawnPoint.Y}, rangeX={spawnPoint.RangeX} rangeY={spawnPoint.RangeY}");
             return false;
         }
-            
+
         if (monster.Proto.AiFlag.HasFlag(EAiFlags.NO_MOVE))
         {
             var compassDirection = (int)spawnPoint.Direction - 1;
@@ -389,6 +386,7 @@ public class Map : IMap
 
     public void EnqueueGroupRespawn(MonsterGroup group)
     {
+        ArgumentNullException.ThrowIfNull(group);
         if (group.SpawnPoint is null) return;
 
         EventSystem.EnqueueEvent(() =>
@@ -447,6 +445,6 @@ public class Map : IMap
 
     public IEntity? GetEntity(uint vid)
     {
-        return _entities?.Find(e => e.Vid == vid);
+        return _entities.Find(e => e.Vid == vid);
     }
 }

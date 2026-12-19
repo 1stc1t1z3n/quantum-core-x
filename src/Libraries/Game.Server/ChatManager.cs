@@ -1,14 +1,15 @@
 ﻿using QuantumCore.API;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
-using QuantumCore.Game.Packets;
+using QuantumCore.API.Packets;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game;
 
-public class ChatManager : IChatManager, ILoadable
+internal sealed class ChatManager : IChatManager, ILoadable
 {
+    private readonly IGameServer _gameServer;
     private readonly IRedisStore _cacheManager;
 
     private struct ChatMessage
@@ -21,8 +22,10 @@ public class ChatManager : IChatManager, ILoadable
     private IRedisSubscriber? _subscriber;
     private Guid _id;
 
-    public ChatManager(ICacheManager cacheManager)
+    public ChatManager(ICacheManager cacheManager, IGameServer gameServer)
     {
+        ArgumentNullException.ThrowIfNull(cacheManager);
+        _gameServer = gameServer;
         _cacheManager = cacheManager.Server;
     }
 
@@ -56,7 +59,7 @@ public class ChatManager : IChatManager, ILoadable
         };
 
         // Send message to all connections in the game phase
-        GameServer.Instance.ForAllConnections(connection =>
+        _gameServer.ForAllConnections(connection =>
         {
             if (connection.Phase != EPhase.GAME)
             {
@@ -69,6 +72,7 @@ public class ChatManager : IChatManager, ILoadable
 
     public void Talk(IEntity entity, string message)
     {
+        ArgumentNullException.ThrowIfNull(entity);
         var packet = new ChatOutcoming
         {
             MessageType = ChatMessageType.NORMAL, Vid = entity.Vid, Empire = entity.Empire, Message = message
@@ -88,7 +92,7 @@ public class ChatManager : IChatManager, ILoadable
         }
     }
 
-    public async Task Shout(string message)
+    public async Task ShoutAsync(string message)
     {
         var chat = new ChatOutcoming
         {
@@ -99,7 +103,7 @@ public class ChatManager : IChatManager, ILoadable
         };
 
         // Send message to all connections in the game phase
-        GameServer.Instance.ForAllConnections(connection =>
+        _gameServer.ForAllConnections(connection =>
         {
             if (connection.Phase != EPhase.GAME)
             {
@@ -110,11 +114,11 @@ public class ChatManager : IChatManager, ILoadable
         });
 
         // Broadcast message to all cores
-        await _cacheManager.Publish("chat",
-            new ChatMessage {Type = ChatMessageType.SHOUT, Message = message, OwnerCore = _id});
+        await _cacheManager.PublishAsync("chat",
+            new ChatMessage { Type = ChatMessageType.SHOUT, Message = message, OwnerCore = _id });
     }
 
-    public Task Notice(string message, bool big = false)
+    public Task NoticeAsync(string message, bool big = false)
     {
         var chat = new ChatOutcoming
         {
@@ -124,10 +128,12 @@ public class ChatManager : IChatManager, ILoadable
             Message = message
         };
 
-        GameServer.Instance.ForAllConnections(connection =>
+        _gameServer.ForAllConnections(connection =>
         {
             if (connection.Phase == EPhase.GAME)
+            {
                 connection.Send(chat);
+            }
         });
 
         return Task.CompletedTask;

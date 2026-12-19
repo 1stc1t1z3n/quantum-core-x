@@ -1,6 +1,6 @@
 ﻿using AwesomeAssertions;
+using Core.Persistence;
 using Data.Auth.Tests.Fixtures;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -15,7 +15,6 @@ using QuantumCore.Caching.Extensions;
 using Serilog;
 using Testcontainers.Redis;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Data.Auth.Tests;
 
@@ -27,14 +26,13 @@ public class AccountManagerTests : IClassFixture<RedisFixture>, IClassFixture<Da
     private readonly ICacheManager _cacheManager;
     private readonly AsyncServiceScope _scope;
 
-    public AccountManagerTests(ITestOutputHelper outputHelper, RedisFixture redisFixture,
-        DatabaseFixture databaseFixture)
+    public AccountManagerTests(RedisFixture redisFixture, DatabaseFixture databaseFixture)
     {
         var services = new ServiceCollection()
             .AddLogging(cfg => cfg
                 .ClearProviders()
                 .AddSerilog(new LoggerConfiguration()
-                    .WriteTo.TestOutput(outputHelper)
+                    .WriteTo.Console()
                     .CreateLogger()))
             .AddAuthDatabase()
             .AddQuantumCoreCaching()
@@ -56,26 +54,24 @@ public class AccountManagerTests : IClassFixture<RedisFixture>, IClassFixture<Da
         _accountRepository = _scope.ServiceProvider.GetRequiredService<IAccountRepository>();
     }
 
-    public Task InitializeAsync()
+    public ValueTask InitializeAsync()
     {
-        return Task.CompletedTask;
+        return ValueTask.CompletedTask;
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        var keys = await _cacheManager.Keys("*");
+        var keys = await _cacheManager.KeysAsync("*");
         foreach (var key in keys)
         {
-            await _cacheManager.Del(key);
+            await _cacheManager.DelAsync(key);
         }
 
-        var db = _scope.ServiceProvider.GetRequiredService<AuthDbContext>();
-        await db.AccountStatus.ExecuteDeleteAsync();
         await _scope.DisposeAsync();
     }
 
     [Fact]
-    public async Task CreateAccount()
+    public async Task CreateAccountAsync()
     {
         var account = await _accountManager.CreateAsync("testificate", "testificate", "some@gmail.com", "1234567");
 
@@ -113,7 +109,7 @@ public class AccountManagerTests : IClassFixture<RedisFixture>, IClassFixture<Da
     }
 
     [Fact]
-    public async Task CreateAccount_DuplicateUserName()
+    public async Task CreateAccount_DuplicateUserNameAsync()
     {
         var accountRepositoryMock = Substitute.For<IAccountRepository>();
         accountRepositoryMock.FindByNameAsync("testificate").Returns(new AccountData());

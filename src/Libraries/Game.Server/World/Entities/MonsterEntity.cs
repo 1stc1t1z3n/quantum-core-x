@@ -9,8 +9,8 @@ using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Game.World.AI;
+using QuantumCore.API.Packets;
 using QuantumCore.Core.Utils;
-using QuantumCore.Game.Packets;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.AI;
 
@@ -21,15 +21,12 @@ public class MonsterEntity : Entity
     private readonly IDropProvider _dropProvider;
     private readonly ILogger _logger;
     public override EEntityType Type => EEntityType.MONSTER;
-    public bool IsStone => Proto.Type == (byte)EEntityType.METIN_STONE;
+    public bool IsStone => Proto.Type == EEntityType.METIN_STONE;
     public EMonsterLevel Rank => (EMonsterLevel)Proto.Rank;
 
     public override IEntity? Target
     {
-        get
-        {
-            return (_behaviour as SimpleBehaviour)?.Target;
-        }
+        get { return (_behaviour as SimpleBehaviour)?.Target; }
         set
         {
             if (_behaviour is SimpleBehaviour sb)
@@ -62,29 +59,22 @@ public class MonsterEntity : Entity
     private bool _behaviourInitialized;
     private ServerTimestamp? _diedAt;
     private readonly IMap _map;
-    private readonly IItemManager _itemManager;
-    private IServiceProvider _serviceProvider;
 
     public MonsterEntity(IMonsterManager monsterManager, IDropProvider dropProvider,
         IAnimationManager animationManager,
         IServiceProvider serviceProvider,
-        IMap map, ILogger logger, IItemManager itemManager, uint id, int x, int y, float rotation = 0)
+        IMap map, ILogger logger, uint id, int x, int y, float rotation = 0)
+#pragma warning disable CA1062 // validate parameters - impossible here
         : base(animationManager, map.World.GenerateVid())
+#pragma warning restore CA1062
     {
-        var proto = monsterManager.GetMonster(id);
-
-        if (proto is null)
-        {
-            // todo handle better
-            throw new InvalidOperationException($"Could not find mob proto for ID {id}. Cannot create mob entity");
-        }
-
+        ArgumentNullException.ThrowIfNull(monsterManager);
+        Proto = monsterManager.GetMonster(id)
+                ?? throw new InvalidOperationException(
+                    $"Could not find mob proto for ID {id}. Cannot create mob entity");
         _map = map;
         _dropProvider = dropProvider;
-        _serviceProvider = serviceProvider;
         _logger = logger;
-        _itemManager = itemManager;
-        Proto = proto;
         PositionX = x;
         PositionY = y;
         Rotation = rotation;
@@ -99,13 +89,13 @@ public class MonsterEntity : Entity
             // it's a monster
             _behaviour = new SimpleBehaviour(monsterManager);
         }
-        else if (Proto.Type == (byte)EEntityType.NPC)
+        else if (Proto.Type == EEntityType.NPC)
         {
             // npc
         }
-        else if (Proto.Type == (byte)EEntityType.METIN_STONE)
+        else if (Proto.Type == EEntityType.METIN_STONE)
         {
-            _behaviour = ActivatorUtilities.CreateInstance<StoneBehaviour>(_serviceProvider);
+            _behaviour = ActivatorUtilities.CreateInstance<StoneBehaviour>(serviceProvider);
         }
     }
 
@@ -246,7 +236,7 @@ public class MonsterEntity : Entity
 
         base.Die();
 
-        var dead = new CharacterDead {Vid = Vid};
+        var dead = new CharacterDead { Vid = Vid };
         foreach (var entity in NearbyEntities)
         {
             if (entity is PlayerEntity player)
@@ -322,6 +312,7 @@ public class MonsterEntity : Entity
 
     public override void ShowEntity(IConnection connection)
     {
+        ArgumentNullException.ThrowIfNull(connection);
         if (Dead)
         {
             return; // no need to send dead entities to new players
@@ -341,7 +332,7 @@ public class MonsterEntity : Entity
             AttackSpeed = (byte)Proto.AttackSpeed
         });
 
-        if (Proto.Type == (byte)EEntityType.NPC)
+        if (Proto.Type == EEntityType.NPC)
         {
             var locale = (connection as IGameConnection)?.Locale ?? "en";
             var translations = _serviceProvider.GetRequiredService<INpcTranslationManager>();
@@ -356,12 +347,13 @@ public class MonsterEntity : Entity
 
     public override void HideEntity(IConnection connection)
     {
-        connection.Send(new RemoveCharacter {Vid = Vid});
+        ArgumentNullException.ThrowIfNull(connection);
+        connection.Send(new RemoveCharacter { Vid = Vid });
     }
 
 
     public override string ToString()
     {
-        return $"{Proto.TranslatedName?.Trim((char)0x00)} ({Proto.Id})";
+        return $"{Proto.TranslatedName.Trim((char)0x00)} ({Proto.Id})";
     }
 }

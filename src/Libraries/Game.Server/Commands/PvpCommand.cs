@@ -1,7 +1,7 @@
 using CommandLine;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.World;
-using QuantumCore.Game.Packets;
+using QuantumCore.API.Packets;
 
 namespace QuantumCore.Game.Commands;
 

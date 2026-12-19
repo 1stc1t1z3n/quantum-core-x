@@ -2,7 +2,7 @@ using QuantumCore.API;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets.Party;
+using QuantumCore.API.Packets.Party;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Party;
 

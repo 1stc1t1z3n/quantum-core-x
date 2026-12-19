@@ -1,8 +1,7 @@
+using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game;
-using QuantumCore.Caching;
-using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Persistence;
 
 namespace QuantumCore.Game.Commands;
 
@@ -38,7 +37,7 @@ public class ClearInventoryCommand : ICommandHandler
         {
             ctx.Player.RemoveItem(item);
             ctx.Player.SendRemoveItem(item.Window, (ushort)item.Position);
-            await item.Destroy(_cacheManager, _itemRepository);
+            await item.DestroyAsync(_cacheManager, _itemRepository);
         }
 
         ctx.Player.SendInventory();
