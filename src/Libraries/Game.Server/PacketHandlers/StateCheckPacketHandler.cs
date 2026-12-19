@@ -5,6 +5,7 @@ using QuantumCore.API.PluginTypes;
 
 namespace QuantumCore.Game.PacketHandlers;
 
+[PacketPhase(EPhase.HANDSHAKE, EPhase.LOGIN)]
 public class StateCheckPacketHandler : IGamePacketHandler<StateCheckPacket>
 {
     public Task ExecuteAsync(GamePacketContext<StateCheckPacket> ctx, CancellationToken token = default)

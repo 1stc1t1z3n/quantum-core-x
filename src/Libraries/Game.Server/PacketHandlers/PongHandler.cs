@@ -1,4 +1,5 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using QuantumCore.API.Game.Types;
+using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
@@ -6,6 +7,7 @@ using QuantumCore.Networking;
 
 namespace QuantumCore.Game.PacketHandlers;
 
+[PacketPhase(EPhase.HANDSHAKE, EPhase.LOGIN, EPhase.SELECT, EPhase.LOADING, EPhase.GAME)]
 public class PongHandler : IGamePacketHandler<Pong>
 {
     private readonly ILogger<PongHandler> _logger;
