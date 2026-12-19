@@ -5,10 +5,10 @@ using Microsoft.Extensions.FileProviders.Physical;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.Game;
-using QuantumCore.Game.Extensions;
 
 namespace Game.Tests;
 
@@ -25,7 +25,7 @@ public class ItemProtoTests
             {
                 var mock = Substitute.For<IFileProvider>();
                 mock.GetFileInfo(Arg.Any<string>()).ReturnsForAnyArgs(call =>
-                    new PhysicalFileInfo(new FileInfo(Path.Combine("Fixtures", call.Arg<string>()))));
+                    new PhysicalFileInfo(new FileInfo(Path.Combine("Fixtures", call.Arg<string>()!))));
                 return mock;
             })
             .BuildServiceProvider()
@@ -33,9 +33,9 @@ public class ItemProtoTests
     }
 
     [Fact]
-    public async Task CanRead()
+    public async Task CanReadAsync()
     {
-        await _itemManager.LoadAsync();
+        await _itemManager.LoadAsync(TestContext.Current.CancellationToken);
         var item = _itemManager.GetItem(10);
         // map to another type so we don't include any library properties
         item.Should().BeEquivalentTo(new ItemData
@@ -76,9 +76,9 @@ public class ItemProtoTests
     }
 
     [Fact]
-    public async Task CanGetApplyValue()
+    public async Task CanGetApplyValueAsync()
     {
-        await _itemManager.LoadAsync();
+        await _itemManager.LoadAsync(TestContext.Current.CancellationToken);
         var item = _itemManager.GetItem(10);
         var value = item!.GetApplyValue(EApplyType.ATTACK_SPEED);
         value.Should().Be(22);

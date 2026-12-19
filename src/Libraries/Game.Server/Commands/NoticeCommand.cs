@@ -1,4 +1,4 @@
-using CommandLine;
+﻿using CommandLine;
 using QuantumCore.API;
 using QuantumCore.API.Game;
 
@@ -6,7 +6,7 @@ namespace QuantumCore.Game.Commands;
 
 [Command("notice", "Broadcast a notice to all online players")]
 [Command("b", "Broadcast a notice to all online players")]
-public class NoticeCommand : ICommandHandler<NoticeOptions>
+public sealed class NoticeCommand : ICommandHandler<NoticeOptions>
 {
     private readonly IChatManager _chatManager;
 
@@ -23,11 +23,11 @@ public class NoticeCommand : ICommandHandler<NoticeOptions>
             return;
         }
 
-        await _chatManager.Notice(ctx.Arguments.Message, ctx.Arguments.Big);
+        await _chatManager.NoticeAsync(ctx.Arguments.Message, ctx.Arguments.Big);
     }
 }
 
-public class NoticeOptions
+public sealed class NoticeOptions
 {
     [Value(0, MetaName = "message", Required = true)]
     public string Message { get; set; } = "";

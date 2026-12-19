@@ -2,7 +2,7 @@
 
 namespace QuantumCore.API.Core.Models;
 
-public class ItemDataContainerPayload
+public sealed class ItemDataContainerPayload
 {
     [FieldOrder(0), FieldLength(4), FieldEncoding("EUC-KR")]
     public string Header { get; set; } = "MCOZ";
@@ -12,5 +12,7 @@ public class ItemDataContainerPayload
     [FieldOrder(3)] public uint RealSize { get; set; }
 
     [FieldOrder(4), FieldLength(nameof(EncryptedSize))]
+#pragma warning disable CA1819 // do not return arrays - required for BinarySerializer
     public byte[] EncryptedPayload { get; set; } = [];
+#pragma warning restore CA1819
 }

@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
@@ -16,12 +16,11 @@ using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
 using QuantumCore.Core.Event;
+using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Guild;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets;
-using QuantumCore.Game.Packets.Guild;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Skills;
@@ -144,8 +143,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const ushort CLIENT_INVENTORY_PAGE_SIZE = InventoryConstants.DEFAULT_INVENTORY_WIDTH * InventoryConstants.DEFAULT_INVENTORY_HEIGHT;
     private const ushort CLIENT_EQUIPMENT_START = CLIENT_INVENTORY_PAGE_COUNT * CLIENT_INVENTORY_PAGE_SIZE;
 
-    private const int PERSIST_INTERVAL = 30 * 1000; // 30s
-    private ServerTimestamp? _lastPersistTime;
     private readonly SemaphoreSlim _dbLock = new(1, 1);
     private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
     private const int MANA_REGEN_INTERVAL = 3 * 1000;
@@ -162,14 +159,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly ILogger<PlayerEntity> _logger;
     private readonly IServiceScope _scope;
     private readonly IItemRepository _itemRepository;
+    private bool _isDisposed;
 
     public PlayerEntity(PlayerData player, IGameConnection connection, IItemManager itemManager,
         IJobManager jobManager,
         IExperienceManager experienceManager, IAnimationManager animationManager,
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
         IServiceProvider serviceProvider)
+#pragma warning disable CA1062 // validate parameter before use - impossible here
         : base(animationManager, world.GenerateVid())
+#pragma warning restore CA1062
     {
+        ArgumentNullException.ThrowIfNull(player);
         Connection = connection;
         _itemManager = itemManager;
         _jobManager = jobManager;
@@ -180,7 +181,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _logger = logger;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
-        Inventory = new Inventory(itemManager, _cacheManager, _logger, _itemRepository, player.Id,
+        Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
         Inventory.OnSlotChanged += Inventory_OnSlotChanged;
@@ -220,15 +221,15 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return info.StartHp + info.HpPerHt * point + info.HpPerLevel * level;
     }
 
-    public async Task Load()
+    public async Task LoadAsync()
     {
-        await Inventory.Load();
-        await QuickSlotBar.Load();
+        await Inventory.LoadAsync();
+        await QuickSlotBar.LoadAsync();
         Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
         Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
         Health = (int)GetPoint(EPoint.MAX_HP); // todo: cache hp of player
         Mana = (int)GetPoint(EPoint.MAX_SP);
-        await LoadPermGroups();
+        await LoadPermGroupsAsync();
         await Skills.LoadAsync();
         var guildManager = _scope.ServiceProvider.GetRequiredService<IGuildManager>();
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
@@ -246,18 +247,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return base.Damage(attacker, damageType, damage);
     }
 
-    public async Task ReloadPermissions()
+    public async Task ReloadPermissionsAsync()
     {
         Groups.Clear();
-        await LoadPermGroups();
+        await LoadPermGroupsAsync();
     }
 
-    private async Task LoadPermGroups()
+    private async Task LoadPermGroupsAsync()
     {
         var commandPermissionRepository = _scope.ServiceProvider.GetRequiredService<ICommandPermissionRepository>();
         var playerId = Player.Id;
 
-        var groups = await commandPermissionRepository.GetGroupsForPlayer(playerId);
+        var groups = await commandPermissionRepository.GetGroupsForPlayerAsync(playerId);
 
         foreach (var group in groups)
         {
@@ -291,13 +292,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             PositionX = PositionX,
             PositionY = PositionY,
-            ServerAddress = BitConverter.ToInt32(host._ip.GetAddressBytes()),
-            ServerPort = host._port
+            ServerAddress = BitConverter.ToInt32(host.Ip.GetAddressBytes()),
+            ServerPort = host.Port
         };
         Connection.Send(packet);
 
-        // Persist new position then remove from world (async despawn saves to DB)
+        // Persist new position then remove from world (async despawn saves to DB).
+        // Kept blocking so the save does not race with the client reconnecting to the new host (old position).
+        // TODO(S1-02): make Warp async / move persistence to write-behind and drop this blocking wait.
+#pragma warning disable VSTHRD002
         _world.DespawnPlayerAsync(this).Wait();
+#pragma warning restore VSTHRD002
     }
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
@@ -318,7 +323,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (Map is Map localMap &&
             localMap.IsAttr(new Coordinates((uint)x, (uint)y), EMapAttributes.BLOCK | EMapAttributes.OBJECT))
         {
-            _logger.LogDebug("Not allowed to move character {Name} to map position ({X}, {Y}) with attributes Block or Object", Name, x, y);
+            _logger.LogDebug(
+                "Not allowed to move character {Name} to map position ({X}, {Y}) with attributes Block or Object", Name,
+                x, y);
             return;
         }
 
@@ -394,7 +401,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         base.Die();
 
-        var dead = new CharacterDead {Vid = Vid};
+        var dead = new CharacterDead { Vid = Vid };
         foreach (var entity in NearbyEntities)
         {
             if (entity is PlayerEntity player)
@@ -414,7 +421,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Connection.SendGuildMembers(Guild.Members, onlineMemberIds);
             Connection.SendGuildRanks(Guild.Ranks);
             Connection.SendGuildInfo(Guild);
-            Connection.Send(new GuildName {Id = Guild.Id, Name = Guild.Name});
+            Connection.Send(new GuildName { Id = Guild.Id, Name = Guild.Name });
         }
     }
 
@@ -424,7 +431,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
         Player.GuildId = Guild?.Id;
         SendGuildInfo();
-        SendCharacterUpdate();
+        this.SendCharacterUpdate();
     }
 
     public void SetParty(PartyData? party)
@@ -443,28 +450,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         Dead = false;
 
-        if (town)
+        if (town && TryGetTownCoordinates(Player.Empire, Map!, out var coordinates))
         {
-            var townCoordinates = Map!.TownCoordinates;
-            if (townCoordinates is not null)
-            {
-                Move(Player.Empire switch
-                {
-                    EEmpire.CHUNJO => townCoordinates.Chunjo,
-                    EEmpire.JINNO => townCoordinates.Jinno,
-                    EEmpire.SHINSOO => townCoordinates.Shinsoo,
-                    _ => throw new ArgumentOutOfRangeException(nameof(Player.Empire),
-                        $"Can't get empire coordinates for empire {Player.Empire}")
-                });
-            }
+            Move(coordinates.Value);
         }
 
         // todo spawn with invisible affect
 
-        SendChatCommand("CloseRestartWindow");
+        this.SendChatCommand("CloseRestartWindow");
         Connection.SetPhase(EPhase.GAME);
 
-        var remove = new RemoveCharacter {Vid = Vid};
+        var remove = new RemoveCharacter { Vid = Vid };
 
         Connection.Send(remove);
         ShowEntity(Connection);
@@ -481,7 +477,28 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         Health = PlayerConstants.RESPAWN_HEALTH;
         Mana = PlayerConstants.RESPAWN_MANA;
-        SendPoints();
+        this.SendPoints();
+    }
+
+    private static bool TryGetTownCoordinates(EEmpire playerEmpire, IMap map,
+        [NotNullWhen(true)] out Coordinates? coordinates)
+    {
+        coordinates = null;
+        var townCoordinates = map.TownCoordinates;
+        if (townCoordinates is not null)
+        {
+            coordinates = playerEmpire switch
+            {
+                EEmpire.CHUNJO => townCoordinates.Chunjo,
+                EEmpire.JINNO => townCoordinates.Jinno,
+                EEmpire.SHINSOO => townCoordinates.Shinsoo,
+                _ => throw new ArgumentOutOfRangeException(nameof(playerEmpire),
+                    $"Can't get empire coordinates for empire {playerEmpire}")
+            };
+            return true;
+        }
+
+        return false;
     }
 
     public void RecalculateStatusPoints()
@@ -522,7 +539,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
             if (!CheckLevelUp())
             {
-                SendPoints();
+                this.SendPoints();
             }
 
             return true;
@@ -546,7 +563,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (Player.Level >= PlayerSkills.MINIMUM_LEVEL && (byte)Player.SkillGroup == 0)
         {
-            SendChatInfo("You can now choose your skill path! Open the Skill window (K) and pick Group 1 or Group 2.");
+            this.SendChatInfo("You can now choose your skill path! Open the Skill window (K) and pick Group 1 or Group 2.");
         }
 
         // todo: animation (I think this actually is a quest sent by the server on character login and not an actual packet at this stage)
@@ -554,11 +571,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         foreach (var entity in NearbyEntities)
         {
             if (entity is not IPlayerEntity other) continue;
-            SendCharacterAdditional(other.Connection);
+            this.SendCharacterAdditional(other.Connection);
         }
 
         RecalculateStatusPoints();
-        SendPoints();
+        this.SendPoints();
     }
 
     public uint CalculateAttackDamage(uint baseDamage)
@@ -636,17 +653,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (hpOrSpChanged)
         {
-            SendPoints();
-        }
-
-        if (!_lastPersistTime.HasValue)
-        {
-            _lastPersistTime = ctx.Timestamp;
-        }
-        else if (ctx.ElapsedSince(_lastPersistTime.Value) > TimeSpan.FromMilliseconds(PERSIST_INTERVAL))
-        {
-            Persist().Wait(); // TODO
-            _lastPersistTime = ctx.Timestamp;
+            this.SendPoints();
         }
     }
 
@@ -849,7 +856,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     Mana = (int)Player.MaxSp;
                 }
 
-                SendCharacterUpdate();
+                this.SendCharacterUpdate();
                 break;
             case EPoint.EXPERIENCE:
                 Player.Experience = value;
@@ -878,8 +885,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 if (args.ItemInstance is not null)
                 {
                     var item = _itemManager.GetItem(args.ItemInstance.ItemId);
-                    Player.MinWeaponDamage = item?.GetMinWeaponDamage() ?? 0;
-                    Player.MaxWeaponDamage = item?.GetMaxWeaponDamage() ?? 0;
+                    Player.MinWeaponDamage = item?.MinWeaponDamage ?? 0;
+                    Player.MaxWeaponDamage = item?.MaxWeaponDamage ?? 0;
                 }
                 else
                 {
@@ -897,7 +904,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 {
                     Player.BodyPart = 0;
                 }
-                
+
                 break;
             case EquipmentSlot.HAIR:
                 if (args.ItemInstance is not null)
@@ -908,9 +915,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 {
                     Player.HairPart = 0;
                 }
-                
+
                 break;
-                    
         }
     }
 
@@ -987,12 +993,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
-    private async Task Persist()
+    private async Task PersistAsync()
     {
         await _dbLock.WaitAsync();
         try
         {
-            await QuickSlotBar.Persist();
+            await QuickSlotBar.PersistAsync();
 
             Player.PositionX = PositionX;
             Player.PositionY = PositionY;
@@ -1010,16 +1016,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     protected override void OnNewNearbyEntity(IEntity entity)
     {
+        ArgumentNullException.ThrowIfNull(entity);
         entity.ShowEntity(Connection);
     }
 
     protected override void OnRemoveNearbyEntity(IEntity entity)
     {
+        ArgumentNullException.ThrowIfNull(entity);
         entity.HideEntity(Connection);
     }
 
-    public void DropItem(ItemInstance item, byte count)
+    public async Task DropItemAsync(ItemInstance item, byte count)
     {
+        ArgumentNullException.ThrowIfNull(item);
         if (count > item.Count)
         {
             return;
@@ -1028,15 +1037,15 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (item.Count == count)
         {
             RemoveItem(item);
-            SendRemoveItem(item.Window, (ushort)item.Position);
-            _itemRepository.DeletePlayerItemAsync(_cacheManager, item.PlayerId, item.ItemId).Wait(); // TODO
+            this.SendRemoveItem(item.Window, (ushort)item.Position);
+            await _itemRepository.DeletePlayerItemAsync(_cacheManager, item.PlayerId, item.ItemId);
         }
         else
         {
             item.Count -= count;
-            item.Persist(_itemRepository).Wait(); // TODO
+            await item.PersistAsync(_itemRepository);
 
-            SendItem(item);
+            this.SendItem(item);
 
             var proto = _itemManager.GetItem(item.ItemId);
             if (proto is null)
@@ -1052,15 +1061,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         (Map as Map)?.AddGroundItem(item, PositionX, PositionY);
     }
 
-    public void Pickup(IGroundItem groundItem)
+    public async Task PickupAsync(IGroundItem groundItem)
     {
+        ArgumentNullException.ThrowIfNull(groundItem);
         if (Map is null) return;
 
         var item = groundItem.Item;
         if (item.ItemId == 1)
         {
-            AddPoint(EPoint.GOLD, (int)groundItem.Amount);
-            SendPoints();
+            SetPoint(EPoint.GOLD, (uint)Math.Min(uint.MaxValue, (ulong)GetPoint(EPoint.GOLD) + groundItem.Amount));
+            this.SendPoints();
             Map.DespawnEntity(groundItem);
 
             return;
@@ -1068,20 +1078,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (groundItem.OwnerName is not null && !string.Equals(groundItem.OwnerName, Name))
         {
-            SendChatInfo("This item is not yours");
+            this.SendChatInfo("This item is not yours");
             return;
         }
 
-        if (!Inventory.PlaceItem(item).Result) // TODO
+        if (!await Inventory.PlaceItemAsync(item)) // TODO
         {
-            SendChatInfo("No inventory space left");
+            this.SendChatInfo("No inventory space left");
             return;
         }
 
         var itemName = _itemManager.GetItem(item.ItemId)?.TranslatedName ?? "Unknown";
-        SendChatInfo($"You picked up {groundItem.Amount}x {itemName}");
+        this.SendChatInfo($"You picked up {groundItem.Amount}x {itemName}");
 
-        SendItem(item);
+        this.SendItem(item);
         Map.DespawnEntity(groundItem);
     }
 
@@ -1102,10 +1112,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return; // We can't drop more gold than we have ^^
         }
 
-        AddPoint(EPoint.GOLD, -(int)amount);
-        SendPoints();
+        SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
+        this.SendPoints();
 
-        var item = _itemManager.CreateItem(proto, 1); // count will be overwritten as it's gold
+        var item = _itemManager.CreateItem(proto); // count will be overwritten as it's gold
         (Map as Map)?.AddGroundItem(item, PositionX, PositionY,
             amount); // todo add method to IMap interface when we have an item interface...
     }
@@ -1119,7 +1129,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task OnDespawnAsync()
     {
-        await Persist();
+        await PersistAsync();
     }
 
     public int GetMobItemRate()
@@ -1172,7 +1182,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         var key = $"player:{Player.Id}:loggedInTime";
         var startSessionElapsed = TimeSpan.FromMilliseconds(
-            await _cacheManager.Server.Get<long>(key)
+            await _cacheManager.Server.GetAsync<long>(key)
         );
         var currentElapsed = Connection.Server.Clock.Elapsed;
         var totalSessionTime = currentElapsed - startSessionElapsed;
@@ -1183,7 +1193,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public ItemInstance? GetItem(WindowType window, ushort position)
     {
-        (window, position) = GetInternalItemPos(window, position);
+        (window, position) = ToInternalItemPosition(window, position);
 
         switch (window)
         {
@@ -1200,7 +1210,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public bool IsSpaceAvailable(ItemInstance item, WindowType window, ushort position)
     {
-        (window, position) = GetInternalItemPos(window, position);
+        (window, position) = ToInternalItemPosition(window, position);
 
         switch (window)
         {
@@ -1213,14 +1223,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     {
                         return Inventory.EquipmentWindow.GetItem(position) is null;
                     }
+                }
 
-                    return false;
-                }
-                else
-                {
-                    // Inventory
-                    return Inventory.IsSpaceAvailable(item, position);
-                }
+                // Inventory
+                return Inventory.IsSpaceAvailable(item, position);
         }
 
         return false;
@@ -1228,6 +1234,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public bool IsEquippable(ItemInstance item)
     {
+        ArgumentNullException.ThrowIfNull(item);
         var proto = _itemManager.GetItem(item.ItemId);
         if (proto is null)
         {
@@ -1268,20 +1275,22 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return true;
     }
 
-    public bool DestroyItem(ItemInstance item)
+    public async Task<bool> DestroyItemAsync(ItemInstance item)
     {
+        ArgumentNullException.ThrowIfNull(item);
         RemoveItem(item);
-        if (!item.Destroy(_cacheManager, _itemRepository).Result) // TODO
+        if (!await item.DestroyAsync(_cacheManager, _itemRepository))
         {
             return false;
         }
 
-        SendRemoveItem(item.Window, (ushort)item.Position);
+        this.SendRemoveItem(item.Window, (ushort)item.Position);
         return true;
     }
 
     public void RemoveItem(ItemInstance item)
     {
+        ArgumentNullException.ThrowIfNull(item);
         switch (item.Window)
         {
             case WindowType.INVENTORY:
@@ -1292,8 +1301,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     CalculateDefence();
                     CalculateMovement();
                     CalculateAttackSpeed();
-                    SendCharacterUpdate();
-                    SendPoints();
+                    this.SendCharacterUpdate();
+                    this.SendPoints();
                 }
                 else
                 {
@@ -1305,9 +1314,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
-    public void SetItem(ItemInstance item, WindowType window, ushort position)
+    public async Task SetItemAsync(ItemInstance item, WindowType window, ushort position)
     {
-        (window, position) = GetInternalItemPos(window, position);
+        ArgumentNullException.ThrowIfNull(item);
+        (window, position) = ToInternalItemPosition(window, position);
 
         switch (window)
         {
@@ -1318,32 +1328,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     if (Inventory.EquipmentWindow.GetItem(position) is null)
                     {
                         Inventory.SetEquipment(item, position);
-                        try
-                        {
-                            item.Set(_cacheManager, Player.Id, window, position, _itemRepository)
-                                .ConfigureAwait(false).GetAwaiter().GetResult();
-                        }
-                        catch (ObjectDisposedException) { /* Connection closed before persist completed */ }
-                        catch (OperationCanceledException) { /* Connection closed before persist completed */ }
+                        await item.SetAsync(_cacheManager, Player.Id, window, position, _itemRepository);
                         CalculateDefence();
                         CalculateMovement();
                         CalculateAttackSpeed();
-                        SendCharacterUpdate();
-                        SendPoints();
+                        this.SendCharacterUpdate();
+                        this.SendPoints();
                     }
                 }
                 else
                 {
                     // Inventory
-                    bool placed;
-                    try
-                    {
-                        placed = Inventory.PlaceItem(item, position)
-                            .ConfigureAwait(false).GetAwaiter().GetResult();
-                    }
-                    catch (ObjectDisposedException) { break; }
-                    catch (OperationCanceledException) { break; }
-                    if (!placed)
+                    if (!await Inventory.PlaceItemAsync(item, position))
                     {
                         _logger.LogWarning("Failed to place item {ItemId} in inventory slot {Position}", item.ItemId,
                             position);
@@ -1357,13 +1353,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public override void ShowEntity(IConnection connection)
     {
         SendGuildInfo();
-        SendCharacter(connection);
-        SendCharacterAdditional(connection);
+        this.SendCharacter(connection);
+        this.SendCharacterAdditional(connection);
     }
 
     public override void HideEntity(IConnection connection)
     {
-        connection.Send(new RemoveCharacter {Vid = Vid});
+        ArgumentNullException.ThrowIfNull(connection);
+        connection.Send(new RemoveCharacter { Vid = Vid });
         SendOfflineNotice(connection);
     }
 
@@ -1373,34 +1370,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (guildId is not null && connection is IGameConnection gameConnection &&
             gameConnection.Player!.Player.GuildId == guildId)
         {
-            connection.Send(new GuildMemberOfflinePacket {PlayerId = Player.Id});
+            connection.Send(new GuildMemberOfflinePacket { PlayerId = Player.Id });
         }
-    }
-
-    public void SendBasicData()
-    {
-        var details = new CharacterDetails
-        {
-            Vid = Vid,
-            Name = Player.Name,
-            Class = Player.PlayerClass,
-            PositionX = PositionX,
-            PositionY = PositionY,
-            Empire = Empire,
-            SkillGroup = Player.SkillGroup
-        };
-        Connection.Send(details);
-    }
-
-    public void SendPoints()
-    {
-        var points = new CharacterPoints();
-        for (var i = 0; i < points.Points.Length; i++)
-        {
-            points.Points[i] = GetPoint((EPoint)i);
-        }
-
-        Connection.Send(points);
     }
 
     /// <summary>Sum of all active affect bonuses for the given stat (passive + timed).</summary>
@@ -1474,33 +1445,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
     }
 
-    public void SendInventory()
-    {
-        foreach (var item in Inventory.Items)
-        {
-            SendItem(item);
-        }
-
-        Inventory.EquipmentWindow.Send(this);
-    }
-
-    public void SendItem(ItemInstance item)
-    {
-        Debug.Assert(item.PlayerId == Player.Id);
-
-        var (window, position) = GetClientItemPos(item.Window, item.Position);
-        var p = new SetItem { Window = window, Position = position, ItemId = item.ItemId, Count = item.Count };
-        Connection.Send(p);
-    }
-
-    public void SendRemoveItem(WindowType window, ushort position)
-    {
-        var (internalWindow, internalPosition) = GetInternalItemPos(window, position);
-        var (clientWindow, clientPosition) = GetClientItemPos(internalWindow, internalPosition);
-        Connection.Send(new SetItem { Window = clientWindow, Position = clientPosition, ItemId = 0, Count = 0 });
-    }
-
-    private (WindowType window, ushort position) GetClientItemPos(WindowType internalWindow, long internalPosition)
+    /// <summary>Server-side (window, position) to the slot id the original client expects
+    /// (equipment lives after the inventory pages, at CLIENT_EQUIPMENT_START).</summary>
+    public (WindowType Window, ushort Position) ToClientItemPosition(WindowType internalWindow, long internalPosition)
     {
         if (internalWindow == WindowType.EQUIPMENT)
             return (WindowType.INVENTORY, (ushort)(CLIENT_EQUIPMENT_START + internalPosition));
@@ -1511,7 +1458,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return (internalWindow, (ushort)internalPosition);
     }
 
-    private (WindowType window, ushort position) GetInternalItemPos(WindowType clientWindow, ushort clientPosition)
+    /// <summary>Client slot id to the server-side (window, position).</summary>
+    public (WindowType Window, ushort Position) ToInternalItemPosition(WindowType clientWindow, ushort clientPosition)
     {
         if (clientWindow == WindowType.INVENTORY)
         {
@@ -1533,112 +1481,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return (clientWindow, clientPosition);
     }
 
-    public void SendCharacter(IConnection connection)
-    {
-        connection.Send(new SpawnCharacter
-        {
-            Vid = Vid,
-            Level = 0,   // players: level is sent in CharacterInfo, not here
-            AiFlag = 0,
-            CharacterType = EEntityType.PLAYER,
-            Angle = 0,
-            PositionX = PositionX,
-            PositionY = PositionY,
-            Class = (ushort)Player.PlayerClass,
-            MoveSpeed = MovementSpeed,
-            AttackSpeed = AttackSpeed
-        });
-    }
-
-    public void SendCharacterAdditional(IConnection connection)
-    {
-        connection.Send(new CharacterInfo
-        {
-            Vid = Vid,
-            Name = Player.Name,
-            Empire = Player.Empire,
-            Level = Player.Level,
-            GuildId = Guild?.Id ?? 0,
-            Parts = new ushort[]
-            {
-                (ushort)(Inventory.EquipmentWindow.Body?.ItemId ?? 0),
-                (ushort)(Inventory.EquipmentWindow.Weapon?.ItemId ?? 0), 0,
-                (ushort)Inventory.EquipmentWindow.Hair.GetHairPartOffsetForClient(Player.PlayerClass.GetClass()),
-                0 // SashPart
-            }
-        });
-    }
-
-    public void SendCharacterUpdate()
-    {
-        var packet = new CharacterUpdate
-        {
-            Vid = Vid,
-            Parts = new ushort[]
-            {
-                (ushort)(Inventory.EquipmentWindow.Body?.ItemId ?? 0),
-                (ushort)(Inventory.EquipmentWindow.Weapon?.ItemId ?? 0), 0,
-                (ushort)Inventory.EquipmentWindow.Hair.GetHairPartOffsetForClient(Player.PlayerClass.GetClass()),
-                0 // SashPart
-            },
-            MoveSpeed = MovementSpeed,
-            AttackSpeed = AttackSpeed,
-            GuildId = Guild?.Id ?? 0,
-            Level = Player.Level
-        };
-
-        Connection.Send(packet);
-
-        foreach (var entity in NearbyEntities)
-        {
-            if (entity is PlayerEntity p)
-            {
-                p.Connection.Send(packet);
-            }
-        }
-    }
-
-    public void SendChatMessage(string message)
-    {
-        var chat = new ChatOutcoming
-        {
-            MessageType = ChatMessageType.NORMAL, Vid = Vid, Empire = Empire, Message = message
-        };
-        Connection.Send(chat);
-    }
-
-    public void SendChatCommand(string message)
-    {
-        var chat = new ChatOutcoming
-        {
-            MessageType = ChatMessageType.COMMAND, Vid = 0, Empire = Empire, Message = message
-        };
-        Connection.Send(chat);
-    }
-
-    public void SendChatInfo(string message)
-    {
-        var chat = new ChatOutcoming
-        {
-            MessageType = ChatMessageType.INFO, Vid = 0, Empire = Empire, Message = message
-        };
-        Connection.Send(chat);
-    }
-
-    public void SendTarget()
-    {
-        var packet = new SetTarget();
-        if (Target is not null)
-        {
-            packet.TargetVid = Target.Vid;
-            packet.Percentage = Target.HealthPercentage;
-            packet.MinHp = (int)Target.Health;
-            packet.MaxHp = (int)Target.GetPoint(EPoint.MAX_HP);
-        }
-
-        Connection.Send(packet);
-    }
-
     public void Disconnect()
     {
         Inventory.OnSlotChanged -= Inventory_OnSlotChanged;
@@ -1652,7 +1494,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public void Dispose()
     {
-        _dbLock.Dispose();
-        _scope.Dispose();
+        Dispose(true);
+        GC.SuppressFinalize(this);
+    }
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (_isDisposed) return;
+
+        if (disposing)
+        {
+            _dbLock.Dispose();
+            _scope.Dispose();
+        }
+
+        _isDisposed = true;
     }
 }

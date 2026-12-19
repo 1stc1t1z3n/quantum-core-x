@@ -2,7 +2,7 @@ using QuantumCore.API;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets.Party;
+using QuantumCore.API.Packets.Party;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Party;
 
@@ -20,18 +20,17 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
         var invitee = ctx.Connection.Player;
         if (invitee is null) return Task.CompletedTask;
 
+        // The client answers with the leader's VID (it got it in PartyInvite); pending invites are kept by PID
+        var world = invitee.Map!.World;
+        var leader = world.GetPlayerById(ctx.Packet.LeaderVid);
         var pendingLeaderId = _partyManager.GetPendingInvite(invitee.Player.Id);
-        if (pendingLeaderId is null || pendingLeaderId != ctx.Packet.LeaderPid)
+        if (leader is null || pendingLeaderId != leader.Player.Id)
             return Task.CompletedTask;
 
         _partyManager.ClearPendingInvite(invitee.Player.Id);
 
         if (ctx.Packet.Accept == 0)
             return Task.CompletedTask;
-
-        var world = invitee.Map!.World;
-        var leader = world.GetPlayerById(ctx.Packet.LeaderPid);
-        if (leader is null) return Task.CompletedTask;
 
         // Get or create party
         var party = _partyManager.GetPartyByMemberId(leader.Player.Id)
@@ -41,7 +40,7 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
 
         // Notify all current members (including the new one) of every member
         var members = party.MemberIds
-            .Select(id => world.GetPlayerById(id))
+            .Select(id => world.GetPlayerByPid(id))
             .Where(p => p is not null)
             .ToList();
 

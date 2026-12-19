@@ -7,15 +7,13 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Networking;
 using Serilog;
 using Serilog.Events;
-using Weikio.PluginFramework.Abstractions;
-using Weikio.PluginFramework.Microsoft.DependencyInjection;
 
 namespace QuantumCore.Extensions;
 
 public static class ServiceExtensions
 {
     private const string MESSAGE_TEMPLATE = "[{Timestamp:HH:mm:ss.fff}][{Level:u3}]{Message:lj} " +
-                                           "{NewLine:1}{Exception:1}";
+                                            "{NewLine:1}{Exception:1}";
 
     /// <summary>
     /// Used to register a packet provider per application type.
@@ -36,19 +34,30 @@ public static class ServiceExtensions
         {
             var packetLocationProvider = provider.GetRequiredKeyedService<IPacketLocationProvider>(key);
             var assemblies = packetLocationProvider.GetPacketAssemblies();
-            var packetTypes = assemblies.SelectMany(x => x.ExportedTypes)
+            var assemblyTypes = assemblies.SelectMany(x => x.DefinedTypes).ToArray();
+            var packetTypes = assemblyTypes
                 .Where(x => x.IsAssignableTo(typeof(IPacketSerializable)) &&
                             x.GetCustomAttribute<PacketAttribute>()?.Direction.HasFlag(EDirection.INCOMING) == true)
                 .OrderBy(x => x.FullName)
                 .ToArray();
-            var handlerTypes = assemblies.SelectMany(x => x.ExportedTypes)
+            var handlerTypes = assemblyTypes
                 .Where(x =>
                     x.IsAssignableTo(typeof(IPacketHandler)) &&
                     x is { IsClass: true, IsAbstract: false, IsInterface: false })
                 .OrderBy(x => x.FullName)
                 .ToArray();
-            return ActivatorUtilities.CreateInstance<PacketManager>(provider,
-                new object[] { (IEnumerable<Type>) packetTypes, handlerTypes });
+            var logger = provider.GetRequiredService<ILogger<IPacketHandler>>();
+            if (logger.IsEnabled(LogLevel.Debug))
+            {
+                logger.LogDebug(
+                    "Found {Count:d} packet types:\n{PacketTypes}", packetTypes.Length,
+                    packetTypes.Select(x => x.FullName));
+                logger.LogDebug(
+                    "Found {Count:d} packet handler types:\n{PacketHandlerTypes}", handlerTypes.Length,
+                    handlerTypes.Select(x => x.FullName));
+            }
+
+            return ActivatorUtilities.CreateInstance<PacketManager>(provider, packetTypes, handlerTypes);
         });
         return services;
     }
@@ -56,43 +65,12 @@ public static class ServiceExtensions
     /// <summary>
     /// Services required by Auth & Game
     /// </summary>
-    /// <param name="services"></param>
-    /// <param name="pluginCatalog"></param>
-    /// <returns></returns>
-    public static IServiceCollection AddCoreServices(this IServiceCollection services, IPluginCatalog pluginCatalog,
+    public static IServiceCollection AddCoreServices(this IServiceCollection services,
         IConfiguration configuration)
     {
         services.AddCustomLogging(configuration);
-        services.AddSingleton<IPacketManager>(provider =>
-        {
-            var packetTypes = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(x => x.GetName().Name?.StartsWith("DynamicProxyGenAssembly") ==
-                            false) // ignore Castle.Core proxies
-                .SelectMany(x => x.ExportedTypes)
-                .Where(x => x.IsAssignableTo(typeof(IPacketSerializable)) &&
-                            x.GetCustomAttribute<PacketAttribute>()?.Direction.HasFlag(EDirection.INCOMING) == true)
-                .OrderBy(x => x.FullName)
-                .ToArray();
-            var handlerTypes = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(x => !x.IsDynamic)
-                .SelectMany(x => x.ExportedTypes)
-                .Where(x =>
-                    x.IsAssignableTo(typeof(IPacketHandler)) &&
-                    x is { IsClass: true, IsAbstract: false, IsInterface: false })
-                .OrderBy(x => x.FullName)
-                .ToArray();
-            return ActivatorUtilities.CreateInstance<PacketManager>(provider, [packetTypes, handlerTypes]);
-        });
         services.AddSingleton(_ => TimeProvider.System);
         services.AddSingleton<ServerClock>();
-        services.AddSingleton<PluginExecutor>();
-        services.AddPluginFramework()
-            .AddPluginCatalog(pluginCatalog)
-            .AddPluginType<ISingletonPlugin>()
-            .AddPluginType<IConnectionLifetimeListener>()
-            .AddPluginType<IGameTickListener>()
-            .AddPluginType<IPacketOperationListener>()
-            .AddPluginType<IGameEntityLifetimeListener>();
 
         return services;
     }

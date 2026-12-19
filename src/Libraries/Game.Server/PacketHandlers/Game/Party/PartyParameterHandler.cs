@@ -2,7 +2,7 @@ using QuantumCore.API;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets.Party;
+using QuantumCore.API.Packets.Party;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Party;
 
@@ -29,7 +29,7 @@ public class PartyParameterHandler : IGamePacketHandler<PartyParameterIn>
         var world = player.Map!.World;
         foreach (var memberId in party.MemberIds)
         {
-            var member = world.GetPlayerById(memberId);
+            var member = world.GetPlayerByPid(memberId);
             member?.Connection.Send(new PartyParameterOut { DistributeMode = ctx.Packet.DistributeMode });
         }
 

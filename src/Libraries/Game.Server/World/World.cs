@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,17 +8,14 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.World;
-using QuantumCore.API.PluginTypes;
-using QuantumCore.Caching;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
 
 namespace QuantumCore.Game.World;
 
-public class World : IWorld, ILoadable
+public class World : IWorld
 {
     private readonly ILogger<World> _logger;
-    private readonly PluginExecutor _pluginExecutor;
     private uint _vid;
     private readonly Grid<IMap> _world = new(0, 0);
     private readonly Dictionary<string, IMap> _maps = new();
@@ -34,12 +32,11 @@ public class World : IWorld, ILoadable
     private readonly ISpawnGroupProvider _spawnGroupProvider;
     private readonly IServiceProvider _serviceProvider;
 
-    public World(ILogger<World> logger, PluginExecutor pluginExecutor, IItemManager itemManager,
+    public World(ILogger<World> logger, IItemManager itemManager,
         ICacheManager cacheManager, ISpawnGroupProvider spawnGroupProvider,
         IServiceProvider serviceProvider, INpcShopProvider shopProvider)
     {
         _logger = logger;
-        _pluginExecutor = pluginExecutor;
         _itemManager = itemManager;
         _cacheManager = cacheManager;
         _spawnGroupProvider = spawnGroupProvider;
@@ -85,7 +82,7 @@ public class World : IWorld, ILoadable
             }
         }
 
-        await LoadRemoteMaps();
+        await LoadRemoteMapsAsync();
     }
 
     /// <summary>
@@ -98,7 +95,7 @@ public class World : IWorld, ILoadable
         {
             if (map is Map m)
             {
-                await m.Initialize();
+                await m.InitializeAsync();
             }
         }
 
@@ -132,9 +129,9 @@ public class World : IWorld, ILoadable
         }
     }
 
-    private async Task LoadRemoteMaps()
+    private async Task LoadRemoteMapsAsync()
     {
-        var keys = await _cacheManager.Keys("maps:*");
+        var keys = await _cacheManager.KeysAsync("maps:*");
 
         foreach (var key in keys)
         {
@@ -145,7 +142,7 @@ public class World : IWorld, ILoadable
                 continue;
             }
 
-            var address = await _cacheManager.Get<string>(key);
+            var address = await _cacheManager.GetAsync<string>(key);
             var parts = address.Split(":");
             Debug.Assert(parts.Length == 2);
 
@@ -205,7 +202,7 @@ public class World : IWorld, ILoadable
         return _maps.TryGetValue(name, out var map) ? map : null;
     }
 
-    public List<IMap> FindMapsByName(string needle)
+    public ImmutableArray<IMap> FindMapsByName(string needle)
     {
         var list = new List<IMap>();
         foreach (var (name, map) in _maps)
@@ -214,7 +211,7 @@ public class World : IWorld, ILoadable
             {
                 list.Clear();
                 list.Add(map);
-                return list;
+                return [.. list];
             }
 
             if (name.Contains(needle, StringComparison.InvariantCultureIgnoreCase))
@@ -223,7 +220,7 @@ public class World : IWorld, ILoadable
             }
         }
 
-        return list;
+        return [.. list];
     }
 
     public CoreHost GetMapHost(int x, int y)
@@ -232,7 +229,7 @@ public class World : IWorld, ILoadable
         if (map is null)
         {
             _logger.LogWarning("No available host for map at {X}|{Y}", x, y);
-            return new CoreHost {_ip = IPAddress.None, _port = 0};
+            return new CoreHost { Ip = IPAddress.None, Port = 0 };
         }
 
         if (map is RemoteMap remoteMap)
@@ -244,46 +241,48 @@ public class World : IWorld, ILoadable
                 throw new InvalidOperationException("Cannot handle this situation. See logs.");
             }
 
-            return new CoreHost {_ip = remoteMap.Host, _port = remoteMap.Port};
+            return new CoreHost { Ip = remoteMap.Host, Port = remoteMap.Port };
         }
 
+        var server = _serviceProvider.GetRequiredService<IServerBase>();
         return new CoreHost
         {
-            _ip = _serviceProvider.GetRequiredService<IServerBase>().AdvertisedIpAddress, // lazy because of dependency loop
-            _port = (ushort)GameServer.Instance.Port
+            Ip = server.AdvertisedIpAddress, // lazy because of dependency loop
+            Port = server.Port
         };
     }
 
     public SpawnGroup? GetGroup(uint id)
     {
-        if (!_groups.ContainsKey(id))
+        if (!_groups.TryGetValue(id, out var value))
         {
             return null;
         }
 
-        return _groups[id];
+        return value;
     }
 
     public SpawnGroup GetRandomGroup()
     {
         var span = new Span<uint>([0], 0, 1);
-        RandomNumberGenerator.GetItems([.._groups.Keys], span);
+        RandomNumberGenerator.GetItems([.. _groups.Keys], span);
 
         return _groups[span[0]];
     }
 
     public SpawnGroupCollection? GetGroupCollection(uint id)
     {
-        if (!_groupCollections.ContainsKey(id))
+        if (!_groupCollections.TryGetValue(id, out var value))
         {
             return null;
         }
 
-        return _groupCollections[id];
+        return value;
     }
 
     public void SpawnEntity(IEntity e)
     {
+        ArgumentNullException.ThrowIfNull(e);
         var map = GetMapAt((uint)e.PositionX, (uint)e.PositionY);
         if (map is null)
         {
@@ -305,32 +304,27 @@ public class World : IWorld, ILoadable
                 player.Vid, map.Name);
         }
 
-        _pluginExecutor.ExecutePlugins<IGameEntityLifetimeListener>(_logger, x => x.OnPreCreatedAsync()).Wait();
         map.SpawnEntity(e);
-
-        _pluginExecutor.ExecutePlugins<IGameEntityLifetimeListener>(_logger, x => x.OnPostCreatedAsync()).Wait();
     }
 
     public void DespawnEntity(IEntity entity)
     {
+        ArgumentNullException.ThrowIfNull(entity);
         if (entity is IPlayerEntity player)
         {
             RemovePlayer(player);
         }
 
-        _pluginExecutor.ExecutePlugins<IGameEntityLifetimeListener>(_logger, x => x.OnPreDeletedAsync()).Wait();
         entity.Map?.DespawnEntity(entity);
-        _pluginExecutor.ExecutePlugins<IGameEntityLifetimeListener>(_logger, x => x.OnPostDeletedAsync()).Wait();
     }
 
     public async Task DespawnPlayerAsync(IPlayerEntity player)
     {
+        ArgumentNullException.ThrowIfNull(player);
         RemovePlayer(player);
         await player.OnDespawnAsync();
 
-        _pluginExecutor.ExecutePlugins<IGameEntityLifetimeListener>(_logger, x => x.OnPreDeletedAsync()).Wait();
         player.Map?.DespawnEntity(player);
-        _pluginExecutor.ExecutePlugins<IGameEntityLifetimeListener>(_logger, x => x.OnPostDeletedAsync()).Wait();
     }
 
     public uint GenerateVid()
@@ -340,14 +334,13 @@ public class World : IWorld, ILoadable
 
     private void AddPlayer(IPlayerEntity e)
     {
-        if (_players.ContainsKey(e.Name))
+        if (!_players.TryAdd(e.Name, e))
             _players[e.Name] = e;
-        else
-            _players.Add(e.Name, e);
     }
 
     public void RemovePlayer(IPlayerEntity e)
     {
+        ArgumentNullException.ThrowIfNull(e);
         _players.Remove(e.Name);
     }
 
@@ -369,5 +362,10 @@ public class World : IWorld, ILoadable
     public IPlayerEntity? GetPlayerById(uint playerId)
     {
         return _players.Values.FirstOrDefault(x => x.Vid == playerId);
+    }
+
+    public IPlayerEntity? GetPlayerByPid(uint pid)
+    {
+        return _players.Values.FirstOrDefault(x => x.Player.Id == pid);
     }
 }

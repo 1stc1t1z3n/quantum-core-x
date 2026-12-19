@@ -14,11 +14,10 @@ namespace QuantumCore.Game.World.AI;
 public class StoneBehaviour : IBehaviour
 {
     private readonly IWorld _world;
-    private IEntity _entity;
+    private IEntity? _entity;
     private readonly IMonsterManager _monsterManager;
     private readonly IDropProvider _dropProvider;
     private readonly IAnimationManager _animationManager;
-    private readonly IItemManager _itemManager;
     private readonly ILogger<StoneBehaviour> _logger;
     private readonly IServiceProvider _serviceProvider;
     private ImmutableArray<SpawnGroup> _groups;
@@ -28,14 +27,13 @@ public class StoneBehaviour : IBehaviour
     private readonly List<IEntity> _spawnedEntities = new();
 
     public StoneBehaviour(IWorld world, IMonsterManager monsterManager, IDropProvider dropProvider,
-        IAnimationManager animationManager, IItemManager itemManager, ILogger<StoneBehaviour> logger,
+        IAnimationManager animationManager, ILogger<StoneBehaviour> logger,
         IServiceProvider serviceProvider)
     {
         _world = world;
         _monsterManager = monsterManager;
         _dropProvider = dropProvider;
         _animationManager = animationManager;
-        _itemManager = itemManager;
         _logger = logger;
         _serviceProvider = serviceProvider;
     }
@@ -54,7 +52,7 @@ public class StoneBehaviour : IBehaviour
         var groupsTo = mob.Proto.MoveSpeed;
         _groups =
         [
-            ..Enumerable.Range(groupsFrom, groupsTo - groupsFrom)
+            .. Enumerable.Range(groupsFrom, groupsTo - groupsFrom)
                 .Select(x => _world.GetGroup((uint)x))
                 .Where(x => x is not null)
                 .Cast<SpawnGroup>()
@@ -74,6 +72,11 @@ public class StoneBehaviour : IBehaviour
 
     public void TookDamage(IEntity attacker, uint damage)
     {
+        if (_entity is null)
+        {
+            throw new InvalidOperationException("Please call Init first");
+        }
+
         var chunk = (uint)(_entity.Health / (float)_chunkSize);
         if (chunk < _lastChunk && _entity.Health >= 0)
         {
@@ -97,6 +100,11 @@ public class StoneBehaviour : IBehaviour
 
     private void SpawnMonsters(IEntity attacker)
     {
+        if (_entity is null)
+        {
+            throw new InvalidOperationException("Please call Init first");
+        }
+
         foreach (var group in _groups)
         {
             foreach (var member in group.Members.Select(x => x.Id).Prepend(group.Leader))
@@ -107,7 +115,7 @@ public class StoneBehaviour : IBehaviour
                 // Create entity instance
                 var monster = new MonsterEntity(_monsterManager, _dropProvider, _animationManager, _serviceProvider,
                     _entity.Map!, _logger,
-                    _itemManager, member, x, y);
+                    member, x, y);
                 _world.SpawnEntity(monster);
                 _spawnedEntities.Add(monster);
                 if (monster.Behaviour is SimpleBehaviour simple)

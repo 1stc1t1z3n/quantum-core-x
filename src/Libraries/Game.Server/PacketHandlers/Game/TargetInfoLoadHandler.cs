@@ -1,6 +1,6 @@
 using QuantumCore.API;
 using QuantumCore.API.PluginTypes;
-using QuantumCore.Game.Packets;
+using QuantumCore.API.Packets;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 

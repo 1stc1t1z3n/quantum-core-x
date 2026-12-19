@@ -2,13 +2,12 @@
 using Game.Caching;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
-using QuantumCore.Caching;
-using QuantumCore.Game.Packets;
 
 namespace QuantumCore.Game.PacketHandlers.Select;
 
-public class EmpireHandler : IGamePacketHandler<Empire>
+internal class EmpireHandler : IGamePacketHandler<Empire>
 {
     private readonly ILogger<EmpireHandler> _logger;
     private readonly IPlayerManager _playerManager;
@@ -30,12 +29,12 @@ public class EmpireHandler : IGamePacketHandler<Empire>
         {
             _logger.LogInformation("Empire selected: {Empire}", ctx.Packet.EmpireId);
             var cacheKey = $"account:{ctx.Connection.AccountId}:game:select:selected-player";
-            var player = await _cacheManager.Get<uint?>(cacheKey);
+            var player = await _cacheManager.GetAsync<uint?>(cacheKey);
             if (player is not null)
             {
                 await _playerManager.SetPlayerEmpireAsync(ctx.Connection.AccountId!.Value, player.Value,
                     ctx.Packet.EmpireId);
-                await _cacheManager.Del(cacheKey);
+                await _cacheManager.DelAsync(cacheKey);
             }
             else
             {

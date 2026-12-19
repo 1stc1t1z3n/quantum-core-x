@@ -1,7 +1,7 @@
-using CommandLine;
+﻿using CommandLine;
 using QuantumCore.API.Game;
-using QuantumCore.API.Game.World;
-using QuantumCore.Game.Packets;
+using QuantumCore.API.Packets;
+using QuantumCore.Game.Extensions;
 
 namespace QuantumCore.Game.Commands;
 
@@ -18,12 +18,11 @@ public class MotionCommand : ICommandHandler<MotionOptions>
             MotionId = ctx.Arguments.MotionId
         };
 
-        // Send to self and all nearby players
         player.Connection.Send(packet);
-        foreach (var entity in player.NearbyEntities)
+        player.SendChatCommand($"dance1 {player.Vid} 0");
+        foreach (var entity in player.NearbyPlayers)
         {
-            if (entity is IPlayerEntity nearby)
-                nearby.Connection.Send(packet);
+            entity.Connection.Send(packet);
         }
 
         return Task.CompletedTask;
@@ -32,6 +31,5 @@ public class MotionCommand : ICommandHandler<MotionOptions>
 
 public class MotionOptions
 {
-    [Value(0, MetaName = "id", Required = true)]
-    public ushort MotionId { get; set; }
+    [Value(0, Required = true)] public ushort MotionId { get; set; }
 }

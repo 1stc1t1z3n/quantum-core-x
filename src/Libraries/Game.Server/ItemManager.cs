@@ -6,14 +6,14 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
-using QuantumCore.Core.Types;
+using QuantumCore.Game.Types;
 
 namespace QuantumCore.Game;
 
 /// <summary>
 /// Manage all static data related to items
 /// </summary>
-public class ItemManager : IItemManager, ILoadable
+internal sealed class ItemManager : IItemManager, ILoadable
 {
     private readonly ILogger<ItemManager> _logger;
     private readonly IFileProvider _fileProvider;
@@ -75,20 +75,20 @@ public class ItemManager : IItemManager, ILoadable
         _logger.LogInformation("Loading item_proto");
 
         await using var fs = file.CreateReadStream();
-        var bs = new BinarySerializer {Options = SerializationOptions.ThrowOnEndOfStream};
+        var bs = new BinarySerializer { Options = SerializationOptions.ThrowOnEndOfStream };
         var result = await bs.DeserializeAsync<ItemDataContainer>(fs);
         var items = new LzoXtea(result.Payload.RealSize, result.Payload.EncryptedSize, 0x2A4A1, 0x45415AA,
             0x185A8BE7,
             0x1AAD6AB);
-        var itemsRaw = items.Decode(result.Payload.EncryptedPayload);
-        var data = bs.Deserialize<ItemData[]>(itemsRaw);
+        var itemsRaw = items.Decode([.. result.Payload.EncryptedPayload]);
+        var data = await bs.DeserializeAsync<ItemData[]>(itemsRaw);
 
         _items = data.Select(proto => new ItemData
         {
-            Applies = proto.Applies.Select(x => new ItemApplyData {Type = x.Type, Value = x.Value}).ToList(),
+            Applies = [.. proto.Applies.Select(x => new ItemApplyData { Type = x.Type, Value = x.Value })],
             Flags = proto.Flags,
             Id = proto.Id,
-            Limits = proto.Limits.Select(x => new ItemLimitData {Type = x.Type, Value = x.Value}).ToList(),
+            Limits = [.. proto.Limits.Select(x => new ItemLimitData { Type = x.Type, Value = x.Value })],
             Name = proto.Name,
             Size = proto.Size,
             Sockets = proto.Sockets,
@@ -121,6 +121,7 @@ public class ItemManager : IItemManager, ILoadable
     /// <returns>Item instance</returns>
     public ItemInstance CreateItem(ItemData proto, byte count = 1)
     {
-        return new ItemInstance {ItemId = proto.Id, Count = count};
+        ArgumentNullException.ThrowIfNull(proto);
+        return new ItemInstance { ItemId = proto.Id, Count = count };
     }
 }

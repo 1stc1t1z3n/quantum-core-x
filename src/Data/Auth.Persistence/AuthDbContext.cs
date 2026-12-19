@@ -10,19 +10,21 @@ public abstract class AuthDbContext : DbContext
     public DbSet<Account> Accounts { get; set; } = null!;
     public DbSet<AccountStatus> AccountStatus { get; set; } = null!;
 
-    public AuthDbContext(ILoggerFactory loggerFactory)
+    protected AuthDbContext(ILoggerFactory loggerFactory)
     {
         _loggerFactory = loggerFactory;
     }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
+        ArgumentNullException.ThrowIfNull(optionsBuilder);
         optionsBuilder.UseLoggerFactory(_loggerFactory);
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        ArgumentNullException.ThrowIfNull(modelBuilder);
         Account.Configure(modelBuilder.Entity<Account>(), Database);
-        Auth.Persistence.Entities.AccountStatus.Configure(modelBuilder.Entity<AccountStatus>(), Database);
+        Entities.AccountStatus.Configure(modelBuilder.Entity<AccountStatus>(), Database);
     }
 }

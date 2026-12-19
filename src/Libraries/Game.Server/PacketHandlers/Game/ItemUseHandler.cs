@@ -1,16 +1,17 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
-public class ItemUseHandler : IGamePacketHandler<ItemUse>
+internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 {
     private readonly IItemManager _itemManager;
     private readonly ILogger<ItemUseHandler> _logger;
@@ -51,7 +52,7 @@ public class ItemUseHandler : IGamePacketHandler<ItemUse>
         if (ctx.Packet.Window == WindowType.INVENTORY && ctx.Packet.Position >= player.Inventory.Size)
         {
             player.RemoveItem(item);
-            if (await player.Inventory.PlaceItem(item))
+            if (await player.Inventory.PlaceItemAsync(item))
             {
                 player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
                 player.SendItem(item);
@@ -59,7 +60,7 @@ public class ItemUseHandler : IGamePacketHandler<ItemUse>
             }
             else
             {
-                player.SetItem(item, ctx.Packet.Window, ctx.Packet.Position);
+                await player.SetItemAsync(item, ctx.Packet.Window, ctx.Packet.Position);
                 player.SendChatInfo("Cannot unequip item if the inventory is full");
             }
         }
@@ -69,7 +70,7 @@ public class ItemUseHandler : IGamePacketHandler<ItemUse>
 
             if (wearSlot <= ushort.MaxValue)
             {
-                var item2 = player.Inventory.EquipmentWindow.GetItem((ushort) wearSlot);
+                var item2 = player.Inventory.EquipmentWindow.GetItem((ushort)wearSlot);
 
                 if (item2 is not null)
                 {
@@ -81,33 +82,33 @@ public class ItemUseHandler : IGamePacketHandler<ItemUse>
                     var placedItem2 = false;
                     if (player.IsSpaceAvailable(item2, ctx.Packet.Window, ctx.Packet.Position))
                     {
-                        player.SetItem(item2, ctx.Packet.Window, ctx.Packet.Position);
+                        await player.SetItemAsync(item2, ctx.Packet.Window, ctx.Packet.Position);
                         placedItem2 = true;
                     }
-                    else if (await player.Inventory.PlaceItem(item2))
+                    else if (await player.Inventory.PlaceItemAsync(item2))
                     {
                         placedItem2 = true;
                     }
 
                     if (placedItem2)
                     {
-                        player.SendRemoveItem(ctx.Packet.Window, (ushort) wearSlot);
+                        player.SendRemoveItem(ctx.Packet.Window, (ushort)wearSlot);
                         player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
-                        player.SetItem(item, ctx.Packet.Window, (ushort) wearSlot);
+                        await player.SetItemAsync(item, ctx.Packet.Window, (ushort)wearSlot);
                         player.SendItem(item);
                         player.SendItem(item2);
                     }
                     else
                     {
-                        player.SetItem(item, ctx.Packet.Window, ctx.Packet.Position);
-                        player.SetItem(item2, ctx.Packet.Window, (ushort) wearSlot);
+                        await player.SetItemAsync(item, ctx.Packet.Window, ctx.Packet.Position);
+                        await player.SetItemAsync(item2, ctx.Packet.Window, (ushort)wearSlot);
                         player.SendChatInfo("Cannot swap item if the inventory is full");
                     }
                 }
                 else
                 {
                     player.RemoveItem(item);
-                    player.SetItem(item, WindowType.INVENTORY, (ushort) wearSlot);
+                    await player.SetItemAsync(item, WindowType.INVENTORY, (ushort)wearSlot);
                     player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
                     player.SendItem(item);
                 }
@@ -117,9 +118,7 @@ public class ItemUseHandler : IGamePacketHandler<ItemUse>
         // note: Should maybe create an ItemUseHandler<ItemId> for this ? Similarly to the commands and packet handlers
         else if (itemProto.IsType(EItemType.SKILLBOOK))
         {
-            var skillId = 0;
-
-            skillId = itemProto.Id == _skillsOptions.GenericSkillBookId
+            var skillId = itemProto.Id == _skillsOptions.GenericSkillBookId
                 ? itemProto.Sockets[0]
                 : itemProto.Values[0];
 
@@ -135,7 +134,7 @@ public class ItemUseHandler : IGamePacketHandler<ItemUse>
             var delay = CoreRandom.GenerateInt32(_skillsOptions.SkillBookDelayMin,
                 _skillsOptions.SkillBookDelayMax + 1);
 
-            player.Skills.SetSkillNextReadTime(skill, (int) currentTime + delay);
+            player.Skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
             player.RemoveItem(item);
             player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
         }

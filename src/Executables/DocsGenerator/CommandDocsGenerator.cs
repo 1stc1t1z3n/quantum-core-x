@@ -86,7 +86,7 @@ public static class CommandDocsGenerator
                 foreach (var argument in type.Arguments)
                 {
                     content.AppendLine(
-                        $"|`{argument.Name}`|{argument.Type}|{argument.Description}|{argument.Default ?? "`null`"}|");
+                        $"|`{argument.Name}`|{argument.Type}|{EscapeMdx(argument.Description)}|{argument.Default ?? "`null`"}|");
                 }
             }
 
@@ -94,11 +94,15 @@ public static class CommandDocsGenerator
 
                                 ## Description
 
-                                {type.Commands[0].Description}
+                                {EscapeMdx(type.Commands[0].Description)}
                                 """);
 
             await File.WriteAllTextAsync(path, content.ToString());
             Console.WriteLine(path);
         }
     }
+
+    // MDX reads <...> as JSX tags and {...} as expressions; command help often has "<value>".
+    private static string? EscapeMdx(string? text) => text?
+        .Replace("<", "&lt;").Replace(">", "&gt;").Replace("{", "&#123;").Replace("}", "&#125;");
 }

@@ -1,7 +1,7 @@
 ﻿using System.Reflection;
 using System.Text;
 using EnumsNET;
-using QuantumCore.Game.Packets;
+using QuantumCore.API.Packets;
 using QuantumCore.Networking;
 
 namespace DocsGenerator;
@@ -10,12 +10,12 @@ public static class PacketDocsGenerator
 {
     public static async Task GenerateAsync(string targetDir)
     {
-        var packetTypes = new[] {typeof(Attack).Assembly} // ensure assembly is loaded into AppDomain
+        var packetTypes = new[] { typeof(Attack).Assembly } // ensure assembly is loaded into AppDomain
             .Concat(AppDomain.CurrentDomain.GetAssemblies())
             .Distinct()
             .SelectMany(a => a.GetTypes()
                 .Where(x => typeof(IPacketSerializable).IsAssignableFrom(x) &&
-                            x is {IsClass: true, IsAbstract: false} &&
+                            x is { IsClass: true, IsAbstract: false } &&
                             x.GetCustomAttribute<PacketAttribute>() is not null))
             .OrderBy(x => x.Name)
             .Select(x => new
@@ -98,7 +98,8 @@ public static class PacketDocsGenerator
                 sb.AppendLine("```");
 
                 var relatedPackets = packetTypes
-                    .Where(x => x.Header == packetInfo.Header)
+                    // A sub-packet family shares header and direction: GC 0x50 (PartyRemove) is not a guild packet
+                    .Where(x => x.Header == packetInfo.Header && x.Direction == packetInfo.Direction)
                     .ToArray();
                 if (packetInfo.SubHeader is not null && relatedPackets.Length > 0)
                 {
@@ -111,14 +112,14 @@ public static class PacketDocsGenerator
                             type.Namespace,
                             packetInfo.Namespace
                         );
-                        if (relativePath == "") relativePath = ".";
+                        if (string.IsNullOrWhiteSpace(relativePath)) relativePath = ".";
                         sb.AppendLine($"* [{type.Name}]({relativePath}/{type.Name}.md)");
                     }
                 }
 
                 var mermaid = sb.ToString();
 
-                await WriteFile(targetDir, packetInfo.Namespace, packetInfo.Name, mermaid);
+                await WriteFileAsync(targetDir, packetInfo.Namespace, packetInfo.Name, mermaid);
             }
             catch (Exception)
             {
@@ -219,7 +220,7 @@ public static class PacketDocsGenerator
         throw new InvalidOperationException($"{type.FullName} is not a primitive type");
     }
 
-    private static async Task WriteFile(string baseDir, string directory, string name, string content)
+    private static async Task WriteFileAsync(string baseDir, string directory, string name, string content)
     {
         var packetsDir = Path.Combine(baseDir, "Packets");
         var relativeDir = Path.Combine(packetsDir, directory);

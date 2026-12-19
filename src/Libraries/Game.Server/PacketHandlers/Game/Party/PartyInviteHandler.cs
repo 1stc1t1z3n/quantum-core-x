@@ -2,7 +2,7 @@ using QuantumCore.API;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets.Party;
+using QuantumCore.API.Packets.Party;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Party;
 
@@ -42,7 +42,7 @@ public class PartyInviteHandler : IGamePacketHandler<PartyInviteRequest>
 
         _partyManager.SetPendingInvite(target.Player.Id, inviter.Player.Id);
 
-        target.Connection.Send(new PartyInvite { LeaderPid = inviter.Player.Id });
+        target.Connection.Send(new PartyInvite { LeaderVid = inviter.Vid });
         return Task.CompletedTask;
     }
 }

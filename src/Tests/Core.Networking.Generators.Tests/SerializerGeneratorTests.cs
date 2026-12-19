@@ -10,18 +10,17 @@ namespace Core.Networking.Generators.Tests;
 
 public class SerializerGeneratorTests
 {
-    private static Compilation CreateCompilation(params string[] source)
+    private static CSharpCompilation CreateCompilation(params string[] source)
         => CSharpCompilation.Create("compilation",
-            source.Select(x => CSharpSyntaxTree.ParseText(x)).ToArray(),
-            new[]
-            {
+            [.. source.Select(x => CSharpSyntaxTree.ParseText(x))],
+            [
                 MetadataReference.CreateFromFile(typeof(SerializerGeneratorTests).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(Binder).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(PacketAttribute).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(StringLengthAttribute).Assembly.Location),
                 MetadataReference.CreateFromFile(AppDomain.CurrentDomain.GetAssemblies()
-                    .First(x => x.GetName().Name == "System.Runtime").Location),
-            },
+                    .First(x => x.GetName().Name == "System.Runtime").Location)
+            ],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
     [Fact]
@@ -40,11 +39,11 @@ public partial record struct GCHandshake(uint Handshake, uint Time, uint Delta);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -60,7 +59,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -158,11 +157,11 @@ public partial record GCHandshake(uint Handshake, uint Time, uint Delta);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -178,7 +177,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -269,7 +268,7 @@ using QuantumCore.Networking;
 namespace QuantumCore.Core.Packets;
 
 public enum HandshakeType : byte {
-    
+
 }
 
 [Packet(0xff, EDirection.INCOMING | EDirection.OUTGOING)]
@@ -280,11 +279,11 @@ public partial record GCHandshake(uint Handshake, HandshakeType Type);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -300,7 +299,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -380,7 +379,7 @@ using QuantumCore.Networking;
 namespace QuantumCore.Core.Packets;
 
 public enum HandshakeType : int {
-    
+
 }
 
 [Packet(0xff, EDirection.INCOMING | EDirection.OUTGOING)]
@@ -391,11 +390,11 @@ public partial record GCHandshake(uint Handshake, HandshakeType Type);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -411,7 +410,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -497,18 +496,18 @@ namespace QuantumCore.Core.Packets;
 [PacketGenerator]
 public partial record struct GCHandshake(uint Handshake, uint Time) {
     [Field(0)]
-    public uint Size => 15; 
+    public uint Size => 15;
 }
 ".Trim());
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -524,7 +523,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -623,11 +622,11 @@ public partial record struct GCHandshake(byte Type, string Message) {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -643,7 +642,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -736,11 +735,11 @@ public partial record struct GCHandshake(byte Type, byte[] Flags) {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -756,7 +755,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -786,7 +785,7 @@ namespace QuantumCore.Core.Packets {
         public static GCHandshake Deserialize(ReadOnlySpan<byte> bytes, in int offset = 0)
         {
             var __Type = bytes[(offset + 0)];
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 7;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 6;
             var __Flags = bytes[(offset + 5)..(System.Index)(offset + 5 + __Size)].ToArray();
             var obj = new QuantumCore.Core.Packets.GCHandshake
             (
@@ -808,7 +807,7 @@ namespace QuantumCore.Core.Packets {
             try
             {
                 var __Type = await stream.ReadValueFromStreamAsync<Byte>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 7;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 6;
                 var __Flags = await stream.ReadByteArrayFromStreamAsync(buffer, (int)__Size);
                 var obj = new QuantumCore.Core.Packets.GCHandshake
                 (
@@ -849,11 +848,11 @@ public partial record struct GCHandshake(byte Type)
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -869,7 +868,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -960,11 +959,11 @@ public partial record struct GCHandshake(byte Type)
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -980,7 +979,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1082,11 +1081,11 @@ public partial class ShopBuy {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -1102,7 +1101,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1194,11 +1193,11 @@ public partial class Attack
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -1214,7 +1213,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1314,11 +1313,11 @@ public partial class ChatIncoming
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -1334,7 +1333,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Game.Packets {
 
@@ -1348,8 +1347,8 @@ namespace QuantumCore.Game.Packets {
         public void Serialize(byte[] bytes, in int offset = 0)
         {
             bytes[offset + 0] = 0x03;
-            bytes[offset + 1] = (byte)(this.GetSize() >> 0);
-            bytes[offset + 2] = (byte)(this.GetSize() >> 8);
+            bytes[offset + 1] = (byte)((this.GetSize() - 1) >> 0);
+            bytes[offset + 2] = (byte)((this.GetSize() - 1) >> 8);
             bytes[offset + 3] = this.MessageType;
             bytes.WriteString(this.Message, offset + 4, (int)this.Size + 1);
             bytes[offset + 4 + this.Message.Length] = default;
@@ -1424,7 +1423,7 @@ public partial class DeleteCharacterFail
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
@@ -1443,7 +1442,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1525,7 +1524,7 @@ public partial class DeleteCharacterFail
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
@@ -1544,7 +1543,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1631,7 +1630,7 @@ public partial class DeleteCharacterFail
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
@@ -1650,7 +1649,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1732,7 +1731,7 @@ public partial class DeleteCharacterFail
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
@@ -1751,7 +1750,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1835,8 +1834,8 @@ public partial class ShopBuy
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
-        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out _,
-            out var diagnostics);
+        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out _, out var diagnostics,
+            TestContext.Current.CancellationToken);
 
         driver.GetRunResult();
         diagnostics.Should().HaveCount(1);
@@ -1864,11 +1863,11 @@ public partial record struct GCHandshake()
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -1884,7 +1883,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -1976,11 +1975,11 @@ public partial record struct GCHandshake(byte Type, ushort[] Flags)
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -1996,7 +1995,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2030,7 +2029,7 @@ namespace QuantumCore.Core.Packets {
         public static GCHandshake Deserialize(ReadOnlySpan<byte> bytes, in int offset = 0)
         {
             var __Type = bytes[(offset + 0)];
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 8;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 7;
             var __Flags = new System.UInt16[__Size];
             for (var i = 0; i < __Size; i++)
             {
@@ -2056,7 +2055,7 @@ namespace QuantumCore.Core.Packets {
             try
             {
                 var __Type = await stream.ReadValueFromStreamAsync<Byte>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 8;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 7;
                 var __Flags = new System.UInt16[__Size];
                 for (var i = 0; i < __Size; i++)
                 {
@@ -2100,8 +2099,8 @@ public partial record struct GCHandshake(byte Type, ushort[] Flags)
 
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
-        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out _,
-            out var diagnostics);
+        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out _, out var diagnostics,
+            TestContext.Current.CancellationToken);
 
         driver.GetRunResult();
         diagnostics.Should().HaveCount(1);
@@ -2127,11 +2126,11 @@ public partial record struct GCHandshake(byte Type, string Message, byte Locatio
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2147,7 +2146,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2246,11 +2245,11 @@ public partial record struct GCPhase(byte Phase);
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(2);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2267,7 +2266,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2356,7 +2355,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2438,11 +2437,11 @@ public partial struct GCHandshake {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2458,7 +2457,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2559,11 +2558,11 @@ public partial class GCHandshake {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2579,7 +2578,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2678,11 +2677,11 @@ public partial class Squidward {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2698,7 +2697,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2782,11 +2781,11 @@ public partial class GuildName
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2802,7 +2801,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2896,11 +2895,11 @@ public partial class GuildName
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -2916,7 +2915,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -2999,11 +2998,11 @@ public class SomeData {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3019,7 +3018,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -3133,11 +3132,11 @@ public partial record GCHandshake(uint Handshake, uint Time) {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3153,7 +3152,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -3264,11 +3263,11 @@ public class SomeData {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3284,7 +3283,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -3472,11 +3471,11 @@ public class SomeData {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3492,7 +3491,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -3541,7 +3540,7 @@ namespace QuantumCore.Core.Packets {
         {
             var __Handshake = System.BitConverter.ToUInt32(bytes[(offset + 0)..(offset + 0 + 4)]);
             var __Time = System.BitConverter.ToUInt32(bytes[(offset + 4)..(offset + 4 + 4)]);
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 8)..(offset + 8 + 4)]) - 22;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 8)..(offset + 8 + 4)]) - 21;
             var __Subs = new QuantumCore.Core.Packets.SomeData[__Size];
             for (var i = 0; i < __Size; i++)
             {
@@ -3572,7 +3571,7 @@ namespace QuantumCore.Core.Packets {
             {
                 var __Handshake = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
                 var __Time = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 22;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 21;
                 var __Subs = new QuantumCore.Core.Packets.SomeData[__Size];
                 for (var i = 0; i < __Size; i++)
                 {
@@ -3626,11 +3625,11 @@ public partial class CharacterInfo {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3646,7 +3645,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Core.Packets {
 
@@ -3766,7 +3765,7 @@ namespace QuantumCore.Auth.Packets
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         driver.GetRunResult();
         diagnostics.Should().HaveCount(1);
@@ -3795,11 +3794,11 @@ public record Character(uint Id);";
         var inputCompilation = CreateCompilation(FILE1, FILE2);
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3816,7 +3815,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Game.Packets {
 
@@ -3925,11 +3924,11 @@ public partial record struct StringTest ()
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
 
         driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
-            out var diagnostics);
+            out var diagnostics, TestContext.Current.CancellationToken);
 
         var runResult = driver.GetRunResult();
         diagnostics.Should().BeEmpty();
-        outputCompilation.GetDiagnostics().Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
 
         runResult.GeneratedTrees.Should().HaveCount(1);
         runResult.Diagnostics.Should().BeEmpty();
@@ -3945,7 +3944,7 @@ using System.Threading.Tasks;
 using QuantumCore.Networking;
 
 // no async warning if no properties
-#pragma warning disable CS1998 
+#pragma warning disable CS1998
 
 namespace QuantumCore.Game.Packets {
 

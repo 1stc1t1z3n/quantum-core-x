@@ -1,9 +1,9 @@
 ﻿using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types;
+using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Extensions;
-using QuantumCore.Game.Packets;
 
 namespace QuantumCore.Game.PacketHandlers.Select;
 
@@ -38,7 +38,7 @@ public class SelectGameCharacterHandler : IGamePacketHandler<SelectCharacter>
         ctx.Connection.SetPhase(EPhase.LOADING);
 
         // Load player
-        var player = await _playerManager.GetPlayer(accountId, ctx.Packet.Slot);
+        var player = await _playerManager.GetPlayerAsync(accountId, ctx.Packet.Slot);
         if (player is null)
         {
             throw new InvalidOperationException("Player was not found. This should never happen at this point");

@@ -2,9 +2,9 @@ using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets.Shop;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Packets.General;
-using QuantumCore.Game.Packets.Shop;
 using QuantumCore.Game.World.Entities;
 using ShopItem = QuantumCore.API.Core.Models.ShopItem;
 
@@ -19,10 +19,7 @@ public class Shop : IShop
     public uint Vid { get; set; }
     public string Name { get; set; } = "";
 
-    public IReadOnlyList<ShopItem> Items
-    {
-        get { return _items; }
-    }
+    public IReadOnlyList<ShopItem> Items => _items;
 
     public List<IPlayerEntity> Visitors { get; } = new();
 
@@ -51,13 +48,13 @@ public class Shop : IShop
             return;
         }
 
-        var position = (byte) (x + y * _grid.Width);
+        var position = (byte)(x + y * _grid.Width);
         var item = new ShopItem
         {
             ItemId = itemId, Count = count, Price = price == 0 ? proto.BuyPrice * count : price, Position = position
         };
         _items.Add(item);
-        _grid.SetBlock((uint) x, (uint) y, 1, proto.Size, item);
+        _grid.SetBlock((uint)x, (uint)y, 1, proto.Size, item);
     }
 
     public void Open(IPlayerEntity player, uint npcVid)
@@ -74,12 +71,9 @@ public class Shop : IShop
         foreach (var item in _items)
         {
             // For some reason the item also contains the position while the client uses the array index as position
-            shopStart.Items[item.Position] = new Packets.Shop.ShopItem
+            shopStart.Items[item.Position] = new API.Packets.Shop.ShopItem
             {
-                Position = item.Position,
-                ItemId = item.ItemId,
-                Count = item.Count,
-                Price = item.Price
+                Position = item.Position, ItemId = item.ItemId, Count = item.Count, Price = item.Price
             };
         }
 
@@ -89,7 +83,7 @@ public class Shop : IShop
             // ReSharper disable once ConditionIsAlwaysTrueOrFalseAccordingToNullableAPIContract
             if (shopStart.Items[i] is null)
             {
-                shopStart.Items[i] = new Packets.Shop.ShopItem();
+                shopStart.Items[i] = new API.Packets.Shop.ShopItem();
             }
 
             for (var ii = 0; ii < shopStart.Items[i].Bonuses.Length; ii++)
@@ -101,7 +95,7 @@ public class Shop : IShop
         p.Connection.Send(shopStart);
     }
 
-    public async Task Buy(IPlayerEntity player, byte position, byte count)
+    public async Task BuyAsync(IPlayerEntity player, byte position, byte count)
     {
         if (player is not PlayerEntity p)
         {
@@ -138,18 +132,18 @@ public class Shop : IShop
         // todo set bonuses and sockets
 
         // Try to place item into players inventory
-        if (!await p.Inventory.PlaceItem(playerItem))
+        if (!await p.Inventory.PlaceItemAsync(playerItem))
         {
             p.Connection.Send(new ShopNoSpaceLeft());
         }
 
-        p.AddPoint(EPoint.GOLD, -(int) item.Price);
+        p.AddPoint(EPoint.GOLD, -(int)item.Price);
 
         p.SendPoints();
         p.SendItem(playerItem);
     }
 
-    public void Sell(IPlayerEntity player, byte position)
+    public async Task SellAsync(IPlayerEntity player, byte position)
     {
         if (player is not PlayerEntity p)
         {
@@ -168,9 +162,9 @@ public class Shop : IShop
             return;
         }
 
-        if (p.DestroyItem(item))
+        if (await p.DestroyItemAsync(item))
         {
-            p.AddPoint(EPoint.GOLD, (int) proto.SellPrice);
+            p.AddPoint(EPoint.GOLD, (int)proto.SellPrice);
             p.SendPoints();
         }
     }

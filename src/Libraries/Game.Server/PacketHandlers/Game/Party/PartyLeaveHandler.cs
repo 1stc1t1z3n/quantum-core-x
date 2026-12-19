@@ -2,7 +2,7 @@ using QuantumCore.API;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Packets.Party;
+using QuantumCore.API.Packets.Party;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Party;
 
@@ -25,6 +25,7 @@ public class PartyLeaveHandler : IGamePacketHandler<PartyLeave>
 
         // Pid == 0 means self-leave; otherwise it's a kick (leader only)
         var targetId = ctx.Packet.Pid == 0 ? requester.Player.Id : ctx.Packet.Pid;
+        if (!party.MemberIds.Contains(targetId)) return Task.CompletedTask;
 
         if (targetId != requester.Player.Id && party.LeaderId != requester.Player.Id)
         {
@@ -33,13 +34,13 @@ public class PartyLeaveHandler : IGamePacketHandler<PartyLeave>
         }
 
         var world = requester.Map!.World;
-        var target = world.GetPlayerById(targetId);
+        var target = world.GetPlayerByPid(targetId);
 
         // Notify remaining members before removing
         var remainingIds = party.MemberIds.Where(id => id != targetId).ToList();
         foreach (var id in remainingIds)
         {
-            var member = world.GetPlayerById(id);
+            var member = world.GetPlayerByPid(id);
             member?.Connection.Send(new PartyRemove { Pid = targetId });
             member?.Connection.Send(new PartyUnlink { Pid = targetId, Vid = target?.Vid ?? 0 });
         }
@@ -55,7 +56,7 @@ public class PartyLeaveHandler : IGamePacketHandler<PartyLeave>
         {
             foreach (var id in remainingIds)
             {
-                var member = world.GetPlayerById(id);
+                var member = world.GetPlayerByPid(id);
                 if (member is null) continue;
                 _partyManager.RemoveMember(id);
                 member.SetParty(null);

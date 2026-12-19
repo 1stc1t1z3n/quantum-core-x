@@ -3,8 +3,8 @@ using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Skills;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
-using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Monsters;
+using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 
 namespace QuantumCore.API.Game.World;
@@ -16,7 +16,6 @@ public interface IPlayerEntity : IEntity
     IGameConnection Connection { get; }
     PlayerData Player { get; }
     IInventory Inventory { get; }
-    IEntity? Target { get; set; }
     IList<Guid> Groups { get; }
     IShop? Shop { get; set; }
     IQuickSlotBar QuickSlotBar { get; }
@@ -26,8 +25,8 @@ public interface IPlayerEntity : IEntity
     EAntiFlags AntiFlagClass { get; }
     EAntiFlags AntiFlagGender { get; }
 
-    Task Load();
-    Task ReloadPermissions();
+    Task LoadAsync();
+    Task ReloadPermissionsAsync();
     T? GetQuestInstance<T>() where T : class, IQuest;
     void Respawn(bool town);
     void Teleport(int x, int y);
@@ -35,29 +34,22 @@ public interface IPlayerEntity : IEntity
     uint GetHitRate();
     void AddPoint(EPoint point, int value);
     void SetPoint(EPoint point, uint value);
-    void DropItem(ItemInstance item, byte count);
-    void Pickup(IGroundItem groundItem);
+    Task DropItemAsync(ItemInstance item, byte count);
+    Task PickupAsync(IGroundItem groundItem);
     void DropGold(uint amount);
     ItemInstance? GetItem(WindowType window, ushort position);
     bool IsSpaceAvailable(ItemInstance item, WindowType window, ushort position);
     bool IsEquippable(ItemInstance item);
-    bool DestroyItem(ItemInstance item);
+    Task<bool> DestroyItemAsync(ItemInstance item);
     void RemoveItem(ItemInstance item);
-    void SetItem(ItemInstance item, WindowType window, ushort position);
-    void SendBasicData();
-    void SendPoints();
-    void SendInventory();
-    void SendItem(ItemInstance item);
-    void SendRemoveItem(WindowType window, ushort position);
-    void SendCharacter(IConnection connection);
-    void SendCharacterAdditional(IConnection connection);
-    void SendCharacterUpdate();
-    void SendChatMessage(string message);
-    void SendChatCommand(string message);
-    void SendChatInfo(string message);
-    void SendTarget();
+    /// <summary>Server-side (window, position) to the slot id the original client expects.</summary>
+    (WindowType Window, ushort Position) ToClientItemPosition(WindowType internalWindow, long internalPosition);
+
+    /// <summary>Client slot id to the server-side (window, position).</summary>
+    (WindowType Window, ushort Position) ToInternalItemPosition(WindowType clientWindow, ushort clientPosition);
+
+    Task SetItemAsync(ItemInstance item, WindowType window, ushort position);
     void Disconnect();
-    string ToString();
     Task OnDespawnAsync();
     Task CalculatePlayedTimeAsync();
     int GetMobItemRate();

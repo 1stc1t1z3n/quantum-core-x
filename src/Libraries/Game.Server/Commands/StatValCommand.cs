@@ -6,11 +6,13 @@ namespace QuantumCore.Game.Commands;
 
 // Client sends "/stat_val st|ht|dx|iq [count]" from the character window + button.
 // Normal click: count=1. Ctrl+click: count=10.
+// "/stat" follows the same rules as the original server: only st/ht/dx/iq.
 [Command("stat_val", "Adds status points via client stat name (st/ht/dx/iq)")]
+[Command("stat", "Adds a status point (st/ht/dx/iq)")]
 [CommandNoPermission]
 public class StatValCommand : ICommandHandler<StatValCommandOptions>
 {
-    private const int StatMax = 99;
+    private const uint StatMax = 99;
 
     private static readonly Dictionary<string, EPoint> StatMap = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -25,20 +27,21 @@ public class StatValCommand : ICommandHandler<StatValCommandOptions>
         if (!StatMap.TryGetValue(context.Arguments.StatName, out var point))
             return Task.CompletedTask;
 
-        var available = (int)context.Player.GetPoint(EPoint.STATUS_POINTS);
-        if (available <= 0)
+        // GetPoint returns uint: casting to int turns values above int.MaxValue negative
+        var available = context.Player.GetPoint(EPoint.STATUS_POINTS);
+        if (available == 0)
             return Task.CompletedTask;
 
-        var current = (int)context.Player.GetPoint(point);
+        var current = context.Player.GetPoint(point);
         if (current >= StatMax)
             return Task.CompletedTask;
 
-        var count = Math.Clamp(context.Arguments.Count, 1, 10);
+        var count = (uint)Math.Clamp(context.Arguments.Count, 1, 10);
         count = Math.Min(count, available);
         count = Math.Min(count, StatMax - current);
 
-        context.Player.AddPoint(point, count);
-        context.Player.AddPoint(EPoint.STATUS_POINTS, -count);
+        context.Player.AddPoint(point, (int)count);
+        context.Player.AddPoint(EPoint.STATUS_POINTS, -(int)count);
         context.Player.SendPoints();
         return Task.CompletedTask;
     }

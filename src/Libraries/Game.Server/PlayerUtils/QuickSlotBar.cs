@@ -1,12 +1,11 @@
+using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.World;
-using QuantumCore.Caching;
+using QuantumCore.API.Packets.QuickBar;
 using QuantumCore.Game.Packets.General;
-using QuantumCore.Game.Packets.QuickBar;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.World.Entities;
@@ -17,86 +16,82 @@ public class QuickSlotBar : IQuickSlotBar
 {
     private readonly IRedisStore _cacheManager;
     private readonly ILogger _logger;
-    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly GameDbContext _db;
     public IPlayerEntity Player { get; }
-    public QuickSlotData?[] Slots { get; } = new QuickSlotData[8];
+    public ImmutableArray<QuickSlotData?> Slots => [.. _slots];
+    private readonly QuickSlotData?[] _slots = new QuickSlotData?[8];
 
-    public QuickSlotBar(ICacheManager cacheManager, ILogger<QuickSlotBar> logger, PlayerEntity player, IServiceScopeFactory scopeFactory)
+    public QuickSlotBar(ICacheManager cacheManager, ILogger<QuickSlotBar> logger, PlayerEntity player, GameDbContext db)
     {
+        ArgumentNullException.ThrowIfNull(cacheManager);
         _cacheManager = cacheManager.Server;
         _logger = logger;
-        _scopeFactory = scopeFactory;
+        _db = db;
         Player = player;
     }
 
-    public async Task Load()
+    public async Task LoadAsync()
     {
         var key = $"player:quickbar:{Player.Player.Id}";
 
-        if (await _cacheManager.Exists(key) > 0)
+        if (await _cacheManager.ExistsAsync(key) > 0)
         {
-            var slots = await _cacheManager.Get<QuickSlotData[]>(key);
-            if (slots.Length != Slots.Length)
+            var slots = await _cacheManager.GetAsync<QuickSlotData[]>(key);
+            if (slots.Length != _slots.Length)
             {
                 _logger.LogWarning("Removing cached quick slots, length mismatch");
-                await _cacheManager.Del(key);
+                await _cacheManager.DelAsync(key);
             }
             else
             {
                 for (var i = 0; i < slots.Length; i++)
                 {
-                    Slots[i] = slots[i];
+                    _slots[i] = slots[i];
                 }
             }
 
             return;
         }
 
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        var dbSlots = await db.PlayerQuickSlots
+        var dbSlots = await _db.PlayerQuickSlots
             .AsNoTracking()
             .Where(x => x.PlayerId == Player.Player.Id)
             .ToDictionaryAsync(x => x.Slot);
 
-        for (var i = 0; i < Slots.Length; i++)
+        for (var i = 0; i < _slots.Length; i++)
         {
-            Slots[i] = dbSlots.TryGetValue((byte)i, out var dbSlot)
-                ? new QuickSlotData {Type = dbSlot.Type, Position = dbSlot.Value}
+            _slots[i] = dbSlots.TryGetValue((byte)i, out var dbSlot)
+                ? new QuickSlotData { Type = dbSlot.Type, Position = dbSlot.Value }
                 : null;
         }
 
-        await _cacheManager.Set(key, Slots);
+        await _cacheManager.SetAsync(key, _slots);
     }
 
-    public async Task Persist()
+    public async Task PersistAsync()
     {
         var key = $"player:quickbar:{Player.Player.Id}";
 
-        await _cacheManager.Set(key, Slots);
-
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        var dbPlayer = await db.Players
+        await _cacheManager.SetAsync(key, _slots);
+        var dbPlayer = await _db.Players
             .Include(x => x.QuickSlots)
-            .FirstOrDefaultAsync(x => x.Id == Player.Player.Id);
-        if (dbPlayer is null) return;
+            .FirstAsync(x => x.Id == Player.Player.Id);
         dbPlayer.QuickSlots.Clear();
-        for (var i = 0; i < Slots.Length; i++)
+        for (var i = 0; i < _slots.Length; i++)
         {
-            var slot = Slots[i];
+            var slot = _slots[i];
             if (slot is null) continue;
-            dbPlayer.QuickSlots.Add(new PlayerQuickSlot {Slot = (byte)i, Type = slot.Type, Value = slot.Position});
+            dbPlayer.QuickSlots.Add(new PlayerQuickSlot { Slot = (byte)i, Type = slot.Type, Value = slot.Position });
         }
 
-        await db.SaveChangesAsync();
+        await _db.SaveChangesAsync();
     }
 
     public void Send()
     {
-        for (var i = 0; i < Slots.Length; i++)
+        for (var i = 0; i < _slots.Length; i++)
         {
-            var slot = Slots[i];
+            var slot = _slots[i];
             if (slot is null)
             {
                 continue;
@@ -104,22 +99,25 @@ public class QuickSlotBar : IQuickSlotBar
 
             Player.Connection.Send(new QuickBarAddOut
             {
-                Position = (byte)i, Slot = new QuickSlot {Position = slot.Position, Type = slot.Type}
+                Position = (byte)i, Slot = new QuickSlot { Position = slot.Position, Type = slot.Type }
             });
         }
     }
 
     public void Add(byte position, QuickSlotData slot)
     {
+        ArgumentNullException.ThrowIfNull(slot);
         if (position >= 8)
         {
             return;
         }
 
-        Slots[position] = slot;
+        // todo verify type, and position?
+
+        _slots[position] = slot;
         Player.Connection.Send(new QuickBarAddOut
         {
-            Position = position, Slot = new QuickSlot {Position = slot.Position, Type = slot.Type}
+            Position = position, Slot = new QuickSlot { Position = slot.Position, Type = slot.Type }
         });
     }
 
@@ -130,11 +128,11 @@ public class QuickSlotBar : IQuickSlotBar
             return;
         }
 
-        var slot1 = Slots[position1];
-        var slot2 = Slots[position2];
-        Slots[position1] = slot2;
-        Slots[position2] = slot1;
-        Player.Connection.Send(new QuickBarSwapOut {Position1 = position1, Position2 = position2});
+        var slot1 = _slots[position1];
+        var slot2 = _slots[position2];
+        _slots[position1] = slot2;
+        _slots[position2] = slot1;
+        Player.Connection.Send(new QuickBarSwapOut { Position1 = position1, Position2 = position2 });
     }
 
     public void Remove(byte position)
@@ -144,7 +142,7 @@ public class QuickSlotBar : IQuickSlotBar
             return;
         }
 
-        Slots[position] = null;
-        Player.Connection.Send(new QuickBarRemoveOut {Position = position});
+        _slots[position] = null;
+        Player.Connection.Send(new QuickBarRemoveOut { Position = position });
     }
 }

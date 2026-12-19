@@ -7,7 +7,6 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.World;
-using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
 using QuantumCore.Extensions;
@@ -20,7 +19,6 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     public static readonly Meter Meter = new Meter("QuantumCore:Game");
     private readonly Histogram<double> _serverTimes = Meter.CreateHistogram<double>("TickTime", "ms");
     private readonly ILogger<GameServer> _logger;
-    private readonly PluginExecutor _pluginExecutor;
     private readonly ICommandManager _commandManager;
     private readonly IWorld _world;
 
@@ -30,22 +28,18 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     private readonly TimeSpan _maxElapsedTime = TimeSpan.FromMilliseconds(500);
 
     public new ImmutableArray<IGameConnection> Connections =>
-        [..base.Connections.Values.Cast<IGameConnection>()];
-
-    public static GameServer Instance { get; private set; } = null!; // singleton
+        [.. base.Connections.Values.Cast<IGameConnection>()];
 
     public GameServer(
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketManager packetManager, ILogger<GameServer> logger,
-        PluginExecutor pluginExecutor, IServiceProvider serviceProvider, ServerClock clock,
-        ICommandManager commandManager)
-        : base(packetManager, logger, pluginExecutor, serviceProvider, clock, HostingOptions.MODE_GAME)
+        IServiceProvider serviceProvider, ServerClock clock,
+        ICommandManager commandManager, IWorld world)
+        : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_GAME)
     {
         _logger = logger;
-        _pluginExecutor = pluginExecutor;
         _commandManager = commandManager;
-        Instance = this;
-        _world = Scope.ServiceProvider.GetRequiredService<IWorld>();
+        _world = world;
         _lastTick = Clock.Now;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
     }
@@ -60,7 +54,21 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Load game data
-        await Task.WhenAll(Scope.ServiceProvider.GetServices<ILoadable>().Select(x => x.LoadAsync(stoppingToken)));
+        var loadables = Scope.ServiceProvider.GetServices<ILoadable>().ToArray();
+        _logger.LogDebug("Loading loadables: {Loadables}", loadables.Select(x => x.GetType().Name));
+        await Task.WhenAll(loadables.Select(async x =>
+        {
+            try
+            {
+                await x.LoadAsync(stoppingToken);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e,
+                    "Loadable {Name} failed to load. This may or may not be an error. Please review it's error message",
+                    x.GetType().Name);
+            }
+        }));
 
         await _world.InitAsync();
 
@@ -75,23 +83,22 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
             return true;
         });
 
-        _logger.LogInformation("Start listening for connections...");
-
         StartListening();
 
-        _lastTick = Clock.Now;
+        _logger.LogInformation("Start listening for connections...");
 
-        _logger.LogDebug("Start!");
+        _lastTick = Clock.Now;
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await _pluginExecutor.ExecutePlugins<IGameTickListener>(_logger,
-                    x => x.PreUpdateAsync(stoppingToken));
-                await Tick(stoppingToken);
-                await _pluginExecutor.ExecutePlugins<IGameTickListener>(_logger,
-                    x => x.PostUpdateAsync(stoppingToken));
+                await TickAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                // Normal shutdown, don't log as error
+                break;
             }
             catch (Exception e)
             {
@@ -100,7 +107,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         }
     }
 
-    private async ValueTask Tick(CancellationToken stoppingToken)
+    private async ValueTask TickAsync(CancellationToken stoppingToken)
     {
         var currentTick = Clock.Now;
         var elapsedTime = Clock.ElapsedBetween(_lastTick, currentTick);
@@ -140,10 +147,5 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         }
 
         // todo detect lags
-    }
-
-    public void RegisterCommandNamespace(Type t)
-    {
-        _commandManager.Register(t.Namespace!, t.Assembly);
     }
 }

@@ -7,9 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Persistence.Entities;
-using Xunit.Abstractions;
 
 namespace Game.Commands.Tests;
 
@@ -19,15 +19,16 @@ public class StrictCommandManagerTests
     private readonly IGameConnection _connection;
     private readonly List<string> _chatInfos = new();
 
-    public StrictCommandManagerTests(ITestOutputHelper outputHelper)
+    public StrictCommandManagerTests()
     {
         var services = new ServiceCollection()
             .AddSingleton(_ =>
             {
                 var player = Substitute.For<IPlayerEntity>();
                 player.Groups.Returns([PermGroup.OperatorGroup]);
-                player.When(x => x.SendChatInfo(Arg.Any<string>())).Do(info => _chatInfos.Add(info.Arg<string>()));
                 var conn = Substitute.For<IGameConnection>();
+                conn.When(x => x.Send(Arg.Any<ChatOutcoming>()))
+                    .Do(info => _chatInfos.Add(info.Arg<ChatOutcoming>()!.Message!));
                 conn.Player.Returns(player);
                 conn.BoundIpAddress.Returns(IPAddress.Loopback);
                 return conn;
@@ -36,36 +37,36 @@ public class StrictCommandManagerTests
                 .AddInMemoryCollection(new Dictionary<string, string?> { { "Game:Commands:StrictMode", "true" } })
                 .Build())
             .AddGameCommands()
-            .AddQuantumCoreTestLogger(outputHelper)
+            .AddQuantumCoreTestLogger()
             .BuildServiceProvider();
         _commandManager = services.GetRequiredService<ICommandManager>();
         _connection = services.GetRequiredService<IGameConnection>();
     }
 
     [Fact]
-    public async Task StrictMode()
+    public async Task StrictModeAsync()
     {
         var ex = await Assert.ThrowsAsync<CommandHandlerNotFoundException>(() =>
-            _commandManager.Handle(_connection, "/some_command"));
+            _commandManager.HandleAsync(_connection, "/some_command"));
         ex.Command.Should().BeEquivalentTo("some_command");
     }
 
     [Fact]
-    public async Task ValidateCommand_ArgumentMissing()
+    public async Task ValidateCommand_ArgumentMissingAsync()
     {
         _commandManager.Register(typeof(SetJobCommand).Namespace!, typeof(SetJobCommand).Assembly);
         var ex = await Assert.ThrowsAsync<CommandValidationException>(() =>
-            _commandManager.Handle(_connection, "/setjob"));
+            _commandManager.HandleAsync(_connection, "/setjob"));
         ex.Command.Should().BeEquivalentTo("setjob");
         ex.Errors.Should().BeEquivalentTo([nameof(MissingRequiredOptionError)]);
     }
 
     [Fact]
-    public async Task ValidateCommand_ArgumentInvalidType()
+    public async Task ValidateCommand_ArgumentInvalidTypeAsync()
     {
         _commandManager.Register(typeof(SetJobCommand).Namespace!, typeof(SetJobCommand).Assembly);
         var ex = await Assert.ThrowsAsync<CommandValidationException>(() =>
-            _commandManager.Handle(_connection, "/setjob a"));
+            _commandManager.HandleAsync(_connection, "/setjob a"));
         ex.Command.Should().BeEquivalentTo("setjob");
         ex.Errors.Should().BeEquivalentTo([nameof(BadFormatConversionError), nameof(MissingRequiredOptionError)]);
     }

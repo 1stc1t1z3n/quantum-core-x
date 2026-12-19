@@ -21,6 +21,7 @@ public class PlayerManager : IPlayerManager
     public PlayerManager(IDbPlayerRepository dbPlayerRepository, ICachePlayerRepository cachePlayerRepository,
         ILogger<PlayerManager> logger, IJobManager jobManager, IOptions<GameOptions> gameOptions)
     {
+        ArgumentNullException.ThrowIfNull(gameOptions);
         _dbPlayerRepository = dbPlayerRepository;
         _cachePlayerRepository = cachePlayerRepository;
         _logger = logger;
@@ -28,7 +29,7 @@ public class PlayerManager : IPlayerManager
         _gameOptions = gameOptions.Value;
     }
 
-    public async Task<PlayerData?> GetPlayer(Guid accountId, byte slot)
+    public async Task<PlayerData?> GetPlayerAsync(Guid accountId, byte slot)
     {
         var cachedPlayer = await _cachePlayerRepository.GetPlayerAsync(accountId, slot);
         if (cachedPlayer is null)
@@ -47,7 +48,7 @@ public class PlayerManager : IPlayerManager
         return cachedPlayer;
     }
 
-    public async Task<PlayerData?> GetPlayer(uint playerId)
+    public async Task<PlayerData?> GetPlayerAsync(uint playerId)
     {
         var cachedPlayer = await _cachePlayerRepository.GetPlayerAsync(playerId);
         if (cachedPlayer is null)
@@ -73,14 +74,14 @@ public class PlayerManager : IPlayerManager
         await _dbPlayerRepository.SetPlayerAsync(data);
     }
 
-    public async Task<PlayerData[]> GetPlayers(Guid accountId)
+    public async Task<PlayerData[]> GetPlayersAsync(Guid accountId)
     {
         // get players always from db not from cache
 
         var players = await _dbPlayerRepository.GetPlayersAsync(accountId);
 
         // update cache
-        await Task.WhenAll(players.Select((x, i) => _cachePlayerRepository.SetPlayerAsync(x)));
+        await Task.WhenAll(players.Select((x, _) => _cachePlayerRepository.SetPlayerAsync(x)));
 
         return players;
     }
@@ -94,6 +95,11 @@ public class PlayerManager : IPlayerManager
         byte appearance)
     {
         var job = _jobManager.Get(@class);
+
+        if (job is null)
+        {
+            throw new InvalidOperationException($"Job was not found for class {@class}");
+        }
 
         var existingPlayers = await _dbPlayerRepository.GetPlayersAsync(accountId);
 

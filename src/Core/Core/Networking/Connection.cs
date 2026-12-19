@@ -9,7 +9,6 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
-using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Packets;
 using QuantumCore.Core.Utils;
 using QuantumCore.Extensions;
@@ -20,7 +19,6 @@ namespace QuantumCore.Core.Networking;
 public abstract class Connection : BackgroundService, IConnection
 {
     private readonly ILogger _logger;
-    private readonly PluginExecutor _pluginExecutor;
     private readonly ConcurrentQueue<object> _packetsToSend = new();
     private readonly IPacketReader _packetReader;
 
@@ -29,17 +27,16 @@ public abstract class Connection : BackgroundService, IConnection
     private ServerTimestamp _lastHandshakeTime;
     private CancellationTokenSource? _cts;
 
-    public IPAddress BoundIpAddress { get; private set; }
+    public IPAddress BoundIpAddress { get; private set; } = IPAddress.Any;
 
     public Guid Id { get; }
     public uint Handshake { get; private set; }
     public bool Handshaking { get; private set; }
     public EPhase Phase { get; set; }
 
-    protected Connection(ILogger logger, PluginExecutor pluginExecutor, IPacketReader packetReader)
+    protected Connection(ILogger logger, IPacketReader packetReader)
     {
         _logger = logger;
-        _pluginExecutor = pluginExecutor;
         _packetReader = packetReader;
         Id = Guid.NewGuid();
     }
@@ -47,16 +44,17 @@ public abstract class Connection : BackgroundService, IConnection
     public void Init(TcpClient client)
     {
         _client = client;
-        BoundIpAddress = ((IPEndPoint)_client.Client.LocalEndPoint!).Address;
+        BoundIpAddress = ((IPEndPoint) _client.Client.LocalEndPoint!).Address;
         _cts = new CancellationTokenSource();
-        Task.Factory.StartNew(SendPacketsWhenAvailable, TaskCreationOptions.LongRunning);
+        _ = Task.Factory.StartNew(SendPacketsWhenAvailableAsync, _cts.Token, TaskCreationOptions.LongRunning,
+            TaskScheduler.Current);
     }
 
     protected abstract void OnHandshakeFinished();
 
-    protected abstract Task OnClose(bool expected = true);
+    protected abstract Task OnCloseAsync(bool expected = true);
 
-    protected abstract Task OnReceive(IPacketSerializable packet);
+    protected abstract Task OnReceiveAsync(IPacketSerializable packet);
 
     protected abstract ServerClock GetClock();
 
@@ -78,18 +76,17 @@ public abstract class Connection : BackgroundService, IConnection
             await foreach (var packet in _packetReader.EnumerateAsync(_stream, stoppingToken))
             {
                 // _logger.LogDebug(" IN: {Type} {Data}", packet.GetType(), JsonSerializer.Serialize(packet));
-                await _pluginExecutor.ExecutePlugins<IPacketOperationListener>(_logger,
-                    x => x.OnPrePacketReceivedAsync(packet, Array.Empty<byte>(), stoppingToken));
-
-                await OnReceive((IPacketSerializable) packet);
-
-                await _pluginExecutor.ExecutePlugins<IPacketOperationListener>(_logger,
-                    x => x.OnPostPacketReceivedAsync(packet, Array.Empty<byte>(), stoppingToken));
+                await OnReceiveAsync((IPacketSerializable) packet);
             }
         }
         catch (IOException e)
         {
             _logger.LogDebug(e, "Connection was closed. Probably by the other party");
+            Close(false);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal shutdown, don't log as error
             Close(false);
         }
         catch (Exception e)
@@ -105,7 +102,7 @@ public abstract class Connection : BackgroundService, IConnection
     {
         _cts?.Cancel();
         _client?.Close();
-        OnClose(expected);
+        _ = OnCloseAsync(expected);
     }
 
     protected virtual void Dispose(bool disposing)
@@ -130,7 +127,7 @@ public abstract class Connection : BackgroundService, IConnection
         _packetsToSend.Enqueue(packet);
     }
 
-    private async Task SendPacketsWhenAvailable()
+    private async Task SendPacketsWhenAvailableAsync()
     {
         if (_client?.Connected != true)
         {
@@ -155,28 +152,32 @@ public abstract class Connection : BackgroundService, IConnection
                     {
                         if (_stream is null)
                         {
-                            _cts?.Cancel();
+                            if (_cts is not null)
+                            {
+                                await _cts.CancelAsync();
+                            }
+
                             _logger.LogCritical("Stream unexpectedly became null. This shouldn't happen");
                             break;
                         }
 
-                        await _pluginExecutor
-                            .ExecutePlugins<IPacketOperationListener>(_logger,
-                                x => x.OnPrePacketSentAsync(obj, CancellationToken.None)).ConfigureAwait(false);
                         await _stream.WriteAsync(bytesToSend).ConfigureAwait(false);
                         await _stream.FlushAsync().ConfigureAwait(false);
-                        await _pluginExecutor.ExecutePlugins<IPacketOperationListener>(_logger,
-                                x => x.OnPostPacketSentAsync(obj, bytes, CancellationToken.None))
-                            .ConfigureAwait(false);
                     }
                     catch (Exception e)
                     {
                         _logger.LogError(e, "Failed to send packet");
                     }
 
-                    _logger.LogDebug("OUT: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
-                        JsonSerializer.Serialize(obj),
-                        string.Join("", bytesToSend.ToArray().Select(x => x.ToString("X2"))));
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        _logger.LogDebug("OUT: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
+#pragma warning disable VSTHRD103 // use async overload - doesn't work here
+                            JsonSerializer.Serialize(obj),
+#pragma warning restore VSTHRD103
+                            string.Join("", bytesToSend.ToArray().Select(x => x.ToString("X2"))));
+                    }
+
                     ArrayPool<byte>.Shared.Return(bytes);
                 }
                 else
@@ -214,6 +215,7 @@ public abstract class Connection : BackgroundService, IConnection
 
     public bool HandleHandshake(GcHandshakeData handshake)
     {
+        ArgumentNullException.ThrowIfNull(handshake);
         if (!Handshaking)
         {
             // We wasn't handshaking!
@@ -263,6 +265,6 @@ public abstract class Connection : BackgroundService, IConnection
     {
         _lastHandshakeTime = time;
         var uptime = GetClock().ElapsedAt(time);
-        Send(new GcHandshake(Handshake, (uint)uptime.TotalMilliseconds, (uint)delta.TotalMilliseconds));
+        Send(new GcHandshake(Handshake, (uint) uptime.TotalMilliseconds, (uint) delta.TotalMilliseconds));
     }
 }

@@ -11,8 +11,9 @@ public class AuthConnection : Connection, IAuthConnection
     private readonly IServerBase _server;
 
     public AuthConnection(IServerBase server, TcpClient client, ILogger<AuthConnection> logger,
-        PluginExecutor pluginExecutor, [FromKeyedServices(HostingOptions.MODE_AUTH)] IPacketReader packetReader)
-        : base(logger, pluginExecutor, packetReader)
+        [FromKeyedServices(HostingOptions.MODE_AUTH)]
+        IPacketReader packetReader)
+        : base(logger, packetReader)
     {
         _server = server;
         Init(client);
@@ -23,14 +24,16 @@ public class AuthConnection : Connection, IAuthConnection
         _server.CallConnectionListener(this);
     }
 
-    protected override async Task OnClose(bool expected = true)
+    protected override Task OnCloseAsync(bool expected = true)
     {
-        await _server.RemoveConnection(this);
+        _server.RemoveConnection(this);
+
+        return Task.CompletedTask;
     }
 
-    protected override async Task OnReceive(IPacketSerializable packet)
+    protected override async Task OnReceiveAsync(IPacketSerializable packet)
     {
-        await _server.CallListener(this, packet);
+        await _server.CallListenerAsync(this, packet);
     }
 
     protected override ServerClock GetClock()

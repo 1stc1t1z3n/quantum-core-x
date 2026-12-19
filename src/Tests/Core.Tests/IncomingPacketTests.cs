@@ -4,17 +4,15 @@ using AwesomeAssertions;
 using Core.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Quest;
+using QuantumCore.API.Packets.QuickBar;
+using QuantumCore.API.Packets.Shop;
 using QuantumCore.Core.Packets;
 using QuantumCore.Extensions;
-using QuantumCore.Game.Packets;
-using QuantumCore.Game.Packets.Quest;
-using QuantumCore.Game.Packets.QuickBar;
-using QuantumCore.Game.Packets.Shop;
 using QuantumCore.Networking;
-using Weikio.PluginFramework.Catalogs;
 using Xunit;
-using Xunit.Abstractions;
-using Version = QuantumCore.Game.Packets.Version;
+using Version = QuantumCore.API.Packets.Version;
 
 namespace Core.Tests;
 
@@ -22,12 +20,12 @@ public class IncomingPacketTests
 {
     private readonly IPacketSerializer _serializer;
 
-    public IncomingPacketTests(ITestOutputHelper testOutputHelper)
+    public IncomingPacketTests()
     {
         var services = new ServiceCollection()
-            .AddCoreServices(new EmptyPluginCatalog(), new ConfigurationBuilder().Build())
+            .AddCoreServices(new ConfigurationBuilder().Build())
             .AddSingleton<IPacketSerializer, DefaultPacketSerializer>()
-            .AddQuantumCoreTestLogger(testOutputHelper)
+            .AddQuantumCoreTestLogger()
             .BuildServiceProvider();
 
         _serializer = services.GetRequiredService<IPacketSerializer>();
@@ -36,20 +34,33 @@ public class IncomingPacketTests
     [Fact]
     public void WrongLengthThrowsArgumentException()
     {
-        Assert.Throws<ArgumentOutOfRangeException>(() => _serializer.Deserialize<GcHandshake>(Array.Empty<byte>()));
+        Assert.Throws<ArgumentOutOfRangeException>(() => _serializer.Deserialize<GcHandshake>([]));
     }
 
     [Fact]
     public void Attack()
     {
         var expected = new AutoFaker<Attack>()
-            .RuleFor(x => x.Unknown, faker => new[] { faker.Random.Byte(), faker.Random.Byte() })
+            .RuleFor(x => x.Unknown, faker => [faker.Random.Byte(), faker.Random.Byte()])
             .Generate();
         var bytes = Array.Empty<byte>()
             .Append((byte)expected.SkillMotion)
             .Concat(BitConverter.GetBytes(expected.Vid))
+            .Concat(BitConverter.GetBytes(expected.Packet))
+            .Concat(BitConverter.GetBytes(expected.SrcX))
+            .Concat(BitConverter.GetBytes(expected.SrcY))
+            .Concat(BitConverter.GetBytes(expected.DestX))
+            .Concat(BitConverter.GetBytes(expected.DestY))
+            .Concat(BitConverter.GetBytes(expected.SyncDestX))
+            .Concat(BitConverter.GetBytes(expected.SyncDestY))
+            .Concat(BitConverter.GetBytes(expected.BlendDuration))
+            .Concat(BitConverter.GetBytes(expected.ComboMotion))
+            .Concat(BitConverter.GetBytes(expected.Time))
             .Concat(expected.Unknown)
             .ToArray();
+
+        // 48 bytes on the wire with the header (TPacketCGAttack with the extended fields)
+        bytes.Should().HaveCount(47);
 
         var result = _serializer.Deserialize<Attack>(bytes);
 
@@ -72,7 +83,7 @@ public class IncomingPacketTests
 
         result.Should().BeEquivalentTo(expected);
 
-        QuantumCore.Game.Packets.ChatIncoming.HasSequence.Should().BeTrue();
+        QuantumCore.API.Packets.ChatIncoming.HasSequence.Should().BeTrue();
     }
 
     [Fact]
@@ -81,7 +92,7 @@ public class IncomingPacketTests
         var expected = new AutoFaker<CreateCharacter>()
             .RuleFor(x => x.Name, faker => faker.Lorem.Letter(25))
             .RuleFor(x => x.Unknown,
-                faker => new[] { faker.Random.Byte(), faker.Random.Byte(), faker.Random.Byte(), faker.Random.Byte() })
+                faker => [faker.Random.Byte(), faker.Random.Byte(), faker.Random.Byte(), faker.Random.Byte()])
             .Generate();
         var bytes = Array.Empty<byte>()
             .Append(expected.Slot)
@@ -144,8 +155,7 @@ public class IncomingPacketTests
     public void EnterGame()
     {
         // var expected = new AutoFaker<EnterGame>().Generate();
-        var bytes = Array.Empty<byte>()
-            .ToArray();
+        var bytes = Array.Empty<byte>();
         var result = _serializer.Deserialize<EnterGame>(bytes);
 
         var ex = Assert.Throws<InvalidOperationException>(() => result.Should().BeEquivalentTo(new EnterGame()));
@@ -359,7 +369,7 @@ public class IncomingPacketTests
         var expected = new AutoFaker<TokenLogin>()
             .RuleFor(x => x.Username, faker => faker.Lorem.Letter(31))
             .RuleFor(x => x.Xteakeys,
-                faker => new[] { faker.Random.UInt(), faker.Random.UInt(), faker.Random.UInt(), faker.Random.UInt() })
+                faker => [faker.Random.UInt(), faker.Random.UInt(), faker.Random.UInt(), faker.Random.UInt()])
             .Generate();
         var bytes = Array.Empty<byte>()
             .Concat(Encoding.ASCII.GetBytes(expected.Username))

@@ -3,7 +3,7 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Quest;
 using QuantumCore.API.Game.World;
-using QuantumCore.Game.Packets.Quest;
+using QuantumCore.API.Packets.Quest;
 using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Quest;
@@ -20,22 +20,18 @@ public abstract class Quest : IQuest
     private TaskCompletionSource? _currentNextTask;
     private TaskCompletionSource<byte>? _currentChoiceTask;
 
-    public Quest(QuestState state, IPlayerEntity player)
+    protected Quest(QuestState state, IPlayerEntity player)
     {
         State = state;
         Player = player;
-        _player = (PlayerEntity) player;
+        _player = (PlayerEntity)player;
     }
 
     public abstract void Init();
 
     protected void SendScript()
     {
-        _player.Connection.Send(new QuestScript
-        {
-            Skin = (byte) _currentSkin,
-            Source = _questScript
-        });
+        _player.Connection.Send(new QuestScript { Skin = (byte)_currentSkin, Source = _questScript });
 
         _currentSkin = QuestSkin.NORMAL;
         _questScript = "";
@@ -73,8 +69,9 @@ public abstract class Quest : IQuest
         _player.CurrentQuest = this;
     }
 
-    protected async Task<byte> Choice(bool done = false, params string[] options)
+    protected async Task<byte> ChoiceAsync(bool done = false, params string[] options)
     {
+        ArgumentNullException.ThrowIfNull(options);
         Debug.Assert(options.Length > 0);
 
         _currentChoiceTask?.TrySetCanceled();
@@ -105,7 +102,9 @@ public abstract class Quest : IQuest
         SendScript();
 
         _player.CurrentQuest = this;
+#pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
         return await _currentChoiceTask.Task;
+#pragma warning restore VSTHRD003
     }
 
     protected void Done(bool silent = false)

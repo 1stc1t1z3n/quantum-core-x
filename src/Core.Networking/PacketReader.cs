@@ -28,6 +28,7 @@ public class PacketReader : IPacketReader
     public async IAsyncEnumerable<object> EnumerateAsync(Stream stream,
         [EnumeratorCancellation] CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(stream);
         var buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
         while (true)
         {
@@ -38,7 +39,7 @@ public class PacketReader : IPacketReader
             }
             catch (ObjectDisposedException)
             {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine.");
+                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
                 break;
             }
             catch (IOException)
@@ -62,7 +63,7 @@ public class PacketReader : IPacketReader
             }
             catch (ObjectDisposedException)
             {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine.");
+                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
                 break;
             }
             catch (IOException)
@@ -95,7 +96,9 @@ public class PacketReader : IPacketReader
                     packet.Serialize(buffer);
                     var bytes = string.Join("", buffer[..packet.GetSize()].Select(x => x.ToString("X2")));
                     _logger.LogDebug(" IN: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
+#pragma warning disable VSTHRD103 // use async overload - doesn't work here
                         JsonSerializer.Serialize<object>(packet), bytes);
+#pragma warning restore VSTHRD103
                 }
             }
             catch (ArgumentOutOfRangeException e)
@@ -107,7 +110,7 @@ public class PacketReader : IPacketReader
             }
             catch (ObjectDisposedException)
             {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine.");
+                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
                 break;
             }
             catch (IOException)
@@ -128,7 +131,7 @@ public class PacketReader : IPacketReader
             }
             catch (ObjectDisposedException)
             {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine.");
+                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
                 break;
             }
             catch (IOException)
@@ -144,7 +147,7 @@ public class PacketReader : IPacketReader
     /// <summary>
     /// Tries to read as many bytes as possible in 1s
     /// </summary>
-    private async Task<byte[]> GetAsMuchDataAsPossibleAsync(Stream stream)
+    private static async Task<byte[]> GetAsMuchDataAsPossibleAsync(Stream stream)
     {
         var bytes = new byte[1024];
         var waiter = Task.Delay(1000);

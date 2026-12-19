@@ -1,41 +1,27 @@
-#nullable enable
-
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Items;
-using QuantumCore.Caching;
 using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
 
 namespace QuantumCore.Game.Persistence;
 
-public interface IItemRepository
-{
-    Task<IEnumerable<Guid>> GetItemIdsForPlayerAsync(uint playerId, WindowType window);
-    Task<ItemInstance?> GetItemAsync(Guid id);
-    Task DeletePlayerItemsAsync(uint playerId);
-    Task DeletePlayerItemAsync(uint playerId, uint itemId);
-    Task DeleteItemAsync(Guid id);
-    Task SaveItemAsync(ItemInstance item);
-}
-
 public class ItemRepository : IItemRepository
 {
     private readonly IRedisStore _cacheManager;
-    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly GameDbContext _db;
 
-    public ItemRepository(ICacheManager cacheManager, IServiceScopeFactory scopeFactory)
+    public ItemRepository(ICacheManager cacheManager, GameDbContext db)
     {
+        ArgumentNullException.ThrowIfNull(cacheManager);
         _cacheManager = cacheManager.Server;
-        _scopeFactory = scopeFactory;
+        _db = db;
     }
 
     public async Task<IEnumerable<Guid>> GetItemIdsForPlayerAsync(uint playerId, WindowType window)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        return await db.Items
+        return await _db.Items
             .Where(x => x.PlayerId == playerId && x.Window == (byte)window)
             .Select(x => x.Id)
             .ToArrayAsync();
@@ -43,9 +29,7 @@ public class ItemRepository : IItemRepository
 
     public async Task<ItemInstance?> GetItemAsync(Guid id)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        return await db.Items
+        return await _db.Items
             .Where(x => x.Id == id)
             .SelectInstance()
             .FirstOrDefaultAsync();
@@ -53,58 +37,31 @@ public class ItemRepository : IItemRepository
 
     public async Task DeletePlayerItemsAsync(uint playerId)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        await db.Items.Where(x => x.PlayerId == playerId).ExecuteDeleteAsync();
-    }
-
-    public async Task DeletePlayerItemAsync(uint playerId, uint itemId)
-    {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        await db.Items.Where(x => x.PlayerId == playerId && x.ItemId == itemId).ExecuteDeleteAsync();
+        await _db.Items.Where(x => x.PlayerId == playerId).ExecuteDeleteAsync();
     }
 
     public async Task DeleteItemAsync(Guid id)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-        await db.Items.Where(x => x.Id == id).ExecuteDeleteAsync();
+        await _db.Items.Where(x => x.Id == id).ExecuteDeleteAsync();
+    }
+
+    public async Task DeletePlayerItemAsync(uint playerId, uint itemId)
+    {
+        await _db.Items.Where(x => x.PlayerId == playerId && x.ItemId == itemId).ExecuteDeleteAsync();
     }
 
     public async Task SaveItemAsync(ItemInstance item)
     {
-        await using var scope = _scopeFactory.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-
+        ArgumentNullException.ThrowIfNull(item);
         if (item.Id != Guid.Empty)
         {
-            var rowsAffected = await db.Items.Where(x => x.Id == item.Id)
+            await _db.Items.Where(x => x.Id == item.Id)
                 .ExecuteUpdateAsync(p => p
                     .SetProperty(x => x.PlayerId, x => item.PlayerId)
                     .SetProperty(x => x.Count, x => item.Count)
                     .SetProperty(x => x.Window, x => (byte)item.Window)
                     .SetProperty(x => x.Position, x => item.Position)
-                    .SetProperty(x => x.UpdatedAt, x => DateTime.UtcNow)
                 );
-
-            if (rowsAffected == 0)
-            {
-                // Row missing (e.g. stale cache after manual DB change) — re-insert it.
-                var dbItem = new Item
-                {
-                    Id = item.Id,
-                    PlayerId = item.PlayerId,
-                    ItemId = item.ItemId,
-                    Window = (byte)item.Window,
-                    Position = item.Position,
-                    Count = item.Count,
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow,
-                };
-                db.Items.Add(dbItem);
-                await db.SaveChangesAsync();
-            }
         }
         else
         {
@@ -119,12 +76,14 @@ public class ItemRepository : IItemRepository
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow,
             };
-            db.Items.Add(dbItem);
-            await db.SaveChangesAsync();
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
+            _db.Items.Add(dbItem);
+#pragma warning restore VSTHRD103
+            await _db.SaveChangesAsync();
             item.Id = dbItem.Id;
         }
 
         var key = $"item:{item.Id}";
-        await _cacheManager.Set(key, item);
+        await _cacheManager.SetAsync(key, item);
     }
 }

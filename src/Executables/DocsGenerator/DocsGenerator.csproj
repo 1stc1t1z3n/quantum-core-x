@@ -8,4 +8,7 @@
         <ProjectReference Include="..\..\Libraries\Game.Server\Game.Server.csproj"/>
     </ItemGroup>
 
+    <ItemGroup>
+    </ItemGroup>
+
 </Project>
