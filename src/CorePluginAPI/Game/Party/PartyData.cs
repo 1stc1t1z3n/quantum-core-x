@@ -14,6 +14,4 @@ public class PartyData
     /// changed in place: a reader on any thread always iterates a consistent snapshot.
     /// </summary>
     public IReadOnlyList<PartyMember> Members { get; set; } = [];
-
-    public bool IsMember(uint playerId) => Members.Any(m => m.Id == playerId);
 }

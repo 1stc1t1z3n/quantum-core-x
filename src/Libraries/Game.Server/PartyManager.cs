@@ -6,6 +6,8 @@ namespace QuantumCore.Game;
 /// Party state. Packet handlers still run on the connection threads (ADR-001 step 1 is not done yet), so every
 /// change goes through one lock and <see cref="PartyData.Members"/> is replaced, never changed in place.
 /// </summary>
+// ponytail: parties live in this process only; members on another core (channel or map server) are not seen.
+// Multi-core parties need the state shared via the cache/DB, like the original's P2P party packets.
 public class PartyManager : IPartyManager
 {
     public static readonly TimeSpan InviteTimeout = TimeSpan.FromSeconds(10);

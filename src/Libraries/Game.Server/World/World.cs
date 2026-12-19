@@ -300,7 +300,8 @@ public class World : IWorld
             return;
         }
 
-        if (e is IPlayerEntity player)
+        var player = e as IPlayerEntity;
+        if (player is not null)
         {
             AddPlayer(player);
             _logger.LogInformation("Player {PlayerName} ({PlayerId}) joined the map {MapName}", player.Name,
@@ -308,26 +309,26 @@ public class World : IWorld
         }
 
         map.SpawnEntity(e);
+        if (player is not null) NotifyParty(player, login: true);
     }
 
     public void DespawnEntity(IEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
-        if (entity is IPlayerEntity player)
-        {
-            RemovePlayer(player);
-        }
+        var removed = entity is IPlayerEntity player && TryRemovePlayer(player);
 
         entity.Map?.DespawnEntity(entity);
+        if (removed) NotifyParty((IPlayerEntity)entity, login: false);
     }
 
     public async Task DespawnPlayerAsync(IPlayerEntity player)
     {
         ArgumentNullException.ThrowIfNull(player);
-        RemovePlayer(player);
+        var removed = TryRemovePlayer(player);
         await player.OnDespawnAsync();
 
         player.Map?.DespawnEntity(player);
+        if (removed) NotifyParty(player, login: false);
     }
 
     public uint GenerateVid()
@@ -339,15 +340,40 @@ public class World : IWorld
     {
         if (!_players.TryAdd(e.Name, e))
             _players[e.Name] = e;
-        PartyRules.OnLogin(e, _parties, this);
     }
 
     public void RemovePlayer(IPlayerEntity e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        // Despawn paths call this more than once (e.g. DespawnPlayerAsync, then DespawnEntity when the socket closes)
-        if (_players.Remove(e.Name))
-            PartyRules.OnLogout(e, _parties, this);
+        TryRemovePlayer(e);
+    }
+
+    /// <summary>
+    /// Removes this exact instance: after a quick reconnect the old session must not remove the new one.
+    /// False when it was already removed (despawn paths call this more than once).
+    /// </summary>
+    private bool TryRemovePlayer(IPlayerEntity e)
+    {
+        if (!_players.TryGetValue(e.Name, out var current) || current != e) return false;
+        _players.Remove(e.Name);
+        return true;
+    }
+
+    /// <summary>
+    /// Runs after the player is spawned or saved and despawned: a party failure must never stop either.
+    /// </summary>
+    private void NotifyParty(IPlayerEntity player, bool login)
+    {
+        try
+        {
+            if (login) PartyRules.OnLogin(player, _parties, this);
+            else PartyRules.OnLogout(player, _parties, this);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Party update failed for player {PlayerId} on {Event}", player.Player.Id,
+                login ? "login" : "logout");
+        }
     }
 
     public IPlayerEntity? GetPlayer(string playerName)

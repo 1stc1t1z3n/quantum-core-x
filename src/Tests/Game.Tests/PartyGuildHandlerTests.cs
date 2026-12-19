@@ -130,6 +130,17 @@ public class PartyGuildHandlerTests
     }
 
     [Fact]
+    public async Task Invite_Self_IsIgnoredAsync()
+    {
+        var player = Player(pid: 1, vid: 11);
+
+        await InviteAsync(player, player);
+
+        ShouldNotHaveBeenInvited(player);
+        _parties.TakePendingInvite(1, 1).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Invite_TargetAlreadyInParty_IsRefusedAsync()
     {
         var leader = Player(pid: 1, vid: 11);
