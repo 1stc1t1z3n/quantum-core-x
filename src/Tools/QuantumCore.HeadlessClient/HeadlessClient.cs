@@ -209,17 +209,23 @@ public sealed class HeadlessClient : IAsyncDisposable
 
     private void Log(PacketConnection connection, bool sent, object packet)
     {
-        if (packet is LoginRequest login)
-        {
-            // never keep the password or the key in the log
-            packet = new LoginRequest { Username = login.Username, Password = "***" };
-        }
-
         lock (_log)
         {
-            _log.Add(new PacketLogEntry(_clock.Elapsed, connection.Name, sent, packet));
+            _log.Add(new PacketLogEntry(_clock.Elapsed, connection.Name, sent, Redact(packet)));
         }
     }
+
+    /// <summary>
+    /// The log ends up in bug reports: copies of the packets with the password, the session token and the
+    /// XTEA key left out (rule 8 of CLAUDE.md). Other packets are kept as they are.
+    /// </summary>
+    internal static object Redact(object packet) => packet switch
+    {
+        LoginRequest login => new LoginRequest { Username = login.Username, Password = "***" },
+        LoginSuccess success => new LoginSuccess { Result = success.Result },
+        TokenLogin tokenLogin => new TokenLogin { Username = tokenLogin.Username },
+        _ => packet
+    };
 
     public async ValueTask DisposeAsync()
     {

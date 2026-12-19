@@ -36,6 +36,7 @@ public sealed class PacketConnection : IAsyncDisposable
     private Task _readLoop = Task.CompletedTask;
     private Exception? _closedBecause;
     private long _lastPong;
+    private int _disposed;
 
     public string Name { get; }
 
@@ -239,6 +240,11 @@ public sealed class PacketConnection : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
         await _cts.CancelAsync();
         _tcp.Dispose();
         // the read loop catches everything and records why it ended

@@ -907,6 +907,21 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SkillUpCommand_CharacterWithoutSkillGroupAsync()
+    {
+        // CanUse indexed SkillList with SkillGroup - 1 = -1 and threw IndexOutOfRangeException
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        const ESkill SKILL_ID = ESkill.AURA_OF_THE_SWORD;
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)SKILL_ID}");
+
+        // the fixture player was loaded with BRANCH_A, so the skill exists but is not learned
+        _player.Skills[SKILL_ID]!.Level.Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Fact]
     public async Task SkillUpCommand_MasterSkillAsync()
     {
         // Prepare
