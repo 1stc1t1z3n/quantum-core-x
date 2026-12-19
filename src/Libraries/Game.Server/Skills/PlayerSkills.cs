@@ -527,7 +527,8 @@ public class PlayerSkills : IPlayerSkills
     private void ApplyPassiveAffect(EAffectFlags affectFlag, EApplyType applyOn, string poly, int level)
     {
         if (applyOn == EApplyType.NONE) return;
-        var value = EvaluatePoly(poly, level);
+        // Passive skills use the raw skill level as k
+        var value = Evaluate(poly, BuildVariables(level));
         if (value == 0) return;
 
         _player.AddAffect((uint)affectFlag, applyOn, value, 0, -1, 0, isPassive: true);
@@ -545,69 +546,67 @@ public class PlayerSkills : IPlayerSkills
         if (_cooldownExpiry.TryGetValue(skillId, out var expiry) && DateTimeOffset.UtcNow < expiry)
             return false;
 
+        var vars = BuildVariables(SkillFormula.ClassSkillK(level, proto.MaxLevel));
+
         // Apply buff component (present on pure-buff skills AND on hybrid attack/buff skills like Berserk)
         if (proto.PointOnType != EApplyType.NONE)
         {
-            var value = EvaluatePoly(proto.PointPoly, level);
-            var duration = EvaluatePoly(proto.DurationPoly, level);
+            var value = Evaluate(proto.PointPoly, vars);
+            var duration = Evaluate(proto.DurationPoly, vars);
             if (value != 0)
                 _player.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration, 0);
         }
 
         if (proto.PointOnType2 != EApplyType.NONE)
         {
-            var value2 = EvaluatePoly(proto.PointPoly2, level);
-            var duration2 = EvaluatePoly(
-                string.IsNullOrEmpty(proto.DurationPoly2) ? proto.DurationPoly : proto.DurationPoly2, level);
+            var value2 = Evaluate(proto.PointPoly2, vars);
+            var duration2 = Evaluate(
+                string.IsNullOrEmpty(proto.DurationPoly2) ? proto.DurationPoly : proto.DurationPoly2, vars);
             if (value2 != 0)
                 _player.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
         }
 
         // Attack component handled client-side; server damage formula is Sprint 2.A
 
-        ApplyCooldown(skillId, proto, level);
+        var cooldown = Evaluate(proto.CooldownPoly, vars);
+        if (cooldown > 0)
+            _cooldownExpiry[skillId] = DateTimeOffset.UtcNow.AddSeconds(cooldown);
         return true;
     }
 
-    private void ApplyCooldown(ESkill skillId, SkillData proto, int level)
+    private SkillFormulaVariables BuildVariables(double k) => new()
     {
-        var cooldown = EvaluatePoly(proto.CooldownPoly, level);
-        if (cooldown > 0)
-            _cooldownExpiry[skillId] = DateTimeOffset.UtcNow.AddSeconds(cooldown);
-    }
+        K = k,
+        Lv = _player.GetPoint(EPoint.LEVEL),
+        Iq = _player.GetPoint(EPoint.IQ),
+        Str = _player.GetPoint(EPoint.ST),
+        Dex = _player.GetPoint(EPoint.DX),
+        Con = _player.GetPoint(EPoint.HT),
+        // ponytail: the original uses the computed melee/magic damage against self here; attack grade is
+        // close enough for buffs, switch to the real damage formula when skill damage lands on the server
+        Atk = _player.GetPoint(EPoint.ATTACK_GRADE),
+        // ponytail: the original uses the weapon's magic value; only damage formulas use it
+        Mwep = _player.GetPoint(EPoint.MAGIC_ATTACK_GRADE),
+        // ponytail: the original computes the attack rating against self; only damage formulas use it
+        Ar = 1,
+        Def = _player.GetPoint(EPoint.DEFENCE_GRADE),
+        Odef = (double)_player.GetPoint(EPoint.DEFENCE_GRADE) - _player.GetPoint(EPoint.DEFENCE_BONUS),
+        MaxHp = _player.GetPoint(EPoint.MAX_HP),
+        MaxSp = _player.GetPoint(EPoint.MAX_SP),
+        // ponytail: the original uses the movement speed limit (only for MOV_SPEED skills), not the current speed
+        MaxV = _player.GetPoint(EPoint.MOVE_SPEED),
+        Chain = 0,
+        HorseLevel = 0 // no horse levels yet
+    };
 
-    private static int EvaluatePoly(string poly, int level)
+    /// <summary>Evaluates a skill formula truncated to an integer; an invalid formula gives 0.</summary>
+    private int Evaluate(string formula, in SkillFormulaVariables vars)
     {
-        if (string.IsNullOrEmpty(poly)) return 0;
-        var s = poly.Trim().ToLowerInvariant().Replace(" ", "");
-        if (s is "" or "0" or "none") return 0;
-        if (int.TryParse(s, out var constant)) return constant;
+        if (SkillFormula.TryEvaluate(formula, vars, out var value)) return (int)value;
 
-        // Replace skill-level variable 'k' with numeric value, then evaluate
-        s = s.Replace("k", level.ToString());
-        return EvalExpr(s);
-    }
-
-    private static int EvalExpr(string s)
-    {
-        s = s.Trim();
-        // Find rightmost + or - (handles left-to-right precedence for add/sub)
-        for (var i = s.Length - 1; i > 0; i--)
-        {
-            if (s[i] == '+') return EvalExpr(s[..i]) + EvalExpr(s[(i + 1)..]);
-            if (s[i] == '-') return EvalExpr(s[..i]) - EvalExpr(s[(i + 1)..]);
-        }
-        // Find rightmost * or /
-        for (var i = s.Length - 1; i > 0; i--)
-        {
-            if (s[i] == '*') return EvalExpr(s[..i]) * EvalExpr(s[(i + 1)..]);
-            if (s[i] == '/')
-            {
-                var divisor = EvalExpr(s[(i + 1)..]);
-                return divisor == 0 ? 0 : EvalExpr(s[..i]) / divisor;
-            }
-        }
-        return int.TryParse(s, out var v) ? v : 0;
+        if (_logger.IsEnabled(LogLevel.Warning))
+            _logger.LogWarning("Invalid skill formula '{Formula}' (k={K}), using 0", formula, vars.K);
+        return 0;
     }
 
     public bool LearnSkillByBook(ESkill skillId)
