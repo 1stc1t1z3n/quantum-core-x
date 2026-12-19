@@ -189,10 +189,11 @@ public class GuildManager : IGuildManager
             .ExecuteDeleteAsync(token);
     }
 
-    public async Task SetLeaderAsync(uint playerId, bool toggle, CancellationToken token = default)
+    public async Task<bool> SetLeaderAsync(uint guildId, uint playerId, bool toggle,
+        CancellationToken token = default)
     {
-        await _db.GuildMembers.Where(x => x.PlayerId == playerId)
-            .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsLeader, toggle), token);
+        return await _db.GuildMembers.Where(x => x.GuildId == guildId && x.PlayerId == playerId)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsLeader, toggle), token) == 1;
     }
 
     public async Task<GuildData> AddExperienceAsync(uint spenderId, uint amount, CancellationToken token = default)
