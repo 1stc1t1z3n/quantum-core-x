@@ -7,10 +7,12 @@ on:
       - 'merge/**'
     paths:
       - 'src/**'
+      - '.github/workflows/dotnet-pipeline.yml'
   pull_request:
     types: [opened, synchronize, reopened]
     paths:
       - 'src/**'
+      - '.github/workflows/dotnet-pipeline.yml'
 
 env:
   REGISTRY: ghcr.io
@@ -36,7 +38,7 @@ jobs:
 
       - name: Build
         working-directory: src
-        run: dotnet build --verbosity minimal QuantumCore.slnx
+        run: dotnet build --verbosity minimal -warnaserror QuantumCore.slnx
 
       - name: Test
         working-directory: src
@@ -57,7 +59,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: '0'
-      - name: Setup .NET Core SDK 10
+      - name: Setup .NET Core SDK
         uses: actions/setup-dotnet@v6 # uses global.json value
         with:
           global-json-file: src/global.json
@@ -68,7 +70,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: QuantumCore Single ${{ matrix.os }}
-          path: src/Executables/Single/bin/Release/net10.0/${{ matrix.os }}/publish
+          path: src/Executables/Single/bin/Release/net11.0/${{ matrix.os }}/publish
   deploy:
     needs:
       - test
