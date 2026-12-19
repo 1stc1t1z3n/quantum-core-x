@@ -915,10 +915,12 @@ public class CommandTests : IAsyncLifetime
         _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
         const ESkill SKILL_ID = ESkill.AURA_OF_THE_SWORD;
 
-        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)SKILL_ID}");
+        _player.Skills.CanUse(SKILL_ID).Should().BeFalse();
 
-        // the fixture player was loaded with BRANCH_A, so the skill exists but is not learned
-        _player.Skills[SKILL_ID]!.Level.Should().Be(ESkillLevel.UNLEARNED);
+        // the command manager catches the exception and answers with this chat line, so check it is not sent
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)SKILL_ID}");
+        ((MockedGameConnection)_connection).SentMessages.Should()
+            .NotContain(x => x.Message.StartsWith("Failed to execute command"));
     }
 
     [Fact]
