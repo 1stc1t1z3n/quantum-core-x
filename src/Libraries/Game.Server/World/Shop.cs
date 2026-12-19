@@ -18,6 +18,7 @@ public class Shop : IShop
     //       to prevent an item from getting sold multiple times
 
     private const int SHOP_MAX_DISTANCE = 1000; // same as the original (shop.h)
+    private const int SHOP_TRADE_MAX_DISTANCE = 2000; // same as the original (CShopManager::Buy/Sell)
 
     public uint Vid { get; set; }
     public string Name { get; set; } = "";
@@ -74,6 +75,7 @@ public class Shop : IShop
         }
 
         p.Shop = this;
+        p.ShopKeeper = npc;
         Visitors.Add(p);
 
         var shopStart = new ShopOpen { Vid = npcVid };
@@ -104,9 +106,13 @@ public class Shop : IShop
         p.Connection.Send(shopStart);
     }
 
+    // The shop stays open until ShopClose/respawn, so buy and sell check the NPC again (also another map).
+    private static bool IsNearShopKeeper(PlayerEntity p) =>
+        p.ShopKeeper is { } npc && npc.Map == p.Map && p.DistanceTo(npc) <= SHOP_TRADE_MAX_DISTANCE;
+
     public async Task BuyAsync(IPlayerEntity player, byte position, byte count)
     {
-        if (player is not PlayerEntity p)
+        if (player is not PlayerEntity p || !IsNearShopKeeper(p))
         {
             return;
         }
@@ -154,7 +160,7 @@ public class Shop : IShop
 
     public async Task SellAsync(IPlayerEntity player, byte position)
     {
-        if (player is not PlayerEntity p)
+        if (player is not PlayerEntity p || !IsNearShopKeeper(p))
         {
             return;
         }
@@ -186,6 +192,7 @@ public class Shop : IShop
         }
 
         p.Shop = null;
+        p.ShopKeeper = null;
         Visitors.Remove(p);
 
         // todo send close if flag specified

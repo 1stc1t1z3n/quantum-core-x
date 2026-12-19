@@ -39,6 +39,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public IInventory Inventory { get; private set; }
     public IList<Guid> Groups { get; private set; }
     public IShop? Shop { get; set; }
+
+    /// <summary>NPC the open <see cref="Shop"/> was opened at; buy and sell are checked against it.</summary>
+    internal IEntity? ShopKeeper { get; set; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }
     public IQuest? CurrentQuest { get; set; }
@@ -1112,6 +1115,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        // If PlaceItemAsync throws, the claim stays on purpose: releasing it could let the item be taken twice.
         if (!await Inventory.PlaceItemAsync(item)) // TODO
         {
             groundItem.ReleaseClaim();

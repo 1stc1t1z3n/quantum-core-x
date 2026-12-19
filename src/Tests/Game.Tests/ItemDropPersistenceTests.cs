@@ -220,6 +220,19 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Inventory.Items.Should().ContainSingle(x => x.ItemId == tooBig);
     }
 
+    // SEC-18: boundary of the original's 300.
+    [Theory]
+    [InlineData(300, true)]
+    [InlineData(301, false)]
+    public async Task PickupRange_Boundary(int x, bool picked)
+    {
+        _player.Map = Substitute.For<IMap>();
+
+        await _player.PickupAsync(Ground(new ItemInstance { ItemId = VNUM, Count = 1 }, 1, x));
+
+        _player.Inventory.Items.Any(i => i.ItemId == VNUM).Should().Be(picked);
+    }
+
     // SEC-18
     [Fact]
     public async Task PickupFromFar_Ignored()
@@ -266,6 +279,8 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     // SEC-26
     [Theory]
     [InlineData(100, true)]
+    [InlineData(999, true)]
+    [InlineData(1000, false)]
     [InlineData(5000, false)]
     public void ShopOpen_OnlyNearTheNpc(int npcX, bool opens)
     {
@@ -291,5 +306,52 @@ public class ItemDropPersistenceTests : IAsyncLifetime
             TestContext.Current.CancellationToken);
 
         _connection.DidNotReceive().Close(Arg.Any<bool>());
+    }
+
+    private (Shop Shop, IEntity Npc) OpenShopAtNpc()
+    {
+        var npc = Substitute.For<IEntity>();
+        npc.PositionX.Returns(100);
+        _player.Map = Substitute.For<IMap>();
+        npc.Map.Returns(_player.Map);
+        _player.Map.GetEntity(77).Returns(npc);
+        var shop = new Shop(_itemManager, NullLogger.Instance);
+        shop.AddItem(VNUM, 1, 10);
+        shop.Open(_player, 77);
+        _player.Shop.Should().BeSameAs(shop);
+        return (shop, npc);
+    }
+
+    // SEC-26: the shop stays open until ShopClose, so buy is checked against the NPC again (2000, like the original).
+    [Theory]
+    [InlineData(2000, false, true)]
+    [InlineData(2001, false, false)]
+    [InlineData(100, true, false)] // NPC on another map
+    public async Task ShopBuy_OnlyNearTheNpc(int npcX, bool otherMap, bool bought)
+    {
+        var (shop, npc) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        npc.PositionX.Returns(npcX);
+        if (otherMap) npc.Map.Returns(Substitute.For<IMap>());
+
+        await shop.BuyAsync(_player, 0, 1);
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(bought ? 990u : 1000u);
+        _player.Inventory.Items.Any(i => i.ItemId == VNUM).Should().Be(bought);
+    }
+
+    // SEC-26
+    [Theory]
+    [InlineData(2000, true)]
+    [InlineData(2001, false)]
+    public async Task ShopSell_OnlyNearTheNpc(int npcX, bool sold)
+    {
+        var item = await GiveStackAsync(1);
+        var (shop, npc) = OpenShopAtNpc();
+        npc.PositionX.Returns(npcX);
+
+        await shop.SellAsync(_player, (byte)item.Position);
+
+        _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
     }
 }
