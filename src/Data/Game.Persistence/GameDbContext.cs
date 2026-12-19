@@ -50,6 +50,32 @@ public abstract class GameDbContext : DbContext
         Entities.Guilds.GuildNews.Configure(modelBuilder.Entity<GuildNews>(), Database);
     }
 
+    /// <summary>
+    /// Outside Development, removes the seeded character "Admin" (PID 1, account admin/admin) from the Operator
+    /// group: the migrations seed it in every environment and it is a GM with a known password. Runs on every
+    /// start, so granting Operator to PID 1 again outside Development does not last.
+    /// Returns the number of rows removed (0 in Development or if it was already gone).
+    /// </summary>
+    public async Task<int> RevokeSeedOperatorOutsideDevelopmentAsync(CancellationToken token = default)
+    {
+        if (_hostEnvironment.IsDevelopment())
+        {
+            return 0;
+        }
+
+        var removed = await PermissionUsers
+            .Where(x => x.PlayerId == PermUser.SeedOperatorPlayerId && x.GroupId == PermGroup.OperatorGroup)
+            .ExecuteDeleteAsync(token);
+        if (removed > 0)
+        {
+            _loggerFactory.CreateLogger<GameDbContext>().LogWarning(
+                "Removed the seeded character Admin (PID {PlayerId}) from the Operator group: not in Development",
+                PermUser.SeedOperatorPlayerId);
+        }
+
+        return removed;
+    }
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);
