@@ -12,6 +12,8 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.Game;
+using QuantumCore.Game.Commands;
+using QuantumCore.Game.Commands.Guild;
 using QuantumCore.Game.PacketHandlers.Game.Guild;
 using QuantumCore.Game.PacketHandlers.Game.Party;
 
@@ -504,5 +506,72 @@ public class PartyGuildHandlerTests
         player.Connection.Received(1)
             .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] This message cannot be deleted."));
         player.Connection.DidNotReceive().Send(Arg.Any<GuildNewsPacket>());
+    }
+
+    // S1-31: like the original, a player who left or disbanded a guild cannot join or create one for some days
+    private const string INVITE_WITHDRAW = "[Guild] This player can be invited again after 1 day(s).";
+    private const string INVITE_DISBAND = "[Guild] After the rearrangement you can invite members again after 1 days.";
+
+    [Theory]
+    [InlineData(1, 0, INVITE_WITHDRAW)]
+    [InlineData(0, 1, INVITE_DISBAND)]
+    [InlineData(1, 1, INVITE_WITHDRAW)]
+    public async Task GuildInvite_InviteePenalty_IsRefusedAsync(int withdrawDays, int disbandDays, string message)
+    {
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.HasPermissionAsync(Arg.Any<uint>(), GuildRankPermissions.ADD_MEMBER, Arg.Any<CancellationToken>())
+            .Returns(true);
+        guildManager.GetJoinPenaltyAsync(2, Arg.Any<CancellationToken>())
+            .Returns(new GuildJoinPenalty(withdrawDays, disbandDays));
+        var inviter = Player(pid: 1, vid: 11, guildId: 5);
+        Player(pid: 2, vid: 12).Empire.Returns(EEmpire.SHINSOO);
+
+        await new GuildInviteHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildInviteIncoming>(new GuildInviteIncoming { InvitedPlayerId = 12 },
+                inviter.Connection), TestContext.Current.CancellationToken);
+
+        inviter.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
+        guildManager.DidNotReceive().TrackInvite(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<uint>());
+    }
+
+    [Theory]
+    [InlineData(1, 0, INVITE_WITHDRAW)]
+    [InlineData(0, 1, INVITE_DISBAND)]
+    public async Task GuildInviteAccept_Penalty_IsRefusedAsync(int withdrawDays, int disbandDays, string message)
+    {
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.GetGuildByIdAsync(5, Arg.Any<CancellationToken>())
+            .Returns(new GuildData { Id = 5, Name = "g", MaxMemberCount = 32, Members = [] });
+        guildManager.GetPendingInvite(2, 5).Returns((true, 1u));
+        guildManager.GetJoinPenaltyAsync(2, Arg.Any<CancellationToken>())
+            .Returns(new GuildJoinPenalty(withdrawDays, disbandDays));
+        var invitee = Player(pid: 2, vid: 12);
+
+        await new GuildInviteResponseHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildInviteResponse>(new GuildInviteResponse { GuildId = 5, WantsToJoin = true },
+                invitee.Connection), TestContext.Current.CancellationToken);
+
+        invitee.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
+        await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(0, 1, "[Guild] After disbanding a guild, you cannot create a new one for 1 days.")]
+    [InlineData(1, 1, "[Guild] After disbanding a guild, you cannot create a new one for 1 days.")]
+    [InlineData(1, 0, "[Guild] After leaving a guild, you cannot create a new one for 1 days.")]
+    public async Task GuildCreate_Penalty_IsRefusedAsync(int withdrawDays, int disbandDays, string message)
+    {
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.GetJoinPenaltyAsync(2, Arg.Any<CancellationToken>())
+            .Returns(new GuildJoinPenalty(withdrawDays, disbandDays));
+        var player = Player(pid: 2, vid: 12);
+
+        await new GuildCreateCommand(guildManager).ExecuteAsync(
+            new CommandContext<GuildCreateCommandOptions>(player, new GuildCreateCommandOptions { Name = "guild" }));
+
+        player.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
+        await guildManager.DidNotReceive().CreateGuildAsync(Arg.Any<string>(), Arg.Any<uint>(),
+            Arg.Any<CancellationToken>());
     }
 }

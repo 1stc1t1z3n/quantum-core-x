@@ -2,9 +2,11 @@
 using System.Collections.Immutable;
 using EnumsNET;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types.Guild;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities.Guilds;
 using QuantumCore.Game.Persistence.Extensions;
@@ -16,14 +18,22 @@ public class GuildManager : IGuildManager
 {
     private readonly GameDbContext _db;
     private readonly IGuildExperienceManager _experienceManager;
+    private readonly TimeProvider _time;
+    private readonly GuildOptions _options;
     // static: GuildManager is scoped (one instance per packet), invites must outlive the scope
     private static readonly ConcurrentDictionary<uint, (uint GuildId, uint InviterId)> _pendingInvites = new();
 
-    public GuildManager(GameDbContext db, IGuildExperienceManager experienceManager)
+    public GuildManager(GameDbContext db, IGuildExperienceManager experienceManager, TimeProvider time,
+        IOptions<GameOptions> options)
     {
         _db = db;
         _experienceManager = experienceManager;
+        _time = time;
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options.Value.Guild;
     }
+
+    private DateTime Now => _time.GetUtcNow().UtcDateTime;
 
     public async Task<GuildData?> GetGuildByNameAsync(string name, CancellationToken token = default)
     {
@@ -162,6 +172,13 @@ public class GuildManager : IGuildManager
 
     public async Task RemoveGuildAsync(uint guildId, CancellationToken token = default)
     {
+        var now = Now;
+        await _db.Players
+            .Where(x => x.Members.Any(m => m.GuildId == guildId))
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.GuildWithdrawnAt, now), token);
+        await _db.Players
+            .Where(x => x.GuildsToLead.Any(g => g.Id == guildId))
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.GuildDisbandedAt, now), token);
         await _db.Guilds
             .Where(x => x.Id == guildId)
             .ExecuteDeleteAsync(token);
@@ -188,6 +205,22 @@ public class GuildManager : IGuildManager
         await _db.GuildMembers
             .Where(x => x.PlayerId == playerId)
             .ExecuteDeleteAsync(token);
+        var now = Now;
+        await _db.Players
+            .Where(x => x.Id == playerId)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.GuildWithdrawnAt, now), token);
+    }
+
+    public async Task<GuildJoinPenalty> GetJoinPenaltyAsync(uint playerId, CancellationToken token = default)
+    {
+        var times = await _db.Players
+            .Where(x => x.Id == playerId)
+            .Select(x => new { x.GuildWithdrawnAt, x.GuildDisbandedAt })
+            .FirstOrDefaultAsync(token);
+        var now = Now;
+        return new GuildJoinPenalty(
+            times?.GuildWithdrawnAt > now.AddDays(-_options.WithdrawDelayDays) ? _options.WithdrawDelayDays : 0,
+            times?.GuildDisbandedAt > now.AddDays(-_options.DisbandDelayDays) ? _options.DisbandDelayDays : 0);
     }
 
     public async Task<bool> SetLeaderAsync(uint guildId, uint playerId, bool toggle,

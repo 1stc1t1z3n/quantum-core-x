@@ -69,6 +69,8 @@ public class PacketManager : IPacketManager
         return _infos.TryGetValue(GetHeaders(packet.GetType()), out packetInfo);
     }
 
+    public IEnumerable<PacketInfo> Packets => _infosByType.Values;
+
     public bool IsSubPacketDefinition(in byte header)
     {
         return _hasSubPackets[header];

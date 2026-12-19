@@ -1,4 +1,5 @@
-﻿using EnumsNET;
+﻿using QuantumCore.API.Game.Types;
+using EnumsNET;
 using Game.Caching;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
@@ -7,6 +8,7 @@ using QuantumCore.API.PluginTypes;
 
 namespace QuantumCore.Game.PacketHandlers.Select;
 
+[PacketPhase(EPhase.SELECT)]
 internal class EmpireHandler : IGamePacketHandler<Empire>
 {
     private readonly ILogger<EmpireHandler> _logger;
