@@ -4,7 +4,7 @@ namespace QuantumCore.Auth.Packets;
 
 [Packet(0x6f, EDirection.INCOMING, Sequence = true)]
 [PacketGenerator]
-public partial class LoginRequest
+public partial class LoginRequest : ISensitivePacket
 {
     [Field(0, Length = 31)] public string Username { get; set; } = "";
 

@@ -169,7 +169,11 @@ public abstract class Connection : BackgroundService, IConnection
                         _logger.LogError(e, "Failed to send packet");
                     }
 
-                    if (_logger.IsEnabled(LogLevel.Debug))
+                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                    {
+                        _logger.LogDebug("OUT: {Type} => (redacted)", packet.GetType());
+                    }
+                    else if (_logger.IsEnabled(LogLevel.Debug))
                     {
                         _logger.LogDebug("OUT: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
 #pragma warning disable VSTHRD103 // use async overload - doesn't work here

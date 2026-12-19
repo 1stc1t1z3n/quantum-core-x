@@ -295,14 +295,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             ServerAddress = BitConverter.ToInt32(host.Ip.GetAddressBytes()),
             ServerPort = host.Port
         };
-        Connection.Send(packet);
 
-        // Persist new position then remove from world (async despawn saves to DB).
-        // Kept blocking so the save does not race with the client reconnecting to the new host (old position).
+        // Reissue the session key, send the Warp, then persist the new position and remove from world.
+        // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
+        // and the save should not race with that reconnect (old position).
         // TODO(S1-02): make Warp async / move persistence to write-behind and drop this blocking wait.
 #pragma warning disable VSTHRD002
-        _world.DespawnPlayerAsync(this).Wait();
+        WarpAsync(packet).Wait();
 #pragma warning restore VSTHRD002
+    }
+
+    private async Task WarpAsync(Warp packet)
+    {
+        await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
+        Connection.Send(packet);
+        await _world.DespawnPlayerAsync(this);
     }
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
