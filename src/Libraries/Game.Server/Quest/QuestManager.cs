@@ -4,7 +4,6 @@ using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.World;
-using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Quest;
 
@@ -40,10 +39,7 @@ internal sealed class QuestManager : IQuestManager, ILoadable
 
     public void InitializePlayer(IPlayerEntity player)
     {
-        if (player is not PlayerEntity p)
-        {
-            return;
-        }
+        ArgumentNullException.ThrowIfNull(player);
 
         foreach (var (id, questType) in _quests)
         {
@@ -61,7 +57,7 @@ internal sealed class QuestManager : IQuestManager, ILoadable
             }
 
             quest.Init();
-            p.Quests[id] = quest;
+            player.Quests[id] = quest;
         }
     }
 
