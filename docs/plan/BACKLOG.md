@@ -6,7 +6,7 @@ Estados: `por fazer` · `em curso` · `em revisão` · `feito`. Estimativa: S (�
 
 | ID | Título | Dono | Est. | Critério de aceitação | Estado |
 |---|---|---|---|---|---|
-| S0-01 | Compilar o branch `merge/upstream-2026-12` e corrigir os erros do merge | tech-lead | M | `dotnet build -warnaserror` e `dotnet test` verdes; nenhuma funcionalidade do fork perdida (lista no commit do merge) | por fazer |
+| S0-01 | Compilar o branch `merge/upstream-2026-12` e corrigir os erros do merge | tech-lead | M | `dotnet build -warnaserror` e `dotnet test` verdes; nenhuma funcionalidade do fork perdida (lista no commit do merge) | em curso: build verde e testes sem Docker verdes (`19d20753`); faltam os 25 testes com Testcontainers, que precisam de Docker (MySQL/PostgreSQL/Redis) |
 | S0-02 | Confirmar no client real: login, inventário (4 páginas + equipamento), skills/affects, party, whisper, target com HP | client-engineer | S | Checklist em `docs/qa/` com screenshots | por fazer |
 | S0-03 | Ativar GitHub Actions no fork e pôr o pipeline a correr em PRs e em branches `merge/**` | devops-sre | S | Pipeline verde no PR do merge | por fazer |
 | S0-04 | Biblioteca `Tools/QuantumCore.HeadlessClient`: handshake, auth com XTEA, token login, seleção, entrar no jogo, ping | protocol-engineer | L | Um bot entra no jogo contra o `Single` local | por fazer |
