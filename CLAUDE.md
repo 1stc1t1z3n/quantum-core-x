@@ -58,7 +58,8 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
      e o CI está verde (ou o PR não tem checks aplicáveis). Como o PR sai da mesma conta do
      GitHub, a aprovação fica num comentário de revisão ("Aprovado pelo tech-lead"), não numa
      aprovação formal.
-  4. O dono atualiza o estado do item no BACKLOG no próprio PR.
+  4. O dono não mexe no `docs/plan/BACKLOG.md` nos PRs de código; diz o item e o estado na
+     descrição do PR. O `producer` atualiza os estados em lote num PR `docs/...` depois dos merges.
 - Antes de dizer que algo está feito: build sem avisos, testes verdes e, se tocar em gameplay
   ou rede, o cenário E2E correspondente a passar (`/verify`).
 - Mantém o upstream por perto: `git fetch upstream && git merge upstream/main` uma vez por
