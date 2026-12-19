@@ -23,7 +23,7 @@ public sealed class ConcurrentLoginTests(TestServer server) : IClassFixture<Test
     /// <c>TestQuest.Init</c> (never removed, so each login also leaks its PlayerEntity).</item>
     /// </list>
     /// </summary>
-    [Fact(Skip = "Known failure: concurrent logins corrupt PacketManager._typeCache and GameEventManager (S0-05 PR)")]
+    [Fact(Skip = "Known failure until S1-22 (PacketManager._typeCache) and S1-23 (GameEventManager)")]
     public async Task ManyBots_SelectCharacterAtTheSameTime_AllEnterTheWorldAsync()
     {
         var ct = TestContext.Current.CancellationToken;

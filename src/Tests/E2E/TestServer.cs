@@ -8,11 +8,17 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QuantumCore;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
+using QuantumCore.Game.Services;
+using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using QuantumCore.Single;
 using Xunit;
@@ -32,15 +38,28 @@ public sealed class TestServer : IAsyncLifetime
 {
     public const string Password = "e2e-password";
 
-    /// <summary>Map hosted by the test server; it covers the SHINSOO start position (475000, 966100)</summary>
+    /// <summary>Map hosted by the test server; it covers the SHINSOO start position</summary>
     public const string MapName = "metin2_map_a1";
+
+    /// <summary>Where a new SHINSOO character (the default empire of a new account) spawns</summary>
+    public const int StartX = 475000, StartY = 966100;
+
+    /// <summary>Monster of the <c>mob_proto</c> seed: Wild Dog, level 1, 126 HP, 15 XP</summary>
+    public const uint WildDog = 101;
+
+    /// <summary>Item of the <c>item_proto</c> seed: Sword+0, one per slot</summary>
+    public const uint Sword = 10;
+
+    /// <summary>Needed XP per level in the <c>exp.csv</c> seed (level 1 needs 300)</summary>
+    private const string ExperienceTable = "300\n800\n1500\n2500\n4300\n";
 
     public static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan ConditionTimeout = TimeSpan.FromSeconds(10);
 
-    // ponytail: workaround, not a fix. Loading a player registers quest events in the static, non-thread-safe
-    // GameEventManager (TestQuest.Init), shared by every server in this process; two loads at once corrupt it.
-    // Remove with the fix and un-skip ConcurrentLoginTests.
+    // ponytail: workaround, not a fix (S1-23). Loading a player registers quest events in the static,
+    // non-thread-safe GameEventManager (TestQuest.Init), shared by every server in this process; two loads at once
+    // corrupt it. Remove with S1-23 and un-skip ConcurrentLoginTests (with S1-22).
     private static readonly SemaphoreSlim CharacterLoadLock = new(1, 1);
 
     private readonly string _dataDir = Directory.CreateTempSubdirectory("qc-e2e-").FullName;
@@ -50,6 +69,7 @@ public sealed class TestServer : IAsyncLifetime
     public IServiceProvider Services => _host?.Services ?? throw new InvalidOperationException("Not started");
     public IPEndPoint Auth { get; private set; } = null!;
     public IPEndPoint Game { get; private set; } = null!;
+    public IWorld World => Services.GetRequiredService<IWorld>();
 
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
@@ -60,32 +80,77 @@ public sealed class TestServer : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         var stopwatch = Stopwatch.StartNew();
-        var (authPort, gamePort) = GetFreePorts();
-        Auth = new IPEndPoint(IPAddress.Loopback, authPort);
-        Game = new IPEndPoint(IPAddress.Loopback, gamePort);
 
-        // Minimal seed: one local map where new SHINSOO characters (the default empire of a new account) spawn.
-        // Without atlasinfo.txt the default atlas places this map elsewhere and the player never joins the world.
-        // No client data (protos, map files) is needed.
+        // Minimal seed, no client data:
+        // - one local map over the SHINSOO start (without atlasinfo.txt the default atlas puts this map elsewhere
+        //   and a new player never joins the world);
+        // - the one-entry protos that Game.Tests reads (Fixtures/), linked into Seed/ by E2E.csproj;
+        // - an experience table, without which kills give no XP.
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "atlasinfo.txt"), $"{MapName} 409600 896000 4 5\n");
+        await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
+        foreach (var proto in new[] { "item_proto", "mob_proto" })
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Seed", proto), Path.Combine(_dataDir, proto));
+        }
 
+        using var cts = new CancellationTokenSource(StartTimeout);
+        for (var attempt = 1; ; attempt++)
+        {
+            var (authPort, gamePort) = GetFreePorts();
+            Auth = new IPEndPoint(IPAddress.Loopback, authPort);
+            Game = new IPEndPoint(IPAddress.Loopback, gamePort);
+            _host = BuildHost(authPort, gamePort);
+            await SingleHost.MigrateAsync(_host.Services, cts.Token);
+            try
+            {
+                await _host.StartAsync(cts.Token);
+                break;
+            }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 3)
+            {
+                // a free port was taken before the server bound it (by another server or a bot connection
+                // of another test class): try again with other ports
+                try
+                {
+                    await _host.StopAsync(cts.Token);
+                }
+                finally
+                {
+                    _host.Dispose();
+                }
+            }
+        }
+
+        // The game port accepts sockets before the world is loaded, but only puts connections into the
+        // login phase from this log line on (GameServer.ExecuteAsync). If ExecuteAsync fails first, show why.
+        var gameServer = (BackgroundService)_host.Services.GetRequiredService<IGameServer>();
+        var listening = _logs.WaitForGameListeningAsync(cts.Token);
+        var first = await Task.WhenAny(listening, gameServer.ExecuteTask ?? listening);
+        if (first != listening)
+        {
+#pragma warning disable VSTHRD003 // the task belongs to the host started above
+            await first;
+#pragma warning restore VSTHRD003
+            throw new InvalidOperationException("The game server stopped before listening");
+        }
+
+        await listening;
+        StartupTime = stopwatch.Elapsed;
+    }
+
+    private IHost BuildHost(ushort authPort, ushort gamePort)
+    {
         // console/file logs only from Error up (the player load logs hundreds of warnings); Logs keeps Information
         var builder = SingleHost.CreateBuilder(["--Serilog:MinimumLevel:Default=Error"]);
         // database.db and the game data are read through the content root
         builder.Environment.ContentRootPath = _dataDir;
+        // The appsettings.json of Single (copied to bin) also lists b1 and c1; only the maps in atlasinfo.txt
+        // are created, so this server hosts a1 alone. Set here so it does not depend on that file.
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["maps:0"] = MapName });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts => opts.Port = gamePort);
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts => opts.Port = authPort);
         builder.Logging.AddProvider(_logs);
-        _host = builder.Build();
-
-        using var cts = new CancellationTokenSource(StartTimeout);
-        await SingleHost.MigrateAsync(_host.Services);
-        await _host.StartAsync(cts.Token);
-        // The game port accepts sockets before the world is loaded, but only puts connections into the
-        // login phase from this log line on (GameServer.ExecuteAsync).
-        await _logs.WaitForGameListeningAsync(cts.Token);
-        StartupTime = stopwatch.Elapsed;
+        return builder.Build();
     }
 
     /// <summary>Creates an auth account with <see cref="Password"/></summary>
@@ -97,14 +162,21 @@ public sealed class TestServer : IAsyncLifetime
     }
 
     /// <summary>
-    /// New account, login, new character, enter the game. Returns once the player is in the world: the server
-    /// sends <see cref="SkillLevels"/> after <c>IWorld.SpawnEntity</c> (<c>EnterGameHandler</c>), whereas
-    /// <c>GcPhase(GAME)</c> comes before it.
+    /// Logs in (creating the account the first time), creates or selects the character and enters the game.
+    /// Returns once the player is in the world: the server sends <see cref="SkillLevels"/> after
+    /// <c>IWorld.SpawnEntity</c> (<c>EnterGameHandler</c>), whereas <c>GcPhase(GAME)</c> comes before it.
     /// </summary>
-    public async Task<(HeadlessClient Bot, Character Character)> EnterNewCharacterAsync(string username,
+    public async Task<(HeadlessClient Bot, Character Character)> EnterGameAsync(string username,
         string characterName, CancellationToken cancellationToken)
     {
-        await CreateAccountAsync(username);
+        using (var scope = Services.CreateScope())
+        {
+            if (await scope.ServiceProvider.GetRequiredService<IAccountManager>().FindByNameAsync(username) is null)
+            {
+                await CreateAccountAsync(username);
+            }
+        }
+
         var bot = await HeadlessClient.ConnectAsync(Auth, Game, username, Password,
             cancellationToken: cancellationToken);
         try
@@ -133,37 +205,98 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
-    public async ValueTask DisposeAsync()
+    /// <summary>The online player called <paramref name="name"/></summary>
+    public IPlayerEntity Player(string name) =>
+        World.GetPlayer(name) ?? throw new InvalidOperationException($"{name} is not online");
+
+    /// <summary>Puts an item in the player's inventory, like the GM command <c>/item</c> (ItemCommand)</summary>
+    public async Task<ItemInstance> GiveItemAsync(IPlayerEntity player, uint itemId)
     {
-        if (_host is not null)
+        ArgumentNullException.ThrowIfNull(player);
+        var instance = new ItemInstance { ItemId = itemId, Count = 1, PlayerId = player.Player.Id };
+        if (!await player.Inventory.PlaceItemAsync(instance))
         {
-            using var cts = new CancellationTokenSource(StopTimeout);
-            try
-            {
-                await _host.StopAsync(cts.Token);
-            }
-            finally
-            {
-                _host.Dispose();
-            }
+            throw new InvalidOperationException("No place in inventory");
         }
 
-        _logs.Dispose();
+        await instance.PersistAsync(Services.GetRequiredService<IItemRepository>());
+        player.SendItem(instance);
+        return instance;
+    }
 
-        // pooled SQLite connections keep database.db open on Windows
-        SqliteConnection.ClearAllPools();
+    /// <summary>
+    /// Spawns a monster like the GM command <c>/mob</c> (SpawnCommand), at an exact position. It joins the map
+    /// on the next tick; nearby players then get its <see cref="SpawnCharacter"/>.
+    /// </summary>
+    public MonsterEntity SpawnMonster(uint monsterId, int x, int y)
+    {
+        var map = World.GetMapAt((uint)x, (uint)y) ?? throw new InvalidOperationException("No map there");
+        var monster = new MonsterEntity(Services.GetRequiredService<IMonsterManager>(),
+            Services.GetRequiredService<IDropProvider>(), Services.GetRequiredService<IAnimationManager>(),
+            Services, map, Services.GetRequiredService<ILogger<TestServer>>(), monsterId, x, y);
+        World.SpawnEntity(monster);
+        return monster;
+    }
+
+    /// <summary>
+    /// Waits for a server-side condition that no packet announces (a logout being saved, a tick being applied),
+    /// checking it every 20 ms.
+    /// </summary>
+    public static async Task WaitUntilAsync(Func<Task<bool>> condition, string what,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(condition);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cts.CancelAfter(ConditionTimeout);
         try
         {
-            Directory.Delete(_dataDir, true);
+            while (!await condition())
+            {
+                await Task.Delay(20, cts.Token);
+            }
         }
-        catch (IOException)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            // best effort: a leftover temp folder is not worth failing the run
+            throw new TimeoutException($"Not true within {ConditionTimeout.TotalSeconds:0} s: {what}");
         }
     }
 
-    // ponytail: a port can in theory be taken between releasing it here and the server binding it;
-    // Port = 0 needs ServerBase to expose the bound endpoint.
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (_host is not null)
+            {
+                using var cts = new CancellationTokenSource(StopTimeout);
+                try
+                {
+                    await _host.StopAsync(cts.Token);
+                }
+                finally
+                {
+                    _host.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            _logs.Dispose();
+
+            // pooled SQLite connections keep database.db open on Windows
+            SqliteConnection.ClearAllPools();
+            try
+            {
+                Directory.Delete(_dataDir, true);
+            }
+            catch (IOException)
+            {
+                // best effort: a leftover temp folder is not worth failing the run
+            }
+        }
+    }
+
+    // ponytail: the port can be taken between releasing it here and the server binding it (InitializeAsync
+    // retries); Port = 0 needs ServerBase to expose the bound endpoint.
     private static (ushort Auth, ushort Game) GetFreePorts()
     {
         using var auth = new TcpListener(IPAddress.Loopback, 0);
@@ -180,6 +313,7 @@ public sealed class TestServer : IAsyncLifetime
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public IReadOnlyCollection<string> Messages => _messages;
+
         public Task WaitForGameListeningAsync(CancellationToken cancellationToken) =>
             _gameListening.Task.WaitAsync(cancellationToken);
 
