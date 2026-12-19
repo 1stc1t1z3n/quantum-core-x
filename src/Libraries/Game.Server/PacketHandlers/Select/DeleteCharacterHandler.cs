@@ -1,3 +1,4 @@
+using QuantumCore.API.Game.Types;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
@@ -6,6 +7,7 @@ using QuantumCore.API.PluginTypes;
 
 namespace QuantumCore.Game.PacketHandlers.Select;
 
+[PacketPhase(EPhase.SELECT)]
 public class DeleteCharacterHandler : IGamePacketHandler<DeleteCharacter>
 {
     private readonly ILogger<DeleteCharacterHandler> _logger;

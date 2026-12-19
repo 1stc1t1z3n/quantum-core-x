@@ -41,7 +41,7 @@ public sealed class TestServer : IAsyncLifetime
     // ponytail: workaround, not a fix. Loading a player registers quest events in the static, non-thread-safe
     // GameEventManager (TestQuest.Init), shared by every server in this process; two loads at once corrupt it.
     // Remove with the fix and un-skip ConcurrentLoginTests.
-    private static readonly SemaphoreSlim CharacterLoadLock = new(1, 1);
+    internal static readonly SemaphoreSlim CharacterLoadLock = new(1, 1);
 
     private readonly string _dataDir = Directory.CreateTempSubdirectory("qc-e2e-").FullName;
     private readonly CapturingLoggerProvider _logs = new();

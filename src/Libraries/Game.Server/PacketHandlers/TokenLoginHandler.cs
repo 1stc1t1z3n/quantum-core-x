@@ -13,6 +13,7 @@ using QuantumCore.Game.Extensions;
 
 namespace QuantumCore.Game.PacketHandlers;
 
+[PacketPhase(EPhase.LOGIN)]
 public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
 {
     private readonly ILogger<TokenLoginHandler> _logger;

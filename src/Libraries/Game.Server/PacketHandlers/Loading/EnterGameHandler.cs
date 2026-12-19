@@ -8,6 +8,7 @@ using QuantumCore.Extensions;
 
 namespace QuantumCore.Game.PacketHandlers.Loading;
 
+[PacketPhase(EPhase.LOADING)]
 public class EnterGameHandler : IGamePacketHandler<EnterGame>
 {
     private readonly ILogger<EnterGameHandler> _logger;

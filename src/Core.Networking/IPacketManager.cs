@@ -29,4 +29,7 @@ public interface IPacketManager
     /// <param name="header"></param>
     /// <returns></returns>
     bool IsSubPacketDefinition(in byte header);
+
+    /// <summary>All registered packets, for tables built at startup</summary>
+    IEnumerable<PacketInfo> Packets { get; }
 }
