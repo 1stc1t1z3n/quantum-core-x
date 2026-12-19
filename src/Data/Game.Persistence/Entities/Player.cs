@@ -42,6 +42,12 @@ public class Player
     public uint? GuildId { get; set; }
     public Guild? Guild { get; set; }
 
+    /// <summary>When the player last left or was removed from a guild (start of the withdraw penalty)</summary>
+    public DateTime? GuildWithdrawnAt { get; set; }
+
+    /// <summary>When the player last disbanded a guild (start of the disband penalty)</summary>
+    public DateTime? GuildDisbandedAt { get; set; }
+
     /// <summary>
     /// Guilds where the player is leader of. Should be empty or 1
     /// </summary>
