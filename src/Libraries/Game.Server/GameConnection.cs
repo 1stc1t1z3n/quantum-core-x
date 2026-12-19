@@ -6,7 +6,6 @@ using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
-using QuantumCore.Cache;
 using QuantumCore.Caching;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
@@ -84,8 +83,8 @@ public class GameConnection : Connection, IGameConnection
     }
 
     /// <summary>
-    /// Ends the session in any phase. The token was consumed by TokenLogin; only a warp issues it again,
-    /// with a short TTL, so the client can reconnect. Otherwise the account key goes, so auth accepts a new login.
+    /// Ends the session in any phase. The token was consumed by TokenLogin (a warp reissued it before sending the
+    /// Warp, see <see cref="SessionKeys"/>). Without a warp the account key goes, so auth accepts a new login.
     /// </summary>
     private async Task EndSessionAsync()
     {
@@ -105,9 +104,8 @@ public class GameConnection : Connection, IGameConnection
         var selectedPlayerKey = $"account:{accountId}:game:select:selected-player";
         if (WarpPending)
         {
-            var tokenKey = $"token:{SessionKey}";
-            await _cacheManager.Server.SetAsync(tokenKey, new Token { Username = Username, AccountId = accountId });
-            await _cacheManager.Server.ExpireAsync(tokenKey, ExpiresIn.ThirtySeconds);
+            // The destination core may already own the session with this same key: never recreate token:{key}
+            // here (a second connection could take it), only make sure nothing outlives a missed reconnect.
             await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.ThirtySeconds);
             await _cacheManager.Server.ExpireAsync(selectedPlayerKey, ExpiresIn.ThirtySeconds);
         }

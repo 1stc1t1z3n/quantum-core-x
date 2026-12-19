@@ -1,11 +1,17 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.Auth.Packets;
+using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
 using Xunit;
 
@@ -47,11 +53,72 @@ public class PacketLogRedactionTests
     }
 
     [Fact]
-    public void PacketsWithSecrets_AreRedactedInPacketLogs()
+    public async Task OutgoingLoginSuccess_DebugLogHasNoKeyAsync()
     {
-        // OUT debug log in Connection skips the fields of these
-        new LoginRequest().Should().BeAssignableTo<ISensitivePacket>();
-        new LoginSuccess().Should().BeAssignableTo<ISensitivePacket>();
+        const uint KEY = 0xDEADBEEF;
+        using var log = new ListLoggerProvider();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new TcpClient();
+        var accept = listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+        await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, TestContext.Current.CancellationToken);
+        var reader = Substitute.For<IPacketReader>();
+        reader.EnumerateAsync(Arg.Any<Stream>(), Arg.Any<CancellationToken>())
+            .Returns(c => WaitForeverAsync(c.Arg<CancellationToken>()));
+        using var connection = new TestConnection(log, reader, await accept);
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+        // ExecuteAsync runs in the background; the stream is ready once the handshake went out
+        await WaitForLogAsync(log, m => m.StartsWith("OUT:", StringComparison.Ordinal));
+
+        connection.Send(new LoginSuccess { Key = KEY, Result = 1 });
+        await WaitForLogAsync(log, IsLoginSuccessOut);
+
+        log.Messages.Should().Contain(m => IsLoginSuccessOut(m));
+        foreach (var message in log.Messages)
+        {
+            message.Should().NotContain(KEY.ToString()).And.NotContain("EFBEADDE");
+        }
+
+        connection.Close();
+    }
+
+    private static async Task WaitForLogAsync(ListLoggerProvider log, Func<string, bool> match)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!log.Messages.Any(match) && sw.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+
+    private static bool IsLoginSuccessOut(string message) =>
+        message.StartsWith("OUT:", StringComparison.Ordinal) &&
+        message.Contains(nameof(LoginSuccess), StringComparison.Ordinal);
+
+    private static async IAsyncEnumerable<object> WaitForeverAsync([EnumeratorCancellation] CancellationToken token)
+    {
+        await Task.Delay(Timeout.Infinite, token);
+        yield break;
+    }
+
+    private sealed class TestConnection : Connection
+    {
+        private readonly ServerClock _clock = new(TimeProvider.System);
+
+        public TestConnection(ILogger logger, IPacketReader reader, TcpClient client) : base(logger, reader)
+        {
+            Init(client);
+        }
+
+        protected override void OnHandshakeFinished()
+        {
+        }
+
+        protected override Task OnCloseAsync(bool expected = true) => Task.CompletedTask;
+
+        protected override Task OnReceiveAsync(IPacketSerializable packet) => Task.CompletedTask;
+
+        protected override ServerClock GetClock() => _clock;
     }
 
     private sealed class ListLoggerProvider : ILoggerProvider, ILogger

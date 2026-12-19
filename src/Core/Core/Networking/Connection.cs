@@ -169,7 +169,7 @@ public abstract class Connection : BackgroundService, IConnection
                         _logger.LogError(e, "Failed to send packet");
                     }
 
-                    if (packet is ISensitivePacket)
+                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
                     {
                         _logger.LogDebug("OUT: {Type} => (redacted)", packet.GetType());
                     }

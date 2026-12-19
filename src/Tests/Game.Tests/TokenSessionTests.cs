@@ -132,21 +132,42 @@ public sealed class TokenSessionTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Warp_KeepsTokenForTheReconnectOnlyAsync()
+    public async Task Warp_ReconnectBeforeOldCloseRuns_EntersAsync()
     {
         await IssueTokenAsync(KEY);
         var first = await NewConnectionAsync();
         (await LoginAsync(first, KEY)).Should().BeTrue();
-        first.WarpPending = true;
-        await first.EndAsync(expected: false);
 
-        // The original client reconnects to the destination core with the same key
+        // What PlayerEntity.Warp does before sending the Warp packet
+        await _cache.ReissueSessionKeyForWarpAsync(first);
+
+        // The original client reconnects with the same key at once; the old close has not run yet
         var afterWarp = await NewConnectionAsync();
         (await LoginAsync(afterWarp, KEY)).Should().BeTrue();
         (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse("the reissued key is single use too");
 
+        await first.EndAsync(expected: false);
+        (await _shared.GetAsync<uint>(AccountTokenKey)).Should().Be(KEY, "the destination session is still live");
+    }
+
+    [Fact]
+    public async Task Warp_KeyConsumedByDestination_IsNotValidAfterOldCloseAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        await _cache.ReissueSessionKeyForWarpAsync(first);
+        var afterWarp = await NewConnectionAsync();
+        (await LoginAsync(afterWarp, KEY)).Should().BeTrue();
+
+        await first.EndAsync(expected: false);
+
+        (await _server.ExistsAsync($"token:{KEY}")).Should().Be(0);
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+
         await afterWarp.EndAsync(expected: false);
         (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0);
     }
 
     [Fact]
@@ -170,10 +191,10 @@ public sealed class TokenSessionTests : IAsyncLifetime
         await IssueTokenAsync(KEY);
         var first = await NewConnectionAsync();
         await LoginAsync(first, KEY);
-        first.WarpPending = true;
-        await first.EndAsync(expected: false);
+        await _cache.ReissueSessionKeyForWarpAsync(first);
         var second = await NewConnectionAsync();
         await LoginAsync(second, KEY);
+        await first.EndAsync(expected: false);
         await second.EndAsync(expected: false);
 
         foreach (var store in new[] { _serverSpy, _sharedSpy })
