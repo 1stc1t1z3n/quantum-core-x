@@ -38,12 +38,16 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 
 ## Notas para quem implementa os cenários
 
-1. **O PID 1 já é o GM de controlo.** A seed das migrações cria a conta `admin` (password `admin`)
-   com a personagem `Admin`, `Id = 1` (`src/Data/Game.Persistence/Entities/Player.cs`), e a seed
+1. **O PID 1 é o GM de controlo só em Development.** A seed das migrações cria a conta `admin` (password
+   `admin`) com a personagem `Admin`, `Id = 1` (`src/Data/Game.Persistence/Entities/Player.cs`), e a seed
    `PermUser` (`src/Data/Game.Persistence/Entities/PermUser.cs`) dá o grupo `Operator` ao `PlayerId = 1`.
-   Numa BD SQLite nova, as personagens que os bots criam começam no PID 2 e não têm grupos (verificado
-   no `Tests/E2E`, S0-05). Para ter um GM de controlo (útil para dar itens e ouro), um bot entra com a
-   conta `admin` e seleciona `Admin`; os outros bots são jogadores normais.
+   Desde o S1-19 (PR #18), o arranque fora de Development tira-lhe esse grupo
+   (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, também no `SingleHost.MigrateAsync`). O
+   `Tests/E2E` corre em Production, por isso lá o `Admin` é um jogador normal. Numa BD SQLite nova, as
+   personagens que os bots criam começam no PID 2 e não têm grupos (verificado no `Tests/E2E`, S0-05). Para
+   ter um GM de controlo (útil para dar itens e ouro), o `TestServer` arranca em Development (ou dá o grupo
+   `Operator` pelo `IServiceProvider`) e um bot entra com a conta `admin` e seleciona `Admin`; os outros bots
+   são jogadores normais.
 2. **Cache em memória.** No `Single`, `PersistAsync` em
    `src/Data/Core.Caching/InMemory/InMemoryRedisStore.cs` não faz nada (o TTL da chave mantém-se) e o
    pub/sub funciona dentro do processo. Os cenários de token (SEC-12, SEC-13) têm de respeitar estes
@@ -538,8 +542,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 - **Bot batoteiro:** jogador sem grupos envia `/item 27001 200`, `/gold 1000000`, `/level 99`, `/goto`,
   `/kill <outro>`, `/advance`, `/set`.
 - **Esperado:** "You don't have enough permission to use this command"; nada muda.
-- **Bot normal:** o bot GM de controlo (conta `admin`, personagem `Admin`, PID 1, ver nota 1) consegue
-  usá-los.
+- **Bot normal:** o bot GM de controlo (conta `admin`, personagem `Admin`, PID 1, em Development; ver
+  nota 1) consegue usá-los.
 - **Defesa:** já existe. **Hoje: deve passar já.** `src/Libraries/Game.Commands/CommandManager.cs`,
   `CanUseCommand`, exige o grupo `Operator` ou a permissão do comando.
 - **Bot:** normal, estado.
