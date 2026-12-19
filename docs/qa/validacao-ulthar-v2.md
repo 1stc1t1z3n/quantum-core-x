@@ -33,7 +33,7 @@ GuildInvite 6, GuildInviteResponse 7. Os pacotes do client trazem mais 1 byte de
 Ids: PartyInviteRequest, PartyInvite e PartyInviteAnswer usam VID; PartyLeave, PartyAdd,
 PartyUpdate e PartyRemove usam PID; PartyLink/Unlink levam os dois. GuildInvite usa VID.
 
-Por verificar: a troca de chaves da encriptação melhorada (0xFB/0xFA) no nosso servidor.
+Encriptação (verificado no S0-04): o nosso servidor não encripta nada. Não há troca de chaves 0xFB/0xFA, e as chaves XTEA que o client manda no `LoginRequest` e no `TokenLogin` são lidas e ignoradas; o byte de sequência dos pacotes CG é lido e descartado sem validação. Um client com `_IMPROVED_PACKET_ENCRYPTION_` ativo espera a troca de chaves e não deve conseguir falar com o nosso servidor (confirmar na captura do S0-02); para o client do Ulthar v2 funcionar, ou o client é compilado sem encriptação ou o servidor tem de a implementar (a decidir).
 
 ## Regras de jogo
 

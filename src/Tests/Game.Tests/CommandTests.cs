@@ -820,6 +820,20 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task LoadAsync_NewCharacterWithoutSkillGroupAsync()
+    {
+        // found by the headless client (S0-04): selecting a freshly created character threw
+        // IndexOutOfRangeException in AssignDefaultActiveSkills and closed the connection
+        var data = _playerDataFaker.Generate();
+        data.SkillGroup = ESkillGroup.UNKNOWN;
+        using var player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, data);
+
+        await player.LoadAsync();
+
+        player.Player.SkillGroup.Should().Be(ESkillGroup.UNKNOWN);
+    }
+
+    [Fact]
     public async Task SetJobCommand_ValidLevelAsync()
     {
         // Prepare
@@ -890,6 +904,23 @@ public class CommandTests : IAsyncLifetime
         var skill = _player.Skills[skillId];
         skill.Should().NotBeNull();
         skill.Level.Should().Be(ESkillLevel.NORMAL01);
+    }
+
+    [Fact]
+    public async Task SkillUpCommand_CharacterWithoutSkillGroupAsync()
+    {
+        // CanUse indexed SkillList with SkillGroup - 1 = -1 and threw IndexOutOfRangeException
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        const ESkill SKILL_ID = ESkill.AURA_OF_THE_SWORD;
+
+        _player.Skills.CanUse(SKILL_ID).Should().BeFalse();
+
+        // the command manager catches the exception and answers with this chat line, so check it is not sent
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)SKILL_ID}");
+        ((MockedGameConnection)_connection).SentMessages.Should()
+            .NotContain(x => x.Message.StartsWith("Failed to execute command"));
     }
 
     [Fact]
