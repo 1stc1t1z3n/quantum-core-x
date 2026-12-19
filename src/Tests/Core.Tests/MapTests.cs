@@ -100,6 +100,7 @@ public class MapTests
                 return mock;
             })
             .AddSingleton<IWorld, World>()
+            .AddSingleton<QuantumCore.API.Game.Party.IPartyManager, PartyManager>()
             .AddSingleton<ISpawnPointProvider>(_ =>
             {
                 var mock = Substitute.For<ISpawnPointProvider>();
