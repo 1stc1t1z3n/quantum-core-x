@@ -150,6 +150,7 @@ public class Shop : IShop
         if (!await p.Inventory.PlaceItemAsync(playerItem))
         {
             p.Connection.Send(new ShopNoSpaceLeft());
+            return; // no item, no charge
         }
 
         p.AddPoint(EPoint.GOLD, -(int)item.Price);

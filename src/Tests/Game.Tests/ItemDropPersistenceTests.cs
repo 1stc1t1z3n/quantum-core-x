@@ -16,6 +16,7 @@ using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Shop;
 using QuantumCore.Caching;
 using QuantumCore.Caching.InMemory;
 using QuantumCore.Extensions;
@@ -338,6 +339,20 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         _player.GetPoint(EPoint.GOLD).Should().Be(bought ? 990u : 1000u);
         _player.Inventory.Items.Any(i => i.ItemId == VNUM).Should().Be(bought);
+    }
+
+    [Fact]
+    public async Task ShopBuyWithoutSpace_KeepsGold()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 50 }); // fits no inventory page
+
+        await shop.BuyAsync(_player, 0, 1);
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(1000);
+        _player.Inventory.Items.Should().BeEmpty();
+        _connection.Received(1).Send(Arg.Any<ShopNoSpaceLeft>());
     }
 
     // SEC-26
