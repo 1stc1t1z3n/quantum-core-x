@@ -18,6 +18,7 @@ public class GameConnection : Connection, IGameConnection
     private readonly IWorld _world;
     private readonly ICacheManager _cacheManager;
     private readonly EventSystem _events;
+    private long _pingEventId = -1;
     public IServerBase Server { get; }
     public Guid? AccountId { get; set; }
     public string Username { get; set; } = "";
@@ -46,15 +47,24 @@ public class GameConnection : Connection, IGameConnection
         Server.CallConnectionListener(this);
         var pingInterval = TimeSpan.FromSeconds(NetworkingConstants.PingIntervalInSeconds);
         var ping = new Ping();
-        _events.EnqueueEvent(() =>
+        _pingEventId = _events.EnqueueEvent(() =>
         {
             Send(ping);
             return pingInterval;
         }, pingInterval);
     }
 
+    private void StopPing()
+    {
+        var id = Interlocked.Exchange(ref _pingEventId, -1);
+        if (id >= 0) _events.CancelEvent(id);
+    }
+
     protected override async Task OnCloseAsync(bool expected = true)
     {
+        // before any await: Close() does not wait for this method, and the ping must stop with the connection
+        StopPing();
+
         if (Player is not null)
         {
             if (expected)
