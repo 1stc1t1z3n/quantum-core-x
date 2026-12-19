@@ -1,10 +1,12 @@
-﻿using Microsoft.Extensions.Logging;
+﻿using QuantumCore.API.Game.Types;
+using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.PluginTypes;
 using Version = QuantumCore.API.Packets.Version;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
+[PacketPhase(EPhase.LOGIN, EPhase.SELECT, EPhase.LOADING, EPhase.GAME)]
 public class ClientVersionPacketHandler : IGamePacketHandler<Version>
 {
     private readonly ILogger<ClientVersionPacketHandler> _logger;

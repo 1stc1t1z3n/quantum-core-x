@@ -204,7 +204,8 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     [Fact]
     public async Task GetPlayerByAccountIdAndSlot_OnlyInDb_CreatesCacheAsync()
     {
-        var playerId = (uint)RandomNumberGenerator.GetInt32(0, 100);
+        // 0 would let the DB generate its own id
+        var playerId = (uint)RandomNumberGenerator.GetInt32(1, 100);
         var accountId = Guid.NewGuid();
         await _dbPlayerRepository.CreateAsync(new PlayerData { AccountId = accountId, Id = playerId, Name = "1234" });
         var player = await _playerManager.GetPlayerAsync(accountId, 0);

@@ -122,7 +122,8 @@ every start, so the published executables run in `Production` without it: `admin
 
 There is no registration in the server yet, so the first account is made in the database:
 
-1. Make a bcrypt hash of your password (any bcrypt tool, e.g. `htpasswd -nbBC 10 "" 'your-password' | cut -d: -f2`).
+1. Make a bcrypt hash of your password (any bcrypt tool, e.g. `htpasswd -nBC 12 "" | cut -d: -f2`, which asks for
+   the password without showing it; do not pass it on the command line, it ends up in the shell history and `ps`).
    Do not reuse `admin`.
 2. Insert the account in the auth database (`accounts`): a new `Id` (GUID), `Username`, `Password` (the hash),
    `Email`, `Status` = `1`, `DeleteCode` (7 characters). `CreatedAt`/`UpdatedAt` have defaults.
@@ -130,6 +131,10 @@ There is no registration in the server yet, so the first account is made in the 
 3. Log in, create a character and note its PID (`players.Id`).
 4. To make that character a GM, add a row with its PID (not 1) and the `Operator` group id
    (`45bff707-1836-42b7-956d-00b9b69e0ee0`) to `PermissionUsers` and restart (or run `/reload_perms` as a GM).
+
+If you copy a development database to production, the `admin` account is locked at the first start there (and
+PID 1 loses `Operator`): `admin`/`admin` stops working. To use it again, set your own bcrypt hash as its `Password`
+(`UPDATE accounts SET Password = '<hash>' WHERE Username = 'admin'`); it is then kept on the next starts.
 
 Note: the character `Admin` (PID 1, level 99, gold and items) stays in the database, without GM and without a
 usable password; delete it with its items if you do not want it.
