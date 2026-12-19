@@ -12,7 +12,8 @@ on:
 
 jobs:
   build:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # The Sonar project, org and SONAR_TOKEN belong to upstream; forks have none of them.
+    if: github.repository == 'MeikelLP/quantum-core-x' && github.event.pull_request.head.repo.full_name == github.repository
     name: Build and analyze
     runs-on: windows-latest
     permissions:
