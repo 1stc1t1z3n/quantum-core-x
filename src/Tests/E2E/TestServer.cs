@@ -83,8 +83,7 @@ public sealed class TestServer : IAsyncLifetime
         using var cts = new CancellationTokenSource(StartTimeout);
         await SingleHost.MigrateAsync(_host.Services);
         await _host.StartAsync(cts.Token);
-        // The game port accepts sockets before the world is loaded, but only puts connections into the
-        // login phase from this log line on (GameServer.ExecuteAsync).
+        // The game port only opens after the world is loaded (GameServer.ExecuteAsync logs it).
         await _logs.WaitForGameListeningAsync(cts.Token);
         StartupTime = stopwatch.Elapsed;
     }
@@ -202,7 +201,8 @@ public sealed class TestServer : IAsyncLifetime
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
-                if (category == typeof(GameServer).FullName && message == "Start listening for connections...")
+                if (category == typeof(GameServer).FullName &&
+                    message.StartsWith("Start listening for connections", StringComparison.Ordinal))
                 {
                     provider._gameListening.TrySetResult();
                 }

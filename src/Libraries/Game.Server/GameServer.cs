@@ -85,8 +85,6 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
         StartListening();
 
-        _logger.LogInformation("Start listening for connections...");
-
         _lastTick = Clock.Now;
 
         while (!stoppingToken.IsCancellationRequested)

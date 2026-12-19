@@ -59,17 +59,6 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         Connections.Remove(connection.Id, out _);
     }
 
-    public async override Task StartAsync(CancellationToken token)
-    {
-        await base.StartAsync(token);
-
-        Listener.Start();
-        Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
-
-        _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
-            _serverMode);
-    }
-
 #pragma warning disable VSTHRD100 // do not use async void - how to use async Task with tcp accept tcp client?
     private async void OnClientAccepted(IAsyncResult ar)
 #pragma warning restore VSTHRD100
@@ -178,10 +167,17 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         foreach (var listener in _connectionListeners) listener(connection);
     }
 
+    /// <summary>
+    /// Opens the port. Each server calls it once from ExecuteAsync, when it is ready for connections (the game
+    /// server only after the world is loaded).
+    /// </summary>
     protected void StartListening()
     {
         Listener.Start();
         Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
+
+        _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
+            _serverMode);
     }
 
     public async override Task StopAsync(CancellationToken cancellationToken)
