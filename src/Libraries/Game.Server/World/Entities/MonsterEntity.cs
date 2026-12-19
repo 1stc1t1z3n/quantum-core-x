@@ -59,6 +59,7 @@ public class MonsterEntity : Entity
     private bool _behaviourInitialized;
     private ServerTimestamp? _diedAt;
     private readonly IMap _map;
+    private readonly INpcTranslationManager? _npcTranslations;
 
     public MonsterEntity(IMonsterManager monsterManager, IDropProvider dropProvider,
         IAnimationManager animationManager,
@@ -91,7 +92,7 @@ public class MonsterEntity : Entity
         }
         else if (Proto.Type == EEntityType.NPC)
         {
-            // npc
+            _npcTranslations = serviceProvider.GetRequiredService<INpcTranslationManager>();
         }
         else if (Proto.Type == EEntityType.METIN_STONE)
         {
@@ -335,8 +336,7 @@ public class MonsterEntity : Entity
         if (Proto.Type == EEntityType.NPC)
         {
             var locale = (connection as IGameConnection)?.Locale ?? "en";
-            var translations = _serviceProvider.GetRequiredService<INpcTranslationManager>();
-            var name = translations.GetName(Proto.Id, locale) ?? Proto.TranslatedName;
+            var name = _npcTranslations?.GetName(Proto.Id, locale) ?? Proto.TranslatedName;
 
             connection.Send(new CharacterInfo
             {

@@ -8,16 +8,15 @@ namespace QuantumCore.Game.Commands;
 [CommandNoPermission]
 public class StatCommand : ICommandHandler<StatCommandOptions>
 {
-    private const int StatMax = 99;
+    private const uint StatMax = 99;
 
     public Task ExecuteAsync(CommandContext<StatCommandOptions> context)
     {
-        var available = (int)context.Player.GetPoint(EPoint.STATUS_POINTS);
-        if (available <= 0)
+        // GetPoint returns uint: do not cast to int, values above int.MaxValue would turn negative
+        if (context.Player.GetPoint(EPoint.STATUS_POINTS) == 0)
             return Task.CompletedTask;
 
-        var current = (int)context.Player.GetPoint(context.Arguments.Point);
-        if (current >= StatMax)
+        if (context.Player.GetPoint(context.Arguments.Point) >= StatMax)
             return Task.CompletedTask;
 
         context.Player.AddPoint(context.Arguments.Point, 1);

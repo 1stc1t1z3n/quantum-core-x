@@ -25,7 +25,7 @@ public static class GameEventManager
     private static readonly Dictionary<uint, List<NpcClickEvent>> NpcClickEvents = new();
     private static readonly Dictionary<uint, List<NpcGiveEvent>> NpcGiveEvents = new();
 
-    public static async Task OnNpcClickAsync(uint npcId, IPlayerEntity player)
+    public static async Task OnNpcClickAsync(uint npcId, IPlayerEntity player, uint entityVid)
     {
         ArgumentNullException.ThrowIfNull(player);
         if (!NpcClickEvents.TryGetValue(npcId, out var value))

@@ -1,4 +1,5 @@
 using QuantumCore.API;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
 using QuantumCore.API.Packets;

@@ -486,6 +486,8 @@ public class OutgoingPacketTests
             new byte[] { 0x3f }
                 .Concat(BitConverter.GetBytes(obj.TargetVid))
                 .Append(obj.Percentage)
+                .Concat(BitConverter.GetBytes(obj.MinHp))
+                .Concat(BitConverter.GetBytes(obj.MaxHp))
         );
     }
 

@@ -67,7 +67,7 @@ public class Shop : IShop
         p.Shop = this;
         Visitors.Add(p);
 
-        var shopStart = new ShopOpen { Vid = Vid };
+        var shopStart = new ShopOpen { Vid = npcVid };
         foreach (var item in _items)
         {
             // For some reason the item also contains the position while the client uses the array index as position

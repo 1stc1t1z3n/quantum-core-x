@@ -671,6 +671,19 @@ public class CommandTests : IAsyncLifetime
         _player.GetPoint(EPoint.HT).Should().Be(2);
     }
 
+    [Fact]
+    public async Task StatCommand_WithStatusPointsAboveIntMaxAsync()
+    {
+        // Regression: the command cast the uint point value to int, so this became negative and was ignored
+        _player.Player.AvailableStatusPoints = (uint)int.MaxValue + 1;
+        _player.GetPoint(EPoint.HT).Should().Be(1);
+
+        await _commandManager.HandleAsync(_connection, "/stat ht");
+
+        _player.GetPoint(EPoint.HT).Should().Be(2);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be((uint)int.MaxValue);
+    }
+
     private async Task<IWorld> PrepareWorldAsync()
     {
         if (!Directory.Exists("data")) Directory.CreateDirectory("data");

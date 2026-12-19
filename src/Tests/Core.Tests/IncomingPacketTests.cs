@@ -46,8 +46,21 @@ public class IncomingPacketTests
         var bytes = Array.Empty<byte>()
             .Append((byte)expected.SkillMotion)
             .Concat(BitConverter.GetBytes(expected.Vid))
+            .Concat(BitConverter.GetBytes(expected.Packet))
+            .Concat(BitConverter.GetBytes(expected.SrcX))
+            .Concat(BitConverter.GetBytes(expected.SrcY))
+            .Concat(BitConverter.GetBytes(expected.DestX))
+            .Concat(BitConverter.GetBytes(expected.DestY))
+            .Concat(BitConverter.GetBytes(expected.SyncDestX))
+            .Concat(BitConverter.GetBytes(expected.SyncDestY))
+            .Concat(BitConverter.GetBytes(expected.BlendDuration))
+            .Concat(BitConverter.GetBytes(expected.ComboMotion))
+            .Concat(BitConverter.GetBytes(expected.Time))
             .Concat(expected.Unknown)
             .ToArray();
+
+        // 48 bytes on the wire with the header (TPacketCGAttack with the extended fields)
+        bytes.Should().HaveCount(47);
 
         var result = _serializer.Deserialize<Attack>(bytes);
 

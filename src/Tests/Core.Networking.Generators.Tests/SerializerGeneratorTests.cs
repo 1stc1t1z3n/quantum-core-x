@@ -785,7 +785,7 @@ namespace QuantumCore.Core.Packets {
         public static GCHandshake Deserialize(ReadOnlySpan<byte> bytes, in int offset = 0)
         {
             var __Type = bytes[(offset + 0)];
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 7;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 6;
             var __Flags = bytes[(offset + 5)..(System.Index)(offset + 5 + __Size)].ToArray();
             var obj = new QuantumCore.Core.Packets.GCHandshake
             (
@@ -807,7 +807,7 @@ namespace QuantumCore.Core.Packets {
             try
             {
                 var __Type = await stream.ReadValueFromStreamAsync<Byte>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 7;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 6;
                 var __Flags = await stream.ReadByteArrayFromStreamAsync(buffer, (int)__Size);
                 var obj = new QuantumCore.Core.Packets.GCHandshake
                 (
@@ -2029,7 +2029,7 @@ namespace QuantumCore.Core.Packets {
         public static GCHandshake Deserialize(ReadOnlySpan<byte> bytes, in int offset = 0)
         {
             var __Type = bytes[(offset + 0)];
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 8;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 7;
             var __Flags = new System.UInt16[__Size];
             for (var i = 0; i < __Size; i++)
             {
@@ -2055,7 +2055,7 @@ namespace QuantumCore.Core.Packets {
             try
             {
                 var __Type = await stream.ReadValueFromStreamAsync<Byte>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 8;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 7;
                 var __Flags = new System.UInt16[__Size];
                 for (var i = 0; i < __Size; i++)
                 {
@@ -3540,7 +3540,7 @@ namespace QuantumCore.Core.Packets {
         {
             var __Handshake = System.BitConverter.ToUInt32(bytes[(offset + 0)..(offset + 0 + 4)]);
             var __Time = System.BitConverter.ToUInt32(bytes[(offset + 4)..(offset + 4 + 4)]);
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 8)..(offset + 8 + 4)]) - 22;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 8)..(offset + 8 + 4)]) - 21;
             var __Subs = new QuantumCore.Core.Packets.SomeData[__Size];
             for (var i = 0; i < __Size; i++)
             {
@@ -3571,7 +3571,7 @@ namespace QuantumCore.Core.Packets {
             {
                 var __Handshake = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
                 var __Time = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 22;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 21;
                 var __Subs = new QuantumCore.Core.Packets.SomeData[__Size];
                 for (var i = 0; i < __Size; i++)
                 {

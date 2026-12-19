@@ -12,7 +12,7 @@ public interface IShop
     List<IPlayerEntity> Visitors { get; }
 #pragma warning restore CA1002
     void AddItem(uint itemId, byte count, uint price);
-    void Open(IPlayerEntity player);
+    void Open(IPlayerEntity player, uint npcVid);
     Task BuyAsync(IPlayerEntity player, byte position, byte count);
     Task SellAsync(IPlayerEntity player, byte position);
     void Close(IPlayerEntity player, bool sendClose = false);

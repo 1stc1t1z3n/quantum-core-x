@@ -297,8 +297,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         };
         Connection.Send(packet);
 
-        // Persist new position then remove from world (async despawn saves to DB)
+        // Persist new position then remove from world (async despawn saves to DB).
+        // Kept blocking so the save does not race with the client reconnecting to the new host (old position).
+        // TODO(S1-02): make Warp async / move persistence to write-behind and drop this blocking wait.
+#pragma warning disable VSTHRD002
         _world.DespawnPlayerAsync(this).Wait();
+#pragma warning restore VSTHRD002
     }
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
@@ -1490,7 +1494,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public void Dispose()
     {
-        _dbLock.Dispose();
         Dispose(true);
         GC.SuppressFinalize(this);
     }
@@ -1501,6 +1504,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (disposing)
         {
+            _dbLock.Dispose();
             _scope.Dispose();
         }
 

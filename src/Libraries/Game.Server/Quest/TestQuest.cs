@@ -17,7 +17,7 @@ public class TestQuest : Quest
     public override void Init()
     {
         // todo invent api for register npc click event on player
-        GameEventManager.RegisterNpcClickEvent("Test Quest", 20354, TestAsync, player => player.Vid == Player.Vid);
+        GameEventManager.RegisterNpcClickEvent("Test Quest", 20354, (player, _) => TestAsync(player), player => player.Vid == Player.Vid);
         GameEventManager.RegisterNpcGiveEvent("Test Quest", 20016,
             async (player, item) => { await TestGiveAsync(player, item); }, (player, _) => player.Vid == Player.Vid);
     }
