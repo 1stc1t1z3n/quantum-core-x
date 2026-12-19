@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
@@ -31,11 +32,13 @@ public class World : IWorld
     private readonly INpcShopProvider _shopProvider;
     private readonly ISpawnGroupProvider _spawnGroupProvider;
     private readonly IServiceProvider _serviceProvider;
+    private readonly IPartyManager _parties;
 
     public World(ILogger<World> logger, IItemManager itemManager,
         ICacheManager cacheManager, ISpawnGroupProvider spawnGroupProvider,
-        IServiceProvider serviceProvider, INpcShopProvider shopProvider)
+        IServiceProvider serviceProvider, INpcShopProvider shopProvider, IPartyManager parties)
     {
+        _parties = parties;
         _logger = logger;
         _itemManager = itemManager;
         _cacheManager = cacheManager;
@@ -336,12 +339,15 @@ public class World : IWorld
     {
         if (!_players.TryAdd(e.Name, e))
             _players[e.Name] = e;
+        PartyRules.OnLogin(e, _parties, this);
     }
 
     public void RemovePlayer(IPlayerEntity e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        _players.Remove(e.Name);
+        // Despawn paths call this more than once (e.g. DespawnPlayerAsync, then DespawnEntity when the socket closes)
+        if (_players.Remove(e.Name))
+            PartyRules.OnLogout(e, _parties, this);
     }
 
     public IPlayerEntity? GetPlayer(string playerName)

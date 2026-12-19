@@ -1,8 +1,10 @@
 using AwesomeAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Guild;
+using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Guild;
 using QuantumCore.API.Game.World;
@@ -17,15 +19,25 @@ namespace Game.Tests;
 public class PartyGuildHandlerTests
 {
     private readonly IWorld _world = Substitute.For<IWorld>();
-    private readonly PartyManager _parties = new();
+    private readonly FakeTimeProvider _time = new();
+    private readonly PartyManager _parties;
+
+    public PartyGuildHandlerTests()
+    {
+        _parties = new PartyManager(_time);
+    }
 
     // Pid (database id) and Vid (entity id) deliberately differ: party code must look players up by Pid.
-    private IPlayerEntity Player(uint pid, uint vid, EEmpire empire = EEmpire.SHINSOO, uint? guildId = null)
+    private IPlayerEntity Player(uint pid, uint vid, EEmpire empire = EEmpire.SHINSOO, uint? guildId = null,
+        byte level = 10)
     {
         var map = Substitute.For<IMap>();
         map.World.Returns(_world);
         var player = Substitute.For<IPlayerEntity>();
-        player.Player.Returns(new PlayerData { Id = pid, Name = $"p{pid}", Empire = empire, GuildId = guildId });
+        player.Player.Returns(new PlayerData
+        {
+            Id = pid, Name = $"p{pid}", Empire = empire, GuildId = guildId, Level = level
+        });
         player.Vid.Returns(vid);
         player.Map.Returns(map);
         player.Connection.Returns(Substitute.For<IGameConnection>());
@@ -35,62 +47,348 @@ public class PartyGuildHandlerTests
         return player;
     }
 
+    private void Offline(IPlayerEntity player)
+    {
+        _world.GetPlayerByPid(player.Player.Id).Returns((IPlayerEntity?)null);
+        _world.GetPlayerById(player.Vid).Returns((IPlayerEntity?)null);
+    }
+
+    private PartyData Party(IPlayerEntity leader, params IPlayerEntity[] members)
+    {
+        PartyData? party = null;
+        foreach (var m in members)
+            party = _parties.Join(leader.Player.Id, leader.Player.Name, m.Player.Id, m.Player.Name, out _);
+        return party!;
+    }
+
+    private Task InviteAsync(IPlayerEntity from, IPlayerEntity to) =>
+        new PartyInviteHandler(_parties).ExecuteAsync(
+            new GamePacketContext<PartyInviteRequest>(new PartyInviteRequest { Vid = to.Vid }, from.Connection),
+            TestContext.Current.CancellationToken);
+
+    private Task AnswerAsync(IPlayerEntity invitee, IPlayerEntity leader, bool accept = true) =>
+        new PartyInviteAnswerHandler(_parties).ExecuteAsync(
+            new GamePacketContext<PartyInviteAnswer>(
+                new PartyInviteAnswer { LeaderVid = leader.Vid, Accept = (byte)(accept ? 1 : 0) },
+                invitee.Connection), TestContext.Current.CancellationToken);
+
+    private Task LeaveAsync(IPlayerEntity requester, uint pid) =>
+        new PartyLeaveHandler(_parties).ExecuteAsync(
+            new GamePacketContext<PartyLeave>(new PartyLeave { Pid = pid }, requester.Connection),
+            TestContext.Current.CancellationToken);
+
+    private static void ShouldNotHaveBeenInvited(IPlayerEntity player) =>
+        player.Connection.DidNotReceive().Send(Arg.Any<PartyInvite>());
+
     [Fact]
-    public async Task InviteAnswer_Accept_FormsPartyAsync()
+    public async Task InviteThenAccept_FormsPartyAsync()
     {
         // Like the original protocol: the client answers with the leader's VID; the party is kept by PID
         var leader = Player(pid: 100, vid: 7);
         var invitee = Player(pid: 200, vid: 8);
-        _parties.SetPendingInvite(invitee.Player.Id, leader.Player.Id);
 
-        await new PartyInviteAnswerHandler(_parties).ExecuteAsync(
-            new GamePacketContext<PartyInviteAnswer>(new PartyInviteAnswer { LeaderVid = 7, Accept = 1 },
-                invitee.Connection), TestContext.Current.CancellationToken);
+        await InviteAsync(leader, invitee);
+        invitee.Connection.Received().Send(Arg.Is<PartyInvite>(p => p.LeaderVid == 7));
+        await AnswerAsync(invitee, leader);
 
         var party = _parties.GetPartyByMemberId(200);
         party.Should().NotBeNull();
         party!.LeaderId.Should().Be(100u);
-        party.MemberIds.Should().BeEquivalentTo([100u, 200u]);
+        party.Members.Select(m => m.Id).Should().BeEquivalentTo([100u, 200u]);
         leader.Received().SetParty(party);
         invitee.Received().SetParty(party);
+        leader.Connection.Received().Send(Arg.Is<PartyLink>(p => p.Pid == 200 && p.Vid == 8));
+        invitee.Connection.Received().Send(Arg.Is<PartyLink>(p => p.Pid == 100 && p.Vid == 7));
+    }
+
+    [Fact]
+    public async Task Invite_OtherEmpire_IsRefusedAsync()
+    {
+        var leader = Player(pid: 1, vid: 11, EEmpire.SHINSOO);
+        var target = Player(pid: 2, vid: 12, EEmpire.JINNO);
+
+        await InviteAsync(leader, target);
+
+        ShouldNotHaveBeenInvited(target);
+        _parties.TakePendingInvite(2, 1).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(41, 10, false)]
+    [InlineData(10, 41, false)]
+    [InlineData(40, 10, true)]
+    [InlineData(10, 40, true)]
+    public async Task Invite_LevelGapAbove30_IsRefusedAsync(byte leaderLevel, byte targetLevel, bool invited)
+    {
+        var leader = Player(pid: 1, vid: 11, level: leaderLevel);
+        var target = Player(pid: 2, vid: 12, level: targetLevel);
+
+        await InviteAsync(leader, target);
+
+        if (invited) target.Connection.Received().Send(Arg.Any<PartyInvite>());
+        else ShouldNotHaveBeenInvited(target);
+    }
+
+    [Fact]
+    public async Task Invite_TargetAlreadyInParty_IsRefusedAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var target = Player(pid: 2, vid: 12);
+        Party(Player(pid: 3, vid: 13), target);
+
+        await InviteAsync(leader, target);
+
+        ShouldNotHaveBeenInvited(target);
+    }
+
+    [Fact]
+    public async Task Invite_ByNonLeader_IsRefusedAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var member = Player(pid: 2, vid: 12);
+        var target = Player(pid: 3, vid: 13);
+        Party(leader, member);
+
+        await InviteAsync(member, target);
+
+        ShouldNotHaveBeenInvited(target);
+    }
+
+    [Fact]
+    public async Task Party_HasAtMost8MembersAsync()
+    {
+        var leader = Player(pid: 1, vid: 101);
+        var party = Party(leader, [.. Enumerable.Range(2, 7).Select(i => Player((uint)i, (uint)(100 + i)))]);
+        party.Members.Should().HaveCount(PartyData.MaxMembers);
+        var ninth = Player(pid: 9, vid: 109);
+
+        await InviteAsync(leader, ninth);
+        ShouldNotHaveBeenInvited(ninth);
+
+        // An invite sent before the party filled up is refused on accept
+        _parties.TryAddPendingInvite(9, 1).Should().BeTrue();
+        await AnswerAsync(ninth, leader);
+        _parties.GetPartyByMemberId(9).Should().BeNull();
+        _parties.Join(1, "p1", 9, "p9", out _).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Accept_After10Seconds_IsIgnoredAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+
+        _time.Advance(PartyManager.InviteTimeout);
+        await AnswerAsync(invitee, leader);
+
+        _parties.GetPartyByMemberId(2).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Accept_Within10Seconds_JoinsAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+
+        _time.Advance(TimeSpan.FromSeconds(9));
+        await AnswerAsync(invitee, leader);
+
+        _parties.GetPartyByMemberId(2).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Invite_WhilePending_IsNotResentAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var target = Player(pid: 2, vid: 12);
+
+        await InviteAsync(leader, target);
+        await InviteAsync(leader, target);
+        target.Connection.Received(1).Send(Arg.Any<PartyInvite>());
+
+        _time.Advance(PartyManager.InviteTimeout);
+        await InviteAsync(leader, target);
+        target.Connection.Received(2).Send(Arg.Any<PartyInvite>());
+    }
+
+    [Fact]
+    public async Task Answer_Decline_DoesNotJoinAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+
+        await AnswerAsync(invitee, leader, accept: false);
+
+        _parties.GetPartyByMemberId(1).Should().BeNull();
+        _parties.GetPartyByMemberId(2).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Answer_WithoutInvite_IsIgnoredAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+
+        await AnswerAsync(invitee, leader);
+
+        _parties.GetPartyByMemberId(2).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Leave_ByLeader_DisbandsPartyAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var a = Player(pid: 2, vid: 12);
+        var b = Player(pid: 3, vid: 13);
+        Party(leader, a, b);
+
+        await LeaveAsync(leader, 1);
+
+        foreach (var p in new[] { leader, a, b })
+        {
+            _parties.GetPartyByMemberId(p.Player.Id).Should().BeNull();
+            p.Received().SetParty(null);
+            p.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == p.Player.Id));
+        }
+    }
+
+    [Fact]
+    public async Task Leave_ByMember_KeepsPartyOf2Async()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var a = Player(pid: 2, vid: 12);
+        var b = Player(pid: 3, vid: 13);
+        var party = Party(leader, a, b);
+
+        await LeaveAsync(b, 3);
+
+        party.Members.Select(m => m.Id).Should().BeEquivalentTo([1u, 2u]);
+        _parties.GetPartyByMemberId(3).Should().BeNull();
+        b.Received().SetParty(null);
+        leader.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == 3));
+        leader.DidNotReceive().SetParty(null);
+    }
+
+    [Fact]
+    public async Task Leave_ByMember_DisbandsPartyOf2Async()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var member = Player(pid: 2, vid: 12);
+        Party(leader, member);
+
+        await LeaveAsync(member, 2);
+
+        _parties.GetPartyByMemberId(1).Should().BeNull();
+        leader.Received().SetParty(null);
+        leader.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == 1));
+    }
+
+    [Fact]
+    public async Task Leave_MemberCannotKickOthersAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var a = Player(pid: 2, vid: 12);
+        var b = Player(pid: 3, vid: 13);
+        var party = Party(leader, a, b);
+
+        await LeaveAsync(a, 3);
+
+        party.Members.Should().HaveCount(3);
     }
 
     [Fact]
     public async Task Leave_LeaderCannotKickMemberOfAnotherPartyAsync()
     {
         var leaderA = Player(pid: 1, vid: 11);
-        Player(pid: 2, vid: 12);
+        var memberA = Player(pid: 2, vid: 12);
         var leaderB = Player(pid: 3, vid: 13);
         var stranger = Player(pid: 4, vid: 14);
-        var partyA = _parties.CreateParty(1);
-        _parties.AddMember(partyA.Id, 2);
-        var partyB = _parties.CreateParty(3);
-        _parties.AddMember(partyB.Id, 4);
+        Party(leaderA, memberA);
+        var partyB = Party(leaderB, stranger);
 
-        await new PartyLeaveHandler(_parties).ExecuteAsync(
-            new GamePacketContext<PartyLeave>(new PartyLeave { Pid = 4 }, leaderA.Connection), TestContext.Current.CancellationToken);
+        await LeaveAsync(leaderA, 4);
 
         _parties.GetPartyByMemberId(4).Should().BeSameAs(partyB);
-        partyB.MemberIds.Should().BeEquivalentTo([3u, 4u]);
-        stranger.DidNotReceive().SetParty(Arg.Any<QuantumCore.API.Game.Party.PartyData?>());
+        partyB.Members.Select(m => m.Id).Should().BeEquivalentTo([3u, 4u]);
+        stranger.DidNotReceive().SetParty(Arg.Any<PartyData?>());
         leaderB.Connection.DidNotReceive().Send(Arg.Any<PartyRemove>());
     }
 
     [Fact]
-    public async Task Leave_LeaderKicksOwnMember_DisbandsTwoPersonPartyAsync()
+    public async Task Leave_LeaderKicksMember_DisbandsTwoPersonPartyAsync()
     {
         var leader = Player(pid: 1, vid: 11);
         var member = Player(pid: 2, vid: 12);
-        var party = _parties.CreateParty(1);
-        _parties.AddMember(party.Id, 2);
+        Party(leader, member);
 
-        await new PartyLeaveHandler(_parties).ExecuteAsync(
-            new GamePacketContext<PartyLeave>(new PartyLeave { Pid = 2 }, leader.Connection), TestContext.Current.CancellationToken);
+        await LeaveAsync(leader, 2);
 
         _parties.GetPartyByMemberId(1).Should().BeNull();
         _parties.GetPartyByMemberId(2).Should().BeNull();
         member.Received().SetParty(null);
-        leader.Connection.Received().Send(Arg.Is<PartyRemove>(p => p.Pid == 2));
+    }
+
+    [Fact]
+    public async Task Leave_LeaderKicksOfflineMemberAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var a = Player(pid: 2, vid: 12);
+        var b = Player(pid: 3, vid: 13);
+        var party = Party(leader, a, b);
+        Offline(b);
+
+        await LeaveAsync(leader, 3);
+
+        party.Members.Select(m => m.Id).Should().BeEquivalentTo([1u, 2u]);
+    }
+
+    [Fact]
+    public async Task Logout_UnlinksAndLogin_RelinksWithoutGettingStuckAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var a = Player(pid: 2, vid: 12);
+        var b = Player(pid: 3, vid: 13);
+        var party = Party(leader, a, b);
+        _parties.TryAddPendingInvite(9, 3).Should().BeTrue();
+
+        // Disconnect: stays in the party as offline, the others see an unlink
+        Offline(b);
+        PartyRules.OnLogout(b, _parties, _world);
+        party.Members.Should().HaveCount(3);
+        b.Received().SetParty(null);
+        leader.Connection.Received().Send(Arg.Is<PartyUnlink>(u => u.Pid == 3 && u.Vid == 13));
+        _parties.TakePendingInvite(9, 3).Should().BeFalse();
+
+        // Come back with a new VID: the client is shown the party again and the others see the link
+        var back = Player(pid: 3, vid: 23);
+        PartyRules.OnLogin(back, _parties, _world);
+        back.Received().SetParty(party);
+        foreach (var m in party.Members)
+            back.Connection.Received().Send(Arg.Is<PartyAdd>(p => p.Pid == m.Id && p.Name == m.Name));
+        leader.Connection.Received().Send(Arg.Is<PartyLink>(l => l.Pid == 3 && l.Vid == 23));
+
+        // ...and can leave it like anyone else
+        await LeaveAsync(back, 3);
+        _parties.GetPartyByMemberId(3).Should().BeNull();
+        party.Members.Select(m => m.Id).Should().BeEquivalentTo([1u, 2u]);
+    }
+
+    [Fact]
+    public void Login_SeesOfflineMembersAsOffline()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var member = Player(pid: 2, vid: 12);
+        Party(leader, member);
+        Offline(leader);
+
+        PartyRules.OnLogin(member, _parties, _world);
+
+        member.Connection.Received().Send(Arg.Is<PartyAdd>(p => p.Pid == 1 && p.Name == "p1"));
+        member.Connection.Received().Send(Arg.Is<PartyUpdate>(p => p.Pid == 1 && p.PercentHp == 255));
+        member.Connection.DidNotReceive().Send(Arg.Is<PartyLink>(p => p.Pid == 1));
     }
 
     [Fact]
