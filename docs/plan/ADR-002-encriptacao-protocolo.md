@@ -10,8 +10,19 @@ Achado do S0-04 (PR #7): o nosso servidor **não encripta nada**.
 - As chaves XTEA do `LoginRequest.EncryptKey` e do `TokenLogin.Xteakeys` são lidas e ignoradas.
 - O byte de sequência dos pacotes CG é lido e descartado sem validação (`PacketReader`).
 - Resultado: a password (no `LoginRequest`) e o token de login (no `TokenLogin`) passam em claro.
-  Em repouso a password está protegida (BCrypt) e o token expira em 30 s, mas quem estiver no caminho
-  (Wi-Fi público, ISP, máquina comprometida na rede) lê os dois.
+  Em repouso a password está protegida (BCrypt), mas quem estiver no caminho (Wi-Fi público, ISP,
+  máquina comprometida na rede) lê as duas coisas.
+- O token só expira em 30 s **até ao primeiro uso**. Depois de um `TokenLogin` válido, o
+  `TokenLoginHandler` tira-lhe o TTL (`PersistAsync`, para servir nas transições entre cores) e o
+  `PongHandler` renova-o a cada pong; não há verificação de IP (`// todo verify ip address`). Quem
+  capturar um `TokenLogin` em claro pode abrir outra ligação com ele **enquanto a vítima estiver
+  online** (replay durante a sessão inteira).
+- Os logs também expõem segredos, hoje, independentemente da cifra (regra 8): os logs de debug
+  `IN:`/`OUT:` (`PacketReader.cs`, cerca das linhas 94-100, e `Connection.cs`, cerca das 172-177)
+  serializam o pacote inteiro em JSON, com a password do `LoginRequest` e os tokens do `TokenLogin`
+  e do `LoginSuccess` (mudar o `ToString()` não chega, estes logs não o usam); e o Warning em
+  `TokenLoginHandler.cs` (cerca da linha 64) regista o token **válido** da conta (`validSession`),
+  ativo no nível por omissão. A correção destes logs está a ser feita no S1-13 (`security-engineer`).
 
 O que o client do Ulthar v2 faz (lido no source extraído fora do repo, `quantum-core-x-recursos`;
 aqui só se descreve, regra 9):
@@ -54,7 +65,8 @@ teria de implementar para nada.)
 
 - Custo: zero.
 - Risco: password e token legíveis por quem estiver no caminho. Inaceitável num servidor aberto
-  à internet; aceitável em desenvolvimento, LAN e testes E2E.
+  à internet; aceitável em desenvolvimento, LAN e testes E2E **só com contas de teste** (na LAN,
+  Wi-Fi partilhado incluído, quem estiver na mesma rede lê a password).
 
 ### B. Implementar no servidor a troca de chaves e a cifra que o client Ulthar v2 espera
 
@@ -63,16 +75,22 @@ chega), derivação de chaves/IV/algoritmo como descrito acima, cifra CTR por se
 
 - Custo: L. A parte difícil são os 14 algoritmos: o .NET só traz AES e 3DES; o resto exige uma
   dependência nova (BouncyCastle cobre a maioria, MARS e os detalhes de alguns parâmetros por omissão
-  do Crypto++, como as rondas do RC5 e a variante do TEA, ficam por confirmar). Se faltar um
-  algoritmo, 1 em cada 14 ligações falha (cada sentido sorteia o seu).
+  do Crypto++, como as rondas do RC5 e a variante do TEA, ficam por confirmar). Cada sentido
+  sorteia o seu algoritmo e a entrada por omissão também é Twofish: se faltar um algoritmo que não
+  seja o Twofish, falham cerca de 14 % das ligações (perto de 1 em 7); se faltar o Twofish, cerca
+  de 27 %. Ou seja, é preciso ter os 14.
+- Layout por modo: com a cifra ligada, o client passa a mandar o byte de sequência também no Pong
+  (0xFE), que hoje não tem `Sequence`. O pacote tem de ser lido conforme o estado da cifra, senão a
+  ligação dessincroniza.
 - Testes: vetores reais da troca capturados contra o servidor original na VM (caixa preta, sem
   copiar código) e ida e volta com o client headless, que passa a implementar o lado do client.
 - Desempenho: CTR é barato; com o envio em lote do ADR-001 (passo 3) é uma cifra por `WriteAsync`.
 - Ganho: protege a password e o token contra quem só escuta, que é a ameaça realista. Compatível
   com o binário do Ulthar v2 sem o alterar.
 - Limites: sem autenticação do servidor, um atacante ativo no caminho faz man-in-the-middle; sem
-  MAC, o tráfego cifrado pode ser alterado às cegas; 80 bits de segurança. É ofuscação forte, não
-  segurança moderna.
+  MAC, o tráfego cifrado pode ser alterado às cegas; sem KDF, as chaves e os IV saem diretamente dos
+  bytes do segredo partilhado, e a escolha do algoritmo depende de dois desses bytes; 80 bits de
+  segurança. É ofuscação forte, não segurança moderna.
 
 ### C. TLS ou túnel à frente do servidor
 
@@ -139,9 +157,15 @@ mesmo patch, com a versão do client incrementada.
 1. **Agora (desenvolvimento): opção A**, documentada como insegura. O byte de sequência continua
    sem validação: validá-lo exigia copiar a tabela do client para o repo (regra 9) e não protege
    nada contra quem usa o próprio client (bots e injetores mandam pelo mesmo caminho).
-2. **Mitigações no servidor que não dependem do client** (já): não registar o `Key` do
-   `TokenLogin` (o `ToString()` inclui-o hoje, regra 8), token de uso único ligado ao IP que fez o
-   login, limite de tentativas de login por IP e por conta.
+2. **Mitigações no servidor que não dependem do client** (já):
+   - logs sem password nem token **em todos os níveis**: os `IN:`/`OUT:` de debug omitem ou mascaram
+     `LoginRequest`, `TokenLogin` e `LoginSuccess`, o Warning do `TokenLoginHandler` deixa de
+     registar o `validSession` e o `ToString()` do `TokenLogin` deixa de incluir o `Key`
+     (regra 8; em curso no S1-13);
+   - token **ligado ao IP e à sessão** e invalidado ao desligar, para fechar o replay durante a
+     sessão sem partir as transições entre cores (um token de uso único partia-as);
+   - limite de tentativas por IP e por conta, contando também os `TokenLogin` inválidos (hoje cada
+     um só fecha a ligação).
 3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. É a
    única que protege a password sem mexer no client nem aumentar o risco legal. A dependência nova
    (BouncyCastle ou equivalente) fica aprovada por esta ADR se o spike confirmar os 14 algoritmos.
@@ -156,13 +180,15 @@ Itens de backlog a criar (o `producer` põe-nos no BACKLOG com IDs):
 | Título | Dono | Est. | Critério de aceitação |
 |---|---|---|---|
 | Confirmar no S0-02 que o binário do Ulthar v2 entra no nosso servidor em claro, e capturar a troca 0xFB/0xFA contra o servidor original na VM (vetores de teste) | client-engineer | S | Captura guardada fora do repo; nota em `docs/qa/` com o resultado |
-| Mitigações de login: `TokenLogin.ToString()` sem o `Key`, token de uso único ligado ao IP, rate limiting de login | security-engineer | S | Testes por regra; nenhum log com token ou password |
+| Mitigações de login: token ligado ao IP e à sessão e invalidado ao desligar (as transições entre cores continuam a funcionar), rate limiting por IP e por conta a contar também os `TokenLogin` inválidos. Os logs ficam no S1-13 | security-engineer | S | Testes por regra: token usado de outro IP é recusado; transição entre cores continua a funcionar; nenhum log com token ou password em nenhum nível (Debug incluído) |
 | Spike: os 14 algoritmos em CTR em .NET (BouncyCastle ou outro) dão os mesmos bytes que o Crypto++ | protocol-engineer | S | Teste por algoritmo com vetores conhecidos; lista do que falta |
-| Troca de chaves 0xFB/0xFA e cifra por ligação no servidor e no client headless, ligada por configuração | protocol-engineer | L | Teste com os vetores da VM; cenário E2E de login cifrado; benchmark sem regressão > 5 % |
+| Troca de chaves 0xFB/0xFA e cifra por ligação no servidor e no client headless, ligada por configuração (incluindo o Pong com byte de sequência quando a cifra está ligada) | protocol-engineer | L | Teste com os vetores da VM; cenário E2E de login cifrado; benchmark sem regressão > 5 % |
 | TLS nas ligações internas (auth/game, MySQL, Valkey) | devops-sre | S | Configuração documentada e testada no Aspire |
 
 ## Consequências
 
 - Até ao item da opção B, nenhum servidor nosso deve aceitar jogadores fora de uma rede de confiança.
+- Em servidores de desenvolvimento, só contas de teste: nenhum tester usa uma password que use
+  noutro sítio.
 - O client headless passa a ter de falar os dois modos (em claro e cifrado).
 - A decisão sobre o fork do client fica separada desta: depende do S0-10 e do critério acima.
