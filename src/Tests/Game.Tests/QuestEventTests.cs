@@ -1,0 +1,97 @@
+using System.Runtime.CompilerServices;
+using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
+using QuantumCore.API;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets.Quest;
+using QuantumCore.Game;
+using QuantumCore.Game.Quest;
+
+namespace Game.Tests;
+
+/// <summary>
+/// Quest NPC events belong to the player's quest instance: loading a player must not write the process-wide
+/// <see cref="GameEventManager"/> (loads run concurrently on the connection threads) nor keep the player alive.
+/// </summary>
+public class QuestEventTests
+{
+    private const uint ClickNpc = 20354; // TestQuest
+    private const uint GiveNpc = 20016; // TestQuest
+
+    private static QuestManager Quests()
+    {
+        var services = new ServiceCollection().AddSingleton(Substitute.For<IItemManager>()).BuildServiceProvider();
+        var quests = new QuestManager(services, NullLogger<QuestManager>.Instance);
+        quests.RegisterQuest(typeof(TestQuest));
+        return quests;
+    }
+
+    private static IPlayerEntity Player(uint vid)
+    {
+        var player = Substitute.For<IPlayerEntity>();
+        player.Vid.Returns(vid);
+        player.Quests.Returns(new Dictionary<string, IQuest>());
+        return player;
+    }
+
+    private static int SharedEvents() => GameEventManager.CountNpcEvents(ClickNpc) + GameEventManager.CountNpcEvents(GiveNpc);
+
+    [Fact]
+    public void ConcurrentLoads_DoNotThrowNorWriteSharedEvents()
+    {
+        var quests = Quests();
+        var before = SharedEvents();
+        var players = Enumerable.Range(1, 500).Select(i => Player((uint)i)).ToArray();
+
+        Parallel.ForEach(players, quests.InitializePlayer);
+
+        players.Should().AllSatisfy(p => p.Quests.Should().ContainKey(typeof(TestQuest).FullName!));
+        SharedEvents().Should().Be(before);
+    }
+
+    [Fact]
+    public void LoginsAndLogouts_LeaveNoHandlerAndNoReferenceToThePlayer()
+    {
+        var quests = Quests();
+        var before = SharedEvents();
+
+        var first = LoginAndLogout(quests);
+        for (var i = 0; i < 100; i++)
+        {
+            LoginAndLogout(quests);
+        }
+
+        SharedEvents().Should().Be(before);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        first.IsAlive.Should().BeFalse("nothing may keep a logged out player alive");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference LoginAndLogout(QuestManager quests)
+    {
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        return new WeakReference(player);
+    }
+
+    [Fact]
+    public void NpcClick_RunsOnlyTheClickingPlayersQuest()
+    {
+        var quests = Quests();
+        var a = Player(1);
+        var b = Player(2);
+        quests.InitializePlayer(a);
+        quests.InitializePlayer(b);
+
+        // TestQuest then waits for the player's answer, so the task stays pending
+        _ = GameEventManager.OnNpcClickAsync(ClickNpc, a, 99);
+
+        a.Connection.Received().Send(Arg.Any<QuestScript>());
+        b.Connection.DidNotReceive().Send(Arg.Any<QuestScript>());
+        a.CurrentQuest.Should().BeSameAs(a.Quests[typeof(TestQuest).FullName!]);
+    }
+}
