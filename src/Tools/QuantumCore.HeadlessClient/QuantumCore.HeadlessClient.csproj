@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <RootNamespace>QuantumCore.HeadlessClient</RootNamespace>
+        <AssemblyName>QuantumCore.HeadlessClient</AssemblyName>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Packet classes and packet locations come from the server itself, so the bot never drifts from it -->
+        <ProjectReference Include="..\..\Libraries\Auth.Server\Auth.Server.csproj"/>
+        <ProjectReference Include="..\..\Libraries\Game.Server\Game.Server.csproj"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="HeadlessClient.Tests"/>
+    </ItemGroup>
+
+</Project>
