@@ -1,22 +1,28 @@
-﻿using System.Reflection;
+﻿using System.Collections.Frozen;
+using System.Reflection;
 using Microsoft.Extensions.Logging;
 
 namespace QuantumCore.Networking;
 
+/// <summary>
+/// Shared by every connection thread of a server. All lookups are filled in the constructor and are read-only
+/// afterwards, so concurrent reads need no lock.
+/// </summary>
 public class PacketManager : IPacketManager
 {
-    private readonly Dictionary<(byte Header, byte? SubHeader), PacketInfo> _infos = new();
-    private readonly Dictionary<Type, (byte Header, byte? SubHeader)> _typeCache = new();
+    private readonly FrozenDictionary<(byte Header, byte? SubHeader), PacketInfo> _infos;
+    private readonly FrozenDictionary<Type, PacketInfo> _infosByType;
+    private readonly bool[] _hasSubPackets = new bool[byte.MaxValue + 1];
 
     public PacketManager(ILogger<PacketManager> logger, IEnumerable<Type> packetTypes,
         Type[]? packetHandlerTypes = null)
     {
         ArgumentNullException.ThrowIfNull(packetTypes);
-        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public;
+        var infos = new Dictionary<(byte Header, byte? SubHeader), PacketInfo>();
+        var infosByType = new Dictionary<Type, PacketInfo>();
         foreach (var packetType in packetTypes)
         {
-            var header = (byte)packetType.GetProperty(nameof(IPacketSerializable.Header), flags)!.GetValue(null)!;
-            var subHeader = (byte?)packetType.GetProperty(nameof(IPacketSerializable.SubHeader), flags)!.GetValue(null);
+            var (header, subHeader) = GetHeaders(packetType);
 
             // last or default so it can be overriden via plugins - last one is chosen
             var packetHandlerType = packetHandlerTypes?
@@ -26,9 +32,12 @@ public class PacketManager : IPacketManager
                         .GetInterfaces()
                         .Any(i => i.IsGenericType && i.GenericTypeArguments.First() == packetType)
                 );
-            _infos.Add((header, subHeader), new PacketInfo(packetType, packetHandlerType));
+            var info = new PacketInfo(packetType, packetHandlerType);
+            infos.Add((header, subHeader), info);
+            infosByType.Add(packetType, info);
             if (subHeader.HasValue)
             {
+                _hasSubPackets[header] = true;
                 logger.LogDebug("Registered header 0x{Header:X2}|0x{SubHeader:X2} with handler {HandlerType}", header,
                     subHeader, packetHandlerType);
             }
@@ -38,6 +47,9 @@ public class PacketManager : IPacketManager
                     packetHandlerType);
             }
         }
+
+        _infos = infos.ToFrozenDictionary();
+        _infosByType = infosByType.ToFrozenDictionary();
     }
 
     public bool TryGetPacketInfo(in byte header, in byte? subHeader, out PacketInfo packetInfo)
@@ -48,30 +60,25 @@ public class PacketManager : IPacketManager
     public bool TryGetPacketInfo(IPacketSerializable packet, out PacketInfo packetInfo)
     {
         ArgumentNullException.ThrowIfNull(packet);
-        if (!_typeCache.TryGetValue(packet.GetType(), out var pair))
+        if (_infosByType.TryGetValue(packet.GetType(), out packetInfo))
         {
-            pair.Header = (byte)packet.GetType()
-                .GetProperty(nameof(IPacketSerializable.Header), BindingFlags.Public | BindingFlags.Static)!
-                .GetValue(null)!;
-            pair.SubHeader = (byte?)packet.GetType()
-                .GetProperty(nameof(IPacketSerializable.SubHeader), BindingFlags.Public | BindingFlags.Static)!
-                .GetValue(null);
-            _typeCache.Add(packet.GetType(), (pair.Header, pair.SubHeader));
+            return true;
         }
 
-        return _infos.TryGetValue((pair.Header, pair.SubHeader), out packetInfo);
+        // Not a registered type: resolve by header without caching, so no connection thread ever writes here
+        return _infos.TryGetValue(GetHeaders(packet.GetType()), out packetInfo);
     }
 
     public bool IsSubPacketDefinition(in byte header)
     {
-        foreach (var key in _infos.Keys)
-        {
-            if (key.Header == header && key.SubHeader.HasValue)
-            {
-                return true;
-            }
-        }
+        return _hasSubPackets[header];
+    }
 
-        return false;
+    private static (byte Header, byte? SubHeader) GetHeaders(Type packetType)
+    {
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public;
+        var header = (byte)packetType.GetProperty(nameof(IPacketSerializable.Header), flags)!.GetValue(null)!;
+        var subHeader = (byte?)packetType.GetProperty(nameof(IPacketSerializable.SubHeader), flags)!.GetValue(null);
+        return (header, subHeader);
     }
 }
