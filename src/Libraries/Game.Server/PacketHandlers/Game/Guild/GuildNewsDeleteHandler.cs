@@ -25,10 +25,16 @@ public class GuildNewsDeleteHandler : IGamePacketHandler<GuildNewsDelete>
             return;
         }
 
-        if (await _guildManager.DeleteNewsAsync(guildId.Value, ctx.Packet.Id, token))
+        // leaders delete any news of their guild, everyone else only their own (like the original)
+        var playerId = ctx.Connection.Player.Player.Id;
+        uint? authorId = await _guildManager.IsLeaderAsync(playerId, token) ? null : playerId;
+        if (!await _guildManager.DeleteNewsAsync(guildId.Value, ctx.Packet.Id, authorId, token))
         {
-            var news = await _guildManager.GetGuildNewsAsync(guildId.Value, token);
-            ctx.Connection.SendGuildNews(news);
+            ctx.Connection.Player.SendChatInfo("[Guild] This message cannot be deleted.");
+            return;
         }
+
+        var news = await _guildManager.GetGuildNewsAsync(guildId.Value, token);
+        ctx.Connection.SendGuildNews(news);
     }
 }

@@ -108,6 +108,47 @@ public class GuildTests
             .Including(x => x.Members));
     }
 
+    [Fact]
+    public async Task SetLeader_OtherGuild_DoesNotChangeMemberAsync()
+    {
+        var gm = await SetupGuildAsync();
+        var guild = (await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken))!;
+
+        (await gm.SetLeaderAsync(guild.Id + 1, 1, false, TestContext.Current.CancellationToken)).Should().BeFalse();
+        (await gm.IsLeaderAsync(1, TestContext.Current.CancellationToken)).Should().BeTrue();
+
+        (await gm.SetLeaderAsync(guild.Id, 1, false, TestContext.Current.CancellationToken)).Should().BeTrue();
+        (await gm.IsLeaderAsync(1, TestContext.Current.CancellationToken)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DeleteNews_OtherAuthor_IsKeptAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gm = await SetupGuildAsync();
+        var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
+        var newsId = await gm.CreateNewsAsync(guild.Id, "hello", 1, ct);
+
+        (await gm.DeleteNewsAsync(guild.Id, newsId, authorId: 2, ct)).Should().BeFalse();
+        (await gm.DeleteNewsAsync(guild.Id + 1, newsId, authorId: null, ct)).Should().BeFalse();
+        (await gm.GetGuildNewsAsync(guild.Id, ct)).Should().ContainSingle();
+
+        (await gm.DeleteNewsAsync(guild.Id, newsId, authorId: 1, ct)).Should().BeTrue();
+        (await gm.GetGuildNewsAsync(guild.Id, ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DeleteNews_AnyAuthor_DeletesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gm = await SetupGuildAsync();
+        var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
+        var newsId = await gm.CreateNewsAsync(guild.Id, "hello", 1, ct);
+
+        (await gm.DeleteNewsAsync(guild.Id, newsId, authorId: null, ct)).Should().BeTrue();
+        (await gm.GetGuildNewsAsync(guild.Id, ct)).Should().BeEmpty();
+    }
+
     private static async Task<IGuildManager> SetupGuildAsync()
     {
         var serviceCollection = new ServiceCollection();

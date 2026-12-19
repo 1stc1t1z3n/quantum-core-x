@@ -125,10 +125,11 @@ public class GuildManager : IGuildManager
         ];
     }
 
-    public async Task<bool> DeleteNewsAsync(uint guildId, uint newsId, CancellationToken token = default)
+    public async Task<bool> DeleteNewsAsync(uint guildId, uint newsId, uint? authorId,
+        CancellationToken token = default)
     {
         return await _db.GuildNews
-            .Where(x => x.GuildId == guildId && x.Id == newsId)
+            .Where(x => x.GuildId == guildId && x.Id == newsId && (authorId == null || x.PlayerId == authorId))
             .ExecuteDeleteAsync(token) == 1;
     }
 
@@ -189,10 +190,11 @@ public class GuildManager : IGuildManager
             .ExecuteDeleteAsync(token);
     }
 
-    public async Task SetLeaderAsync(uint playerId, bool toggle, CancellationToken token = default)
+    public async Task<bool> SetLeaderAsync(uint guildId, uint playerId, bool toggle,
+        CancellationToken token = default)
     {
-        await _db.GuildMembers.Where(x => x.PlayerId == playerId)
-            .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsLeader, toggle), token);
+        return await _db.GuildMembers.Where(x => x.GuildId == guildId && x.PlayerId == playerId)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsLeader, toggle), token) == 1;
     }
 
     public async Task<GuildData> AddExperienceAsync(uint spenderId, uint amount, CancellationToken token = default)

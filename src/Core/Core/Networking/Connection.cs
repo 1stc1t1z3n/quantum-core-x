@@ -28,6 +28,7 @@ public abstract class Connection : BackgroundService, IConnection
     private CancellationTokenSource? _cts;
 
     public IPAddress BoundIpAddress { get; private set; } = IPAddress.Any;
+    public IPAddress RemoteIpAddress { get; private set; } = IPAddress.None;
 
     public Guid Id { get; }
     public uint Handshake { get; private set; }
@@ -45,6 +46,9 @@ public abstract class Connection : BackgroundService, IConnection
     {
         _client = client;
         BoundIpAddress = ((IPEndPoint) _client.Client.LocalEndPoint!).Address;
+        var remote = ((IPEndPoint) _client.Client.RemoteEndPoint!).Address;
+        // A dual-stack listener reports IPv4 clients as ::ffff:a.b.c.d; auth and game must compare the same form
+        RemoteIpAddress = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
         _cts = new CancellationTokenSource();
         _ = Task.Factory.StartNew(SendPacketsWhenAvailableAsync, _cts.Token, TaskCreationOptions.LongRunning,
             TaskScheduler.Current);
@@ -169,7 +173,11 @@ public abstract class Connection : BackgroundService, IConnection
                         _logger.LogError(e, "Failed to send packet");
                     }
 
-                    if (_logger.IsEnabled(LogLevel.Debug))
+                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                    {
+                        _logger.LogDebug("OUT: {Type} => (redacted)", packet.GetType());
+                    }
+                    else if (_logger.IsEnabled(LogLevel.Debug))
                     {
                         _logger.LogDebug("OUT: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
 #pragma warning disable VSTHRD103 // use async overload - doesn't work here

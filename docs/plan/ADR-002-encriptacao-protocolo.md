@@ -12,17 +12,25 @@ Achado do S0-04 (PR #7): o nosso servidor **não encripta nada**.
 - Resultado: a password (no `LoginRequest`) e o token de login (no `TokenLogin`) passam em claro.
   Em repouso a password está protegida (BCrypt), mas quem estiver no caminho (Wi-Fi público, ISP,
   máquina comprometida na rede) lê as duas coisas.
-- O token só expira em 30 s **até ao primeiro uso**. Depois de um `TokenLogin` válido, o
-  `TokenLoginHandler` tira-lhe o TTL (`PersistAsync`, para servir nas transições entre cores) e o
-  `PongHandler` renova-o a cada pong; não há verificação de IP (`// todo verify ip address`). Quem
-  capturar um `TokenLogin` em claro pode abrir outra ligação com ele **enquanto a vítima estiver
-  online** (replay durante a sessão inteira).
+- Antes do S1-13 o token só expirava em 30 s **até ao primeiro uso**: o `TokenLoginHandler` tirava-lhe
+  o TTL (`PersistAsync`) e o `PongHandler` renovava-o, e quem capturasse um `TokenLogin` em claro abria
+  outra ligação **enquanto a vítima estivesse online**. **Desde o S1-13** o token é de uso único: o
+  `TokenLoginHandler` apaga-o ao aceitar (`DelAsync`, só quem apaga fica com a sessão) e o fim da
+  sessão, em qualquer fase, apaga `account:token`. Para não partir as transições entre cores, o
+  `Warp` volta a emitir a mesma chave (30 s, uso único) **antes** de mandar o pacote
+  (`SessionKeys.ReissueSessionKeyForWarpAsync`). Desde o S1-21 o token também fica ligado ao IP do
+  socket que fez login na auth (IPv4 mapeado em IPv6 normalizado; sem cabeçalhos de proxy, que o client
+  não envia), e o `Warp` reemite-o com o IP da mesma ligação: um `TokenLogin` de outro IP é recusado
+  antes de a chave ser consumida. Quem estiver atrás do mesmo NAT que a vítima continua a poder usar
+  uma chave capturada dentro dos 30 s do login ou de um warp; isso só a opção B fecha.
 - Os logs também expõem segredos, hoje, independentemente da cifra (regra 8): os logs de debug
   `IN:`/`OUT:` (`PacketReader.cs`, cerca das linhas 94-100, e `Connection.cs`, cerca das 172-177)
   serializam o pacote inteiro em JSON, com a password do `LoginRequest` e os tokens do `TokenLogin`
   e do `LoginSuccess` (mudar o `ToString()` não chega, estes logs não o usam); e o Warning em
   `TokenLoginHandler.cs` (cerca da linha 64) regista o token **válido** da conta (`validSession`),
-  ativo no nível por omissão. A correção destes logs está a ser feita no S1-13 (`security-engineer`).
+  ativo no nível por omissão. Corrigido no S1-13: os pacotes com segredos implementam
+  `ISensitivePacket` e os `IN:`/`OUT:` só mostram o tipo; o dump de header desconhecido só mostra o
+  tamanho; os Warnings do `TokenLoginHandler` já não têm chaves.
 
 O que o client do Ulthar v2 faz (lido no source extraído fora do repo, `quantum-core-x-recursos`;
 aqui só se descreve, regra 9):
@@ -161,9 +169,9 @@ mesmo patch, com a versão do client incrementada.
    - logs sem password nem token **em todos os níveis**: os `IN:`/`OUT:` de debug omitem ou mascaram
      `LoginRequest`, `TokenLogin` e `LoginSuccess`, o Warning do `TokenLoginHandler` deixa de
      registar o `validSession` e o `ToString()` do `TokenLogin` deixa de incluir o `Key`
-     (regra 8; em curso no S1-13);
-   - token **ligado ao IP e à sessão** e invalidado ao desligar, para fechar o replay durante a
-     sessão sem partir as transições entre cores (um token de uso único partia-as);
+     (regra 8; feito no S1-13);
+   - token de uso único, invalidado ao desligar e reemitido pelo `Warp` antes de o pacote sair
+     (feito no S1-13) e ligado ao IP da ligação (feito no S1-21);
    - limite de tentativas por IP e por conta, contando também os `TokenLogin` inválidos (hoje cada
      um só fecha a ligação).
 3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. É a

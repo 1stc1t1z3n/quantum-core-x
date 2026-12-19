@@ -37,8 +37,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
 
         if (await _cacheManager.Server.ExistsAsync(key) <= 0)
         {
-            _logger.LogWarning("Received invalid auth token {Key} / {Username}", ctx.Packet.Key,
-                ctx.Packet.Username);
+            _logger.LogWarning("Received invalid or already used auth token for {Username}", ctx.Packet.Username);
             ctx.Connection.Close();
             return;
         }
@@ -59,24 +58,37 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         var validSession = await _cacheManager.Shared.GetAsync<uint>(accountTokenKey);
         if (validSession != 0 && validSession != ctx.Packet.Key)
         {
-            _logger.LogWarning(
-                "Received invalid auth token, session does not match {TokenSession} != {PacketSession}",
-                validSession, ctx.Packet.Key);
+            _logger.LogWarning("Received auth token that is not the current session of {Username}", token.Username);
             ctx.Connection.Close();
             return;
         }
 
-        // todo verify ip address
+        // Only the client that logged in at auth (or warped) may use the key. Checked before the key is consumed,
+        // so someone else who captured it cannot burn it either. A token without an IP fails closed.
+        if (!IPAddress.TryParse(token.Ip, out var tokenIp) || !tokenIp.Equals(ctx.Connection.RemoteIpAddress))
+        {
+            _logger.LogWarning("Received auth token for {Username} from another IP address", token.Username);
+            ctx.Connection.Close();
+            return;
+        }
+
+        // The token is single use: whoever deletes it owns the session, so a replay or a second connection
+        // with the same key finds nothing. GameConnection.OnCloseAsync issues it again only for a warp.
+        if (await _cacheManager.Server.DelAsync(key) == 0)
+        {
+            _logger.LogWarning("Received already used auth token for {Username}", token.Username);
+            ctx.Connection.Close();
+            return;
+        }
 
         _logger.LogDebug("Received valid auth token");
 
-        // Remove TTL from token so we can use it for another game core transition
-        await _cacheManager.Server.PersistAsync(key);
         await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.OneDay);
 
         // Store the username and id for later reference
         ctx.Connection.Username = token.Username;
         ctx.Connection.AccountId = token.AccountId;
+        ctx.Connection.SessionKey = ctx.Packet.Key;
 
         _logger.LogDebug("Logged in user {UserName} ({AccountId})", token.Username, token.AccountId);
 

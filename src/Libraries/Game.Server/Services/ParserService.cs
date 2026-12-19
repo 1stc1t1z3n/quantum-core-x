@@ -124,7 +124,10 @@ public partial class ParserService : IParserService
                     MaxHit = short.Parse(split[23]),
                     SplashAroundDamageAdjustPoly = split[24],
                     TargetRange = int.Parse(split[25]),
-                    SplashRange = uint.Parse(split[26])
+                    SplashRange = uint.Parse(split[26]),
+                    // not in the client's skilltable.txt; an optional extra column carries skill_proto's
+                    // szGrandMasterAddSPCostPoly
+                    GrandMasterAddSpCostPoly = split.Length > 27 ? split[27] : ""
                 };
 
                 list.Add(data);

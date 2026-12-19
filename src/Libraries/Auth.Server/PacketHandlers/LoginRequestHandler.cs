@@ -110,7 +110,10 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 
         // Store auth token
         await _cacheManager.Server.SetAsync($"token:{authToken}",
-            new Token { Username = account.Username, AccountId = account.Id });
+            new Token
+            {
+                Username = account.Username, AccountId = account.Id, Ip = ctx.Connection.RemoteIpAddress.ToString()
+            });
         // Set expiration on token
         await _cacheManager.Server.ExpireAsync($"token:{authToken}", ExpiresIn.ThirtySeconds);
 

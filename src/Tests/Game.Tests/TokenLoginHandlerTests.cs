@@ -72,10 +72,10 @@ public class TokenLoginHandlerTests
             serverStore.ExistsAsync(tokenCacheKey).Returns(new ValueTask<long>(1));
             serverStore.GetAsync<Token>(tokenCacheKey).Returns(new ValueTask<Token>(new Token
             {
-                AccountId = accountId, Username = USERNAME
+                AccountId = accountId, Username = USERNAME, Ip = "127.0.0.1"
             }));
             sharedStore.GetAsync<uint>(accountTokenKey).Returns(new ValueTask<uint>(0));
-            serverStore.PersistAsync(tokenCacheKey).Returns(new ValueTask<long>(1));
+            serverStore.DelAsync(tokenCacheKey).Returns(new ValueTask<long>(1));
             sharedStore.ExpireAsync(accountTokenKey, Arg.Any<TimeSpan>()).Returns(new ValueTask<long>(1));
             serverStore.SetAsync(Arg.Any<string>(), Arg.Any<object>()).Returns(new ValueTask<string>("OK"));
 #pragma warning restore CA2012
@@ -110,6 +110,7 @@ public class TokenLoginHandlerTests
             var connection = Substitute.For<IGameConnection>();
             connection.Server.Returns(serverBase);
             connection.BoundIpAddress.Returns(connectionInterfaceIp);
+            connection.RemoteIpAddress.Returns(IPAddress.Loopback);
             connection.Phase.Returns(_ => phase);
             connection.When(x => x.Phase = Arg.Any<EPhase>()).Do(ci => phase = ci.Arg<EPhase>());
             connection.AccountId.Returns(_ => assignedAccountId);

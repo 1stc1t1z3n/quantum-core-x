@@ -8,6 +8,7 @@ using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Guild;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.Game;
@@ -417,5 +418,91 @@ public class PartyGuildHandlerTests
 
         guildManager.DidNotReceive().TrackInvite(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<uint>());
         await guildManager.DidNotReceive().GetGuildByIdAsync(Arg.Any<uint>(), Arg.Any<CancellationToken>());
+    }
+
+    // SEC-51: leader of guild A (id 5) must not touch the leader flag of anyone outside guild A
+    private (IGuildManager Manager, IPlayerEntity Leader, IPlayerEntity Member) GuildA()
+    {
+        var leader = Player(pid: 1, vid: 11, guildId: 5);
+        var member = Player(pid: 2, vid: 12, guildId: 5);
+        var outsider = Player(pid: 3, vid: 13, guildId: 6);
+        _world.GetPlayers().Returns([leader, member, outsider]);
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.IsLeaderAsync(1, Arg.Any<CancellationToken>()).Returns(true);
+        guildManager.GetGuildByIdAsync(5, Arg.Any<CancellationToken>()).Returns(new GuildData
+        {
+            Id = 5, OwnerId = 1, Members = [new GuildMemberData { Id = 1 }, new GuildMemberData { Id = 2 }]
+        });
+        guildManager.SetLeaderAsync(5, 2, Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(true);
+        return (guildManager, leader, member);
+    }
+
+    [Theory]
+    [InlineData(3u, true)] // give leadership to a member of guild B
+    [InlineData(3u, false)] // take leadership from the owner of guild B
+    [InlineData(99u, true)] // pid in no guild at all
+    public async Task GuildMakeLeader_TargetOutsideGuild_IsRefusedAsync(uint targetPid, bool isLeader)
+    {
+        var (guildManager, leader, member) = GuildA();
+
+        await new GuildMemberMakeLeaderHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildMemberMakeLeaderPacket>(
+                new GuildMemberMakeLeaderPacket { PlayerId = targetPid, IsLeader = isLeader }, leader.Connection),
+            TestContext.Current.CancellationToken);
+
+        await guildManager.DidNotReceive().SetLeaderAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<bool>(),
+            Arg.Any<CancellationToken>());
+        member.Connection.DidNotReceive().Send(Arg.Any<GuildMemberLeaderChangePacket>());
+    }
+
+    [Fact]
+    public async Task GuildMakeLeader_OwnMember_IsPromotedAsync()
+    {
+        var (guildManager, leader, member) = GuildA();
+
+        await new GuildMemberMakeLeaderHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildMemberMakeLeaderPacket>(
+                new GuildMemberMakeLeaderPacket { PlayerId = 2, IsLeader = true }, leader.Connection),
+            TestContext.Current.CancellationToken);
+
+        await guildManager.Received(1).SetLeaderAsync(5, 2, true, Arg.Any<CancellationToken>());
+        member.Connection.Received(1)
+            .Send(Arg.Is<GuildMemberLeaderChangePacket>(p => p.PlayerId == 2 && p.IsLeader));
+    }
+
+    // S1-29: like the original, a guild leader deletes any news of the guild, other members only their own
+    [Theory]
+    [InlineData(false, 2u)]
+    [InlineData(true, null)]
+    public async Task GuildNewsDelete_ScopesByAuthorUnlessLeaderAsync(bool isLeader, uint? expectedAuthor)
+    {
+        var player = Player(pid: 2, vid: 12, guildId: 5);
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.IsLeaderAsync(2, Arg.Any<CancellationToken>()).Returns(isLeader);
+        guildManager.DeleteNewsAsync(5, 7, expectedAuthor, Arg.Any<CancellationToken>()).Returns(true);
+        guildManager.GetGuildNewsAsync(5, Arg.Any<CancellationToken>()).Returns([]);
+
+        await new GuildNewsDeleteHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildNewsDelete>(new GuildNewsDelete { Id = 7 }, player.Connection),
+            TestContext.Current.CancellationToken);
+
+        await guildManager.Received(1).DeleteNewsAsync(5, 7, expectedAuthor, Arg.Any<CancellationToken>());
+        player.Connection.Received(1).Send(Arg.Any<GuildNewsPacket>());
+    }
+
+    [Fact]
+    public async Task GuildNewsDelete_NotDeleted_SendsOriginalMessageAsync()
+    {
+        var player = Player(pid: 2, vid: 12, guildId: 5);
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.DeleteNewsAsync(5, 7, 2, Arg.Any<CancellationToken>()).Returns(false);
+
+        await new GuildNewsDeleteHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildNewsDelete>(new GuildNewsDelete { Id = 7 }, player.Connection),
+            TestContext.Current.CancellationToken);
+
+        player.Connection.Received(1)
+            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] This message cannot be deleted."));
+        player.Connection.DidNotReceive().Send(Arg.Any<GuildNewsPacket>());
     }
 }

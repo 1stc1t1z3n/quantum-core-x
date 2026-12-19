@@ -295,14 +295,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             ServerAddress = BitConverter.ToInt32(host.Ip.GetAddressBytes()),
             ServerPort = host.Port
         };
-        Connection.Send(packet);
 
-        // Persist new position then remove from world (async despawn saves to DB).
-        // Kept blocking so the save does not race with the client reconnecting to the new host (old position).
+        // Reissue the session key, send the Warp, then persist the new position and remove from world.
+        // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
+        // and the save should not race with that reconnect (old position).
         // TODO(S1-02): make Warp async / move persistence to write-behind and drop this blocking wait.
 #pragma warning disable VSTHRD002
-        _world.DespawnPlayerAsync(this).Wait();
+        WarpAsync(packet).Wait();
 #pragma warning restore VSTHRD002
+    }
+
+    private async Task WarpAsync(Warp packet)
+    {
+        await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
+        Connection.Send(packet);
+        await _world.DespawnPlayerAsync(this);
     }
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
@@ -1125,10 +1132,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// Does nothing - if you want to persist the player use <see cref="OnDespawnAsync"/>
+    /// Stops the affect timers; every despawn (logout, quit, kick, phase select, warp, lost connection) ends
+    /// here through the map. To persist the player use <see cref="OnDespawnAsync"/>
     /// </summary>
     public override void OnDespawn()
     {
+        ClearAffects();
     }
 
     public async Task OnDespawnAsync()
@@ -1379,8 +1388,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>Sum of all active affect bonuses for the given stat (passive + timed).</summary>
-    public int GetAffectBonus(EApplyType applyOn) =>
-        _activeAffects.Where(a => a.ApplyOn == applyOn).Sum(a => a.Value);
+    public int GetAffectBonus(EApplyType applyOn)
+    {
+        var sum = 0;
+        foreach (var affect in _activeAffects)
+        {
+            if (affect.ApplyOn == applyOn) sum += affect.Value;
+        }
+
+        return sum;
+    }
 
     /// <summary>Remove all passive (IsPassive=true) affects from the list without sending AffectRemove
     /// — caller will immediately re-add them with fresh values.</summary>
@@ -1411,11 +1428,28 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpCost = spCost, IsPassive = isPassive
         };
 
-        if (duration > 0)
+        if (spCost > 0)
+        {
+            // An affect with an SP cost drains it every second and ends when the SP runs out or the time is up
+            var secondsLeft = duration > 0 ? duration : int.MaxValue;
+            affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
+            {
+                if (Mana >= spCost)
+                {
+                    Mana -= spCost;
+                    this.SendPoints();
+                    if (--secondsLeft > 0) return OneSecond;
+                }
+
+                RemoveAffect(affect);
+                return TimeSpan.Zero;
+            }, OneSecond);
+        }
+        else if (duration > 0)
         {
             affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
             {
-                RemoveAffect(type, applyOn);
+                RemoveAffect(affect);
                 return TimeSpan.Zero;
             }, TimeSpan.FromSeconds(duration));
         }
@@ -1436,17 +1470,55 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
     }
 
+    private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>Remove every non-passive affect of the given type (e.g. all buffs of one skill).</summary>
+    /// <returns>True if at least one affect was removed.</returns>
+    public bool RemoveAffects(uint type)
+    {
+        var removed = false;
+        for (var i = _activeAffects.Count - 1; i >= 0; i--)
+        {
+            var affect = _activeAffects[i];
+            if (affect.Type != type || affect.IsPassive) continue;
+
+            RemoveAffect(affect);
+            removed = true;
+        }
+
+        return removed;
+    }
+
     /// <summary>Remove an affect by type+applyOn, cancel its expiry event, and notify the client.</summary>
     public void RemoveAffect(uint type, EApplyType applyOn)
     {
         var affect = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
-        if (affect is null) return;
+        if (affect is not null) RemoveAffect(affect);
+    }
+
+    /// <summary>Remove this affect instance (not another one with the same type, such as a passive).</summary>
+    private void RemoveAffect(ActiveAffect affect)
+    {
+        if (!_activeAffects.Remove(affect)) return;
 
         if (affect.ExpiryEventId >= 0) EventSystem.CancelEvent(affect.ExpiryEventId);
-        _activeAffects.Remove(affect);
-        Connection.Send(new AffectRemove { Type = type, ApplyOn = (byte)applyOn });
+        Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+    }
+
+    /// <summary>
+    /// Drop every affect and cancel their timers (expiry and SP drain) without telling the client; called when
+    /// the player leaves the world, so no event keeps running on an entity that is gone.
+    /// </summary>
+    public void ClearAffects()
+    {
+        foreach (var affect in _activeAffects)
+        {
+            if (affect.ExpiryEventId >= 0) EventSystem.CancelEvent(affect.ExpiryEventId);
+        }
+
+        _activeAffects.Clear();
     }
 
     /// <summary>Server-side (window, position) to the slot id the original client expects
