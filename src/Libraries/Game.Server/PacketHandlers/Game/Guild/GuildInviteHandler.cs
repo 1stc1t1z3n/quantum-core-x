@@ -46,6 +46,7 @@ public class GuildInviteHandler : IGamePacketHandler<GuildInviteIncoming>
         if (inviter.Player.Empire != invitee.Empire)
         {
             inviter.SendChatInfo("You cannot invite people from other empires.");
+            return;
         }
 
         var guildId = inviter.Player.GuildId.Value;

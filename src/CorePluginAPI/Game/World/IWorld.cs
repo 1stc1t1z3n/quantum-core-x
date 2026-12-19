@@ -33,5 +33,9 @@ public interface IWorld : ILoadable
     void RemovePlayer(IPlayerEntity e);
     IPlayerEntity? GetPlayer(string playerName);
     IList<IPlayerEntity> GetPlayers();
+    /// <summary>Finds an online player by VID (the entity id the client sends).</summary>
     IPlayerEntity? GetPlayerById(uint playerId);
+
+    /// <summary>Finds an online player by PID (<c>Player.Id</c>, the database id).</summary>
+    IPlayerEntity? GetPlayerByPid(uint pid);
 }

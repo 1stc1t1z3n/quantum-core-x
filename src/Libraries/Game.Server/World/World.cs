@@ -363,4 +363,9 @@ public class World : IWorld
     {
         return _players.Values.FirstOrDefault(x => x.Vid == playerId);
     }
+
+    public IPlayerEntity? GetPlayerByPid(uint pid)
+    {
+        return _players.Values.FirstOrDefault(x => x.Player.Id == pid);
+    }
 }

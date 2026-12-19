@@ -82,7 +82,7 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
         }
         else
         {
-            var inviter = invitee.Map?.World.GetPlayerById(inviterId);
+            var inviter = invitee.Map?.World.GetPlayerByPid(inviterId);
             inviter?.SendChatInfo($"{invitee.Player.Name} declined your guild invitation.");
         }
     }

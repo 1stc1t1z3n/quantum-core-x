@@ -30,7 +30,7 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
             return Task.CompletedTask;
 
         var world = invitee.Map!.World;
-        var leader = world.GetPlayerById(ctx.Packet.LeaderPid);
+        var leader = world.GetPlayerByPid(ctx.Packet.LeaderPid);
         if (leader is null) return Task.CompletedTask;
 
         // Get or create party
@@ -41,7 +41,7 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
 
         // Notify all current members (including the new one) of every member
         var members = party.MemberIds
-            .Select(id => world.GetPlayerById(id))
+            .Select(id => world.GetPlayerByPid(id))
             .Where(p => p is not null)
             .ToList();
 
