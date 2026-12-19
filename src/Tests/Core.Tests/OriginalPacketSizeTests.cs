@@ -4,11 +4,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.Extensions;
-using QuantumCore.API.Game.Types.Items;
 using QuantumCore.Networking;
 using Xunit;
 
@@ -33,18 +33,25 @@ public class OriginalPacketSizeTests
         _serializer = services.GetRequiredService<IPacketSerializer>();
     }
 
-    /// <summary>Serializes, checks header, sub header and size (plus sequence byte for CG packets).</summary>
-    private byte[] Serialize<T>(T packet, int originalSize) where T : IPacketSerializable
+    /// <summary>
+    /// Serializes and checks size, header, sub header and sequence byte against the original values
+    /// (literals from packet.h, not from the type, so a changed [Packet]/[SubPacket] attribute fails here).
+    /// </summary>
+    private byte[] Serialize<T>(T packet, int originalSize, byte header, bool sequence, byte? subHeader = null)
+        where T : IPacketSerializable
     {
+        T.HasSequence.Should().Be(sequence, "the reader must consume the client's sequence byte exactly when it is sent");
+        T.SubHeader.Should().Be(subHeader);
+
         var bytes = _serializer.Serialize(packet);
-        bytes.Should().HaveCount(originalSize + (T.HasSequence ? 1 : 0));
-        bytes[0].Should().Be(T.Header);
-        if (T.SubHeader is { } subHeader)
+        bytes.Should().HaveCount(originalSize + (sequence ? 1 : 0));
+        bytes[0].Should().Be(header);
+        if (subHeader is not null)
         {
-            bytes[1].Should().Be(subHeader);
+            bytes[1].Should().Be(subHeader.Value);
         }
 
-        if (T.HasSequence)
+        if (sequence)
         {
             bytes[^1].Should().Be(0, "the sequence byte comes after the original struct");
         }
@@ -65,13 +72,15 @@ public class OriginalPacketSizeTests
     private static short I16(byte[] b, int o) => BitConverter.ToInt16(b, o);
 
     // TPacketCGSyncPosition: header, WORD wSize, then N x {DWORD dwVID, long lX, long lY}
+    // Data is opaque in the fork (the handler ignores it), so only wSize and the total size prove anything;
+    // the element offsets below just show the bytes pass through unchanged.
     [Fact]
     public void SyncPosition_Is3Plus12PerElement()
     {
         var data = BitConverter.GetBytes(0x11223344u).Concat(BitConverter.GetBytes(1000)).Concat(BitConverter.GetBytes(2000))
             .Concat(BitConverter.GetBytes(0x55667788u)).Concat(BitConverter.GetBytes(3000)).Concat(BitConverter.GetBytes(4000))
             .ToArray();
-        var bytes = Serialize(new SyncPosition { Data = data }, 3 + 12 * 2);
+        var bytes = Serialize(new SyncPosition { Data = data }, 3 + 12 * 2, header: 0x08, sequence: true);
 
         U16(bytes, 1).Should().Be(3 + 12 * 2, "wSize counts the header and excludes the sequence");
         U32(bytes, 3).Should().Be(0x11223344u);
@@ -89,7 +98,7 @@ public class OriginalPacketSizeTests
         var bytes = Serialize(new AffectAdd
         {
             Type = 101, PointApplyOn = 17, ApplyValue = -250, Flag = 0x0A0B0C0D, Duration = 300, SpCost = 45
-        }, 22);
+        }, 22, header: 0x7E, sequence: false);
 
         U32(bytes, 1).Should().Be(101);
         bytes[5].Should().Be(17);
@@ -103,7 +112,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void AffectRemove_Is6()
     {
-        var bytes = Serialize(new AffectRemove { Type = 0x01020304, ApplyOn = 9 }, 6);
+        var bytes = Serialize(new AffectRemove { Type = 0x01020304, ApplyOn = 9 }, 6, header: 0x7F, sequence: false);
 
         U32(bytes, 1).Should().Be(0x01020304);
         bytes[5].Should().Be(9);
@@ -113,7 +122,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void PartyInvite_Is5()
     {
-        var bytes = Serialize(new PartyInvite { LeaderVid = 0xCAFE0001 }, 5);
+        var bytes = Serialize(new PartyInvite { LeaderVid = 0xCAFE0001 }, 5, header: 0x4D, sequence: false);
 
         U32(bytes, 1).Should().Be(0xCAFE0001);
     }
@@ -123,7 +132,7 @@ public class OriginalPacketSizeTests
     public void PartyInviteRequest_Is5()
     {
         var packet = new PartyInviteRequest { Vid = 0xCAFE0002 };
-        var bytes = Serialize(packet, 5);
+        var bytes = Serialize(packet, 5, header: 0x48, sequence: true);
 
         U32(bytes, 1).Should().Be(0xCAFE0002);
         ReadsBack(packet, bytes);
@@ -134,7 +143,7 @@ public class OriginalPacketSizeTests
     public void PartyInviteAnswer_Is6()
     {
         var packet = new PartyInviteAnswer { LeaderVid = 0xCAFE0003, Accept = 1 };
-        var bytes = Serialize(packet, 6);
+        var bytes = Serialize(packet, 6, header: 0x49, sequence: true);
 
         U32(bytes, 1).Should().Be(0xCAFE0003);
         bytes[5].Should().Be(1);
@@ -146,7 +155,7 @@ public class OriginalPacketSizeTests
     public void PartyLeave_Is5()
     {
         var packet = new PartyLeave { Pid = 4242 };
-        var bytes = Serialize(packet, 5);
+        var bytes = Serialize(packet, 5, header: 0x4A, sequence: true);
 
         U32(bytes, 1).Should().Be(4242);
         ReadsBack(packet, bytes);
@@ -156,7 +165,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void PartyAdd_Is30()
     {
-        var bytes = Serialize(new PartyAdd { Pid = 777, Name = "Helder" }, 30);
+        var bytes = Serialize(new PartyAdd { Pid = 777, Name = "Helder" }, 30, header: 0x4E, sequence: false);
 
         U32(bytes, 1).Should().Be(777);
         bytes[5..11].Should().Equal("Helder"u8.ToArray());
@@ -170,7 +179,7 @@ public class OriginalPacketSizeTests
         var bytes = Serialize(new PartyUpdate
         {
             Pid = 888, State = 3, PercentHp = 75, Affects = [11, 12, 13, 14, 15, 16, -17]
-        }, 21);
+        }, 21, header: 0x4F, sequence: false);
 
         U32(bytes, 1).Should().Be(888);
         bytes[5].Should().Be(3);
@@ -183,7 +192,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void PartyRemove_Is5()
     {
-        var bytes = Serialize(new PartyRemove { Pid = 999 }, 5);
+        var bytes = Serialize(new PartyRemove { Pid = 999 }, 5, header: 0x50, sequence: false);
 
         U32(bytes, 1).Should().Be(999);
     }
@@ -192,7 +201,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void PartyLink_Is9()
     {
-        var bytes = Serialize(new PartyLink { Pid = 1001, Vid = 0xBEEF0001 }, 9);
+        var bytes = Serialize(new PartyLink { Pid = 1001, Vid = 0xBEEF0001 }, 9, header: 0x5B, sequence: false);
 
         U32(bytes, 1).Should().Be(1001);
         U32(bytes, 5).Should().Be(0xBEEF0001);
@@ -202,7 +211,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void PartyUnlink_Is9()
     {
-        var bytes = Serialize(new PartyUnlink { Pid = 1002, Vid = 0xBEEF0002 }, 9);
+        var bytes = Serialize(new PartyUnlink { Pid = 1002, Vid = 0xBEEF0002 }, 9, header: 0x5C, sequence: false);
 
         U32(bytes, 1).Should().Be(1002);
         U32(bytes, 5).Should().Be(0xBEEF0002);
@@ -213,7 +222,7 @@ public class OriginalPacketSizeTests
     public void PartyParameterIn_Is2()
     {
         var packet = new PartyParameterIn { DistributeMode = 2 };
-        var bytes = Serialize(packet, 2);
+        var bytes = Serialize(packet, 2, header: 0x4E, sequence: true);
 
         bytes[1].Should().Be(2);
         ReadsBack(packet, bytes);
@@ -223,7 +232,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void PartyParameterOut_Is2()
     {
-        var bytes = Serialize(new PartyParameterOut { DistributeMode = 1 }, 2);
+        var bytes = Serialize(new PartyParameterOut { DistributeMode = 1 }, 2, header: 0x53, sequence: false);
 
         bytes[1].Should().Be(1);
     }
@@ -232,7 +241,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void Pvp_Is10()
     {
-        var bytes = Serialize(new Pvp { VidSrc = 0xA0000001, VidDst = 0xA0000002, Mode = 4 }, 10);
+        var bytes = Serialize(new Pvp { VidSrc = 0xA0000001, VidDst = 0xA0000002, Mode = 4 }, 10, header: 0x29, sequence: false);
 
         U32(bytes, 1).Should().Be(0xA0000001);
         U32(bytes, 5).Should().Be(0xA0000002);
@@ -244,7 +253,7 @@ public class OriginalPacketSizeTests
     public void ItemDestroy_Is4()
     {
         var packet = new ItemDestroy { Window = WindowType.INVENTORY, Position = 0x0102 };
-        var bytes = Serialize(packet, 4);
+        var bytes = Serialize(packet, 4, header: 0x15, sequence: true);
 
         bytes[1].Should().Be((byte)WindowType.INVENTORY);
         U16(bytes, 2).Should().Be(0x0102);
@@ -256,7 +265,7 @@ public class OriginalPacketSizeTests
     public void FlyTargeting_Is13()
     {
         var packet = new FlyTargeting { TargetVid = 0xD0000001, X = 12345, Y = -6789 };
-        var bytes = Serialize(packet, 13);
+        var bytes = Serialize(packet, 13, header: 0x33, sequence: true);
 
         U32(bytes, 1).Should().Be(0xD0000001);
         I32(bytes, 5).Should().Be(12345);
@@ -269,7 +278,7 @@ public class OriginalPacketSizeTests
     public void AddFlyTargeting_Is13()
     {
         var packet = new AddFlyTargeting { TargetVid = 0xD0000002, X = 23456, Y = -7890 };
-        var bytes = Serialize(packet, 13);
+        var bytes = Serialize(packet, 13, header: 0x35, sequence: true);
 
         U32(bytes, 1).Should().Be(0xD0000002);
         I32(bytes, 5).Should().Be(23456);
@@ -282,7 +291,7 @@ public class OriginalPacketSizeTests
     public void Shoot_Is2()
     {
         var packet = new Shoot { Type = 7 };
-        var bytes = Serialize(packet, 2);
+        var bytes = Serialize(packet, 2, header: 0x36, sequence: true);
 
         bytes[1].Should().Be(7);
         ReadsBack(packet, bytes);
@@ -293,7 +302,7 @@ public class OriginalPacketSizeTests
     public void TargetInfoLoad_Is5()
     {
         var packet = new TargetInfoLoad { Vid = 0xE0000001 };
-        var bytes = Serialize(packet, 5);
+        var bytes = Serialize(packet, 5, header: 0x3B, sequence: true);
 
         U32(bytes, 1).Should().Be(0xE0000001);
         ReadsBack(packet, bytes);
@@ -304,7 +313,7 @@ public class OriginalPacketSizeTests
     public void TargetChange_Is5()
     {
         var packet = new TargetChange { TargetVid = 0xE0000002 };
-        var bytes = Serialize(packet, 5);
+        var bytes = Serialize(packet, 5, header: 0x3D, sequence: true);
 
         U32(bytes, 1).Should().Be(0xE0000002);
         ReadsBack(packet, bytes);
@@ -321,7 +330,7 @@ public class OriginalPacketSizeTests
             Vid = 0xF0000001, Parts = [101, 102, 103, 104, 105], MoveSpeed = 150, AttackSpeed = 120,
             State = (ESpawnStateFlags)1, Affects = 0x0102030405060708, GuildId = 55, RankPoints = -1200,
             Level = 99, PvpMode = (EPvpMode)2, MountVnum = 20110
-        }, 41);
+        }, 41, header: 0x13, sequence: false);
 
         U32(bytes, 1).Should().Be(0xF0000001);
         U16(bytes, 5).Should().Be(101);
@@ -346,10 +355,11 @@ public class OriginalPacketSizeTests
         {
             Vid = 0xF0000002, Name = "Guerreiro", Parts = [201, 202, 203, 204, 205], Empire = (EEmpire)2,
             GuildId = 66, Level = 75, RankPoints = 1500, PvpMode = (EPvpMode)1, MountVnum = 20111
-        }, 56);
+        }, 56, header: 0x88, sequence: false);
 
         U32(bytes, 1).Should().Be(0xF0000002);
         bytes[5..14].Should().Equal("Guerreiro"u8.ToArray());
+        bytes[14..30].Should().AllBeEquivalentTo(0, "the name is null padded to 25 bytes");
         U16(bytes, 30).Should().Be(201);
         U16(bytes, 38).Should().Be(205);
         bytes[40].Should().Be(2);
@@ -370,7 +380,7 @@ public class OriginalPacketSizeTests
             Vid = 0xF0000003, Level = 42, AiFlag = 0x10, Angle = 90.5f, PositionX = 470000, PositionY = 960000,
             PositionZ = 300, CharacterType = (EEntityType)1, Class = 101, MoveSpeed = 140, AttackSpeed = 110,
             State = (ESpawnStateFlags)1, Affects = 0x1112131415161718
-        }, 43);
+        }, 43, header: 0x01, sequence: false);
 
         U32(bytes, 1).Should().Be(0xF0000003);
         U32(bytes, 5).Should().Be(42);
@@ -391,7 +401,7 @@ public class OriginalPacketSizeTests
     [Fact]
     public void SetTarget_Is14()
     {
-        var bytes = Serialize(new SetTarget { TargetVid = 0xF0000004, Percentage = 64, MinHp = 3200, MaxHp = 5000 }, 14);
+        var bytes = Serialize(new SetTarget { TargetVid = 0xF0000004, Percentage = 64, MinHp = 3200, MaxHp = 5000 }, 14, header: 0x3F, sequence: false);
 
         U32(bytes, 1).Should().Be(0xF0000004);
         bytes[5].Should().Be(64);
@@ -404,7 +414,7 @@ public class OriginalPacketSizeTests
     public void GuildInvite_Is6()
     {
         var packet = new GuildInviteIncoming { InvitedPlayerId = 0xF0000005 };
-        var bytes = Serialize(packet, 6);
+        var bytes = Serialize(packet, 6, header: 0x50, sequence: true, subHeader: 0x00);
 
         U32(bytes, 2).Should().Be(0xF0000005);
         ReadsBack(packet, bytes);
@@ -415,7 +425,7 @@ public class OriginalPacketSizeTests
     public void GuildInviteResponse_Is7()
     {
         var packet = new GuildInviteResponse { GuildId = 314, WantsToJoin = true };
-        var bytes = Serialize(packet, 7);
+        var bytes = Serialize(packet, 7, header: 0x50, sequence: true, subHeader: 0x0B);
 
         U32(bytes, 2).Should().Be(314);
         bytes[6].Should().Be(1);
