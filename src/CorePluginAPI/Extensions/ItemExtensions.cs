@@ -181,17 +181,6 @@ public static class ItemExtensions
             return item;
         }
 
-        public async Task DeletePlayerItemAsync(ICacheManager cacheManager,
-            uint playerId, uint itemId)
-        {
-            ArgumentNullException.ThrowIfNull(cacheManager);
-            var key = $"item:{itemId}";
-
-            await cacheManager.DelAsync(key);
-
-            await repository.DeletePlayerItemAsync(playerId, itemId);
-        }
-
         public async IAsyncEnumerable<ItemInstance> GetItemsAsync(ICacheManager cacheManager, uint player,
             WindowType window)
         {
