@@ -126,10 +126,7 @@ public class PlayerSkills : IPlayerSkills
 
     public async Task LoadAsync()
     {
-        if (_player.Player.SkillGroup.IsDefined())
-        {
-            AssignDefaultActiveSkills();
-        }
+        AssignDefaultActiveSkills();
 
         AssignDefaultPassiveSkills();
 
@@ -195,10 +192,7 @@ public class PlayerSkills : IPlayerSkills
 
         _skills.Clear();
 
-        if (_player.Player.SkillGroup.IsDefined())
-        {
-            AssignDefaultActiveSkills();
-        }
+        AssignDefaultActiveSkills();
 
         foreach (var subSkill in subSkills)
         {
@@ -461,7 +455,7 @@ public class PlayerSkills : IPlayerSkills
 
         var skillGroup = _player.Player.SkillGroup;
 
-        if (skillGroup.IsDefined()) // if skill group was chosen
+        if (HasSkillGroup)
         {
             for (var i = 0; i < SKILL_COUNT; i++)
             {
@@ -799,8 +793,16 @@ public class PlayerSkills : IPlayerSkills
         _player.Connection.Send(levels);
     }
 
+    /// <summary>
+    /// A new character has no skill group yet (UNKNOWN = 0, which IsDefined() accepts), and SkillList is
+    /// indexed with SkillGroup - 1
+    /// </summary>
+    private bool HasSkillGroup => _player.Player.SkillGroup is ESkillGroup.BRANCH_A or ESkillGroup.BRANCH_B;
+
     private void AssignDefaultActiveSkills()
     {
+        if (!HasSkillGroup) return;
+
         for (var i = 0; i < SKILL_COUNT; i++)
         {
             var skill = SkillList[(int)_player.Player.PlayerClass.GetClass(), (byte)_player.Player.SkillGroup - 1, i];
