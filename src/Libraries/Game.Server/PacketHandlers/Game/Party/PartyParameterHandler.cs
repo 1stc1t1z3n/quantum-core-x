@@ -23,13 +23,15 @@ public class PartyParameterHandler : IGamePacketHandler<PartyParameterIn>
         var party = _partyManager.GetPartyByMemberId(player.Player.Id);
         if (party is null || party.LeaderId != player.Player.Id) return Task.CompletedTask;
 
-        _partyManager.SetDistributeMode(party.Id, ctx.Packet.DistributeMode);
+        // The original has two modes: 0 = by level, 1 = equal
+        if (ctx.Packet.DistributeMode > 1) return Task.CompletedTask;
+        party.DistributeMode = ctx.Packet.DistributeMode;
 
         // Broadcast new distribute mode to all members
         var world = player.Map!.World;
-        foreach (var memberId in party.MemberIds)
+        foreach (var m in party.Members)
         {
-            var member = world.GetPlayerByPid(memberId);
+            var member = world.GetPlayerByPid(m.Id);
             member?.Connection.Send(new PartyParameterOut { DistributeMode = ctx.Packet.DistributeMode });
         }
 
