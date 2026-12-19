@@ -288,6 +288,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var host = _world.GetMapHost(PositionX, PositionY);
 
         _logger.LogInformation("Warp!");
+        Connection.WarpPending = true;
         var packet = new Warp
         {
             PositionX = PositionX,

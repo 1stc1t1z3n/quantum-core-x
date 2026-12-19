@@ -91,7 +91,11 @@ public class PacketReader : IPacketReader
             try
             {
                 packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(stream);
-                if (_logger.IsEnabled(LogLevel.Debug))
+                if (packet is ISensitivePacket)
+                {
+                    _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
+                }
+                else if (_logger.IsEnabled(LogLevel.Debug))
                 {
                     packet.Serialize(buffer);
                     var bytes = string.Join("", buffer[..packet.GetSize()].Select(x => x.ToString("X2")));

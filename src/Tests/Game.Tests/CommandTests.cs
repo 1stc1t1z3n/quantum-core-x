@@ -51,6 +51,8 @@ internal sealed class MockedGameConnection : IGameConnection
     public Guid Id { get; }
     public EPhase Phase { get; set; }
     public Task ExecuteTask { get; } = null!;
+    public uint SessionKey { get; set; }
+    public bool WarpPending { get; set; }
 
     public void Close(bool expected = true)
     {

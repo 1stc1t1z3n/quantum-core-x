@@ -6,6 +6,8 @@ using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
+using QuantumCore.Cache;
+using QuantumCore.Caching;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
@@ -21,6 +23,8 @@ public class GameConnection : Connection, IGameConnection
     public string Username { get; set; } = "";
     public IPlayerEntity? Player { get; set; }
     public string Locale { get; set; } = "en";
+    public uint SessionKey { get; set; }
+    public bool WarpPending { get; set; }
 
 
     public GameConnection(IServerBase server, TcpClient client, ILogger<GameConnection> logger,
@@ -72,12 +76,46 @@ public class GameConnection : Connection, IGameConnection
 
 
             await _cacheManager.Server.DelAllAsync($"player:{Player!.Player.Id}");
-            await _cacheManager.DelAsync($"account:token:{Player.Player.AccountId}");
         }
 
-        Server.RemoveConnection(this);
+        await EndSessionAsync();
 
-        // todo enable expiry on auth token
+        Server.RemoveConnection(this);
+    }
+
+    /// <summary>
+    /// Ends the session in any phase. The token was consumed by TokenLogin; only a warp issues it again,
+    /// with a short TTL, so the client can reconnect. Otherwise the account key goes, so auth accepts a new login.
+    /// </summary>
+    private async Task EndSessionAsync()
+    {
+        if (AccountId is not { } accountId || SessionKey == 0)
+        {
+            return;
+        }
+
+        var accountTokenKey = $"account:token:{accountId}";
+        // Auth may already have dropped this session and issued a new key: leave that one alone
+        // ponytail: get-then-act is not atomic; a Lua compare-and-delete if this race ever shows up
+        if (await _cacheManager.Shared.GetAsync<uint>(accountTokenKey) != SessionKey)
+        {
+            return;
+        }
+
+        var selectedPlayerKey = $"account:{accountId}:game:select:selected-player";
+        if (WarpPending)
+        {
+            var tokenKey = $"token:{SessionKey}";
+            await _cacheManager.Server.SetAsync(tokenKey, new Token { Username = Username, AccountId = accountId });
+            await _cacheManager.Server.ExpireAsync(tokenKey, ExpiresIn.ThirtySeconds);
+            await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.ThirtySeconds);
+            await _cacheManager.Server.ExpireAsync(selectedPlayerKey, ExpiresIn.ThirtySeconds);
+        }
+        else
+        {
+            await _cacheManager.Shared.DelAsync(accountTokenKey);
+            await _cacheManager.Server.DelAsync(selectedPlayerKey);
+        }
     }
 
     protected override async Task OnReceiveAsync(IPacketSerializable packet)

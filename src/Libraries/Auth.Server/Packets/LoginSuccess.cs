@@ -4,7 +4,7 @@ namespace QuantumCore.Auth.Packets;
 
 [Packet(0x96, EDirection.OUTGOING)]
 [PacketGenerator]
-public partial class LoginSuccess
+public partial class LoginSuccess : ISensitivePacket
 {
     [Field(0)] public uint Key { get; set; }
     [Field(1)] public byte Result { get; set; }

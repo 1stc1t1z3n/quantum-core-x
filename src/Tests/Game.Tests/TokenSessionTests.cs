@@ -1,0 +1,289 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
+using NSubstitute;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Game.Guild;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
+using QuantumCore.Cache;
+using QuantumCore.Caching;
+using QuantumCore.Caching.InMemory;
+using QuantumCore.Game;
+using QuantumCore.Game.PacketHandlers;
+using QuantumCore.Networking;
+
+namespace Game.Tests;
+
+/// <summary>
+/// Session token lifecycle (S1-13): SEC-12 (a, b) and SEC-13 of docs/qa/matriz-seguranca-e2e.md, against the
+/// in-memory cache (PersistAsync is a no-op there, so "no key without TTL" is asserted on the calls made).
+/// </summary>
+public sealed class TokenSessionTests : IAsyncLifetime
+{
+    private const string USERNAME = "sessao";
+    private const uint KEY = 0xDEADBEEF;
+    private const uint NEW_KEY = 0x0BADF00D;
+    private static readonly Guid AccountId = Guid.Parse("8f0e6d6a-61c4-4c1e-9a43-2a4b8d3e7f10");
+    private static readonly string AccountTokenKey = $"account:token:{AccountId}";
+
+    private readonly InMemoryRedisStore _server = new();
+    private readonly InMemoryRedisStore _shared = new();
+    private readonly IRedisStore _serverSpy;
+    private readonly IRedisStore _sharedSpy;
+    private readonly ICacheManager _cache = Substitute.For<ICacheManager>();
+    private readonly ListLogger<TokenLoginHandler> _handlerLog = new();
+    private readonly ListLogger<GameConnection> _connectionLog = new();
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly List<IDisposable> _disposables = [];
+    private readonly TokenLoginHandler _handler;
+
+    public TokenSessionTests()
+    {
+        _serverSpy = Spy(_server);
+        _sharedSpy = Spy(_shared);
+        _cache.Server.Returns(_serverSpy);
+        _cache.Shared.Returns(_sharedSpy);
+
+        var playerManager = Substitute.For<IPlayerManager>();
+        playerManager.GetPlayersAsync(AccountId).Returns(Task.FromResult(Array.Empty<PlayerData>()));
+        _handler = new TokenLoginHandler(_handlerLog, _cache, Substitute.For<IWorld>(), playerManager,
+            Substitute.For<IGuildManager>());
+    }
+
+    public ValueTask InitializeAsync()
+    {
+        _listener.Start();
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        foreach (var disposable in _disposables)
+        {
+            disposable.Dispose();
+        }
+
+        _listener.Stop();
+        _listener.Dispose();
+        return ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Sec13_SameTokenOnSecondConnectionWhileSessionLive_IsRefusedAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+
+        var second = await NewConnectionAsync();
+        (await LoginAsync(second, KEY)).Should().BeFalse();
+        second.AccountId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Sec12b_TokenReplayAfterClosingInSelect_IsRefusedAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        first.Phase.Should().Be(EPhase.SELECT);
+
+        await first.EndAsync(expected: false);
+
+        (await _server.ExistsAsync($"token:{KEY}")).Should().Be(0);
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0, "auth must accept a new login after leaving");
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Sec12a_TokenReplayAfterLeavingGame_IsRefusedAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        var player = Substitute.For<IPlayerEntity>();
+        player.Player.Returns(new PlayerData { Id = 1, AccountId = AccountId });
+        first.Player = player;
+        first.Phase = EPhase.GAME;
+
+        await first.EndAsync(expected: false);
+
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0);
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task NormalLogin_LeaveAndComeBackWithNewKey_WorksAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        await first.EndAsync(expected: false);
+
+        // LoginRequestHandler answers ALREADY while account:token exists
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0);
+        await IssueTokenAsync(NEW_KEY);
+        (await LoginAsync(await NewConnectionAsync(), NEW_KEY)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Warp_KeepsTokenForTheReconnectOnlyAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        first.WarpPending = true;
+        await first.EndAsync(expected: false);
+
+        // The original client reconnects to the destination core with the same key
+        var afterWarp = await NewConnectionAsync();
+        (await LoginAsync(afterWarp, KEY)).Should().BeTrue();
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse("the reissued key is single use too");
+
+        await afterWarp.EndAsync(expected: false);
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SessionEnd_LeavesNewerKeyFromAuthAloneAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+
+        // Second password login dropped this session and issued a new key before this close ran
+        await IssueTokenAsync(NEW_KEY);
+        await first.EndAsync(expected: false);
+
+        (await _shared.GetAsync<uint>(AccountTokenKey)).Should().Be(NEW_KEY);
+        (await LoginAsync(await NewConnectionAsync(), NEW_KEY)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task NoSessionKeyIsLeftWithoutTtlAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        await LoginAsync(first, KEY);
+        first.WarpPending = true;
+        await first.EndAsync(expected: false);
+        var second = await NewConnectionAsync();
+        await LoginAsync(second, KEY);
+        await second.EndAsync(expected: false);
+
+        foreach (var store in new[] { _serverSpy, _sharedSpy })
+        {
+            var calls = store.ReceivedCalls().Select(c => (c.GetMethodInfo().Name, Key: (string)c.GetArguments()[0]!))
+                .ToArray();
+            calls.Should().NotContain(c => c.Name == nameof(IRedisStore.PersistAsync));
+            foreach (var (_, key) in calls.Where(c => c.Name == nameof(IRedisStore.SetAsync)))
+            {
+                calls.Should().Contain(c => c.Key == key &&
+                                            (c.Name == nameof(IRedisStore.ExpireAsync) ||
+                                             c.Name == nameof(IRedisStore.DelAsync)),
+                    $"{key} must get a TTL or be deleted");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SessionKeyIsNeverLoggedAsync()
+    {
+        // Unknown key, already used key and a key that is not the account's current session
+        await LoginAsync(await NewConnectionAsync(), KEY);
+        await IssueTokenAsync(KEY);
+        await LoginAsync(await NewConnectionAsync(), KEY);
+        await LoginAsync(await NewConnectionAsync(), KEY);
+        await _server.SetAsync($"token:{NEW_KEY}", new Token { Username = USERNAME, AccountId = AccountId });
+        await LoginAsync(await NewConnectionAsync(), NEW_KEY);
+
+        _handlerLog.Messages.Should().HaveCountGreaterThanOrEqualTo(3);
+        foreach (var message in _handlerLog.Messages.Concat(_connectionLog.Messages))
+        {
+            message.Should().NotContain(KEY.ToString()).And.NotContain(NEW_KEY.ToString());
+        }
+
+        // The IN/OUT packet debug logs print only the type of these (PacketReader, Connection)
+        new TokenLogin().Should().BeAssignableTo<ISensitivePacket>();
+    }
+
+    private async Task IssueTokenAsync(uint key)
+    {
+        // Same keys and TTLs as LoginRequestHandler after a successful password check
+        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = AccountId });
+        await _server.ExpireAsync($"token:{key}", ExpiresIn.ThirtySeconds);
+        await _shared.SetAsync(AccountTokenKey, key);
+        await _shared.ExpireAsync(AccountTokenKey, ExpiresIn.ThirtySeconds);
+    }
+
+    private async Task<bool> LoginAsync(TestGameConnection connection, uint key)
+    {
+        await _handler.ExecuteAsync(new GamePacketContext<TokenLogin>
+        {
+            Packet = new TokenLogin { Username = USERNAME, Key = key }, Connection = connection
+        }, TestContext.Current.CancellationToken);
+        return connection.SessionKey == key;
+    }
+
+    private async Task<TestGameConnection> NewConnectionAsync()
+    {
+        var client = new TcpClient();
+        _disposables.Add(client);
+        var accept = _listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+        await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, TestContext.Current.CancellationToken);
+        var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
+            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache);
+        _disposables.Add(connection);
+        return connection;
+    }
+
+#pragma warning disable CA2012 // ValueTask results are returned to the caller, not stored
+    private static IRedisStore Spy(InMemoryRedisStore real)
+    {
+        var spy = Substitute.For<IRedisStore>();
+        spy.ExistsAsync(Arg.Any<string>()).Returns(c => real.ExistsAsync(c.Arg<string>()));
+        spy.GetAsync<Token>(Arg.Any<string>()).Returns(c => real.GetAsync<Token>(c.Arg<string>()));
+        spy.GetAsync<uint>(Arg.Any<string>()).Returns(c => real.GetAsync<uint>(c.Arg<string>()));
+        spy.SetAsync(Arg.Any<string>(), Arg.Any<object>())
+            .Returns(c => real.SetAsync(c.ArgAt<string>(0), c.ArgAt<object>(1)));
+        spy.ExpireAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
+            .Returns(c => real.ExpireAsync(c.ArgAt<string>(0), c.ArgAt<TimeSpan>(1)));
+        spy.DelAsync(Arg.Any<string>()).Returns(c => real.DelAsync(c.Arg<string>()));
+        spy.PersistAsync(Arg.Any<string>()).Returns(c => real.PersistAsync(c.Arg<string>()));
+        spy.DelAllAsync(Arg.Any<string>()).Returns(c => real.DelAllAsync(c.Arg<string>()));
+        return spy;
+    }
+#pragma warning restore CA2012
+
+    private sealed class TestGameConnection(
+        IServerBase server,
+        TcpClient client,
+        ILogger<GameConnection> logger,
+        IWorld world,
+        IPacketReader packetReader,
+        ICacheManager cacheManager)
+        : GameConnection(server, client, logger, world, packetReader, cacheManager)
+    {
+        public Task EndAsync(bool expected) => OnCloseAsync(expected);
+    }
+}
+
+internal sealed class ListLogger<T> : ILogger<T>
+{
+    public ConcurrentQueue<string> Messages { get; } = new();
+
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        Messages.Enqueue(formatter(state, exception));
+    }
+}

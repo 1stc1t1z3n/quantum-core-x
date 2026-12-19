@@ -36,8 +36,9 @@ public class InMemoryRedisStore : IRedisStore
 
     public ValueTask<long> DelAsync(string key)
     {
-        _dict.Remove(key);
-        return ValueTask.FromResult(1L);
+        // Like Redis: 0 when there was nothing (or only an expired entry) to delete
+        var deleted = _dict.Remove(key, out var value) && (value.Expiry is null || value.Expiry >= DateTime.UtcNow);
+        return ValueTask.FromResult(deleted ? 1L : 0L);
     }
 
     public ValueTask<string> SetAsync(string key, object item)
