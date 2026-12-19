@@ -67,6 +67,10 @@ aqui só se descreve, regra 9):
    leitura do source, o binário do Ulthar v2 deve funcionar com o nosso servidor tal como está.
    Isto corrige a suposição do PR #7 ("o client espera a troca de chaves"): falta confirmar com o
    binário real no S0-02.
+   Nota para o S0-02: o CG 0xFC (`TIME_SYNC`, que o original aceita em todas as fases depois do
+   handshake) não está registado no nosso servidor, por isso hoje um 0xFC é header desconhecido e a
+   ligação fecha. A captura deve dizer se o binário do Ulthar v2 o manda; se sim, regista-se com
+   `[PacketPhase]` em todas as fases, como o handshake.
 6. O byte de sequência vem de uma tabela fixa de 32 768 bytes embutida no client e no servidor
    originais, e é ligado pelo root Python (`net.SetPacketSequenceMode`). O servidor original fecha
    a ligação se o byte não bater com a posição esperada da tabela.

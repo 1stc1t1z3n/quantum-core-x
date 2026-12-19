@@ -79,5 +79,7 @@ public static class SingleHost
         await gameDb.Database.MigrateAsync(cancellationToken);
         await gameDb.RevokeSeedOperatorOutsideDevelopmentAsync(cancellationToken);
         await accountDb.Database.MigrateAsync(cancellationToken);
+        await accountDb.LockSeedAccountOutsideDevelopmentAsync(
+            serviceScope.ServiceProvider.GetRequiredService<IHostEnvironment>(), cancellationToken);
     }
 }

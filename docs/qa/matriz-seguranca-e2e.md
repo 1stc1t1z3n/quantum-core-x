@@ -42,7 +42,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
    `admin`) com a personagem `Admin`, `Id = 1` (`src/Data/Game.Persistence/Entities/Player.cs`), e a seed
    `PermUser` (`src/Data/Game.Persistence/Entities/PermUser.cs`) dá o grupo `Operator` ao `PlayerId = 1`.
    Desde o S1-19 (PR #18), o arranque fora de Development tira-lhe esse grupo
-   (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, também no `SingleHost.MigrateAsync`). O
+   (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, também no `SingleHost.MigrateAsync`), e desde
+   o S1-30 (PR #29) também bloqueia a conta `admin` (`LockSeedAccountOutsideDevelopmentAsync`). O
    `TestServer` do `Tests/E2E` arranca em Development, por isso lá o `Admin` continua GM. Numa BD SQLite nova,
    as personagens que os bots criam começam no PID 2 e não têm grupos (verificado no `Tests/E2E`, S0-05). Para
    ter um GM de controlo (útil para dar itens e ouro), um bot entra com a conta `admin` e seleciona `Admin`; os
