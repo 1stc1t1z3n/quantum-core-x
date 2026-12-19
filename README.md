@@ -1,82 +1,78 @@
-# Quantum Core X
-<!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/github/contributors/meikellp/quantum-core-x)](#contributors)
-<!-- ALL-CONTRIBUTORS-BADGE:END -->
-[![.NET Pipeline](https://github.com/MeikelLP/quantum-core-x/actions/workflows/dotnet-pipeline.yml/badge.svg)](https://github.com/MeikelLP/quantum-core-x/actions/workflows/dotnet-pipeline.yml)
-[![Discord](https://img.shields.io/discord/702273847386439790?logo=discord&logoColor=white&label=Discord)](https://discord.gg/QAvu7Q9hmn)
+# QuantumCore PT
 
-**QCX** (Quantum Core X) is an open source implementation of the Metin2 server.
+Servidor de Metin2 em C#/.NET 11, fork do [Quantum Core X](https://github.com/MeikelLP/quantum-core-x)
+(QCX). O objetivo é o servidor mais estável e justo da cena, feito para jogadores lusófonos:
+old-school no conteúdo, moderno na experiência, sem rollbacks, sem dupes e com anti-cheat no servidor.
 
-This project is a fork of [QuantumCore C#](https://gitlab.com/quantum-core/core-dotnet/) and will not be backward compatible. This fork has the goal to extend from what has already been implemented and make the project as maintainable and modern as possible while also implementing more and more of the missing features.
+*Metin2 server emulator in modern C#, fork of Quantum Core X focused on stability, server-side
+anti-cheat and Portuguese-speaking players.*
 
-Metin2, and all Metin2 art, images, and lore are copyrighted by [Webzen](http://webzen.com/ "Webzen").
+> Metin2 e toda a sua arte, imagens e lore pertencem à [Webzen](http://webzen.com/).
+> Este repositório não contém assets nem source do jogo original.
 
-## Getting Started
+## Estado
 
-You can either
+Fase 0 (Fundações). O fork está atualizado com o upstream (dez. 2026); build com `-warnaserror`
+e 240/240 testes verdes, incluindo os testes com Docker (MySQL, PostgreSQL, Redis).
 
-* be a [**developer**](docs/docs/Getting%20Started/developer.md) and help develop QCX or
-* be a [**user**](docs/docs/Getting%20Started/user.md) and setup your own instance of QCX
+O que já existe (herdado do QCX): login/auth, seleção de personagem, mapas e spawns, movimento,
+combate básico, skills e affects, itens/inventário/equipamento, lojas de NPC, drops, guildas,
+quests simples, comandos de GM, métricas (Prometheus/OpenTelemetry), SQLite/MySQL/PostgreSQL,
+Redis/Valkey ou cache em memória, Aspire.
 
-## Maintainers
+O que vem a seguir: núcleo multiplayer sem corridas (uma só thread de simulação, persistência
+write-behind), client headless e testes E2E/de carga, depois paridade com o clássico (trocas,
+lojas privadas, melhorar itens, armazém, quests, dungeons).
 
-This project is currently maintained by:
+## Roadmap
 
-* [MeikelLP](https://github.com/MeikelLP)
+| Fase | Objetivo | Duração | Estado |
+|---|---|---|---|
+| 0. Fundações | Merge do upstream verde, CI no fork, client headless, 8 cenários E2E, linha de base de carga | 2 semanas | 🟡 em curso |
+| 1. Núcleo multiplayer | Uma só thread de simulação, fila de entrada por ligação, persistência write-behind, validação de movimento. Meta: 500 bots num canal durante 1 h, tick p99 < 20 ms, 0 dupes | 4–6 semanas | ⚪ |
+| 2. Paridade com o clássico | Trocas e lojas privadas, melhorar itens e bónus, armazém e amigos, motor de quests, dungeons, guerras de guilda e de reinos, cavalos, pesca e mineração | 8–12 semanas | ⚪ |
+| 3. Operação e anti-cheat | Validação de ataque e cooldowns, deteção de bots, painel de GM com auditoria, backups com restauro testado | em paralelo com a 2 | ⚪ |
+| 4. Qualidade de vida | Filtro de pickup, procura de lojas, lojas offline, teleporte, wiki no jogo, arenas e torneios, battle pass sem vantagens de combate | 4–6 semanas | ⚪ |
+| 5. Lançamento | Beta fechado PT (50–100 jogadores), beta aberto, lançamento | — | ⚪ |
 
-## Contributors
+Detalhe, metas e riscos no [ROADMAP.md](docs/plan/ROADMAP.md); tarefas no [BACKLOG.md](docs/plan/BACKLOG.md).
 
-<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
-<!-- prettier-ignore-start -->
-<!-- markdownlint-disable -->
-<table>
-  <tbody>
-    <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/MeikelLP"><img src="https://avatars.githubusercontent.com/u/11669846?v=4?s=100" width="100px;" alt="Meikel Philipp"/><br /><sub><b>Meikel Philipp</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=MeikelLP" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/Jafah"><img src="https://avatars.githubusercontent.com/u/130060170?v=4?s=100" width="100px;" alt="Jafah"/><br /><sub><b>Jafah</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=Jafah" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/uutkukorkmaz"><img src="https://avatars.githubusercontent.com/u/19177587?v=4?s=100" width="100px;" alt="uutkukorkmaz"/><br /><sub><b>uutkukorkmaz</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=uutkukorkmaz" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://www.linkedin.com/in/merlin-brandes-42328717a/"><img src="https://avatars.githubusercontent.com/u/14237330?v=4?s=100" width="100px;" alt="Merlin"/><br /><sub><b>Merlin</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=FatalMerlin" title="Documentation">📖</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/arves100"><img src="https://avatars.githubusercontent.com/u/4847635?v=4?s=100" width="100px;" alt="Arves100"/><br /><sub><b>Arves100</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=arves100" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/NoFr1ends"><img src="https://avatars.githubusercontent.com/u/6075580?v=4?s=100" width="100px;" alt="Lynx"/><br /><sub><b>Lynx</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=NoFr1ends" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://brixxhub.com/"><img src="https://avatars.githubusercontent.com/u/59138066?v=4?s=100" width="100px;" alt="Arichikurumo"/><br /><sub><b>Arichikurumo</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=Arichikurumo" title="Tests">⚠️</a></td>
-    </tr>
-    <tr>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/andreionoie"><img src="https://avatars.githubusercontent.com/u/44656658?v=4?s=100" width="100px;" alt="Andrei Onoie"/><br /><sub><b>Andrei Onoie</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=andreionoie" title="Code">💻</a></td>
-      <td align="center" valign="top" width="14.28%"><a href="https://github.com/efehanbirinci6155"><img src="https://avatars.githubusercontent.com/u/183660341?v=4?s=100" width="100px;" alt="efehanbirinci6155"/><br /><sub><b>efehanbirinci6155</b></sub></a><br /><a href="https://github.com/MeikelLP/quantum-core-x/commits?author=efehanbirinci6155" title="Code">💻</a></td>
-    </tr>
-  </tbody>
-</table>
+## Plano
 
-<!-- markdownlint-restore -->
-<!-- prettier-ignore-end -->
+- [Roadmap](docs/plan/ROADMAP.md): posicionamento, fases e riscos
+- [Backlog](docs/plan/BACKLOG.md): sprints e estado de cada item
+- [ADR-001: modelo de execução](docs/plan/ADR-001-modelo-de-execucao.md)
+- [Testes headless](docs/plan/TESTES-HEADLESS.md)
 
-<!-- ALL-CONTRIBUTORS-LIST:END -->
+## Começar
 
-## Community and contributing
-To get started contributing to the project, see the [contributing guide](CONTRIBUTING.md).
+Requisitos: [.NET SDK 11](https://dotnet.microsoft.com/download) e, para os testes de
+integração e o Aspire, Docker.
 
-To get in touch with the developers, the best way is to join our [Discord server](https://discord.gg/6VhbYxX).
+```bash
+cd src
+dotnet build QuantumCore.slnx -warnaserror
+dotnet test QuantumCore.slnx
+dotnet run --project Executables/Single     # auth + game num só processo, cache em memória
+dotnet run AppHost/apphost.cs               # Aspire: MySQL + Valkey + auth + game
+```
 
-### References
+Guias do upstream: [developer](docs/docs/Getting%20Started/developer.md) ·
+[user](docs/docs/Getting%20Started/user.md) · [documentação do QCX](https://meikellp.github.io/quantum-core-x/).
 
-* [open-mt2](https://github.com/willianmarquess/open-mt2)
+## Contribuir
 
-### Recommended IDE
+Ver [CONTRIBUTING.md](CONTRIBUTING.md). As regras técnicas do fork (uma só thread no estado do
+mundo, nada de I/O no tick, o servidor não confia no client, testes obrigatórios) estão no
+[CLAUDE.md](CLAUDE.md). Melhorias ao núcleo são propostas também ao upstream.
 
-Jetbrains Rider is free as of 2024-10-24 so we recommend it as IDE for this project.
+## Créditos
 
-<img src="https://resources.jetbrains.com/storage/products/company/brand/logos/Rider.png" alt="Rider logo." height="100px">
+- [Quantum Core X](https://github.com/MeikelLP/quantum-core-x) de [MeikelLP](https://github.com/MeikelLP)
+  e [contribuidores](https://github.com/MeikelLP/quantum-core-x#contributors), que por sua vez é
+  fork do [QuantumCore C#](https://gitlab.com/quantum-core/core-dotnet/)
+- Referência: [open-mt2](https://github.com/willianmarquess/open-mt2)
 
-## Copyright
-License: **Mozilla Public License 2.0**
+## Licença
 
-For more details see [LICENSE](LICENSE)
-                        
-## Stargazers over time
-<a href="https://star-history.dera.page/#MeikelLP/quantum-core-x">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://star-history.dera.page/svg?repos=MeikelLP/quantum-core-x&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://star-history.dera.page/svg?repos=MeikelLP/quantum-core-x" />
-   <img alt="Star History Chart" src="https://star-history.dera.page/svg?repos=MeikelLP/quantum-core-x" />
- </picture>
-</a>
+[Mozilla Public License 2.0](LICENSE), como o upstream.

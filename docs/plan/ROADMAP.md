@@ -1,11 +1,12 @@
 # Roadmap — QuantumCore PT
 
-Última revisão: 19 dez. 2026. Dono: `producer` (com o `tech-lead` e o `game-designer`).
+Última revisão: 19 dez. 2026 (com a investigação ao upstream e ao open-mt2). Dono: `producer` (com o `tech-lead` e o `game-designer`).
 
 ## 1. Onde estamos
 
-- Fork do quantum-core-x atualizado com o upstream (branch `merge/upstream-2026-12`, ainda
-  por compilar e testar no PC).
+- Fork do quantum-core-x atualizado com o upstream (branch `merge/upstream-2026-12`): build
+  com `-warnaserror` e 240/240 testes verdes, incluindo Testcontainers (19 dez. 2026).
+  Falta CI no fork (S0-03) e o merge para `main` (S0-07).
 - O que já existe: login/auth, seleção de personagem, mapas e spawns, movimento, combate básico,
   skills e affects, itens/inventário/equipamento, lojas de NPC, drops e pickup, party, whisper,
   guildas, PvP por comando, quests simples, comandos de GM, métricas (Prometheus/OpenTelemetry),
@@ -27,6 +28,19 @@ procura de lojas, lojas offline, filtro de pickup, painel de teleporte, wiki no 
 temporizador, inventário especial e stacks grandes, battle pass, arenas 1v1/5v5 e torneios.
 Pontos fracos: instabilidade, rollbacks, staff pouco transparente, servidores que fecham ao fim
 de meses e anti-cheat fraco (a maior parte corre o mesmo source C++ antigo).
+
+**Outros emuladores abertos** (investigação de 19 dez. 2026):
+
+- **Quantum Core X (upstream).** Roadmap na [issue #98](https://github.com/MeikelLP/quantum-core-x/issues/98):
+  v0.2 quests Lua, v0.3 metins/pets/montadas, v0.4 social (amigos, grupos, lojas privadas,
+  armazém), v0.5 cavalos e polimorfia, v1.0 dungeons e troca de canal. Trabalho humano lento
+  (quase só atualizações de dependências) e poucos PRs externos aceites. As corridas entre rede
+  e tick estão diagnosticadas (#385, #399, #400, #363) mas por resolver: o maintainer quer
+  domínio primeiro e desempenho depois (#401). O nosso ADR-001 resolve exatamente isto.
+- **[open-mt2](https://github.com/willianmarquess/open-mt2)** (Node.js/TypeScript, GPL-3.0).
+  Uma só thread com tick a 20 Hz, pacotes em série por ligação; já tem lojas privadas, cavalos e
+  metins. Parado desde ago. 2026. O que aproveitamos: os testes de segurança como integração
+  (S0-08), o limite do buffer de receção (S1-06) e a auditoria de fórmulas face ao original (S2-05).
 
 ## 3. Como ganhamos (posicionamento)
 
@@ -86,6 +100,6 @@ Beta fechado PT (50–100 jogadores) → beta aberto → lançamento com evento 
 |---|---|---|
 | **Propriedade intelectual.** O Metin2 e todos os seus assets pertencem à Webzen; a Gameforge já mandou fechar servidores privados (ex.: Rubinum, julho 2019). | Fecho do servidor | Não sou advogado: vale a pena falar com um antes do lançamento. Pelo lado técnico: nada de assets nem source vazado no repo, engine genérica o suficiente para no futuro correr conteúdo original. |
 | Licença MPL-2.0 do quantum-core-x | Obrigação de publicar alterações aos ficheiros MPL se distribuirmos o servidor | Manter o fork público, contribuir upstream |
-| Divergência do upstream | Merges cada vez mais caros | Merge mensal; propor ao upstream as melhorias de núcleo |
+| Divergência do upstream | Merges cada vez mais caros | Merge mensal; propor ao upstream as melhorias de núcleo (S1-07, a começar pelo ADR-001 nas issues #385/#399) |
 | Equipa de uma pessoa + agentes | Ritmo e revisão | Sprints pequenos, tudo testado automaticamente, `code-reviewer` obrigatório |
 | Client antigo com limitações | Funcionalidades bloqueadas | `client-engineer` mapeia o que o client suporta antes de cada spec |
