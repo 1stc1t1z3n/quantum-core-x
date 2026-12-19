@@ -20,6 +20,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Core.Event;
 
 namespace Game.Tests;
 
@@ -64,6 +65,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
                 ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(IFileProvider), _ => Substitute.For<IFileProvider>(),
                 ServiceLifetime.Singleton))
+            .AddSingleton<EventSystem>()
             .BuildServiceProvider();
 
         _scope = _services.CreateAsyncScope();
