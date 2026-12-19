@@ -18,9 +18,11 @@ Achado do S0-04 (PR #7): o nosso servidor **não encripta nada**.
   `TokenLoginHandler` apaga-o ao aceitar (`DelAsync`, só quem apaga fica com a sessão) e o fim da
   sessão, em qualquer fase, apaga `account:token`. Para não partir as transições entre cores, o
   `Warp` volta a emitir a mesma chave (30 s, uso único) **antes** de mandar o pacote
-  (`SessionKeys.ReissueSessionKeyForWarpAsync`). Continua sem verificação de IP
-  (`// todo verify ip address`): quem capturar chave e username pode roubar a sessão (não abrir uma
-  segunda) dentro dos 30 s do login ou de um warp.
+  (`SessionKeys.ReissueSessionKeyForWarpAsync`). Desde o S1-21 o token também fica ligado ao IP do
+  socket que fez login na auth (IPv4 mapeado em IPv6 normalizado; sem cabeçalhos de proxy, que o client
+  não envia), e o `Warp` reemite-o com o IP da mesma ligação: um `TokenLogin` de outro IP é recusado
+  antes de a chave ser consumida. Quem estiver atrás do mesmo NAT que a vítima continua a poder usar
+  uma chave capturada dentro dos 30 s do login ou de um warp; isso só a opção B fecha.
 - Os logs também expõem segredos, hoje, independentemente da cifra (regra 8): os logs de debug
   `IN:`/`OUT:` (`PacketReader.cs`, cerca das linhas 94-100, e `Connection.cs`, cerca das 172-177)
   serializam o pacote inteiro em JSON, com a password do `LoginRequest` e os tokens do `TokenLogin`
@@ -169,7 +171,7 @@ mesmo patch, com a versão do client incrementada.
      registar o `validSession` e o `ToString()` do `TokenLogin` deixa de incluir o `Key`
      (regra 8; feito no S1-13);
    - token de uso único, invalidado ao desligar e reemitido pelo `Warp` antes de o pacote sair
-     (feito no S1-13); falta ligá-lo ao IP;
+     (feito no S1-13) e ligado ao IP da ligação (feito no S1-21);
    - limite de tentativas por IP e por conta, contando também os `TokenLogin` inválidos (hoje cada
      um só fecha a ligação).
 3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. É a

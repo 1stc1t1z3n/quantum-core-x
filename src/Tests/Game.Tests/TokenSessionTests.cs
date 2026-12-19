@@ -213,6 +213,48 @@ public sealed class TokenSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task S121_TokenFromAnotherIp_IsRefusedAndNotBurnedAsync()
+    {
+        // Auth saw the client at 198.51.100.7; the TokenLogin comes from 127.0.0.1
+        await IssueTokenAsync(KEY, ip: "198.51.100.7");
+
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+        (await _server.ExistsAsync($"token:{KEY}")).Should().Be(1, "the owner can still use it");
+    }
+
+    [Fact]
+    public async Task S121_IPv4MappedAddressOnDualStackListener_MatchesTheIPv4OfAuthAsync()
+    {
+        await IssueTokenAsync(KEY);
+        using var dualStack = new TcpListener(IPAddress.IPv6Any, 0);
+        dualStack.Server.DualMode = true;
+        dualStack.Start();
+        using var client = new TcpClient(AddressFamily.InterNetwork);
+        var accept = dualStack.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)dualStack.LocalEndpoint).Port,
+            TestContext.Current.CancellationToken);
+        var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
+            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache);
+        _disposables.Add(connection);
+
+        connection.RemoteIpAddress.Should().Be(IPAddress.Loopback);
+        (await LoginAsync(connection, KEY)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task S121_WarpReissue_KeepsTheClientIpAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+
+        await _cache.ReissueSessionKeyForWarpAsync(first);
+
+        (await _server.GetAsync<Token>($"token:{KEY}")).Ip.Should().Be("127.0.0.1");
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task SessionKeyIsNeverLoggedAsync()
     {
         // Unknown key, already used key and a key that is not the account's current session
@@ -220,7 +262,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         await IssueTokenAsync(KEY);
         await LoginAsync(await NewConnectionAsync(), KEY);
         await LoginAsync(await NewConnectionAsync(), KEY);
-        await _server.SetAsync($"token:{NEW_KEY}", new Token { Username = USERNAME, AccountId = AccountId });
+        await _server.SetAsync($"token:{NEW_KEY}", new Token { Username = USERNAME, AccountId = AccountId, Ip = "127.0.0.1" });
         await LoginAsync(await NewConnectionAsync(), NEW_KEY);
 
         _handlerLog.Messages.Should().HaveCountGreaterThanOrEqualTo(3);
@@ -233,10 +275,10 @@ public sealed class TokenSessionTests : IAsyncLifetime
         new TokenLogin().Should().BeAssignableTo<ISensitivePacket>();
     }
 
-    private async Task IssueTokenAsync(uint key)
+    private async Task IssueTokenAsync(uint key, string ip = "127.0.0.1")
     {
-        // Same keys and TTLs as LoginRequestHandler after a successful password check
-        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = AccountId });
+        // Same keys and TTLs as LoginRequestHandler after a successful password check (the bots connect from loopback)
+        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = AccountId, Ip = ip });
         await _server.ExpireAsync($"token:{key}", ExpiresIn.ThirtySeconds);
         await _shared.SetAsync(AccountTokenKey, key);
         await _shared.ExpireAsync(AccountTokenKey, ExpiresIn.ThirtySeconds);
