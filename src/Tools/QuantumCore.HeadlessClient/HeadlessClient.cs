@@ -1,0 +1,238 @@
+using System.Diagnostics;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Packets;
+using QuantumCore.Auth;
+using QuantumCore.Auth.Packets;
+using QuantumCore.Core.Packets;
+using QuantumCore.Extensions;
+using QuantumCore.Game;
+using QuantumCore.Networking;
+
+namespace QuantumCore.HeadlessClient;
+
+/// <summary>
+/// A bot that speaks the protocol of our server like the real client: auth login, token login on the game
+/// server, character create/select and entering the game. See docs/plan/TESTES-HEADLESS.md.
+/// </summary>
+public sealed class HeadlessClient : IAsyncDisposable
+{
+    /// <summary>Game port of <c>Executables/Single</c>, used when no game endpoint is given</summary>
+    public const int DefaultGamePort = 13001;
+
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
+
+    // Same packet locations and reader as the server, with the direction flipped
+    private static readonly ServiceProvider PacketServices = new ServiceCollection()
+        .AddLogging()
+        .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+        .AddSingleton<IHostEnvironment>(new HostingEnvironment { EnvironmentName = Environments.Production })
+        .AddPacketProvider<AuthPacketLocationProvider>(HostingOptions.MODE_AUTH, EDirection.OUTGOING)
+        .AddPacketProvider<GamePacketLocationProvider>(HostingOptions.MODE_GAME, EDirection.OUTGOING)
+        .BuildServiceProvider();
+
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly List<PacketLogEntry> _log = [];
+    private readonly TimeSpan _timeout;
+    private PacketConnection? _game;
+
+    public string Username { get; }
+
+    /// <summary>Character list as the game server sent it after the token login</summary>
+    public Characters Characters { get; private set; } = new();
+
+    /// <summary>Empire the game server sent after the token login</summary>
+    public EEmpire AccountEmpire { get; private set; }
+
+    /// <summary>Every packet sent and received on the auth and game connections, in order</summary>
+    public IReadOnlyList<PacketLogEntry> PacketLog
+    {
+        get
+        {
+            lock (_log)
+            {
+                return _log.ToArray();
+            }
+        }
+    }
+
+    private PacketConnection Game => _game ?? throw new InvalidOperationException("Not connected to the game");
+
+    private HeadlessClient(string username, TimeSpan timeout)
+    {
+        Username = username;
+        _timeout = timeout;
+    }
+
+    /// <summary>
+    /// Logs in on the auth server, connects to the game server with the token and waits for the character list.
+    /// </summary>
+    /// <param name="auth">Auth server endpoint</param>
+    /// <param name="game">Game server endpoint; defaults to the auth address with <see cref="DefaultGamePort"/></param>
+    /// <param name="username">Test account</param>
+    /// <param name="password">Test account password (never logged)</param>
+    /// <param name="timeout">Timeout for each step; defaults to <see cref="DefaultTimeout"/></param>
+    /// <param name="cancellationToken"></param>
+    public static async Task<HeadlessClient> ConnectAsync(IPEndPoint auth, IPEndPoint? game, string username,
+        string password, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(auth);
+        ArgumentNullException.ThrowIfNull(username);
+        ArgumentNullException.ThrowIfNull(password);
+        var client = new HeadlessClient(username, timeout ?? DefaultTimeout);
+        try
+        {
+            await client.LoginAsync(auth, game ?? new IPEndPoint(auth.Address, DefaultGamePort), password,
+                cancellationToken);
+            return client;
+        }
+        catch
+        {
+            await client.DisposeAsync();
+            throw;
+        }
+    }
+
+    private async Task LoginAsync(IPEndPoint authEndpoint, IPEndPoint gameEndpoint, string password,
+        CancellationToken cancellationToken)
+    {
+        // The client sends a 128-bit XTEA key with the login. Our server reads and ignores it: no traffic is
+        // encrypted (see the PR of S0-04), so the key only fills the field like the real client does.
+        var xteaKey = new uint[4];
+        RandomNumberGenerator.Fill(MemoryMarshal.AsBytes(xteaKey.AsSpan()));
+
+        uint token;
+        await using (var auth = await ConnectAsync("auth", authEndpoint, HostingOptions.MODE_AUTH, cancellationToken))
+        {
+            await auth.WaitForAsync<GcPhase>(p => p.Phase == EPhase.AUTH, _timeout, cancellationToken);
+            await auth.SendAsync(new LoginRequest { Username = Username, Password = password, EncryptKey = xteaKey },
+                cancellationToken);
+            var reply = await auth.WaitForAsync<object>(p => p is LoginSuccess or LoginFailed,
+                _timeout, cancellationToken);
+            if (reply is LoginFailed failed)
+            {
+                throw new InvalidOperationException($"Login of {Username} failed: {failed.Status}");
+            }
+
+            token = ((LoginSuccess)reply).Key;
+        }
+
+        _game = await ConnectAsync("game", gameEndpoint, HostingOptions.MODE_GAME, cancellationToken);
+        await _game.WaitForAsync<GcPhase>(p => p.Phase == EPhase.LOGIN, _timeout, cancellationToken);
+        await _game.SendAsync(new TokenLogin { Username = Username, Key = token, Xteakeys = xteaKey },
+            cancellationToken);
+        AccountEmpire = (await _game.WaitForAsync<Empire>(null, _timeout, cancellationToken)).EmpireId;
+        Characters = await _game.WaitForAsync<Characters>(null, _timeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// Selects the character called <paramref name="name"/>, creating it in the first free slot if the account
+    /// does not have it. Returns once the server is in the loading phase.
+    /// For a new account the empire sent is <see cref="AccountEmpire"/>; send another <see cref="API.Packets.Empire"/>
+    /// before this call to choose a different one.
+    /// </summary>
+    public async Task<Character> CreateOrSelectCharacterAsync(string name, EPlayerClassGendered playerClass,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var list = Characters.CharacterList;
+        var slot = Array.FindIndex(list, c => c.Id != 0 && c.Name == name);
+        if (slot < 0)
+        {
+            slot = Array.FindIndex(list, c => c.Id == 0);
+            if (slot < 0)
+            {
+                throw new InvalidOperationException($"Account {Username} has no free character slot");
+            }
+
+            if (list.All(c => c.Id == 0))
+            {
+                // like the empire selection screen of a new account
+                await Game.SendAsync(new Empire { EmpireId = AccountEmpire }, cancellationToken);
+            }
+
+            await Game.SendAsync(new CreateCharacter { Slot = (byte)slot, Name = name, Class = playerClass },
+                cancellationToken);
+            var reply = await Game.WaitForAsync<object>(
+                p => p is CreateCharacterSuccess or CreateCharacterFailure, _timeout, cancellationToken);
+            if (reply is CreateCharacterFailure failure)
+            {
+                throw new InvalidOperationException($"Creating character {name} failed (error {failure.Error})");
+            }
+
+            var success = (CreateCharacterSuccess)reply;
+            slot = success.Slot;
+            list[slot] = success.Character;
+        }
+
+        await Game.SendAsync(new SelectCharacter { Slot = (byte)slot }, cancellationToken);
+        await Game.WaitForAsync<GcPhase>(p => p.Phase == EPhase.LOADING, _timeout, cancellationToken);
+        return list[slot];
+    }
+
+    /// <summary>Sends <see cref="EnterGame"/> and waits until the server is in the game phase</summary>
+    public async Task EnterGameAsync(CancellationToken cancellationToken = default)
+    {
+        await Game.SendAsync(new EnterGame(), cancellationToken);
+        await Game.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, _timeout, cancellationToken);
+    }
+
+    /// <summary>Sends any client packet on the game connection</summary>
+    public Task SendAsync<T>(T packet, CancellationToken cancellationToken = default) where T : IPacketSerializable
+    {
+        return Game.SendAsync(packet, cancellationToken);
+    }
+
+    /// <inheritdoc cref="PacketConnection.WaitForAsync{T}"/>
+    public Task<T> WaitForAsync<T>(Func<T, bool>? predicate, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        return Game.WaitForAsync(predicate, timeout, cancellationToken);
+    }
+
+    /// <summary>Reader for the packets the auth (<see cref="HostingOptions.MODE_AUTH"/>) or game server sends</summary>
+    internal static IPacketReader GetPacketReader(string mode) =>
+        PacketServices.GetRequiredKeyedService<IPacketReader>(mode);
+
+    private Task<PacketConnection> ConnectAsync(string name, IPEndPoint endpoint, string mode,
+        CancellationToken cancellationToken)
+    {
+        return PacketConnection.ConnectAsync(name, endpoint, GetPacketReader(mode), Log, _timeout, cancellationToken);
+    }
+
+    private void Log(PacketConnection connection, bool sent, object packet)
+    {
+        if (packet is LoginRequest login)
+        {
+            // never keep the password or the key in the log
+            packet = new LoginRequest { Username = login.Username, Password = "***" };
+        }
+
+        lock (_log)
+        {
+            _log.Add(new PacketLogEntry(_clock.Elapsed, connection.Name, sent, packet));
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_game is not null)
+        {
+            await _game.DisposeAsync();
+        }
+    }
+}
+
+/// <summary>One packet of <see cref="HeadlessClient.PacketLog"/></summary>
+public readonly record struct PacketLogEntry(TimeSpan Time, string Connection, bool Sent, object Packet)
+{
+    public override string ToString() =>
+        $"{Time.TotalMilliseconds,7:0} ms {Connection} {(Sent ? ">>" : "<<")} {Packet.GetType().Name}";
+}
