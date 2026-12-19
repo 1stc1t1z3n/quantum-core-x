@@ -24,6 +24,9 @@ public readonly record struct SkillFormulaVariables
     public double MaxHp { get; init; }
     public double MaxSp { get; init; }
     public double MaxV { get; init; }
+
+    /// <summary>Current SP (or HP for skills paid with HP); only SP cost formulas use it.</summary>
+    public double V { get; init; }
     public double Chain { get; init; }
     public double HorseLevel { get; init; }
 }
@@ -230,6 +233,7 @@ public static class SkillFormula
             "maxhp" => _vars.MaxHp,
             "maxsp" => _vars.MaxSp,
             "maxv" => _vars.MaxV,
+            "v" => _vars.V,
             "chain" => _vars.Chain,
             "horse_level" => _vars.HorseLevel,
             _ => Fail()
