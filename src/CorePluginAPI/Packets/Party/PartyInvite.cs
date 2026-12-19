@@ -6,5 +6,5 @@ namespace QuantumCore.API.Packets.Party;
 [PacketGenerator]
 public partial class PartyInvite
 {
-    [Field(0)] public uint LeaderPid { get; set; }
+    [Field(0)] public uint LeaderVid { get; set; }
 }

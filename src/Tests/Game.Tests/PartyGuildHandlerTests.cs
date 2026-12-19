@@ -36,14 +36,15 @@ public class PartyGuildHandlerTests
     }
 
     [Fact]
-    public async Task InviteAnswer_Accept_FormsPartyByPidAsync()
+    public async Task InviteAnswer_Accept_FormsPartyAsync()
     {
+        // Like the original protocol: the client answers with the leader's VID; the party is kept by PID
         var leader = Player(pid: 100, vid: 7);
         var invitee = Player(pid: 200, vid: 8);
         _parties.SetPendingInvite(invitee.Player.Id, leader.Player.Id);
 
         await new PartyInviteAnswerHandler(_parties).ExecuteAsync(
-            new GamePacketContext<PartyInviteAnswer>(new PartyInviteAnswer { LeaderPid = 100, Accept = 1 },
+            new GamePacketContext<PartyInviteAnswer>(new PartyInviteAnswer { LeaderVid = 7, Accept = 1 },
                 invitee.Connection), TestContext.Current.CancellationToken);
 
         var party = _parties.GetPartyByMemberId(200);
