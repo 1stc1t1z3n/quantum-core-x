@@ -27,7 +27,7 @@ public sealed class ShopTests(TestServer server) : IClassFixture<TestServer>
         var (bot, _) = await server.EnterGameAsync("comprador", "Comprador", ct);
         await using var _ = bot;
         var player = server.Player("Comprador");
-        player.SetPoint(EPoint.GOLD, 0);
+        await server.OnTheTickAsync(() => player.SetPoint(EPoint.GOLD, 0));
 
         // The seed has no NPC: a dog keeps the shop. The click event is process-wide (GameEventManager) and the
         // other test servers run in the same process, so it only answers this test's player.
@@ -51,7 +51,7 @@ public sealed class ShopTests(TestServer server) : IClassFixture<TestServer>
         await bot.WaitForAsync<ShopNotEnoughMoney>(null, HeadlessClient.DefaultTimeout, ct);
         player.Inventory.Items.Should().NotContain(i => i.ItemId == TestServer.Sword);
 
-        player.SetPoint(EPoint.GOLD, Price + 100);
+        await server.OnTheTickAsync(() => player.SetPoint(EPoint.GOLD, Price + 100));
         await bot.SendAsync(new ShopBuy { Position = offer.Position, Count = 1 }, ct);
         await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword, HeadlessClient.DefaultTimeout, ct);
         await bot.SyncAsync(ct);

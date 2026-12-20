@@ -25,9 +25,12 @@ public sealed class AffectTests(TestServer server) : IClassFixture<TestServer>
         {
             var player = (PlayerEntity)server.Player("Afeto");
             accountId = player.Player.AccountId;
-            player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0,
-                evenIfZero: true);
-            player.AddAffect(buff, EApplyType.ATTACK_SPEED, 10, 0, 600, 0);
+            await server.OnTheTickAsync(() =>
+            {
+                player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0,
+                    evenIfZero: true);
+                player.AddAffect(buff, EApplyType.ATTACK_SPEED, 10, 0, 600, 0);
+            });
             await bot.WaitForAsync<AffectAdd>(a => a.Type == buff, HeadlessClient.DefaultTimeout, ct);
         }
 
@@ -65,12 +68,15 @@ public sealed class AffectTests(TestServer server) : IClassFixture<TestServer>
         var (bot, character) = await server.EnterGameAsync("morte", "Morte", ct);
         await using var _ = bot;
         var player = (PlayerEntity)server.Player("Morte");
-        player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0,
-            evenIfZero: true);
-        player.AddAffect(buff, EApplyType.ATTACK_SPEED, 10, 0, 600, 0);
+        await server.OnTheTickAsync(() =>
+        {
+            player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0,
+                evenIfZero: true);
+            player.AddAffect(buff, EApplyType.ATTACK_SPEED, 10, 0, 600, 0);
+        });
         await bot.WaitForAsync<AffectAdd>(a => a.Type == buff, HeadlessClient.DefaultTimeout, ct);
 
-        player.Die();
+        await server.OnTheTickAsync(player.Die);
 
         // as the original's ClearAffect at death: the client is told, the book affect (512) stays
         await bot.WaitForAsync<AffectRemove>(r => r.Type == buff, HeadlessClient.DefaultTimeout, ct);
