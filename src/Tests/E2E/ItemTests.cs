@@ -267,6 +267,36 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         player.Inventory.EquipmentWindow.Costume.Should().BeNull();
     }
 
+    /// <summary>
+    /// F2-04: a player puts on a sash of 19 % and the one next to them sees it with the bigger effect (5th part
+    /// 1004: vnum − 85000 + 1000); taken off, the part goes back to 0
+    /// </summary>
+    [Fact]
+    public async Task Sash_TheNeighbourSeesItAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("faixa", "Faixa", ct);
+        await using var _ = bot;
+        var (viewer, _) = await server.EnterGameAsync("vizinho", "Vizinho", ct);
+        await using var __ = viewer;
+        var player = server.Player("Faixa");
+        await viewer.WaitForAsync<SpawnCharacter>(s => s.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
+
+        await server.GiveItemAsync(player, TestServer.Sash, sash => sash.Sockets[0] = 19);
+        var slot = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sash, HeadlessClient.DefaultTimeout, ct);
+        await bot.SendAsync(new ItemUse { Window = slot.Window, Position = slot.Position }, ct);
+        var worn = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sash && i.Position != slot.Position,
+            HeadlessClient.DefaultTimeout, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[4] == 1004,
+            HeadlessClient.DefaultTimeout, ct);
+        player.Inventory.EquipmentWindow.Sash.Should().NotBeNull();
+
+        await bot.SendAsync(new ItemUse { Window = worn.Window, Position = worn.Position }, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[4] == 0,
+            HeadlessClient.DefaultTimeout, ct);
+        player.Inventory.EquipmentWindow.Sash.Should().BeNull();
+    }
+
     /// <summary>Gives the item and wears it (ItemUse); returns where the client sees it worn</summary>
     private async Task<SetItem> WearAsync(HeadlessClient bot, IPlayerEntity player, uint vnum, CancellationToken ct)
     {

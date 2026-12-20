@@ -59,6 +59,11 @@ public static class ItemExtensions
                 {
                     return EquipmentSlot.COSTUME_WEAPON;
                 }
+
+                if (item.IsSubtype(EItemSubtype.COSTUME_SASH))
+                {
+                    return EquipmentSlot.COSTUME_SASH;
+                }
             }
 
             return ((EWearFlags)item.WearFlags).GetWearSlot();

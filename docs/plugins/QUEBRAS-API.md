@@ -28,6 +28,13 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## #137 (F2-04): sash no slot 21
+
+- O `IEquipment` ganhou o `Sash` (slot 21, `EquipmentSlot.COSTUME_SASH`).
+- **Muda o comportamento:** a 5.ª parte do `Parts()` (a aparência que os outros veem) deixa de ir sempre a 0. Com
+  uma sash vestida vale o vnum − 85000, mais 1000 a partir de 19 % de absorção.
+- **Plugins:** quem implementa o `IEquipment` acrescenta o `Sash`.
+
 ## #133 (F2-05): duração dos fatos
 
 - Valores novos no `ELimitType`: `PCBANG` 6, `REAL_TIME` 7, `REAL_TIME_START_FIRST_USE` 8 e

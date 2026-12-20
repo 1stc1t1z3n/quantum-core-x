@@ -14,6 +14,12 @@ namespace QuantumCore.Game;
 
 public static class PlayerExtensions
 {
+    private const uint SASH_PART_BASE = 85000; // the client adds it back
+
+    private static ushort SashPart(ItemInstance? sash) => sash is { ItemId: > SASH_PART_BASE and < SASH_PART_BASE + 1000 }
+        ? (ushort)(sash.ItemId - SASH_PART_BASE + (Math.Min(sash.Sockets[0], 20) >= 19 ? 1000 : 0))
+        : (ushort)0;
+
     public static EPlayerClass GetClass(this EPlayerClassGendered playerClass)
     {
         return playerClass switch
@@ -131,7 +137,8 @@ public static class PlayerExtensions
 
         /// <summary>
         /// The look the others see (awPart), as the original's SetPart: the body and weapon costumes over the armour
-        /// and the weapon, the hair costume's shape (VALUE3 of its proto, kept in <see cref="PlayerData.HairPart"/>)
+        /// and the weapon, the hair costume's shape (VALUE3 of its proto, kept in <see cref="PlayerData.HairPart"/>),
+        /// the sash as vnum − 85000, + 1000 from 19 % absorption (the bigger effect; socket 0, capped at 20 %)
         /// </summary>
         public ushort[] Parts()
         {
@@ -141,7 +148,7 @@ public static class PlayerExtensions
                 (ushort)((equipment.Costume ?? equipment.Body)?.ItemId ?? 0),
                 (ushort)((equipment.CostumeWeapon ?? equipment.Weapon)?.ItemId ?? 0), 0,
                 (ushort)player.Player.HairPart,
-                0 // SashPart
+                SashPart(equipment.Sash)
             ];
         }
 

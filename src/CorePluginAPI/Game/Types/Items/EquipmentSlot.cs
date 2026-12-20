@@ -15,5 +15,6 @@ public enum EquipmentSlot : byte
     SHIELD = 10,
     COSTUME = 19,
     HAIR = 20,
+    COSTUME_SASH = 21,
     COSTUME_WEAPON = 22
 }

@@ -20,6 +20,7 @@ public class Equipment : IEquipment
     public ItemInstance? Costume { get; private set; }
     public ItemInstance? Hair { get; private set; }
     public ItemInstance? CostumeWeapon { get; private set; }
+    public ItemInstance? Sash { get; private set; }
 
     private long _offset;
 
@@ -72,6 +73,9 @@ public class Equipment : IEquipment
             case EquipmentSlot.COSTUME_WEAPON:
                 CostumeWeapon = item;
                 return true;
+            case EquipmentSlot.COSTUME_SASH:
+                Sash = item;
+                return true;
         }
 
         return false;
@@ -103,6 +107,8 @@ public class Equipment : IEquipment
                 return Hair;
             case EquipmentSlot.COSTUME_WEAPON:
                 return CostumeWeapon;
+            case EquipmentSlot.COSTUME_SASH:
+                return Sash;
         }
 
         return null;
@@ -150,6 +156,9 @@ public class Equipment : IEquipment
                 return true;
             case EquipmentSlot.COSTUME_WEAPON:
                 CostumeWeapon = null;
+                return true;
+            case EquipmentSlot.COSTUME_SASH:
+                Sash = null;
                 return true;
         }
 
@@ -213,6 +222,11 @@ public class Equipment : IEquipment
         {
             player.SendItem(CostumeWeapon);
         }
+
+        if (Sash is not null)
+        {
+            player.SendItem(Sash);
+        }
     }
 
     public bool IsSuitable(IItemManager itemManager, ItemInstance item, ushort position)
@@ -251,6 +265,8 @@ public class Equipment : IEquipment
                 return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_HAIR);
             case EquipmentSlot.COSTUME_WEAPON:
                 return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_WEAPON);
+            case EquipmentSlot.COSTUME_SASH:
+                return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_SASH);
             default:
                 return false;
         }
