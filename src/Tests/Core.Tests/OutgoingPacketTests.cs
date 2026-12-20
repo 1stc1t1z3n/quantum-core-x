@@ -435,29 +435,18 @@ public class OutgoingPacketTests
         );
     }
 
+    /// <summary>S2-17: TPacketGCShop, pack 1: <c>BYTE header; WORD size; BYTE subheader;</c>, size = 4</summary>
     [Fact]
     public void ShopNotEnoughMoney()
     {
-        var obj = new AutoFaker<ShopNotEnoughMoney>().Generate();
-        var bytes = _serializer.Serialize(obj);
-
-        bytes.Should().Equal(
-            new byte[] { 0x26 }
-                .Append((byte)0x05)
-                .Concat(BitConverter.GetBytes(obj.Size))
-        );
+        _serializer.Serialize(new ShopNotEnoughMoney()).Should().Equal(0x26, 0x04, 0x00, 0x05);
     }
 
+    /// <summary>S2-17: TPacketGCShop with SHOP_SUBHEADER_GC_INVENTORY_FULL (7), size = 4</summary>
     [Fact]
     public void ShopNoSpaceLeft()
     {
-        var obj = new AutoFaker<ShopNoSpaceLeft>().Generate();
-        var bytes = _serializer.Serialize(obj);
-
-        bytes.Should().Equal(
-            new byte[] { 0x26 }
-                .Append((byte)0x07)
-        );
+        _serializer.Serialize(new ShopNoSpaceLeft()).Should().Equal(0x26, 0x04, 0x00, 0x07);
     }
 
     [Fact]
