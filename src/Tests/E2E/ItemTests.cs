@@ -43,11 +43,42 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         await server.Services.GetRequiredService<WriteBehindQueue>().FlushAsync(); // writes are write-behind
         using var scope = server.Services.CreateScope();
         var rows = await scope.ServiceProvider.GetRequiredService<GameDbContext>().Items.AsNoTracking()
-            .Where(i => i.ItemId == TestServer.Sword).ToListAsync(ct);
+            .Where(i => i.ItemId == TestServer.Sword && i.PlayerId == character.Id) // other tests here use swords too
+            .ToListAsync(ct);
         rows.Should().ContainSingle();
         rows[0].Id.Should().Be(inInventory.Id);
         rows[0].PlayerId.Should().Be(character.Id);
         rows[0].Window.Should().Be((byte)WindowType.INVENTORY);
         rows[0].Position.Should().Be(picked.Position);
+    }
+
+    /// <summary>
+    /// S2-16: the drop packet carries the won field of the original client. A drop with won is ignored (won does not
+    /// exist yet), a normal drop works, and the packets after each one are still read in step.
+    /// </summary>
+    [Fact]
+    public async Task DropWithWonThenDrop_ConnectionStaysInStepAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("largador", "Largador", ct);
+        await using var _ = bot;
+        var player = server.Player("Largador");
+        await server.GiveItemAsync(player, TestServer.Sword);
+        var slot = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword, HeadlessClient.DefaultTimeout,
+            ct);
+
+        await bot.SendAsync(new ItemDrop { Window = slot.Window, Position = slot.Position, Won = 5 }, ct);
+        await bot.SyncAsync(ct);
+        player.GetItem(slot.Window, slot.Position).Should().NotBeNull();
+
+        await bot.SendAsync(new ItemDrop { Window = slot.Window, Position = slot.Position, Count = slot.Count }, ct);
+        await bot.SyncAsync(ct);
+        var ground = await bot.WaitForAsync<GroundItemAdd>(g => g.ItemId == TestServer.Sword,
+            HeadlessClient.DefaultTimeout, ct);
+        player.GetItem(slot.Window, slot.Position).Should().BeNull();
+
+        // Pick it up again: a sword left on the ground shows up for the next bot that spawns here
+        await bot.SendAsync(new ItemPickup { Vid = ground.Vid }, ct);
+        await bot.WaitForAsync<GroundItemRemove>(g => g.Vid == ground.Vid, HeadlessClient.DefaultTimeout, ct);
     }
 }
