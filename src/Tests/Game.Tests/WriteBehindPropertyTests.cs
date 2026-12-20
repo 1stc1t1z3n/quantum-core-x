@@ -1,0 +1,493 @@
+using System.Net;
+using AwesomeAssertions;
+using CsCheck;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
+using QuantumCore.Caching;
+using QuantumCore.Caching.InMemory;
+using QuantumCore.Core.Event;
+using QuantumCore.Extensions;
+using QuantumCore.Game.Extensions;
+using QuantumCore.Game.PacketHandlers.Game;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Services;
+using QuantumCore.Game.World;
+using QuantumCore.Game.World.Entities;
+
+#pragma warning disable VSTHRD003 // awaits the queue's own loop
+#pragma warning disable CA2000 // sessions are replaced on warp, crash and dead letter, and disposed by hand
+
+namespace Game.Tests;
+
+/// <summary>
+/// S1-48: property tests (CsCheck) of the write-behind queue (ADR-003) through the game's own code paths: random
+/// sequences of buy, sell, drop, gold drop, pickup, move and warp, with crashes (and, in the second test, database
+/// failures) in between, on a real SQLite database.
+/// <list type="bullet">
+/// <item>Every operation keeps the universe (gold and items in the inventory and on the ground) or, in the shop,
+/// changes it by exactly the price and the item: nothing is created or lost in memory.</item>
+/// <item>After a flush and on a warp the database is exactly the memory (0 losses).</item>
+/// <item>After a crash or a dead letter the database is the memory as it was after some earlier operation, not
+/// before the last flush (a prefix: 0 dupes, at most the tail lost); after a dead letter the ground also is as it
+/// was then.</item>
+/// </list>
+/// A failure prints the CsCheck seed and the smallest sequence found. Replay with <c>CsCheck_Seed=...</c>; run the
+/// long mode (30 minutes, at the PC) with <c>QC_PROPERTY_LONG=1</c>.
+/// </summary>
+public sealed class WriteBehindPropertyTests : IAsyncLifetime
+{
+    private const uint PID = 1; // seeded by EnsureCreated
+    private const uint SINGLE = 27001; // sold one by one: price 10, sell price 10
+    private const uint STACK = 27002; // sold by 5: price 50, sell price 50 (the stack, whatever is left of it)
+    private const uint GOLD_VNUM = 1;
+    private const uint START_GOLD = 1_000;
+
+    private static readonly bool LongRun = Environment.GetEnvironmentVariable("QC_PROPERTY_LONG") == "1";
+
+    private readonly string _connectionString = $"Data Source=props_{Guid.NewGuid():N}.db";
+    private readonly IItemManager _itemManager = Substitute.For<IItemManager, ILoadable>();
+    private World? _world;
+
+    public WriteBehindPropertyTests()
+    {
+        _itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() switch
+        {
+            SINGLE => new ItemData { Id = SINGLE, Size = 1, SellPrice = 10 },
+            STACK => new ItemData { Id = STACK, Size = 1, SellPrice = 50 },
+            var id => new ItemData { Id = id, Size = 1 },
+        });
+        _itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>())
+            .Returns(call => new ItemInstance { ItemId = call.Arg<ItemData>().Id, Count = call.Arg<byte>() });
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        _world = World.Create(_connectionString, _itemManager);
+        await using var scope = _world.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        await db.Database.EnsureDeletedAsync(TestContext.Current.CancellationToken);
+        await db.Database.EnsureCreatedAsync(TestContext.Current.CancellationToken);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_world is not null) await _world.DisposeAsync();
+    }
+
+    // Operations; indexes are taken modulo what there is, so a shrunk sequence stays valid
+    private abstract record Op;
+    private sealed record Buy(byte Position) : Op;
+    private sealed record Sell(int Index) : Op;
+    private sealed record Drop(int Index, byte Count) : Op;
+    private sealed record DropGold(uint Amount) : Op;
+    private sealed record Pickup(int Index) : Op;
+    private sealed record Move(int Index, ushort To) : Op;
+    private sealed record Warp : Op;
+    private sealed record Flush : Op;
+    private sealed record Crash : Op;
+    private sealed record DatabaseFails(int Operations) : Op;
+
+    private static Gen<Op> GameOp => Gen.Frequency<Op>(
+        (4, Gen.Byte[0, 1].Select(x => (Op)new Buy(x))),
+        (3, Gen.Int[0, 30].Select(x => (Op)new Sell(x))),
+        (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
+        (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
+        (4, Gen.Int[0, 30].Select(x => (Op)new Pickup(x))),
+        (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 89], (i, t) => (Op)new Move(i, (ushort)t))),
+        (1, Gen.Const<Op>(new Warp())),
+        (1, Gen.Const<Op>(new Flush())),
+        (1, Gen.Const<Op>(new Crash())));
+
+    private static Gen<Op> WithDatabaseFailures => Gen.Frequency<Op>(
+        (12, GameOp),
+        (1, Gen.Int[1, 6].Select(x => (Op)new DatabaseFails(x))));
+
+    private static string Print(Op[] ops) => string.Join(" ", ops.Select(x => x.ToString()));
+
+    private static Task CheckAsync(Gen<Op> op, Func<Op[], Task> run) => op.Array[1, LongRun ? 100 : 25].SampleAsync(run,
+        writeLine: TestContext.Current.TestOutputHelper!.WriteLine,
+        iter: LongRun ? 1_000_000 : 200, time: LongRun ? 1_800 : -1, threads: 1, print: Print);
+
+    [Fact]
+    public Task WithCrashes_NoLossNoDupe() => CheckAsync(GameOp, RunAsync);
+
+    /// <summary>Runs the known bug below with <c>QC_PROPERTY_KNOWN_BUGS=1</c></summary>
+    public static bool KnownBugs => Environment.GetEnvironmentVariable("QC_PROPERTY_KNOWN_BUGS") == "1";
+
+    // Found by this test (seed 3ESc2SP-Q0g1): DropGold puts the gold on the ground without waiting for the commit
+    // of the lower gold. If that snapshot is then discarded (dead letter of the player), the player logs in again
+    // with the old gold and the gold is also on the ground: a dupe. Without gold drops the test passes.
+    [Fact(Skip = "Bug: gold dropped during a dead letter is duplicated (DropGold does not wait for the commit); see PR",
+        SkipUnless = nameof(KnownBugs))]
+    public Task WithCrashesAndDatabaseFailures_NoLossNoDupe() => CheckAsync(WithDatabaseFailures, RunAsync);
+
+    private async Task RunAsync(Op[] ops)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var session = await world.LoginAsync();
+        var history = new List<State> { State.Of(session, world.Map) }; // since the database was last == memory
+        var failing = 0; // operations left with the database failing
+        var deadLettered = 0L; // dead letters before the failure started
+
+        foreach (var op in ops)
+        {
+            world.Tick(); // 1 s: the drop limit; the ground timers (minutes) never run out in 50 operations
+            switch (op)
+            {
+                case Crash:
+                    session.Dispose();
+                    await world.KillAsync();
+                    _world = world = World.Create(_connectionString, _itemManager);
+                    if (failing > 0) await world.FailItemsAsync(false);
+                    failing = 0;
+                    session = await world.LoginAsync(); // the ground was in memory: gone
+                    await world.ShouldBeOneOfAsync(history, ground: false);
+                    history = [State.Of(session, world.Map)];
+                    continue;
+                case DatabaseFails fails:
+                    if (failing == 0)
+                    {
+                        deadLettered = world.Queue.DeadLettered;
+                        await world.FailItemsAsync(true);
+                    }
+
+                    failing = Math.Max(failing, fails.Operations);
+                    continue;
+                case Flush:
+                    await world.Queue.FlushAsync();
+                    break;
+            }
+
+            var before = State.Of(session, world.Map);
+            try
+            {
+                session = await ApplyAsync(world, session, op);
+            }
+            catch (Exception) when (failing > 0)
+            {
+                // the handler failed with the database; the session is disconnected if it was a dead letter
+            }
+
+            world.Tick(0); // the map adds and removes entities in its update
+            var after = State.Of(session, world.Map);
+            history.Add(after);
+            if (failing > 0)
+            {
+                if (--failing == 0)
+                {
+                    (session, history) = await EndFailureAsync(world, session, history, deadLettered);
+                }
+
+                continue;
+            }
+
+            after.ShouldFollow(before, op);
+            if (op is Flush or Warp)
+            {
+                (await world.DatabaseStateAsync()).Should().Be(after.Saved, "after {0} the database is the memory", op);
+                history = [after];
+            }
+        }
+
+        if (failing > 0)
+        {
+            (session, _) = await EndFailureAsync(world, session, history, deadLettered);
+        }
+
+        await world.Queue.FlushAsync();
+        (await world.DatabaseStateAsync()).Should().Be(State.Of(session, world.Map).Saved, "at the end");
+        session.Dispose();
+    }
+
+    /// <summary>
+    /// The database works again. Without a dead letter everything is written (database == memory); with one, the
+    /// session was disconnected: the database and the ground are as they were after some earlier operation, and
+    /// the player logs in again from the database.
+    /// </summary>
+    private static async Task<(PlayerEntity, List<State>)> EndFailureAsync(World world, PlayerEntity session,
+        List<State> history, long deadLetteredBefore)
+    {
+        await world.FailItemsAsync(false);
+        await world.Queue.FlushAsync();
+        if (world.Queue.DeadLettered == deadLetteredBefore)
+        {
+            (await world.DatabaseStateAsync()).Should().Be(State.Of(session, world.Map).Saved,
+                "without a dead letter everything queued during the failure is written once it ends");
+            return (session, [State.Of(session, world.Map)]);
+        }
+
+        await world.ShouldBeOneOfAsync(history, ground: true);
+        session.Dispose(); // disconnected; its saves are ignored after the dead letter
+        var next = await world.LoginAsync();
+        return (next, [State.Of(next, world.Map)]);
+    }
+
+    /// <summary>Applies one operation as the game does it; returns the session (a warp makes a new one)</summary>
+    private static async Task<PlayerEntity> ApplyAsync(World world, PlayerEntity session, Op op)
+    {
+        var items = session.Inventory.Items.OrderBy(x => x.Position).ToArray();
+        ItemInstance? Item(int index) => items.Length == 0 ? null : items[index % items.Length];
+        switch (op)
+        {
+            case Buy buy:
+                await world.Shop.BuyAsync(session, buy.Position, 1);
+                break;
+            case Sell sell when Item(sell.Index) is { } item:
+                await world.Shop.SellAsync(session, (byte)item.Position);
+                break;
+            case Drop drop when Item(drop.Index) is { } item:
+                await session.DropItemAsync(item, drop.Count);
+                break;
+            case DropGold gold:
+                session.DropGold(gold.Amount);
+                break;
+            case Pickup pickup:
+                var ground = World.Ground(world.Map);
+                if (ground.Length > 0) await session.PickupAsync(ground[pickup.Index % ground.Length]);
+                break;
+            case Move move when Item(move.Index) is { } item:
+                await new ItemMoveHandler(NullLogger<ItemMoveHandler>.Instance).ExecuteAsync(
+                    new GamePacketContext<ItemMove>(new ItemMove
+                    {
+                        FromWindow = WindowType.INVENTORY, FromPosition = (ushort)item.Position,
+                        ToWindow = WindowType.INVENTORY, ToPosition = move.To,
+                    }, session.Connection));
+                break;
+            case Warp:
+                session.Teleport(0, 0); // flushes, then the destination core loads the player from the database
+                var memory = State.Of(session, world.Map).Saved;
+                (await world.DatabaseStateAsync()).Should().Be(memory, "the destination core reads the database");
+                var next = await world.LoginAsync();
+                await session.OnDespawnAsync();
+                session.Dispose();
+                State.Of(next, world.Map).Saved.Should().Be(memory);
+                return next;
+        }
+
+        return session;
+    }
+
+    /// <summary>What the player has (as saved: inventory and gold) and what is on the ground</summary>
+    private sealed record State(string Saved, string Ground, long Gold, long Singles, long Stacks)
+    {
+        public static State Of(PlayerEntity player, Map map)
+        {
+            var inventory = player.Inventory.Items.ToArray();
+            var ground = World.Ground(map);
+            var gold = (long)player.GetPoint(EPoint.GOLD);
+            return new State(
+                SavedKey(inventory.Select(x => (x.ItemId, x.Count, x.Position)), gold),
+                GroundKey(ground),
+                gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
+                Count(SINGLE), Count(STACK));
+
+            long Count(uint vnum) => inventory.Concat(ground.Select(x => x.Item))
+                .Where(x => x.ItemId == vnum).Sum(x => (long)x.Count);
+        }
+
+        public static string GroundKey(IEnumerable<GroundItem> ground) => string.Join(",",
+            ground.Select(x => x.Item.ItemId == GOLD_VNUM ? $"g{x.Amount}" : $"{x.Item.ItemId}x{x.Item.Count}").Order());
+
+        public static string SavedKey(IEnumerable<(uint ItemId, byte Count, uint Position)> items, long gold) =>
+            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}").Order());
+
+        /// <summary>Only the shop changes the universe, by exactly the price and the item</summary>
+        public void ShouldFollow(State before, Op op)
+        {
+            var delta = (Gold - before.Gold, Singles - before.Singles, Stacks - before.Stacks);
+            var allowed = op switch
+            {
+                Buy { Position: 0 } => new[] { (0L, 0L, 0L), (-10L, 1L, 0L) },
+                Buy => [(0L, 0L, 0L), (-50L, 0L, 5L)],
+                Sell => [(0L, 0L, 0L), (10L, -1L, 0L), .. Enumerable.Range(1, 5).Select(c => (50L, 0L, -(long)c))],
+                _ => [(0L, 0L, 0L)],
+            };
+            allowed.Should().Contain(delta, "{0} moves value only as the shop prices it ({1} -> {2})", op, before, this);
+        }
+    }
+
+    /// <summary>One server process: services (the queue), map, shop; rebuilt after a crash on the same database</summary>
+    private sealed class World : IAsyncDisposable
+    {
+        private readonly FakeTimeProvider _time = new();
+        private readonly IWorld _gameWorld = Substitute.For<IWorld>();
+        private readonly EventSystem _events;
+        private readonly ServerClock _clock;
+        private uint _vid;
+
+        private World(ServiceProvider services)
+        {
+            Services = services;
+            Queue = services.GetRequiredService<WriteBehindQueue>();
+            Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
+            _events = services.GetRequiredService<EventSystem>();
+            _clock = new ServerClock(_time);
+            _gameWorld.GenerateVid().Returns(_ => ++_vid);
+            _gameWorld.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
+            Map = new Map(Substitute.For<IMonsterManager>(), Substitute.For<IAnimationManager>(),
+                Substitute.For<ICacheManager>(), _gameWorld, NullLogger.Instance, Substitute.For<ISpawnPointProvider>(),
+                Substitute.For<IMapAttributeProvider>(), Substitute.For<IDropProvider>(), Substitute.For<IServerBase>(),
+                "test", new Coordinates(), 1, 1, null, services);
+            var itemManager = services.GetRequiredService<IItemManager>();
+            Shop = new Shop(itemManager, NullLogger.Instance);
+            Shop.AddItem(SINGLE, 1, 10); // position 0
+            Shop.AddItem(STACK, 5, 50); // position 1
+        }
+
+        public ServiceProvider Services { get; }
+        public WriteBehindQueue Queue { get; }
+        public Map Map { get; }
+        public Shop Shop { get; }
+
+        public static World Create(string connectionString, IItemManager itemManager)
+        {
+            World? world = null;
+            var services = new ServiceCollection()
+                .AddCoreServices(new ConfigurationBuilder().Build())
+                .AddGameServices()
+                .AddSingleton(Substitute.For<IServerBase>())
+                .AddLogging(x => x.ClearProviders()) // thousands of samples: the console would be most of the time
+                .AddSingleton(Substitute.For<IHostEnvironment>())
+                .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
+                    .AddQuantumCoreDefaults()
+                    .AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        { "Database:Provider", "sqlite" }, { "Database:ConnectionString", connectionString },
+                    })
+                    .Build())
+                .AddKeyedSingleton<IRedisStore>(CacheStoreType.SHARED, new InMemoryRedisStore())
+                .AddKeyedSingleton<IRedisStore>(CacheStoreType.SERVER, new InMemoryRedisStore())
+                .Replace(new ServiceDescriptor(typeof(IItemManager), _ => itemManager, ServiceLifetime.Singleton))
+                .Replace(new ServiceDescriptor(typeof(IExperienceManager), _ => Substitute.For<IExperienceManager>(),
+                    ServiceLifetime.Singleton))
+                .Replace(new ServiceDescriptor(typeof(IFileProvider), _ => Substitute.For<IFileProvider>(),
+                    ServiceLifetime.Singleton))
+                .AddSingleton<EventSystem>()
+                .Replace(new ServiceDescriptor(typeof(IWorld), _ => world!._gameWorld, ServiceLifetime.Singleton))
+                .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => world!._time, ServiceLifetime.Singleton))
+                .BuildServiceProvider();
+            world = new World(services);
+            return world;
+        }
+
+        public static GroundItem[] Ground(Map map) => [.. map.Entities.OfType<GroundItem>()];
+
+        /// <summary>Game time: timed events, then the map (adds and removes entities)</summary>
+        public void Tick(double seconds = 1)
+        {
+            var delta = TimeSpan.FromSeconds(seconds);
+            _time.Advance(delta);
+            var ctx = new TickContext(_clock, delta, _clock.Now);
+            _events.Update(ctx);
+            Map.Update(ctx);
+        }
+
+        /// <summary>A new sample: no items, the start gold, nothing on the ground</summary>
+        public async Task ResetAsync()
+        {
+            await FailItemsAsync(false); // a failed sample (while shrinking) can stop in the middle of a failure
+            await Queue.FlushAsync();
+            await using var scope = Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            await db.Items.ExecuteDeleteAsync();
+            await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x.SetProperty(p => p.Gold, START_GOLD));
+            foreach (var ground in Ground(Map)) Map.DespawnEntity(ground);
+            Tick();
+        }
+
+        /// <summary>Character select and load, as a client (re)connecting: from the database</summary>
+        public async Task<PlayerEntity> LoginAsync()
+        {
+            // like character select (PlayerManager.GetPlayerAsync(account, slot)): the database, never the cache
+            var data = await Services.GetRequiredService<IDbPlayerRepository>().GetPlayerAsync(PID)
+                ?? throw new InvalidOperationException("seeded player missing");
+            var connection = Substitute.For<IGameConnection>();
+            var player = ActivatorUtilities.CreateInstance<PlayerEntity>(Services, data, connection);
+            connection.Player.Returns(player);
+            await player.LoadAsync();
+            player.PositionX = 0;
+            player.PositionY = 0;
+
+            // the shop checks its NPC is on the player's map and near
+            var npc = Substitute.For<IEntity>();
+            player.Map = Substitute.For<IMap>();
+            player.Map.GetEntity(77).Returns(npc);
+            Shop.Open(player, 77);
+            player.Map = Map;
+            npc.Map.Returns(Map);
+            return player;
+        }
+
+        public async Task<string> DatabaseStateAsync()
+        {
+            await using var scope = Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            var items = await db.Items.AsNoTracking()
+                .Where(x => x.PlayerId == PID && x.Window == (byte)WindowType.INVENTORY)
+                .Select(x => new { x.ItemId, x.Count, x.Position }).ToListAsync();
+            var gold = await db.Players.Where(x => x.Id == PID).Select(x => x.Gold).SingleAsync();
+            return State.SavedKey(items.Select(x => (x.ItemId, x.Count, x.Position)), gold);
+        }
+
+        /// <summary>The database is one of these states (and the ground too, if asked), the newest first</summary>
+        public async Task ShouldBeOneOfAsync(List<State> history, bool ground)
+        {
+            var saved = await DatabaseStateAsync();
+            var groundNow = State.GroundKey(Ground(Map));
+            history.Should().Contain(x => x.Saved == saved && (!ground || x.Ground == groundNow),
+                "the database ({0}, ground {1}) is the memory after some operation since the last flush: {2}",
+                saved, groundNow, string.Join(" | ", history.Select(x => $"{x.Saved}, ground {x.Ground}")));
+        }
+
+        private static readonly string[] FailTriggers =
+        [
+            "CREATE TRIGGER IF NOT EXISTS fail_insert BEFORE INSERT ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            "CREATE TRIGGER IF NOT EXISTS fail_update BEFORE UPDATE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            "CREATE TRIGGER IF NOT EXISTS fail_delete BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        ];
+
+        private static readonly string[] DropTriggers =
+        [
+            "DROP TRIGGER IF EXISTS fail_insert", "DROP TRIGGER IF EXISTS fail_update",
+            "DROP TRIGGER IF EXISTS fail_delete",
+        ];
+
+        /// <summary>The database refuses every change of the items table (it still answers SELECT 1)</summary>
+        public async Task FailItemsAsync(bool fail)
+        {
+            await using var scope = Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            foreach (var sql in fail ? FailTriggers : DropTriggers)
+            {
+                await db.Database.ExecuteSqlRawAsync(sql);
+            }
+        }
+
+        /// <summary>The process dies: the queue stops at once (no drain), the open transaction rolls back</summary>
+        public async Task KillAsync()
+        {
+            Queue.Dispose();
+            await Queue.Loop;
+            await DisposeAsync();
+        }
+
+        public async ValueTask DisposeAsync() => await Services.DisposeAsync();
+    }
+}
