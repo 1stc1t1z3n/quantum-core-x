@@ -5,6 +5,7 @@ using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Extensions;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Loading;
 
@@ -48,5 +49,6 @@ public class EnterGameHandler : IGamePacketHandler<EnterGame>
 
         player.SendInventory();
         player.Skills.Send();
+        (player as PlayerEntity)?.RestoreAffects();
     }
 }
