@@ -328,8 +328,6 @@ public class PlayerSkills : IPlayerSkills
             }
         }
 
-        if (!_player.Player.SkillGroup.IsDefined()) return;
-
         if (method == ESkillLevelMethod.POINT)
         {
             EPoint idx; // enum
@@ -423,6 +421,10 @@ public class PlayerSkills : IPlayerSkills
 
         if (GetSkillLevel(skillId) >= SKILL_MAX_LEVEL) return false;
 
+        // Like the original's SkillLevelUp, nothing goes up before a skill group is chosen, passives and horse
+        // skills included. Checked here so a skill book is refused before it costs the book and the experience.
+        if (!HasSkillGroup) return false;
+
         if (proto.Type == ESkillCategoryType.PASSIVE_SKILLS)
         {
             return GetSkillLevel(skillId) < (ESkillLevel)proto.MaxLevel;
@@ -433,8 +435,6 @@ public class PlayerSkills : IPlayerSkills
             return skillId != ESkill.HORSE_WILD_ATTACK_RANGE ||
                    _player.Player.PlayerClass.GetClass() == EPlayerClass.NINJA;
         }
-
-        if (!_player.Player.SkillGroup.IsDefined()) return false;
 
         return (int)proto.Type - 1 == JobIndex;
     }

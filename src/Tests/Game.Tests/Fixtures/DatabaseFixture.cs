@@ -8,6 +8,7 @@ using QuantumCore;
 using QuantumCore.Game.Persistence;
 using Serilog;
 using Testcontainers.MySql;
+using QuantumCore.Tests;
 
 namespace Game.Tests.Fixtures;
 
@@ -24,6 +25,7 @@ public class DatabaseFixture : IAsyncLifetime
             .WithDatabase(DATABASE)
             .WithPassword(PASSWORD)
             .WithUsername(USER_NAME)
+            .OnLoopbackOnly()
             .Build();
     }
 

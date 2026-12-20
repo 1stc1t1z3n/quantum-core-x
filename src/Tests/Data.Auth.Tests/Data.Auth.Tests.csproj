@@ -29,4 +29,8 @@
       <ProjectReference Include="..\..\Data\Core.Caching\Core.Caching.csproj" />
     </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\LoopbackContainers.cs" Link="LoopbackContainers.cs" />
+  </ItemGroup>
+
 </Project>

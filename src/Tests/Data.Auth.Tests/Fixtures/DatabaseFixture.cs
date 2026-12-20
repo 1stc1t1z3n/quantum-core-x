@@ -7,6 +7,7 @@ using QuantumCore.Auth.Persistence;
 using Serilog;
 using Testcontainers.MySql;
 using Xunit;
+using QuantumCore.Tests;
 
 namespace Data.Auth.Tests.Fixtures;
 
@@ -23,6 +24,7 @@ public class DatabaseFixture : IAsyncLifetime
             .WithDatabase(DATABASE)
             .WithPassword(PASSWORD)
             .WithUsername(USER_NAME)
+            .OnLoopbackOnly()
             .Build();
     }
 

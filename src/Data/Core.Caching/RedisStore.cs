@@ -1,51 +1,89 @@
-﻿using BeetleX.Redis;
+﻿using System.Text.Json;
 using EnumsNET;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using StackExchange.Redis;
 
 namespace QuantumCore.Caching;
 
+/// <summary>
+/// Redis/Valkey store on StackExchange.Redis. Values are JSON with the System.Text.Json defaults and lists use LPUSH,
+/// exactly what the BeetleX.Redis client this replaced wrote, so servers on the old and the new client can share
+/// one cache during a rolling update.
+/// </summary>
 public sealed class RedisStore : IRedisStore, IDisposable
 {
-    private readonly RedisDB _redis;
+    private readonly ConnectionMultiplexer _connection;
+    private readonly IDatabase _db;
 
     public RedisStore(CacheStoreType db, ILogger logger, CacheOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _redis = new RedisDB((int)db, new JsonFormater());
         logger.LogInformation("Initialize {Store} Cache Store", db.AsString(EnumFormat.EnumMemberValue));
-        var host = _redis.Host.AddWriteHost(options.Host, options.Port);
-        host.Password = options.Password;
+        _connection = ConnectionMultiplexer.Connect(new ConfigurationOptions
+        {
+            EndPoints = { { options.Host, options.Port } },
+            Password = options.Password,
+            DefaultDatabase = (int)db,
+            AbortOnConnectFail = false, // like before: start without the cache and connect once it is up
+            AllowAdmin = true, // FLUSHALL
+        });
+        _db = _connection.GetDatabase();
     }
 
-    public IRedisListWrapper<T> CreateList<T>(string name) => new RedisListWrapper<T>(_redis.CreateList<T>(name));
-    public ValueTask<long> DelAsync(string key) => _redis.Del(key);
-    public ValueTask<string> SetAsync(string key, object item) => _redis.Set(key, item);
-    public ValueTask<T> GetAsync<T>(string key) => _redis.Get<T>(key);
-    public ValueTask<long> ExistsAsync(string key) => _redis.Exists(key);
-    public ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => _redis.Expire(key, (int)seconds.TotalSeconds);
-    public ValueTask<bool> PingAsync() => _redis.Ping();
-    public ValueTask<long> PublishAsync(string key, object obj) => _redis.Publish(key, obj);
-    public IRedisSubscriber Subscribe() => new RedisSubscriber(_redis.Subscribe());
-    public ValueTask<string[]> KeysAsync(string key) => _redis.Keys(key);
-    public ValueTask<long> PersistAsync(string key) => _redis.Persist(key);
-    public ValueTask<string> FlushAllAsync() => _redis.Flushall();
+    internal static RedisValue Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value);
 
+    internal static T Deserialize<T>(RedisValue value) =>
+        value.IsNull ? default! : JsonSerializer.Deserialize<T>(((ReadOnlyMemory<byte>)value).Span)!;
 
-    public async ValueTask DelAllAsync(string pattern)
+    public IRedisListWrapper<T> CreateList<T>(string name) => new RedisListWrapper<T>(_db, name);
+    public async ValueTask<long> DelAsync(string key) => await _db.KeyDeleteAsync(key) ? 1 : 0;
+
+    public async ValueTask<string> SetAsync(string key, object item)
     {
-        var keys = await _redis.Keys(pattern);
+        await _db.StringSetAsync(key, Serialize(item));
+        return "OK";
+    }
 
-        foreach (var key in keys)
+    public async ValueTask<T> GetAsync<T>(string key) => Deserialize<T>(await _db.StringGetAsync(key));
+    public async ValueTask<long> ExistsAsync(string key) => await _db.KeyExistsAsync(key) ? 1 : 0;
+    public async ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => await _db.KeyExpireAsync(key, seconds) ? 1 : 0;
+
+    public async ValueTask<bool> PingAsync()
+    {
+        try
         {
-            await _redis.Del(key);
+            await _db.PingAsync();
+            return true;
+        }
+        catch (Exception e) when (e is RedisException or TimeoutException)
+        {
+            return false;
         }
     }
 
-    public ValueTask<long> IncrAsync(string key) => _redis.Incr(key);
+    public async ValueTask<long> PublishAsync(string key, object obj) =>
+        await _connection.GetSubscriber().PublishAsync(RedisChannel.Literal(key), Serialize(obj));
+
+    public IRedisSubscriber Subscribe() => new RedisSubscriber(_connection.GetSubscriber());
+    public async ValueTask<string[]> KeysAsync(string key) => (string[])(await _db.ExecuteAsync("KEYS", key))!;
+    public async ValueTask<long> PersistAsync(string key) => await _db.KeyPersistAsync(key) ? 1 : 0;
+
+    public async ValueTask<string> FlushAllAsync() => (await _db.ExecuteAsync("FLUSHALL")).ToString();
+
+    public async ValueTask DelAllAsync(string pattern)
+    {
+        var keys = await KeysAsync(pattern);
+        if (keys.Length > 0)
+        {
+            await _db.KeyDeleteAsync(Array.ConvertAll(keys, x => (RedisKey)x));
+        }
+    }
+
+    public async ValueTask<long> IncrAsync(string key) => await _db.StringIncrementAsync(key);
 
     public void Dispose()
     {
-        _redis.Dispose();
+        _connection.Dispose();
     }
 }
