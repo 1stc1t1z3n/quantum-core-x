@@ -75,6 +75,28 @@ public class MovementRaceTests
     }
 
     [Fact]
+    public async Task AWaitThatTimedOut_LeavesNoReleaseForTheNextAsync()
+    {
+        var inbox = new PlayerInbox();
+        var item = new PlayerInbox.Item(null, 0, 0);
+        inbox.TryEnqueue(item).Should().BeTrue();
+        (await inbox.WaitUntilEmptyAsync()).Should().BeFalse("no tick runs it within the timeout");
+
+        // the tick comes back late and empties it; then the next packet waits for it again
+        while (inbox.TryDequeue(out _)) { }
+        inbox.SignalEmptied();
+        inbox.TryEnqueue(item).Should().BeTrue();
+        var next = inbox.WaitUntilEmptyAsync();
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        next.IsCompleted.Should().BeFalse("a packet is still queued: the late release of the first wait is gone");
+
+        while (inbox.TryDequeue(out _)) { }
+        inbox.SignalEmptied();
+        (await next.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Should().BeTrue();
+        inbox.SignalEmptied(); // nothing waits: no release, so no SemaphoreFullException on the tick
+    }
+
+    [Fact]
     public async Task QueueingAndRunning_AllocateNothingAsync()
     {
         var inbox = new PlayerInbox();
