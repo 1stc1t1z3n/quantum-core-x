@@ -63,6 +63,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>A body armour and a body costume (F2-05) that the <c>item_proto</c> seed does not have</summary>
     public const uint Armour = 11010, BodyCostume = 41001, TimedCostume = 41002, Sash = 85004;
 
+    /// <summary>A bow and its arrows, not in the seed either: the archer of the E2E</summary>
+    public const uint Bow = 2000, Arrows = 8000;
+
     /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
     public const uint AddBonus = 71085;
 
@@ -313,6 +316,18 @@ public sealed class TestServer : IAsyncLifetime
             Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
         };
 
+        private static readonly ItemData BowProto = new()
+        {
+            Id = Bow, Name = "Bow+0", Size = 2, Type = (byte)EItemType.WEAPON, Subtype = (byte)EWeaponType.BOW,
+            WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 15, 19, 0],
+        };
+
+        private static readonly ItemData ArrowsProto = new()
+        {
+            Id = Arrows, Name = "Arrow", Size = 1, Type = (byte)EItemType.WEAPON, Subtype = (byte)EWeaponType.ARROW,
+            WearFlags = (uint)EWearFlags.ARROW, Values = [0, 0, 0, 3, 0, 0],
+        };
+
         private static readonly ItemData SpeedPotionProto = new()
         {
             Id = SpeedPotion, Name = "Purple Potion(L)", Size = 1, Type = (byte)EItemType.USE, Subtype = 7,
@@ -327,6 +342,7 @@ public sealed class TestServer : IAsyncLifetime
         public ItemData? GetItem(uint id) => id switch
         {
             Prism => PrismProto,
+            Bow => BowProto, Arrows => ArrowsProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
