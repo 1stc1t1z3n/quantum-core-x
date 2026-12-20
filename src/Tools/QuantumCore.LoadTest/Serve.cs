@@ -93,8 +93,8 @@ internal static class Serve
     }
 
     /// <summary>
-    /// TickDuration of every tick that ran updates, and the time between two of them (the real tick period; the
-    /// TickTime histogram of GameServer also counts the wake-ups that only sleep). Cut into windows by Mark.
+    /// TickDuration of every tick, and the time between two of them (the real tick period, also published by
+    /// GameServer as TickPeriod). Cut into windows by Mark.
     /// </summary>
     private sealed class TickMetrics : IDisposable
     {

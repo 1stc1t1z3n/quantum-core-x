@@ -3,6 +3,8 @@
     <PropertyGroup>
         <AssemblyName>QuantumCore.Game.Server</AssemblyName>
         <RootNamespace>QuantumCore.Game</RootNamespace>
+        <!-- LibraryImport (high resolution timer of the tick thread, TickLoop.cs) -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>
