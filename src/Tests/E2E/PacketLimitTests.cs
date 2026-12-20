@@ -152,6 +152,8 @@ public sealed class PacketLimitTests(PacketLimitServer fixture) : IClassFixture<
         const byte close = 0xD9; // private shop search close: 2 bytes
         var burst = new byte[2000 * OriginalClientPackets.Sizes[close]];
         for (var i = 0; i < burst.Length; i += OriginalClientPackets.Sizes[close]) burst[i] = close;
+        // other tests of this server log the close limit too: only a new line counts
+        var closesBefore = _server.Logs.Count(l => l.Contains("over 1000 packets a second"));
 
         for (var i = 0; i < 50; i++) // the first burst is over the limit: the rest are written until the close
         {
@@ -167,7 +169,12 @@ public sealed class PacketLimitTests(PacketLimitServer fixture) : IClassFixture<
 
         var wait = () => bot.WaitForAsync<Ping>(_ => false, HeadlessClient.DefaultTimeout, ct);
         await wait.Should().ThrowAsync<IOException>();
-        _server.Logs.Should().Contain(l => l.Contains("over 1000 packets a second"));
+        // closed by the limits, whichever comes first: the 1000 a second on the read loop, or the dropped ones (over
+        // the header's limit) as abuse on the tick. Both are logged after the socket closes: polled
+        await TestServer.WaitUntilAsync(() => Task.FromResult(
+                _server.Logs.Count(l => l.Contains("over 1000 packets a second")) > closesBefore ||
+                _server.Logs.Any(l => l.Contains("Closing the connection of Saltar: packets over the limit too often"))),
+            "the limits closed the connection", ct);
     }
 
     private async Task<MonsterEntity> SpawnDogAsync(HeadlessClient bot, PlayerEntity player, CancellationToken ct)
