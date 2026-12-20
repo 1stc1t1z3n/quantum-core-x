@@ -169,6 +169,42 @@ public sealed class TokenSessionTests : IAsyncLifetime
         (await _shared.GetAsync<uint>(AccountTokenKey)).Should().Be(NEW_KEY);
     }
 
+    // Every core wiped all of account:* in the shared cache when it started: restarting one let the players online
+    // on another log in a second time, two sessions saving over each other (a dupe)
+    [Fact]
+    public async Task CoreRestart_FreesOnlyItsOwnSessions_TheOtherCoresStayRefusedAsync()
+    {
+        var coreA = Core(13001);
+        var coreB = Core(13002);
+        var onA = Guid.NewGuid();
+        var legacy = Guid.NewGuid();
+        await IssueTokenAsync(KEY);
+        (await LoginAsync(await NewConnectionAsync(core: coreB), KEY)).Should().BeTrue();
+        await IssueTokenAsync(NEW_KEY, accountId: onA);
+        (await LoginAsync(await NewConnectionAsync(core: coreA), NEW_KEY)).Should().BeTrue();
+        await _shared.SetAsync($"account:token:{legacy}", 5u); // written before the owner existed
+
+        var cache = Substitute.For<ICacheManager>();
+        cache.Shared.Returns(_shared);
+        cache.Server.Returns(_server);
+        await new SessionManager(new ListLogger<SessionManager>(), cache, Substitute.For<IGameServer>(), coreA)
+            .LoadAsync(TestContext.Current.CancellationToken);
+
+        (await _shared.ExistsAsync($"account:token:{onA}")).Should().Be(0, "core A frees the sessions it had");
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(onA))).Should().Be(0);
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1, "auth keeps answering ALREADY for core B's player");
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(1);
+        (await _shared.ExistsAsync($"account:token:{legacy}")).Should().Be(1, "a key without an owner waits for its TTL");
+    }
+
+    private static IServerBase Core(ushort port)
+    {
+        var core = Substitute.For<IServerBase>();
+        core.AdvertisedIpAddress.Returns(IPAddress.Loopback);
+        core.Port.Returns(port);
+        return core;
+    }
+
     [Fact]
     public async Task NormalLogin_LeaveAndComeBackWithNewKey_WorksAsync()
     {
@@ -330,13 +366,14 @@ public sealed class TokenSessionTests : IAsyncLifetime
         new TokenLogin().Should().BeAssignableTo<ISensitivePacket>();
     }
 
-    private async Task IssueTokenAsync(uint key, string ip = "127.0.0.1")
+    private async Task IssueTokenAsync(uint key, string ip = "127.0.0.1", Guid? accountId = null)
     {
         // Same keys and TTLs as LoginRequestHandler after a successful password check (the bots connect from loopback)
-        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = AccountId, Ip = ip });
+        var account = accountId ?? AccountId;
+        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = account, Ip = ip });
         await _server.ExpireAsync($"token:{key}", ExpiresIn.ThirtySeconds);
-        await _shared.SetAsync(AccountTokenKey, key);
-        await _shared.ExpireAsync(AccountTokenKey, ExpiresIn.ThirtySeconds);
+        await _shared.SetAsync($"account:token:{account}", key);
+        await _shared.ExpireAsync($"account:token:{account}", ExpiresIn.ThirtySeconds);
     }
 
     [Fact]
@@ -376,13 +413,13 @@ public sealed class TokenSessionTests : IAsyncLifetime
         return connection.SessionKey == key;
     }
 
-    private async Task<TestGameConnection> NewConnectionAsync(IWorld? world = null)
+    private async Task<TestGameConnection> NewConnectionAsync(IWorld? world = null, IServerBase? core = null)
     {
         var client = new TcpClient();
         _disposables.Add(client);
         var accept = _listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
         await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, TestContext.Current.CancellationToken);
-        var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
+        var connection = new TestGameConnection(core ?? Substitute.For<IServerBase>(), await accept, _connectionLog,
             world ?? Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache, _events);
         _disposables.Add(connection);
         return connection;

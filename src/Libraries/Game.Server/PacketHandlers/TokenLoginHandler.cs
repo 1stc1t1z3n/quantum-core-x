@@ -85,6 +85,10 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         _logger.LogDebug("Received valid auth token");
 
         await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.OneDay);
+        // which core owns the session: only that one frees it when it restarts (SessionManager)
+        var ownerKey = SessionManager.OwnerKey(token.AccountId);
+        await _cacheManager.Shared.SetAsync(ownerKey, SessionManager.Owner(ctx.Connection.Server, ctx.Packet.Key));
+        await _cacheManager.Shared.ExpireAsync(ownerKey, ExpiresIn.OneDay);
 
         // Store the username and id for later reference
         ctx.Connection.Username = token.Username;

@@ -164,6 +164,7 @@ public class CommandTests : IAsyncLifetime
         redisListWrapperMock.RangeAsync(Arg.Any<int>(), Arg.Any<int>())
             .Returns([PermGroup.OperatorGroup]);
         cacheManagerMock.KeysAsync(Arg.Any<string>()).Returns([]);
+        cacheManagerMock.Shared.KeysAsync(Arg.Any<string>()).Returns([]);
         cacheManagerMock.CreateList<Guid>(Arg.Any<string>()).Returns(redisListWrapperMock);
         cacheManagerMock.Subscribe().Returns(redisSubscriberWrapperMock);
         _skillManager = Substitute.For<ISkillManager, ILoadable>();

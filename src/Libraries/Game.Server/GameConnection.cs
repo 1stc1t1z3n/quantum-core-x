@@ -131,6 +131,8 @@ public class GameConnection : Connection, IGameConnection
         // saving locks the account for as long; a renewing lease if either ever matters
         // compare-and-expire in one step: a key that expired and was issued again for a new login is not ours
         await _cacheManager.Shared.ExpireIfEqualsAsync($"account:token:{accountId}", SessionKey, ExpiresIn.FiveMinutes);
+        await _cacheManager.Shared.ExpireIfEqualsAsync(SessionManager.OwnerKey(accountId),
+            SessionManager.Owner(Server, SessionKey), ExpiresIn.FiveMinutes);
     }
 
     /// <summary>
@@ -160,6 +162,8 @@ public class GameConnection : Connection, IGameConnection
         else if (await _cacheManager.Shared.DelIfEqualsAsync(accountTokenKey, SessionKey) == 1)
         {
             await _cacheManager.Server.DelAsync(selectedPlayerKey);
+            await _cacheManager.Shared.DelIfEqualsAsync(SessionManager.OwnerKey(accountId),
+                SessionManager.Owner(Server, SessionKey));
         }
     }
 
