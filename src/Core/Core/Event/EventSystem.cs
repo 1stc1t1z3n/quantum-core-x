@@ -15,15 +15,12 @@ public sealed class EventSystem
 
     private readonly List<long> _remove = new();
 
-    /// <summary>Number of events still scheduled (the game server's "Events" gauge)</summary>
+    /// <summary>Events still pending (the game server's "Events" gauge)</summary>
     public int Count
     {
         get
         {
-            lock (_lock)
-            {
-                return _pendingEvents.Count;
-            }
+            lock (_lock) return _pendingEvents.Count;
         }
     }
 

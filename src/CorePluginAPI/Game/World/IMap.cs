@@ -33,6 +33,8 @@ public interface IMap
     /// <param name="x">Position X</param>
     /// <param name="y">Position Y</param>
     /// <param name="amount">Only used for gold as we have a higher limit here</param>
-    /// <param name="ownerName"></param>
-    void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null);
+    /// <param name="ownerName">Only this player (or the party, see pickup) can take it, for a short time</param>
+    /// <param name="lifetime">Time on the ground before it is destroyed (default 5 minutes)</param>
+    void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null,
+        TimeSpan? lifetime = null);
 }

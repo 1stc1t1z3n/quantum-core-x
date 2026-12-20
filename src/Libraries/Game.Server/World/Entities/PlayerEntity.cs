@@ -152,6 +152,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const int MANA_REGEN_INTERVAL = 3 * 1000;
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
+
+    // ponytail: our limit, a fixed 1 s window. The original has none for items (gold only if the quest flag
+    // gold_drop_limit_time is set); the Ulthar source allows 4 item drops a second and disconnects after that.
+    // Items and gold count together, and a refused drop changes nothing. Per-item cooldowns if this ever bites.
+    private const int MAX_DROPS_PER_SECOND = 4;
+    private readonly TimeProvider _time;
+    private long _dropWindowStart;
+    private int _dropsInWindow;
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
@@ -178,7 +186,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IJobManager jobManager,
         IExperienceManager experienceManager, IAnimationManager animationManager,
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
-        IServiceProvider serviceProvider, EventSystem events)
+        IServiceProvider serviceProvider, EventSystem events, TimeProvider time)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
         : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
@@ -193,6 +201,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _world = world;
         _events = events;
         _logger = logger;
+        _time = time;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
@@ -1142,6 +1151,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             count = item.Count; // like the original: 0 drops the whole stack, never a 0-count item
         }
 
+        if (!TryTakeDrop())
+        {
+            return;
+        }
+
         if (item.Count == count)
         {
             RemoveItem(item);
@@ -1183,7 +1197,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // Ownership applies to gold too.
+        // Ownership applies to gold too. While it lasts only the owner picks the item up.
+        // ponytail: the original hands an item picked up by a party member to its owner (PickupItem,
+        // FFindOwnership). That writes the owner's inventory and DbContext from this connection's thread, so it
+        // waits for the single simulation thread (S1-01, ADR-001); until then the member waits for the ownership
+        // to end.
         if (!string.IsNullOrEmpty(groundItem.OwnerName) && !string.Equals(groundItem.OwnerName, Name))
         {
             this.SendChatInfo("This item is not yours");
@@ -1222,6 +1240,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Map.DespawnEntity(groundItem);
     }
 
+    /// <summary>At most <see cref="MAX_DROPS_PER_SECOND"/> drops (items and gold) per second</summary>
+    private bool TryTakeDrop()
+    {
+        var now = _time.GetTimestamp();
+        if (_time.GetElapsedTime(_dropWindowStart, now) >= TimeSpan.FromSeconds(1))
+        {
+            _dropWindowStart = now;
+            _dropsInWindow = 0;
+        }
+
+        if (_dropsInWindow >= MAX_DROPS_PER_SECOND)
+        {
+            this.SendChatInfo("You cannot drop items that fast");
+            return false;
+        }
+
+        _dropsInWindow++;
+        return true;
+    }
+
     public void DropGold(uint amount)
     {
         var proto = _itemManager.GetItem(1);
@@ -1232,19 +1270,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // todo prevent crashing the server with dropping gold too often ;)
-
         if (amount > GetPoint(EPoint.GOLD))
         {
             return; // We can't drop more gold than we have ^^
+        }
+
+        if (!TryTakeDrop())
+        {
+            return;
         }
 
         SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
         this.SendPoints();
 
         var item = _itemManager.CreateItem(proto); // count will be overwritten as it's gold
-        (Map as Map)?.AddGroundItem(item, PositionX, PositionY,
-            amount); // todo add method to IMap interface when we have an item interface...
+        (Map as Map)?.AddGroundItem(item, PositionX, PositionY, amount, lifetime: GroundItem.GoldDropLifetime);
     }
 
     /// <summary>
