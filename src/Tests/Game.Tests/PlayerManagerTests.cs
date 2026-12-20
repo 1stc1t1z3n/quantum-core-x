@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using AwesomeAssertions;
 using Core.Persistence;
 using Game.Caching;
@@ -63,7 +63,7 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             .AddSingleton(Substitute.For<IHostEnvironment>())
             .Configure<DatabaseOptions>(HostingOptions.MODE_GAME, opts =>
             {
-                opts.ConnectionString = databaseFixture.Container.GetConnectionString();
+                opts.ConnectionString = databaseFixture.ConnectionString;
                 opts.Provider = DatabaseProvider.MYSQL;
             })
             .Configure<CacheOptions>(opts => { opts.Port = redisFixture.Container.GetMappedPublicPort(6379); })

@@ -258,6 +258,8 @@ public class CommandTests : IAsyncLifetime
         _clock = _services.GetRequiredService<ServerClock>();
         _connection.Server.Clock.Returns(_clock);
         _services.GetRequiredService<IServerBase>().Clock.Returns(_clock);
+        // a warp (/tp, /tphere) sends this address; a substitute would return null
+        _services.GetRequiredService<IServerBase>().AdvertisedIpAddress.Returns(IPAddress.Loopback);
 
         _player = _services.GetRequiredService<IPlayerEntity>();
         _player.Player.PlayTime = 0;
