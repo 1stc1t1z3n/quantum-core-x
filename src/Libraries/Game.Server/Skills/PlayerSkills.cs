@@ -733,10 +733,11 @@ public class PlayerSkills : IPlayerSkills
     /// <summary>The read itself, once <see cref="CanLearnSkillByBook"/> passed: the experience, the roll and the level</summary>
     internal bool ReadSkillBook(ESkill skillId, Skill skill)
     {
-        // the book is used up by now (committed): only then do the affects go, as in the original's LearnSkillByBook
-        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() < skill.NextReadTime &&
-            _player.RemoveAffects(AFFECT_SKILL_NO_BOOK_DELAY))
+        // the book is used up by now (committed): only then do the affects go, as in the original's LearnSkillByBook.
+        // Still waiting without the affect (gone since the check): no read, the wait stays the server's.
+        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() < skill.NextReadTime)
         {
+            if (!_player.RemoveAffects(AFFECT_SKILL_NO_BOOK_DELAY)) return false;
             _player.SendChatInfo("The scroll lets you read the book without waiting.");
         }
 

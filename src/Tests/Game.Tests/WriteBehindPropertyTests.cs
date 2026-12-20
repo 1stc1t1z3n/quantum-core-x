@@ -74,6 +74,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint CHANGE_BONUS = 71084, ADD_BONUS = 71085; // the bonus items (F2-17), the same
     private const uint BOOK = 50401; // a Leadership skill book, sold by 5 at 50, never sold back
     private const uint NO_BOOK_DELAY = 71001; // USE_AFFECT: AFFECT_SKILL_NO_BOOK_DELAY (513) for 536870911 s
+    private const uint NO_DEATH_PENALTY = 71004; // USE_AFFECT 511: nothing reads it yet
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
 
@@ -121,6 +122,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 Id = NO_BOOK_DELAY, Size = 1, Type = (byte)EItemType.USE, Subtype = 8, AntiFlags = (uint)EAntiFlags.SELL,
                 Values = [(int)PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY, 0, 0, 536870911, 0, 0],
+            },
+            NO_DEATH_PENALTY => new ItemData
+            {
+                Id = NO_DEATH_PENALTY, Size = 1, Type = (byte)EItemType.USE, Subtype = 8,
+                AntiFlags = (uint)EAntiFlags.SELL, Values = [511, 0, 0, 536870911, 0, 0],
             },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -391,6 +397,34 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         await world.FailItemsAsync(false);
         await world.Queue.FlushAsync();
         (await world.DatabaseStateAsync()).Contains($"{NO_BOOK_DELAY}x1@").Should().Be(refused);
+        player.Dispose();
+    }
+
+    // Not used up: a USE_AFFECT the server does not do yet (511), or a book affect already on (once per type)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AffectItem_NotDoneOrAlreadyOn_IsNotUsedUp(bool alreadyOn)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, alreadyOn ? (byte)6 : (byte)7, 1);
+        await world.Queue.FlushAsync();
+        var id = alreadyOn ? NO_BOOK_DELAY : NO_DEATH_PENALTY;
+        var scroll = player.Inventory.Items.Single(x => x.ItemId == id);
+        if (alreadyOn)
+        {
+            player.AddAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY, EApplyType.NONE, 0, 0, 60, 0, evenIfZero: true);
+        }
+
+        await world.UseAsync(player, scroll);
+
+        scroll.Count.Should().Be(1);
+        player.Inventory.Items.Should().Contain(scroll);
+        player.HasAffect(511).Should().BeFalse();
+        await world.Queue.FlushAsync();
+        (await world.DatabaseStateAsync()).Should().Contain($"{id}x1@");
         player.Dispose();
     }
 
@@ -786,6 +820,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(ADD_BONUS, 1, 20); // position 4
             Shop.AddItem(BOOK, 5, 50); // position 5
             Shop.AddItem(NO_BOOK_DELAY, 1, 10); // position 6: not in the generated operations
+            Shop.AddItem(NO_DEATH_PENALTY, 1, 10); // position 7: not in the generated operations
         }
 
         public ServiceProvider Services { get; }

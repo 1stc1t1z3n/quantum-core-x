@@ -1269,6 +1269,27 @@ public class CommandTests : IAsyncLifetime
             .Should().Be(!noDelay);
     }
 
+    // The check passed with NO_BOOK_DELAY, which is gone by the read (used up meanwhile): no read during the wait
+    [Fact]
+    public void ReadSkillBook_DuringTheWait_WithoutNoBookDelayAnyMore_DoesNotRead()
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000;
+        ((PlayerEntity)_player).Random = new FixedRandom((_, _) => 66);
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue(); // creates the skill
+        _player.Skills.SetSkillNextReadTime(ESkill.LEADERSHIP, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600);
+        _player.Player.Experience = 30000;
+        GiveBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
+        var skills = (PlayerSkills)_player.Skills;
+        skills.CanLearnSkillByBook(ESkill.LEADERSHIP, out var skill).Should().BeTrue();
+        ((PlayerEntity)_player).RemoveAffects(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
+
+        skills.ReadSkillBook(ESkill.LEADERSHIP, skill!).Should().BeFalse();
+
+        _player.Player.Experience.Should().Be(30000u);
+        LeadershipLevel.Should().Be(ESkillLevel.NORMAL01);
+    }
+
     [Fact]
     public void LearnSkillByBook_WithoutAWait_KeepsNoBookDelay()
     {
