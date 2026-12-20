@@ -22,6 +22,7 @@ using QuantumCore.API.Packets.Guild;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Skills;
 
@@ -95,6 +96,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     // All active affects (passive skills with IsPassive=true + timed buffs/debuffs)
     private readonly List<ActiveAffect> _activeAffects = new();
+    private PlayerAffect[] _savedAffects = []; // loaded with the player, applied when it enters the game
 
     // EPoint → EApplyType mapping for stats driven by affects
     private static readonly Dictionary<EPoint, EApplyType> _pointToApply = new()
@@ -235,6 +237,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Mana = (int)GetPoint(EPoint.MAX_SP);
         await LoadPermGroupsAsync();
         await Skills.LoadAsync();
+        _savedAffects = await _scope.ServiceProvider.GetRequiredService<IDbPlayerSkillsRepository>()
+            .GetPlayerAffectsAsync(Player.Id);
         var guildManager = _scope.ServiceProvider.GetRequiredService<IGuildManager>();
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
         Player.GuildId = Guild?.Id;
@@ -411,6 +415,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         base.Die();
+        ClearAffectsOnDeath();
 
         var dead = new CharacterDead { Vid = Vid };
         foreach (var entity in NearbyEntities)
@@ -1015,6 +1020,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Player.PositionY = PositionY;
 
             await Skills.PersistAsync();
+            await _scope.ServiceProvider.GetRequiredService<IDbPlayerSkillsRepository>()
+                .SavePlayerAffectsAsync(Player.Id, AffectsToSave());
 
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
             await playerManager.SetPlayerAsync(Player);
@@ -1449,7 +1456,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var affect = new ActiveAffect
         {
             Type = type, ApplyOn = applyOn, Value = value, Flag = flag,
-            SpCost = spCost, IsPassive = isPassive
+            SpCost = spCost, IsPassive = isPassive,
+            EndsAtTick = duration > 0 ? Environment.TickCount64 + duration * 1000L : 0
         };
 
         if (spCost > 0)
@@ -1529,6 +1537,83 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+    }
+
+    /// <summary>True while an affect with the stun flag is active (AFF_STUN in the original).</summary>
+    public bool IsStunned
+    {
+        get
+        {
+            foreach (var affect in _activeAffects)
+            {
+                if ((affect.Flag & (uint)EAffectFlags.STUN) != 0) return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>True while the polymorph affect is active (AFFECT_POLYMORPH in the original).</summary>
+    public bool IsPolymorphed
+    {
+        get
+        {
+            foreach (var affect in _activeAffects)
+            {
+                if (affect.Type == ActiveAffect.POLYMORPH) return true;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Like ClearAffect(true) in the original's Dead: every affect goes, except chat block, the 500-599 range
+    /// (premium, mall items) and the ones that are never saved. Passive skill bonuses are not affects there.
+    /// </summary>
+    private void ClearAffectsOnDeath()
+    {
+        for (var i = _activeAffects.Count - 1; i >= 0; i--)
+        {
+            var affect = _activeAffects[i];
+            if (affect.IsPassive || ActiveAffect.SurvivesDeath(affect.Type)) continue;
+
+            RemoveAffect(affect);
+        }
+    }
+
+    // ponytail: read on the connection thread at despawn while the tick may still change the list (ADR-001)
+    private PlayerAffect[] AffectsToSave()
+    {
+        var now = Environment.TickCount64;
+        var saved = new List<PlayerAffect>();
+        foreach (var affect in _activeAffects.ToArray())
+        {
+            if (affect.IsPassive || ActiveAffect.IsNoSave(affect.Type)) continue;
+
+            var secondsLeft = affect.EndsAtTick == 0 ? -1 : (int)((affect.EndsAtTick - now + 999) / 1000);
+            if (affect.EndsAtTick != 0 && secondsLeft <= 0) continue; // ended, its timer has not run yet
+
+            saved.Add(new PlayerAffect
+            {
+                PlayerId = Player.Id, Type = affect.Type, ApplyOn = (byte)affect.ApplyOn, Value = affect.Value,
+                Flag = affect.Flag, Duration = secondsLeft, SpCost = affect.SpCost
+            });
+        }
+
+        return [.. saved];
+    }
+
+    /// <summary>Applies the affects saved at the last warp or logout; called once the client is in game.</summary>
+    public void RestoreSavedAffects()
+    {
+        foreach (var affect in _savedAffects)
+        {
+            AddAffect(affect.Type, (EApplyType)affect.ApplyOn, affect.Value, affect.Flag, affect.Duration,
+                affect.SpCost);
+        }
+
+        _savedAffects = [];
     }
 
     /// <summary>

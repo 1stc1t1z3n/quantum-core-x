@@ -68,4 +68,26 @@ public class DbPlayerSkillsRepository : IDbPlayerSkillsRepository
 #pragma warning restore VSTHRD103
         await _db.SaveChangesAsync();
     }
+
+    public Task<PlayerAffect[]> GetPlayerAffectsAsync(uint playerId)
+    {
+        return _db.PlayerAffects.AsNoTracking().Where(x => x.PlayerId == playerId).ToArrayAsync();
+    }
+
+    public async Task SavePlayerAffectsAsync(uint playerId, IReadOnlyCollection<PlayerAffect> affects)
+    {
+        ArgumentNullException.ThrowIfNull(affects);
+        await using var transaction = await _db.Database.BeginTransactionAsync();
+        await _db.PlayerAffects.Where(x => x.PlayerId == playerId).ExecuteDeleteAsync();
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
+        _db.PlayerAffects.AddRange(affects);
+#pragma warning restore VSTHRD103
+        await _db.SaveChangesAsync();
+        foreach (var affect in affects)
+        {
+            _db.Entry(affect).State = EntityState.Detached; // the next save brings new instances with the same keys
+        }
+
+        await transaction.CommitAsync();
+    }
 }

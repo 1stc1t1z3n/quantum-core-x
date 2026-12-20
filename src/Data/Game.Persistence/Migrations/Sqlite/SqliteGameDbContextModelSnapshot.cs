@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219231102_AddPlayerGuildPenalty";
+    public override string LastMigrationId => "20261220004145_AddPlayerAffects";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -468,6 +468,34 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerAffect", b =>
+            {
+                b.Property<uint>("PlayerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<uint>("Type")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("ApplyOn")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Duration")
+                    .HasColumnType("INTEGER");
+
+                b.Property<uint>("Flag")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("SpCost")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Value")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("PlayerId", "Type", "ApplyOn");
+
+                b.ToTable("PlayerAffects");
+            });
+
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuickSlot", b =>
             {
                 b.Property<uint>("PlayerId")
@@ -641,6 +669,17 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .OnDelete(DeleteBehavior.SetNull);
 
                 b.Navigation("Guild");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerAffect", b =>
+            {
+                b.HasOne("QuantumCore.Game.Persistence.Entities.Player", "Player")
+                    .WithMany()
+                    .HasForeignKey("PlayerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Player");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuickSlot", b =>

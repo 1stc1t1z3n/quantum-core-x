@@ -530,6 +530,9 @@ public class PlayerSkills : IPlayerSkills
 
     public bool UseActiveSkill(ESkill skillId)
     {
+        // like the original: no skill while dead (input gate), stunned (CanMove) or polymorphed
+        if (_player.Dead || _player.IsStunned || _player.IsPolymorphed) return false;
+
         var proto = _skillManager.GetSkill(skillId);
         if (proto is null || proto.Type == ESkillCategoryType.PASSIVE_SKILLS) return false;
         if (!CanUse(skillId) || !_skills.TryGetValue(skillId, out var skill)) return false;
