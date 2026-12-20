@@ -27,5 +27,8 @@ public enum ESkillFlags
     TOGGLE = 1 << 21,
     DISABLE_BY_POINT_UP = 1 << 22,
     CRUSH_LONG = 1 << 23,
+    WIND = 1 << 24,
+    ELEC = 1 << 25,
+    FIRE = 1 << 26,
     NONE = 0
 }

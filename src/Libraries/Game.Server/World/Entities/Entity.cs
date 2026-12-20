@@ -4,6 +4,9 @@ using QuantumCore.API.Core.Utils;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Monsters;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Core.Constants;
@@ -362,20 +365,143 @@ public abstract class Entity : IEntity
         victim.Damage(this, EDamageType.NORMAL_RANGE, damage);
     }
 
-    /// <summary>
-    /// Adds bonus to the attack value for race bonus etc
-    /// </summary>
-    /// <param name="victim">The victim of the damage</param>
-    /// <param name="attack">The current attack value</param>
-    /// <returns>The new attack value with the bonus</returns>
-    private static int CalculateAttackBonus(IEntity victim, int attack)
-    {
-        // todo implement bonus attack against animals etc...
-        // todo implement bonus attack against warriors etc...
-        // todo implement resist again warriors etc...
-        // todo implement resist against fire etc...
+    /// <summary>The monster's race flags (<c>mob_proto</c>); null for a player or anything that is not a monster</summary>
+    public virtual ERaceFlags? MonsterRace => null;
 
-        return attack;
+    /// <summary>A metin stone (only monsters)</summary>
+    public virtual bool IsStone => false;
+
+    /// <summary>A boss or king (only monsters, as the original's IsBoss: rank BOSS or above)</summary>
+    public virtual bool IsBoss => false;
+
+    /// <summary>The player's job; null for anything that is not a player</summary>
+    public virtual EPlayerClass? Job => null;
+
+    // the elements of a monster's attack, in the original's order (ATT_ELEC, ATT_FIRE, ATT_ICE, ATT_WIND, ATT_EARTH,
+    // ATT_DARK): what a player gains against it, what a player resists from it
+    private static readonly (ERaceFlags Flag, EPoint Bonus, EPoint Resist)[] Elements =
+    [
+        (ERaceFlags.ATTACK_ELEC, EPoint.ATTACK_BONUS_ELEC, EPoint.RESIST_ELECTRIC),
+        (ERaceFlags.ATTACK_FIRE, EPoint.ATTACK_BONUS_FIRE, EPoint.RESIST_FIRE),
+        (ERaceFlags.ATTACK_ICE, EPoint.ATTACK_BONUS_ICE, EPoint.RESIST_ICE),
+        (ERaceFlags.ATTACK_WIND, EPoint.ATTACK_BONUS_WIND, EPoint.RESIST_WIND),
+        (ERaceFlags.ATTACK_EARTH, EPoint.ATTACK_BONUS_EARTH, EPoint.RESIST_EARTH),
+        (ERaceFlags.ATTACK_DARK, EPoint.ATTACK_BONUS_DARK, EPoint.RESIST_DARK),
+    ];
+
+    // the races, in the original's order (a monster counts as its first one)
+    private static readonly (ERaceFlags Flag, EPoint Bonus)[] Races =
+    [
+        (ERaceFlags.ANIMAL, EPoint.ATTACK_BONUS_ANIMAL), (ERaceFlags.UNDEAD, EPoint.ATTACK_BONUS_UNDEAD),
+        (ERaceFlags.DEVIL, EPoint.ATTACK_BONUS_DEVIL), (ERaceFlags.HUMAN, EPoint.ATTACK_BONUS_HUMAN),
+        (ERaceFlags.ORC, EPoint.ATTACK_BONUS_ORC), (ERaceFlags.MILGYO, EPoint.ATTACK_BONUS_ESOTERICS),
+        (ERaceFlags.INSECT, EPoint.ATTACK_BONUS_INSECT), (ERaceFlags.FIRE, EPoint.ATTACK_BONUS_FIRE),
+        (ERaceFlags.ICE, EPoint.ATTACK_BONUS_ICE), (ERaceFlags.DESERT, EPoint.ATTACK_BONUS_DESERT),
+        (ERaceFlags.TREE, EPoint.ATTACK_BONUS_TREE),
+    ];
+
+    /// <summary>
+    /// The race, class and element bonuses of a hit, as the original's CalcAttBonus (battle.cpp), every step in integers
+    /// on the value so far (<c>attack += attack × bonus / 100</c>, truncated as C):
+    /// <list type="bullet">
+    /// <item>against a monster: its element (the first of <see cref="Elements"/>), then its race (the first of
+    /// <see cref="Races"/>), then the bonus against monsters, against metin stones or else against bosses;</item>
+    /// <item>against a player: the bonus against humans, then against the victim's job;</item>
+    /// <item>a player's hit: less the victim's resistance to the attacker's job;</item>
+    /// <item>a monster's hit on a player: less 0.3 % per point of the player's resistance to the monster's element.</item>
+    /// </list>
+    /// Two choices of the spec (docs/design/sistemas-do-client.md, F2-03), not the original: the element and the race
+    /// add up (the original's chain of "else" gives the race only to a monster with no element), and fire and ice
+    /// count by ATT_FIRE/ATT_ICE as the other elements (the original: only by the old FIRE/ICE race flags); one
+    /// point counts once per hit, so a fire monster that is also of the fire race gets the fire bonus once.
+    /// No elements in PvP, as the original.
+    /// </summary>
+    internal int CalculateAttackBonus(IEntity victim, int attack)
+    {
+        long value = attack;
+        var target = victim as Entity;
+        if (target?.MonsterRace is { } race)
+        {
+            EPoint? element = null;
+            foreach (var (flag, bonus, _) in Elements)
+            {
+                if (!race.HasFlag(flag)) continue;
+                element = bonus;
+                value += value * GetPoint(bonus) / 100;
+                break;
+            }
+
+            foreach (var (flag, bonus) in Races)
+            {
+                if (!race.HasFlag(flag)) continue;
+                if (bonus != element)
+                {
+                    value += value * GetPoint(bonus) / 100;
+                }
+
+                break;
+            }
+
+            value += value * GetPoint(EPoint.ATTACK_BONUS_MONSTER) / 100;
+            if (target.IsStone)
+            {
+                value += value * GetPoint(EPoint.ATTACK_BONUS_STONE) / 100;
+            }
+            else if (target.IsBoss)
+            {
+                value += value * GetPoint(EPoint.ATTACK_BONUS_BOSS) / 100;
+            }
+        }
+        else if (target?.Job is { } victimJob)
+        {
+            value += value * GetPoint(EPoint.ATTACK_BONUS_HUMAN) / 100;
+            value += value * GetPoint(victimJob switch
+            {
+                EPlayerClass.WARRIOR => EPoint.ATTACK_BONUS_WARRIOR,
+                EPlayerClass.NINJA => EPoint.ATTACK_BONUS_ASSASSIN,
+                EPlayerClass.SURA => EPoint.ATTACK_BONUS_SURA,
+                _ => EPoint.ATTACK_BONUS_SHAMAN,
+            }) / 100;
+        }
+
+        if (Job is { } job)
+        {
+            value -= value * victim.GetPoint(job switch
+            {
+                EPlayerClass.WARRIOR => EPoint.RESIST_WARRIOR,
+                EPlayerClass.NINJA => EPoint.RESIST_ASSASSIN,
+                EPlayerClass.SURA => EPoint.RESIST_SURA,
+                _ => EPoint.RESIST_SHAMAN,
+            }) / 100;
+        }
+
+        if (MonsterRace is { } attackerRace && target?.Job is not null)
+        {
+            foreach (var (flag, _, resist) in Elements)
+            {
+                if (!attackerRace.HasFlag(flag)) continue;
+                value -= value * 30 * victim.GetPoint(resist) / 10000;
+                break;
+            }
+        }
+
+        return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
+    }
+
+    /// <summary>
+    /// A wind, lightning or fire skill against a monster loses the monster's resistance to that element in percent
+    /// (char_skill.cpp, in this order, each step truncated); nothing against a player.
+    /// </summary>
+    // ponytail: no offensive skill deals damage yet; the skill damage calls this when it lands
+    internal static int SkillElementResist(int damage, ESkillFlags flags, IEntity victim)
+    {
+        if ((victim as Entity)?.MonsterRace is null) return damage;
+
+        long value = damage;
+        if (flags.HasFlag(ESkillFlags.WIND)) value = value * (100 - victim.GetPoint(EPoint.RESIST_WIND)) / 100;
+        if (flags.HasFlag(ESkillFlags.ELEC)) value = value * (100 - victim.GetPoint(EPoint.RESIST_ELECTRIC)) / 100;
+        if (flags.HasFlag(ESkillFlags.FIRE)) value = value * (100 - victim.GetPoint(EPoint.RESIST_FIRE)) / 100;
+        return (int)Math.Max(0, value);
     }
 
     private int CalculateExperience(uint playerLevel)
