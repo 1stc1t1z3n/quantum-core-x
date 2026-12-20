@@ -17,6 +17,10 @@ public abstract class Quest : IQuest
 
     private TaskCompletionSource? _currentNextTask;
     private TaskCompletionSource<byte>? _currentChoiceTask;
+    private int _currentChoiceCount;
+
+    /// <summary>Above this the client means "continue" (the original's ScriptAnswer: answer > 250 resumes)</summary>
+    private const byte MAX_CHOICE_ANSWER = 250;
 
     protected Quest(QuestState state, IPlayerEntity player)
     {
@@ -59,15 +63,20 @@ public abstract class Quest : IQuest
         _currentSkin = skin;
     }
 
-    public void Answer(byte answer)
+    public bool Answer(byte answer)
     {
-        if (answer == 254)
+        if (answer > MAX_CHOICE_ANSWER)
         {
-            _currentNextTask?.SetResult();
-            return;
+            return _currentNextTask?.TrySetResult() ?? false;
         }
 
-        _currentChoiceTask?.SetResult(answer);
+        // The answer comes from the client: an option that was not offered (or a second answer) is ignored
+        if (answer >= _currentChoiceCount)
+        {
+            return false;
+        }
+
+        return _currentChoiceTask?.TrySetResult(answer) ?? false;
     }
 
     protected void Text(string str)
@@ -93,6 +102,7 @@ public abstract class Quest : IQuest
 
         _currentChoiceTask?.TrySetCanceled();
         _currentChoiceTask = new TaskCompletionSource<byte>();
+        _currentChoiceCount = options.Length;
 
         _questScript += "[QUESTION ";
 
