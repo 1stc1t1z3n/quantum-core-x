@@ -448,6 +448,35 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
     }
 
+    // Review of #39: the player logs in again while the old session still ends (despawn persist). The old session
+    // has the refused sale in memory and saves nothing; the new one, loaded from the database, saves again.
+    [Fact]
+    public async Task DeadLettered_LoginAgainBeforeTheOldSessionEnds_OldSessionSavesNothing()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
+        var item = await GiveStackAsync(1);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+        await FailOnAsync(FAIL_DELETE);
+        await shop.SellAsync(_player, (byte)item.Position);
+        (await DbGoldAsync()).Should().Be(100);
+        await StopFailingAsync();
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.LoadAsync();
+        await _player.OnDespawnAsync(); // the old session ends after the new login
+
+        (await DbGoldAsync()).Should().Be(100);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+        again.Inventory.Items.Should().ContainSingle(x => x.Id == item.Id);
+
+        again.SetPoint(EPoint.GOLD, 300);
+        (await DbGoldAsync()).Should().Be(300);
+    }
+
     [Fact]
     public async Task ShopBuy_DatabaseFails_KeepsGoldAndNoRow()
     {

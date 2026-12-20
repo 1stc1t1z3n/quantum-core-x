@@ -50,7 +50,11 @@ public class ItemRepository : IItemRepository
     /// Completes when the row is deleted (throws if the database refused it): callers then show the item to
     /// others, on the ground (ADR-003). Inside a write-behind unit it joins the unit instead.
     /// </summary>
-    public Task DeleteItemAsync(Guid id) => _writeBehind.DeleteItemCommittedAsync(id);
+    public Task DeleteItemAsync(ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return _writeBehind.DeleteItemCommittedAsync(item.Id, item.PlayerId);
+    }
 
     /// <summary>Gives the item its <see cref="ItemInstance.Id"/> now if it has none; the row is written later</summary>
     public Task SaveItemAsync(ItemInstance item)

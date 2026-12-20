@@ -25,6 +25,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     internal const int MAX_BATCH = 256;
     private const int PENDING_WARNING = 10_000;
     private const int MAX_ATTEMPTS = 5;
+    private static readonly double[] AloneDelays = [0.2, 1, 2]; // times RetryBaseDelay: 200 ms, 1 s, 2 s
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(30);
 
     private static readonly Meter Meter = new("QuantumCore:Persistence");
@@ -124,9 +125,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         Enqueue(new Op(ItemSave(item), null, null, null, null));
     }
 
-    public void DeleteItem(Guid id)
+    /// <summary>Deletes the item row; <paramref name="playerId"/> is the owner (whose dead letter discards it)</summary>
+    public void DeleteItem(Guid id, uint playerId)
     {
-        Enqueue(new Op(ItemDelete(id), null, null, null, null));
+        Enqueue(new Op(ItemDelete(id, playerId), null, null, null, null));
     }
 
     /// <summary>
@@ -146,12 +148,12 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     }
 
     /// <summary>Like <see cref="DeleteItem"/>, but as <see cref="SaveItemCommittedAsync"/></summary>
-    public Task DeleteItemCommittedAsync(Guid id) => EnqueueCommittedAsync(ItemDelete(id));
+    public Task DeleteItemCommittedAsync(Guid id, uint playerId) => EnqueueCommittedAsync(ItemDelete(id, playerId));
 
     private static ItemOp ItemSave(ItemInstance item) =>
         new(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position, item.Count);
 
-    private static ItemOp ItemDelete(Guid id) => new(true, id, 0, 0, default, 0, 0);
+    private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0);
 
     private async Task EnqueueCommittedAsync(ItemOp item)
     {
@@ -278,9 +280,15 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                         continue;
                     }
 
+                    count += Count(op);
+                    if (IsDead(op))
+                    {
+                        Discard(op);
+                        continue;
+                    }
+
                     Coalesce(op, _items, _players);
                     _batch.Add(op);
-                    count += Count(op);
                 }
 
                 await WriteWithRetryAsync(token);
@@ -345,10 +353,20 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private TimeSpan Delay(int attempt) =>
         TimeSpan.FromTicks(Math.Min(MaxDelay.Ticks, RetryBaseDelay.Ticks << Math.Min(attempt - 1, 10)));
 
+    /// <summary>
+    /// Each unit alone, up to 3 times with a short wait (a passing timeout disconnects nobody); a constraint or
+    /// trigger error (<see cref="DbUpdateException"/>) at once. Then, if the database answers, a dead letter.
+    /// </summary>
     private async Task WriteUnitsAloneAsync(CancellationToken token)
     {
         foreach (var unit in _batch)
         {
+            if (IsDead(unit))
+            {
+                Discard(unit); // a unit before it in this batch was dead-lettered
+                continue;
+            }
+
             var items = new Dictionary<Guid, ItemOp>();
             var players = new Dictionary<uint, PlayerData>();
             Coalesce(unit, items, players);
@@ -361,9 +379,15 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 }
                 catch (Exception e) when (!token.IsCancellationRequested)
                 {
-                    if (await DatabaseAnswersAsync(token))
+                    if (e is not DbUpdateException && attempt <= AloneDelays.Length)
                     {
-                        await DeadLetterAsync(items, players, e, token);
+                        await Task.Delay(RetryBaseDelay * AloneDelays[attempt - 1], token);
+                        continue;
+                    }
+
+                    if (e is DbUpdateException || await DatabaseAnswersAsync(token))
+                    {
+                        DeadLetter(items, players, e);
                         unit.Done?.TrySetException(new InvalidOperationException(
                             "The database refused this change (write-behind dead letter)", e));
                         break;
@@ -374,6 +398,40 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 }
             }
         }
+    }
+
+    /// <summary>A change of a dead-lettered player (also an item it owns or deletes)</summary>
+    private bool IsDead(in Op op)
+    {
+        if (op.Unit is not null)
+        {
+            foreach (var inner in op.Unit)
+            {
+                if (IsDead(inner)) return true;
+            }
+
+            return false;
+        }
+
+        return op.Player is not null
+            ? _deadPlayers.ContainsKey(op.Player.Id)
+            : _deadPlayers.ContainsKey(op.Item.PlayerId);
+    }
+
+    /// <summary>
+    /// Drops a change queued by a player before its dead letter: memory has the refused change in it, so writing
+    /// later changes would apply them on top of a database without it (the item stays and the gold comes too).
+    /// The other players of a unit (a trade) are dead-lettered with it.
+    /// </summary>
+    private void Discard(in Op op)
+    {
+        var items = new Dictionary<Guid, ItemOp>();
+        var players = new Dictionary<uint, PlayerData>();
+        Coalesce(op, items, players);
+        _logger.LogError("Write-behind: discarded {Changes} queued changes of a dead-lettered player", Count(op));
+        Report(items, players);
+        op.Done?.TrySetException(new InvalidOperationException(
+            "Discarded: a change of this player was refused before (write-behind dead letter)"));
     }
 
     private async Task<bool> DatabaseAnswersAsync(CancellationToken token)
@@ -396,10 +454,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// <summary>
     /// Drops a unit the database refuses while it answers, so it does not stop everybody's saves. Logged with
     /// the changes (ids, vnums, counts, gold; nothing secret); its players are disconnected and nothing more of
-    /// their session is written (<see cref="SavePlayer"/>).
+    /// their session is written (<see cref="SavePlayer"/>, and the consumer discards what they had queued).
     /// </summary>
-    private async Task DeadLetterAsync(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
-        Exception error, CancellationToken token)
+    private void DeadLetter(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players, Exception error)
     {
         Interlocked.Increment(ref _deadLettered);
         DeadLetterCounter.Add(1);
@@ -407,34 +464,22 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             string.Join("; ", items.Values.Select(x => x.ToString())
                 .Concat(players.Values.Select(x =>
                     $"player {x.Id} gold {x.Gold} level {x.Level} exp {x.Experience} at {x.PositionX},{x.PositionY}"))));
+        Report(items, players);
+    }
 
+    /// <summary>Marks the players of these changes dead-lettered and has them disconnected (once each)</summary>
+    private void Report(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players)
+    {
         var affected = new HashSet<uint>(players.Keys);
-        foreach (var op in items.Values)
-        {
-            if (!op.Delete)
-            {
-                affected.Add(op.PlayerId);
-                continue;
-            }
-
-            try
-            {
-                await using var scope = _scopeFactory.CreateAsyncScope();
-                var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-                var owner = await db.Items.Where(x => x.Id == op.Id).Select(x => (uint?)x.PlayerId)
-                    .FirstOrDefaultAsync(token);
-                if (owner is { } pid) affected.Add(pid);
-            }
-            catch (Exception e) when (!token.IsCancellationRequested)
-            {
-                _logger.LogError(e, "Write-behind: could not find the owner of dead-lettered item {ItemId}", op.Id);
-            }
-        }
-
+        affected.UnionWith(items.Values.Select(x => x.PlayerId));
         affected.Remove(0);
         foreach (var pid in affected)
         {
-            _deadPlayers[pid] = 0;
+            if (!_deadPlayers.TryAdd(pid, 0))
+            {
+                continue;
+            }
+
             try
             {
                 PlayerDeadLettered?.Invoke(pid);

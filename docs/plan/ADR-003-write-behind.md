@@ -45,12 +45,19 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
    ou o destino carregava o ouro antigo (dupe do que foi largado ou pago).
 6. **Falhas (lote envenenado):** o lote falhado é repetido inteiro até 5 vezes, com espera a dobrar de 1 s
    até 30 s. Depois, `SELECT 1` com 5 s de limite:
-   - **A BD responde:** o lote é partido nas suas unidades e cada uma é tentada sozinha. A que falha sozinha
-     com a BD a responder vai para a **dead letter**: log de erro com as alterações (ids, vnum, quantidade,
+   - **A BD responde:** o lote é partido nas suas unidades e cada uma é tentada sozinha até 3 vezes (200 ms,
+     1 s, 2 s), para um timeout passageiro não desligar ninguém; um erro de restrição ou de trigger
+     (`DbUpdateException`) não espera. A que continua a falhar com a BD a responder vai para a **dead letter**: log de erro com as alterações (ids, vnum, quantidade,
      janela/posição, ouro, nível, posição; nada secreto), contador `WriteBehindDeadLetters` (meter
      `QuantumCore:Persistence`). Os jogadores afetados são desligados (`PlayerDeadLettered`) e nada mais
-     dessa sessão é gravado (a memória tem a alteração recusada); o próximo login lê-os da BD
-     (`ForgetDeadLetter`). As outras unidades seguem.
+     dessa sessão é gravado, porque a memória tem a alteração recusada:
+     - à entrada da fila (`SavePlayer`/`SaveItem`);
+     - no consumidor, que descarta o que esses jogadores já tinham na fila (também apagar itens deles: o
+       delete leva o dono). Uma unidade com um deles é descartada inteira e os outros jogadores dela vão
+       também para a dead letter;
+     - na sessão antiga: a `PlayerEntity` liga um flag e deixa de gravar (`PersistAsync`, snapshots).
+     O próximo login faz `FlushAsync` (descarta o que a sessão antiga ainda tinha na fila) e só depois
+     `ForgetDeadLetter`, e lê o jogador da BD. As outras unidades seguem.
    - **A BD não responde:** está em baixo, não é veneno. O lote espera (backoff até 30 s) sem desligar
      ninguém e sem largar nada.
    Apagar um personagem ou os seus itens espera primeiro que a fila se esvazie (`FlushAsync`).
@@ -65,7 +72,8 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
    morrer pelo meio, a chave falta e a leitura vai à BD. Uma falha da cache é registada como aviso e nunca
    repete nem desfaz o lote, nem para a fila: a BD é a verdade (#43). O `PlayerManager.SetPlayerAsync` deixou
    de escrever a cache do jogador (fá-lo a fila depois do commit), por isso a cache nunca fica à frente da BD,
-   também numa alteração que foi para a dead letter.
+   também numa alteração que foi para a dead letter. A seleção de personagem lê o jogador da BD (depois da
+   fila), não da cache: uma cache atrasada não traz rollback nem dupe.
 10. **Shutdown:** a fila é um `IHostedService` registado antes dos servidores, por isso para depois deles.
     O `StopAsync` fecha a entrada e espera que a fila se esvazie, até ao fim do tempo de shutdown do host.
     O que ficar (BD em baixo) é registado como crítico. `Dispose` sem `StopAsync` corta logo, como um crash.
@@ -85,6 +93,8 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 - Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot periódico;
   falta um snapshot de todos no `StopAsync` do `GameServer`.
 - A lista `items:{pid}:{janela}` na cache continua a ser mantida pelos callers e com a chave errada (S1-20).
+- A troca entre jogadores (quando existir) tem de ser uma unidade com os dois jogadores, para o descarte da
+  dead letter a apanhar inteira.
 - `ponytail:` recusar logins e trocas acima de um limite de alterações pendentes (hoje só há o aviso).
 - O upsert também atualiza o `ItemId` (vnum), para o refine que muda o vnum da mesma instância.
 - `ponytail:` corrida entre o snapshot do tick e o do handler até ao S1-01 (os dois correm em threads

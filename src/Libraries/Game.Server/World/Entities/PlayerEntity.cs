@@ -168,6 +168,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private ServerTimestamp? _lastSnapshot;
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
+    private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
     private readonly IItemManager _itemManager;
     private readonly IJobManager _jobManager;
@@ -220,7 +221,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Player = player;
         if (_writeBehind is not null)
         {
-            _writeBehind.ForgetDeadLetter(player.Id); // loaded from the database again: saved again
             _writeBehind.PlayerDeadLettered += OnDeadLettered;
         }
         Empire = player.Empire;
@@ -268,6 +268,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task LoadAsync()
     {
+        if (_writeBehind is not null)
+        {
+            // Loaded from the database again, so saved again; first what an old dead-lettered session still had
+            // queued is discarded (it would be written on top of this load otherwise)
+            await _writeBehind.FlushAsync();
+            _writeBehind.ForgetDeadLetter(Player.Id);
+        }
+
         await Inventory.LoadAsync();
         await QuickSlotBar.LoadAsync();
         RecalculateMaxHpSp();
@@ -1142,6 +1150,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task PersistAsync()
     {
+        if (_deadLettered)
+        {
+            return; // memory has a change the database refused; the next login reads the database
+        }
+
         await _dbLock.WaitAsync();
         try
         {
@@ -1170,6 +1183,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // snapshot in the middle of a unit can be queued before it.
     private void SavePlayerSnapshot()
     {
+        if (_deadLettered)
+        {
+            return; // see PersistAsync
+        }
+
         Player.PositionX = PositionX;
         Player.PositionY = PositionY;
         _writeBehind?.SavePlayer(Player);
@@ -1180,6 +1198,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         if (playerId == Player.Id)
         {
+            _deadLettered = true;
             _logger.LogError("Disconnecting player {PlayerId}: a change of it could not be saved", playerId);
             Connection.Close();
         }
@@ -1226,7 +1245,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             try
             {
                 // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
-                await _itemRepository.DeleteItemAsync(item.Id);
+                await _itemRepository.DeleteItemAsync(item);
                 RemoveItem(item);
                 this.SendRemoveItem(item.Window, (ushort)item.Position);
                 removed = true;
@@ -1542,7 +1561,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ArgumentNullException.ThrowIfNull(item);
         // The database first (login loads the inventory from it): if it throws, nothing changed. Once the row is
         // gone the item leaves the inventory too, even if the cache cleanup below throws.
-        await _itemRepository.DeleteItemAsync(item.Id);
+        await _itemRepository.DeleteItemAsync(item);
         RemoveItem(item);
         this.SendRemoveItem(item.Window, (ushort)item.Position);
         await item.DestroyAsync(_cacheManager);

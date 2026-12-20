@@ -182,6 +182,8 @@ public class WriteBehindTests : IAsyncLifetime
         _queue.PlayerDeadLettered += reported.Add;
         var buyer = await _db.Players.AsNoTracking().SelectPlayerData().FirstAsync(x => x.Id == _players[1], ct);
         var goldBefore = buyer.Gold;
+        var owned = new ItemInstance { ItemId = VNUM, PlayerId = _players[1], Count = 3 };
+        await _queue.SaveItemCommittedAsync(owned);
 
         _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[0], Count = 1 });
         using (_queue.BeginUnit())
@@ -191,11 +193,17 @@ public class WriteBehindTests : IAsyncLifetime
             _queue.SavePlayer(buyer);
         }
 
+        // queued by the same session before the dead letter happens: discarded by the consumer, or the gold of a
+        // refused sale comes in on top of the item that stayed (review of #39)
+        buyer.Gold = goldBefore + 999;
+        _queue.SavePlayer(buyer);
+        var drop = _queue.DeleteItemCommittedAsync(owned.Id, _players[1]); // a drop: fails, nothing on the ground
         _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[2], Count = 2 });
         await _queue.FlushAsync();
+        await drop.Awaiting(x => x).Should().ThrowAsync<InvalidOperationException>();
 
         (await ItemsAsync()).Values.Where(x => x.ItemId == VNUM).Select(x => (x.PlayerId, x.Count)).Should()
-            .BeEquivalentTo([(_players[0], (byte)1), (_players[2], (byte)2)]);
+            .BeEquivalentTo([(_players[1], (byte)3), (_players[0], (byte)1), (_players[2], (byte)2)]);
         (await GoldAsync(_players[1])).Should().Be(goldBefore);
         _queue.DeadLettered.Should().Be(1);
         reported.Should().Equal(_players[1]);
@@ -241,7 +249,7 @@ public class WriteBehindTests : IAsyncLifetime
     private static void Apply(Op op, WriteBehindQueue queue)
     {
         if (op.Player is not null) queue.SavePlayer(op.Player);
-        else if (op.Delete) queue.DeleteItem(op.Item!.Id);
+        else if (op.Delete) queue.DeleteItem(op.Item!.Id, op.Item!.PlayerId);
         else queue.SaveItem(op.Item!);
     }
 
