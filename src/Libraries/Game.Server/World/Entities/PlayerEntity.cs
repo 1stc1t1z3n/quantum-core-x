@@ -165,6 +165,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly ILogger<PlayerEntity> _logger;
     private readonly IServiceScope _scope;
     private readonly IItemRepository _itemRepository;
+    private readonly MovementValidator _movement;
+
+    /// <summary>
+    /// Run animation speed (map units per s) for the movement check when the server has no animation data
+    /// (S1-05). Generous on purpose: without data the real speed is unknown.
+    /// </summary>
+    internal const double FALLBACK_RUN_ANIMATION_SPEED = 600;
     private bool _isDisposed;
 
     public PlayerEntity(PlayerData player, IGameConnection connection, IItemManager itemManager,
@@ -196,6 +203,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Empire = player.Empire;
         PositionX = player.PositionX;
         PositionY = player.PositionY;
+        _movement = new MovementValidator(PositionX, PositionY);
         QuickSlotBar = ActivatorUtilities.CreateInstance<QuickSlotBar>(_scope.ServiceProvider, this);
         Skills = ActivatorUtilities.CreateInstance<PlayerSkills>(_scope.ServiceProvider, this);
 
@@ -354,6 +362,73 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Reset movement info
         Stop();
+        _movement.Reset(x, y);
+    }
+
+    /// <summary>
+    /// S1-05: checks a position the client reports in <c>CharacterMove</c> (speed, step length, walls and map
+    /// limits). False if it was refused: then the character is put back where it was, or the connection is
+    /// closed after repeated corrections, and the packet must not be used nor sent to the players around.
+    /// </summary>
+    internal bool AcceptClientPosition(int x, int y)
+    {
+        var speed = GetRunSpeedPerMs() ?? RunSpeedPerMs(FALLBACK_RUN_ANIMATION_SPEED, MovementSpeed);
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        var verdict = _movement.Check(x, y, now, speed, Map as IMovementTerrain);
+        switch (verdict)
+        {
+            case MovementVerdict.Accepted:
+                return true;
+            case MovementVerdict.Ignored:
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug("Dropped movement of {Name} to ({X}, {Y}) sent before its correction", Name, x,
+                        y);
+                }
+
+                return false;
+            case MovementVerdict.Corrected:
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(
+                        "Movement of {Name} to ({X}, {Y}) refused ({Violation}: {Distance:0} of {Allowed:0} units), " +
+                        "put back at ({AnchorX}, {AnchorY})", Name, x, y, _movement.LastViolation,
+                        _movement.LastDistance, _movement.LastAllowed, _movement.AnchorX, _movement.AnchorY);
+                }
+
+                PutBack(_movement.AnchorX, _movement.AnchorY);
+                return false;
+            default:
+                _logger.LogWarning("Closing the connection of {Name}: movement refused too often ({Violation})", Name,
+                    _movement.LastViolation);
+                Connection.Close();
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Puts the character back at a position and shows it again there to itself and to the players around, like
+    /// the original's <c>Show</c> (a client ignores move packets about its own character)
+    /// </summary>
+    private void PutBack(int x, int y)
+    {
+        Stop();
+        PositionX = x;
+        PositionY = y;
+
+        var remove = new RemoveCharacter { Vid = Vid };
+        Connection.Send(remove);
+        ShowEntity(Connection);
+        foreach (var entity in NearbyEntities)
+        {
+            if (entity is PlayerEntity player)
+            {
+                player.Connection.Send(remove);
+                ShowEntity(player.Connection);
+            }
+
+            entity.ShowEntity(Connection);
+        }
     }
 
     private void CalculateDefence()
