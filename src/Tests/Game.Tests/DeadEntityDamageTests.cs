@@ -28,7 +28,7 @@ namespace Game.Tests;
 /// <summary>
 /// S1-44: a corpse stays on the map for ~5 s; hitting it must not take HP nor give XP or drops again.
 /// </summary>
-public sealed class DeadEntityDamageTests : IDisposable
+public sealed class DeadEntityDamageTests : IAsyncDisposable
 {
     private const uint MOB_HP = 100;
     private const uint MOB_EXP = 15;
@@ -76,10 +76,10 @@ public sealed class DeadEntityDamageTests : IDisposable
         _drops.ReturnsForAll(ImmutableArray.Create(new ItemInstance { ItemId = 27001, Count = 1 }));
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         _player.Dispose();
-        _services.Dispose();
+        await _services.DisposeDrainedAsync();
     }
 
     private MonsterEntity Monster() => new(_monsters, _drops, Substitute.For<IAnimationManager>(), _services,
