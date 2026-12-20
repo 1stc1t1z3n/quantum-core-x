@@ -19,7 +19,8 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 
 internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 {
-    private const byte USE_AFFECT = 8; // the original's EUseSubTypes
+    private const byte USE_ABILITY_UP = 7, USE_AFFECT = 8; // the original's EUseSubTypes
+    private const uint AFFECT_MOV_SPEED = 200, AFFECT_ATT_SPEED = 201; // the original's EAffectTypes
     private const uint GIVE_STAT_RESET_COUNT = 70014; // the original's ITEM_GIVE_STAT_RESET_COUNT_VNUM
 
     private readonly IItemManager _itemManager;
@@ -213,6 +214,24 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             await user.UseOneAsync(item,
                 [.. user.AffectsToSave(), new AffectData(type, (byte)applyOn, value, 0, Math.Max(0, duration), 0)]);
             user.AddAffect(type, applyOn, value, 0, duration, 0, evenIfZero: true);
+        }
+        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_ABILITY_UP && player is PlayerEntity drinker &&
+                 (EApplyType)itemProto.Values[0] is EApplyType.MOV_SPEED or EApplyType.ATTACK_SPEED)
+        {
+            // The original's USE_ABILITY_UP (char_item.cpp): values are the apply, its duration in s and value; a new
+            // potion replaces the one that is on. One of the stack and the affect in one unit, as USE_AFFECT.
+            // ponytail: the speed potions only; the stat and grade ones (STR, DEX, ...) when their affects count
+            var applyOn = (EApplyType)itemProto.Values[0];
+            var (type, flag) = applyOn == EApplyType.MOV_SPEED
+                ? (AFFECT_MOV_SPEED, EAffectFlags.MOVEMENT_SPEED_POTION)
+                : (AFFECT_ATT_SPEED, EAffectFlags.ATTACK_SPEED_POTION);
+            var (duration, value) = (itemProto.Values[1], itemProto.Values[2]);
+            await drinker.UseOneAsync(item,
+            [
+                .. drinker.AffectsToSave().Where(a => a.Type != type || a.ApplyOn != (byte)applyOn),
+                new AffectData(type, (byte)applyOn, value, (uint)flag, Math.Max(0, duration), 0)
+            ]);
+            drinker.AddAffect(type, applyOn, value, (uint)flag, duration, 0);
         }
         else if (itemProto.Id == GIVE_STAT_RESET_COUNT && player is PlayerEntity resetter)
         {

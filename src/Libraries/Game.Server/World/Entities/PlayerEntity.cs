@@ -1084,7 +1084,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void CalculateMovement()
     {
         MovementSpeed = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
-        float modifier = _equipmentBonus[(byte)EApplyType.MOV_SPEED];
+        float modifier = GetBonus(EApplyType.MOV_SPEED); // equipment and affects (potions, skills)
         var calculatedSpeed = MovementSpeed * (1 + modifier / 100);
 
         MovementSpeed = (byte)Math.Min(calculatedSpeed, byte.MaxValue);
@@ -1094,7 +1094,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void CalculateAttackSpeed()
     {
         AttackSpeed = PlayerConstants.DEFAULT_ATTACK_SPEED;
-        float modifier = _equipmentBonus[(byte)EApplyType.ATTACK_SPEED];
+        float modifier = GetBonus(EApplyType.ATTACK_SPEED);
         AttackSpeed = (byte)Math.Min(AttackSpeed * (1 + modifier / 100), byte.MaxValue);
     }
 
@@ -2715,12 +2715,34 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpCost = spCost
         });
 
-        // Recalculate defence if the affect modifies it
-        if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        AffectChanged(applyOn);
         if (!isPassive) SaveAffects();
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The original's ComputeAffect: the points the affect changes again, on add, end (expiry, SP out, death) and
+    /// removal. A new speed goes to this player and the ones around (UpdatePacket), so they see it run faster and the
+    /// movement check measures with it
+    /// </summary>
+    private void AffectChanged(EApplyType applyOn)
+    {
+        switch (applyOn)
+        {
+            case EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE:
+                CalculateDefence();
+                break;
+            case EApplyType.MOV_SPEED or EApplyType.ATTACK_SPEED:
+                var (movement, attack) = (MovementSpeed, AttackSpeed);
+                CalculateMovement();
+                CalculateAttackSpeed();
+                if (movement == MovementSpeed && attack == AttackSpeed) break;
+                this.SendCharacterUpdate();
+                this.SendPoints();
+                break;
+        }
+    }
 
     /// <summary>
     /// The saved affects back, once in the game: the original also waits for the game phase (LoadAffect), the
@@ -2843,7 +2865,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (affect.ExpiryEventId >= 0) _events.CancelEvent(affect.ExpiryEventId);
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
-        if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        AffectChanged(affect.ApplyOn);
         if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
     }
 
