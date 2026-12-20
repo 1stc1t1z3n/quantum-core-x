@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace QuantumCore.Game.Persistence.Migrations.Mysql;
 
 /// <inheritdoc />
-public partial class _20261219231137_AddPlayerGuildPenalty : Migration
+public partial class AddPlayerGuildPenalty : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
