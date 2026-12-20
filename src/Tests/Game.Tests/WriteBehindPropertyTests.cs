@@ -326,8 +326,17 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 case Crash:
                     session.Dispose();
-                    await world.KillAsync();
-                    _world = world = CreateWorld();
+                    try
+                    {
+                        await world.KillAsync();
+                    }
+                    finally
+                    {
+                        // a kill that throws still leaves a world for the next samples: on the dead one every
+                        // sample failed with "already stopped" and the shrink hid the real failure
+                        _world = world = CreateWorld();
+                    }
+
                     if (failing > 0) await world.FailItemsAsync(false);
                     failing = 0;
                     session = await world.LoginAsync(); // the ground was in memory: gone
