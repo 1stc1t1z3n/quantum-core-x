@@ -1781,6 +1781,41 @@ public class CommandTests : IAsyncLifetime
         player.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(5, "passive skills are points in the original");
     }
 
+    /// <summary>
+    /// As the original's ComputeAffect: Berserk and a speed potion change the speeds, which go out (CharacterUpdate)
+    /// when the affect starts, when it runs out and when the player dies
+    /// </summary>
+    [Fact]
+    public void Affects_ChangeTheSpeedsAndSendThemOnStartExpiryAndDeath()
+    {
+        var player = (PlayerEntity)_player;
+        var sent = ((MockedGameConnection)_connection).SentPackets;
+        var (movement, attack) = (player.MovementSpeed, player.AttackSpeed);
+        PrepareBerserk();
+        player.Mana = 500;
+
+        player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        player.AttackSpeed.Should().BeGreaterThan(attack);
+        sent.OfType<CharacterUpdate>().Last().AttackSpeed.Should().Be(player.AttackSpeed);
+
+        _services.GetRequiredService<EventSystem>().Update(Tick(TimeSpan.FromMinutes(10).TotalMilliseconds));
+        AttackSpeedBonus.Should().Be(0, "Berserk ran out");
+        player.AttackSpeed.Should().Be(attack);
+        sent.OfType<CharacterUpdate>().Last().AttackSpeed.Should().Be(attack);
+
+        player.AddAffect(200, EApplyType.MOV_SPEED, 40, (uint)EAffectFlags.MOVEMENT_SPEED_POTION, 600, 0);
+        player.MovementSpeed.Should().BeGreaterThan(movement);
+        sent.OfType<CharacterUpdate>().Last().MoveSpeed.Should().Be(player.MovementSpeed);
+
+        player.Die();
+        player.MovementSpeed.Should().Be(movement);
+        sent.OfType<CharacterUpdate>().Last().MoveSpeed.Should().Be(movement);
+        var updates = sent.OfType<CharacterUpdate>().Count();
+
+        player.AddAffect(300, EApplyType.MAX_HP, 10, 0, 600, 0);
+        sent.OfType<CharacterUpdate>().Count().Should().Be(updates, "no speed changed: nothing more to send");
+    }
+
     [Fact]
     public void UseActiveSkill_DeadFailsWithoutCost()
     {

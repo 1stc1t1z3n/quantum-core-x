@@ -11,6 +11,7 @@ using QuantumCore.Caching;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
+using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Game.PacketHandlers.Game;
 
@@ -25,6 +26,7 @@ public class GameConnection : Connection, IGameConnection
     private readonly Lock _pingLock = new();
     private long _pingEventId = -1;
     private bool _closed;
+    private readonly double _droppedPacketScore;
     public IServerBase Server { get; }
     public Guid? AccountId { get; set; }
     public string Username { get; set; } = "";
@@ -47,6 +49,8 @@ public class GameConnection : Connection, IGameConnection
         Server = server;
         _cacheManager = cacheManager;
         _events = events;
+        var dropsToKick = hosting.Get(HostingOptions.MODE_GAME).PacketLimits.DroppedToKick;
+        _droppedPacketScore = dropsToKick > 0 ? MovementValidator.DisconnectScore / dropsToKick : 0;
         Init(client);
     }
 
@@ -205,6 +209,12 @@ public class GameConnection : Connection, IGameConnection
         }
 
         await Server.CallListenerAsync(this, packet);
+    }
+
+    /// <summary>S2-35: in game, a dropped packet counts on the abuse counter of the corrections and refused attacks</summary>
+    protected override void OnPacketDropped(byte? header)
+    {
+        if (_droppedPacketScore > 0 && Player is PlayerEntity player) player.AddDroppedPacketAbuse(_droppedPacketScore);
     }
 
     protected override ServerClock GetClock()

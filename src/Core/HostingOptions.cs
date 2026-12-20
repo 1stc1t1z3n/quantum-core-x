@@ -62,4 +62,7 @@ public class HostingOptions
 
     public const string LoginLimitsError =
         "Hosting:MaxLoginFailuresPerConnection, PerIp and PerAccount cannot be negative and Hosting:LoginLockout must be above 0";
+
+    /// <summary>Packets a connection may send per second (S2-35)</summary>
+    public PacketLimitOptions PacketLimits { get; set; } = new();
 }

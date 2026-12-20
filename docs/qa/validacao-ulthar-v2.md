@@ -21,7 +21,7 @@ SpawnCharacter, SetTarget, TokenLogin, Version, Handshake, Phase, GuildInvite, G
 | AttackBroadcast GC 0xDC | Não existe no client original: um header desconhecido fecha o client | fecha o client se o binário for o original | **confirmar com captura (S0-02)**; só funciona num client modificado |
 | HackCheck 0x69 | Buffer de 256 bytes no original; o nosso declara 255 | dessincroniza | confirmar com captura e corrigir |
 | ShopItem (em ShopOpen) | Preço é 4 bytes no original (e no upstream); o fork passou-o a 8 (`e4fb60b4`). Cada item fica com 51 bytes em vez de 47 | dados errados na loja | confirmar com captura e voltar a 4 bytes |
-| SyncPosition | Layout OK, mas o original reenvia a posição (GC 0x05) a quem está perto; o nosso não faz nada | funcional | backlog |
+| SyncPosition | Layout OK. Desde o S2-08, a posição é verificada como no original e reenviada (GC 0x05) a quem está perto, com o GC Ownership (0x3E). Mais apertado que o original: só se aceita a vítima de um golpe do dono há menos de 1 s, uma vez por golpe, e um jogador só enquanto o dono o pode atacar (sem isto um client arrastava qualquer um, revisão do #173) | — | feito (S2-08) |
 
 Tamanhos esperados para os testes de bytes (com header): PartyInvite 5, PartyInviteRequest 5,
 PartyInviteAnswer 6, PartyLeave 5, PartyAdd 30, PartyUpdate 21, PartyRemove 5, PartyLink/Unlink 9,
