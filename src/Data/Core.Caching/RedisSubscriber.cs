@@ -1,18 +1,22 @@
-﻿using BeetleX.Redis;
-using QuantumCore.API;
+﻿using QuantumCore.API;
+using StackExchange.Redis;
 
 namespace QuantumCore.Caching;
 
 internal sealed class RedisSubscriber : IRedisSubscriber
 {
-    private readonly Subscriber _subscribe;
+    private readonly ISubscriber _subscriber;
 
-    public RedisSubscriber(Subscriber subscribe)
+    public RedisSubscriber(ISubscriber subscriber)
     {
-        _subscribe = subscribe;
+        _subscriber = subscriber;
     }
 
-    public void Register<T>(string channel, Action<T> action) => _subscribe.Register(channel, action);
+    public void Register<T>(string channel, Action<T> action) =>
+        _subscriber.Subscribe(RedisChannel.Literal(channel), (_, message) => action(RedisStore.Deserialize<T>(message)));
 
-    public void Listen() => _subscribe.Listen();
+    /// <summary>Nothing to do: <see cref="Register{T}"/> already subscribes</summary>
+    public void Listen()
+    {
+    }
 }

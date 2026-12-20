@@ -1,28 +1,31 @@
-﻿using BeetleX.Redis;
-using QuantumCore.API;
+﻿using QuantumCore.API;
+using StackExchange.Redis;
 
 namespace QuantumCore.Caching;
 
-/// <summary>
-/// Wrapper for the <see cref="RedisList{T}"/>. As id does not implement any interfaces we need to wrap it in order
-/// to mock it in our tests
-/// </summary>
-/// <typeparam name="T"></typeparam>
+/// <summary>A Redis list of JSON values; push is LPUSH, like the BeetleX.Redis list it replaced</summary>
 public class RedisListWrapper<T> : IRedisListWrapper<T>
 {
-    private readonly RedisList<T> _list;
+    private readonly IDatabase _db;
+    private readonly RedisKey _key;
 
-    public RedisListWrapper(RedisList<T> list)
+    public RedisListWrapper(IDatabase db, string key)
     {
-        _list = list;
+        _db = db;
+        _key = key;
     }
 
-    public ValueTask<T> IndexAsync(int slot) => _list.Index(slot);
+    public async ValueTask<T> IndexAsync(int slot) => RedisStore.Deserialize<T>(await _db.ListGetByIndexAsync(_key, slot));
 
-    public ValueTask<T[]> RangeAsync(int start, int stop) => _list.Range(start, stop);
+    public async ValueTask<T[]> RangeAsync(int start, int stop) =>
+        Array.ConvertAll(await _db.ListRangeAsync(_key, start, stop), RedisStore.Deserialize<T>);
 
-    public ValueTask<long> PushAsync(params T[] arr) => _list.Push(arr);
+    public async ValueTask<long> PushAsync(params T[] arr)
+    {
+        ArgumentNullException.ThrowIfNull(arr);
+        return await _db.ListLeftPushAsync(_key, Array.ConvertAll(arr, x => RedisStore.Serialize(x)));
+    }
 
-    public ValueTask<long> RemAsync(int count, T obj) => _list.Rem(count, obj);
-    public ValueTask<long> LenAsync() => _list.Len();
+    public async ValueTask<long> RemAsync(int count, T obj) => await _db.ListRemoveAsync(_key, RedisStore.Serialize(obj), count);
+    public async ValueTask<long> LenAsync() => await _db.ListLengthAsync(_key);
 }
