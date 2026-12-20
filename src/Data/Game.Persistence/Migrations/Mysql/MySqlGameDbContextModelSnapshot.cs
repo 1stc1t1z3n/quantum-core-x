@@ -16,7 +16,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219231137_AddPlayerGuildPenalty";
+    public override string LastMigrationId => "20261220000330_AddPlayerRandomHpSp";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -427,6 +427,12 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("PositionY")
                     .HasColumnType("int");
 
+                b.Property<uint>("RandomHp")
+                    .HasColumnType("int unsigned");
+
+                b.Property<uint>("RandomSp")
+                    .HasColumnType("int unsigned");
+
                 b.Property<byte>("SkillGroup")
                     .HasColumnType("tinyint unsigned");
 
@@ -472,6 +478,8 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                         PlayerClass = (byte)0,
                         PositionX = 958870,
                         PositionY = 272788,
+                        RandomHp = 3920u,
+                        RandomSp = 1960u,
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,

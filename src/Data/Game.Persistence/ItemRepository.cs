@@ -46,11 +46,11 @@ public class ItemRepository : IItemRepository
         await _db.Items.Where(x => x.PlayerId == playerId).ExecuteDeleteAsync();
     }
 
-    public Task DeleteItemAsync(Guid id)
-    {
-        _writeBehind.DeleteItem(id);
-        return Task.CompletedTask;
-    }
+    /// <summary>
+    /// Completes when the row is deleted (throws if the database refused it): callers then show the item to
+    /// others, on the ground (ADR-003). Inside a write-behind unit it joins the unit instead.
+    /// </summary>
+    public Task DeleteItemAsync(Guid id) => _writeBehind.DeleteItemCommittedAsync(id);
 
     /// <summary>Gives the item its <see cref="ItemInstance.Id"/> now if it has none; the row is written later</summary>
     public Task SaveItemAsync(ItemInstance item)
@@ -58,4 +58,7 @@ public class ItemRepository : IItemRepository
         _writeBehind.SaveItem(item);
         return Task.CompletedTask;
     }
+
+    /// <summary>Completes when the row is committed (throws if the database refused it), like <see cref="DeleteItemAsync"/></summary>
+    public Task SaveItemToDatabaseAsync(ItemInstance item) => _writeBehind.SaveItemCommittedAsync(item);
 }

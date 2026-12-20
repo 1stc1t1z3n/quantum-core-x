@@ -22,6 +22,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Core.Event;
 
 namespace Game.Tests;
 
@@ -124,6 +125,7 @@ public class WorldTests : IAsyncLifetime
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .AddSingleton(Substitute.For<IFileProvider>())
+            .AddSingleton<EventSystem>()
             .BuildServiceProvider();
         _clock = _services.GetRequiredService<ServerClock>();
         var server = _services.GetRequiredService<IServerBase>();

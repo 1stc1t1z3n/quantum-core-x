@@ -4,14 +4,27 @@ using QuantumCore.API.Core.Timekeeping;
 
 namespace QuantumCore.Core.Event;
 
-public static class EventSystem
+/// <summary>
+/// Timed events of one game server. Registered once per host (DI singleton) so several servers in the same process
+/// (E2E, Single) each run their own events at their own tick.
+/// </summary>
+public sealed class EventSystem
 {
-    private static readonly Lock Lock = new();
+    private readonly Lock _lock = new();
 
-    private static readonly Dictionary<long, Event> PendingEvents = new();
-    private static long NextEventId = 1;
+    private readonly Dictionary<long, Event> _pendingEvents = new();
+    private long _nextEventId = 1;
 
-    private static readonly List<long> Remove = new();
+    private readonly List<long> _remove = new();
+
+    /// <summary>Events still pending</summary>
+    public int Count
+    {
+        get
+        {
+            lock (_lock) return _pendingEvents.Count;
+        }
+    }
 
     // private static readonly Gauge EventsGauge = Metrics.CreateGauge("events", "Currently queued events");
 
@@ -20,11 +33,11 @@ public static class EventSystem
     /// This method isn't thread safe and should be only called once each update cycle.
     /// </summary>
     /// <param name="ctx">Elapsed time since last update call and current timestamp</param>
-    public static void Update(TickContext ctx)
+    public void Update(TickContext ctx)
     {
-        lock (Lock)
+        lock (_lock)
         {
-            foreach (var (id, evt) in PendingEvents)
+            foreach (var (id, evt) in _pendingEvents)
             {
                 evt.Time -= ctx.Delta;
                 if (evt.Time > TimeSpan.Zero)
@@ -35,7 +48,7 @@ public static class EventSystem
                 var timeout = evt.Callback();
                 if (timeout <= TimeSpan.Zero)
                 {
-                    Remove.Add(id);
+                    _remove.Add(id);
                 }
                 else
                 {
@@ -43,12 +56,12 @@ public static class EventSystem
                 }
             }
 
-            foreach (var r in Remove)
+            foreach (var r in _remove)
             {
-                PendingEvents.Remove(r);
+                _pendingEvents.Remove(r);
             }
 
-            Remove.Clear();
+            _remove.Clear();
 
             // EventsGauge.Set(PendingEvents.Count);
         }
@@ -68,13 +81,13 @@ public static class EventSystem
     /// <returns>
     /// The enqueued event ID to be used if canceling.
     /// </returns>
-    public static long EnqueueEvent(Func<TimeSpan> callback, TimeSpan timeout)
+    public long EnqueueEvent(Func<TimeSpan> callback, TimeSpan timeout)
     {
-        lock (Lock)
+        lock (_lock)
         {
-            var id = NextEventId++;
+            var id = _nextEventId++;
             var evt = new Event(id, timeout) { Callback = callback };
-            PendingEvents[id] = evt;
+            _pendingEvents[id] = evt;
 
             return id;
         }
@@ -84,11 +97,11 @@ public static class EventSystem
     /// Cancels the given event for further execution.
     /// </summary>
     /// <param name="eventId">Event ID to cancel</param>
-    public static void CancelEvent(long eventId)
+    public void CancelEvent(long eventId)
     {
-        lock (Lock)
+        lock (_lock)
         {
-            PendingEvents.Remove(eventId);
+            _pendingEvents.Remove(eventId);
         }
     }
 }

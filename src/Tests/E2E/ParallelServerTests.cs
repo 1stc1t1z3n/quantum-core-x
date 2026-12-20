@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API.Game.World;
+using QuantumCore.Core.Event;
 using Xunit;
 
 namespace E2E;
@@ -33,5 +34,40 @@ public sealed class ParallelServerTests
         // both databases handed out the first free PID after the seeded Admin
         logins[0].Character.Id.Should().Be(2);
         logins[1].Character.Id.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task TwoServers_OneSecondEvent_RunsOncePerServerAfterOneSecondAsync()
+    {
+        // S1-24: the event system was static, so every server's tick advanced the same events and with two
+        // servers a 1 s event ran after ~0.5 s (750 ms leaves room for a slow CI)
+        var ct = TestContext.Current.CancellationToken;
+        await using var first = new TestServer();
+        await using var second = new TestServer();
+        await Task.WhenAll(first.InitializeAsync().AsTask(), second.InitializeAsync().AsTask());
+
+        var servers = new[] { first, second };
+        var fired = new TaskCompletionSource<TimeSpan>[servers.Length];
+        var runs = new int[servers.Length];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < servers.Length; i++)
+        {
+            var n = i;
+            fired[n] = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+            servers[n].Services.GetRequiredService<EventSystem>().EnqueueEvent(() =>
+            {
+                Interlocked.Increment(ref runs[n]);
+                fired[n].TrySetResult(clock.Elapsed);
+                return TimeSpan.Zero;
+            }, TimeSpan.FromSeconds(1));
+        }
+
+        var elapsed = await Task.WhenAll(fired.Select(x => x.Task)).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await Task.Delay(TimeSpan.FromSeconds(1), ct); // a second run would show up here
+
+        first.Services.GetRequiredService<EventSystem>().Should()
+            .NotBeSameAs(second.Services.GetRequiredService<EventSystem>());
+        runs.Should().Equal(1, 1);
+        elapsed.Should().AllSatisfy(t => t.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(750)));
     }
 }

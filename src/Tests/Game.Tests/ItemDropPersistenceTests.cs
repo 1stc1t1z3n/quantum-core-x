@@ -1,3 +1,4 @@
+﻿using System.Net;
 using AwesomeAssertions;
 using Game.Tests.Extensions;
 using Microsoft.EntityFrameworkCore;
@@ -7,9 +8,12 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -24,8 +28,10 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Core.Event;
 
 namespace Game.Tests;
 
@@ -43,6 +49,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private readonly PlayerEntity _player;
     private readonly IGameConnection _connection = Substitute.For<IGameConnection>();
     private readonly IItemManager _itemManager;
+    private readonly FlakyRedisStore _serverCache = new(new InMemoryRedisStore());
+    private readonly IWorld _world = Substitute.For<IWorld>();
+    private readonly FakeTimeProvider _time = new();
+    private readonly ServerClock _clock;
+    private readonly EventSystem _events;
+    private uint _vid;
 
     public ItemDropPersistenceTests()
     {
@@ -64,16 +76,23 @@ public class ItemDropPersistenceTests : IAsyncLifetime
                 {
                     { "Database:Provider", "sqlite" },
                     { "Database:ConnectionString", "Data Source=item_drop.db" },
+                    { "Game:Drops:OwnershipSeconds", "7" }, // not the default (30), to see it is read
                 })
                 .Build())
             .AddKeyedSingleton<IRedisStore>(CacheStoreType.SHARED, new InMemoryRedisStore())
-            .AddKeyedSingleton<IRedisStore>(CacheStoreType.SERVER, new InMemoryRedisStore())
+            .AddKeyedSingleton<IRedisStore>(CacheStoreType.SERVER, _serverCache)
             .Replace(new ServiceDescriptor(typeof(IItemManager), _ => itemManager, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(IExperienceManager), _ => Substitute.For<IExperienceManager>(),
                 ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(IFileProvider), _ => Substitute.For<IFileProvider>(),
                 ServiceLifetime.Singleton))
+            .AddSingleton<EventSystem>()
+            .Replace(new ServiceDescriptor(typeof(IWorld), _ => _world, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _time, ServiceLifetime.Singleton))
             .BuildServiceProvider();
+        _world.GenerateVid().Returns(_ => ++_vid);
+        _clock = new ServerClock(_time);
+        _events = _services.GetRequiredService<EventSystem>();
 
         _scope = _services.CreateAsyncScope();
         _db = _scope.ServiceProvider.GetRequiredService<GameDbContext>();
@@ -87,6 +106,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     {
         await _db.Database.EnsureDeletedAsync();
         await _db.Database.EnsureCreatedAsync(); // seeds player 1 ("Admin"), the owner used here
+        Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1); // the dead-letter tests go through 5 attempts
     }
 
     public async ValueTask DisposeAsync()
@@ -107,10 +127,22 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private static GroundItem Ground(ItemInstance item, uint amount, int x = 0, string? owner = null) =>
         new(Substitute.For<IAnimationManager>(), 100, item, amount, owner) { PositionX = x };
 
+    private WriteBehindQueue Queue => _services.GetRequiredService<WriteBehindQueue>();
+
     private async Task<Item[]> RowsAsync()
     {
-        await _services.GetRequiredService<WriteBehindQueue>().FlushAsync(); // writes are write-behind
+        await Queue.FlushAsync(); // writes are write-behind
         return await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync();
+    }
+
+    /// <summary>The gold in the database now, without waiting for the queue (what another core would load)</summary>
+    private Task<uint> DbGoldNowAsync() =>
+        _db.Players.AsNoTracking().Where(x => x.Id == PLAYER_ID).Select(x => x.Gold).SingleAsync();
+
+    private async Task<uint> DbGoldAsync()
+    {
+        await Queue.FlushAsync();
+        return await DbGoldNowAsync();
     }
 
     [Fact]
@@ -374,6 +406,268 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
     }
 
+    // S1-42: a database that fails in the middle of a sale or a purchase leaves item and gold as they were.
+    private const string FAIL_DELETE =
+        "CREATE TRIGGER fail_items BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+    private const string FAIL_INSERT =
+        "CREATE TRIGGER fail_items BEFORE INSERT ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+
+    private const string FAIL_UPDATE =
+        "CREATE TRIGGER fail_items BEFORE UPDATE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+
+    private Task<int> FailOnAsync(string trigger) =>
+        _db.Database.ExecuteSqlRawAsync(trigger, TestContext.Current.CancellationToken);
+
+    private Task<int> StopFailingAsync() =>
+        _db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_items", TestContext.Current.CancellationToken);
+
+    // S1-03: with write-behind the sale is one unit (item and gold); the database refuses it while it answers, so
+    // after 5 attempts it is a dead letter: neither is written, the player is disconnected (reloads from the
+    // database) and nothing more of this session is saved.
+    [Fact]
+    public async Task ShopSell_DatabaseFails_KeepsItemAndGold()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
+        var item = await GiveStackAsync(1);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+        await FailOnAsync(FAIL_DELETE);
+
+        await shop.SellAsync(_player, (byte)item.Position);
+
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+        (await DbGoldAsync()).Should().Be(100);
+        Queue.DeadLettered.Should().Be(1);
+        _connection.Received().Close();
+
+        // later saves of this session are not written: memory has the refused sale in it
+        await StopFailingAsync();
+        _player.SetPoint(EPoint.GOLD, 5000);
+        (await DbGoldAsync()).Should().Be(100);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+    }
+
+    [Fact]
+    public async Task ShopBuy_DatabaseFails_KeepsGoldAndNoRow()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        (await DbGoldAsync()).Should().Be(1000);
+        await FailOnAsync(FAIL_INSERT);
+
+        await shop.BuyAsync(_player, 0, 1);
+
+        (await RowsAsync()).Should().BeEmpty();
+        (await DbGoldAsync()).Should().Be(1000);
+        Queue.DeadLettered.Should().Be(1);
+        _connection.Received().Close();
+    }
+
+    // S1-03 (review of #39): the destination core loads the player from the database when the client reconnects,
+    // so the warp commits what is queued first; else it loads the old gold (a dupe of what was dropped or paid).
+    [Fact]
+    public async Task DropGoldThenWarp_DestinationSeesTheGoldGone()
+    {
+        _world.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+
+        _player.DropGold(40);
+        _player.Teleport(500, 500);
+
+        (await DbGoldNowAsync()).Should().Be(60);
+    }
+
+    [Fact]
+    public async Task ShopBuyThenWarp_DestinationSeesTheGoldPaidAndTheItem()
+    {
+        _world.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        (await DbGoldAsync()).Should().Be(1000);
+
+        await shop.BuyAsync(_player, 0, 1);
+        _player.Teleport(500, 500);
+
+        (await DbGoldNowAsync()).Should().Be(990);
+        (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync()).Should().ContainSingle();
+    }
+
+    // S1-36: ground items, like the original (item.cpp StartDestroyEvent/SetOwnership, char_item.cpp)
+
+    private Map NewMap() => new(Substitute.For<IMonsterManager>(), Substitute.For<IAnimationManager>(),
+        Substitute.For<ICacheManager>(), _world, NullLogger.Instance, Substitute.For<ISpawnPointProvider>(),
+        Substitute.For<IMapAttributeProvider>(), Substitute.For<IDropProvider>(), Substitute.For<IServerBase>(),
+        "test", new Coordinates(), 1, 1, null, _services);
+
+    /// <summary>Advances the clock, runs the timed events, then the map (like the game loop)</summary>
+    private void Tick(Map map, TimeSpan delta)
+    {
+        _time.Advance(delta);
+        var ctx = new TickContext(_clock, delta, _clock.Now);
+        _events.Update(ctx);
+        map.Update(ctx);
+    }
+
+    private static GroundItem[] GroundItems(Map map) => [.. map.Entities.OfType<GroundItem>()];
+
+    private PlayerEntity OtherPlayer(uint id, string name, Map map)
+    {
+        var other = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = id, Name = name, Empire = EEmpire.CHUNJO }, Substitute.For<IGameConnection>());
+        other.Map = map;
+        return other;
+    }
+
+    [Fact]
+    public async Task DroppedItem_DisappearsAfterFiveMinutes()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        await _player.DropItemAsync(await GiveStackAsync(1), 1);
+
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(299));
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DroppedGold_DisappearsAfterTwoAndAHalfMinutes()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        _player.SetPoint(EPoint.GOLD, 100);
+        _player.DropGold(10);
+
+        Tick(map, TimeSpan.FromSeconds(149));
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void OwnershipSeconds_DefaultsToThirty() => new DropOptions().OwnershipSeconds.Should().Be(30);
+
+    [Fact]
+    public async Task MonsterDrop_OwnershipEndsAfterTheConfiguredTime_ThenAnyoneCanPickIt()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        map.SpawnEntity(_player);
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Killer");
+        Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Single();
+
+        await _player.PickupAsync(ground);
+        _player.Inventory.Items.Should().BeEmpty("the killer owns it for Game:Drops:OwnershipSeconds (7 here)");
+
+        Tick(map, TimeSpan.FromSeconds(6));
+        ground.OwnerName.Should().Be("Killer");
+        Tick(map, TimeSpan.FromSeconds(1));
+        ground.OwnerName.Should().BeNull();
+        _connection.Received().Send(Arg.Is<ItemOwnership>(o => o.Vid == ground.Vid && o.Player == ""));
+
+        await _player.PickupAsync(ground);
+        _player.Inventory.Items.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task PickedUpItem_CancelsItsTimers()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        var before = _events.Count;
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
+        Tick(map, TimeSpan.Zero);
+        _events.Count.Should().Be(before + 2, "a lifetime and an ownership timer per owned drop");
+
+        await _player.PickupAsync(GroundItems(map).Single());
+        Tick(map, TimeSpan.Zero);
+
+        GroundItems(map).Should().BeEmpty();
+        _events.Count.Should().Be(before);
+    }
+
+    // Like the original while the ownership lasts; the original's hand-over to the owner waits for S1-01.
+    [Fact]
+    public async Task PartyMemberOfTheOwner_PicksUpOnlyAfterTheOwnershipEnds()
+    {
+        var map = NewMap();
+        using var friend = OtherPlayer(2, "Friend", map);
+        var party = _services.GetRequiredService<IPartyManager>().Join(PLAYER_ID, "Dropper", 2, "Friend", out _)!;
+        _player.SetParty(party);
+        friend.SetParty(party);
+        _world.GetPlayer("Dropper").Returns(_player);
+        map.AddGroundItem(new ItemInstance { ItemId = 1 }, 0, 0, 500, "Dropper"); // gold: no row needed for Friend
+        Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Single();
+        friend.SetPoint(EPoint.GOLD, 0);
+
+        await friend.PickupAsync(ground);
+        friend.GetPoint(EPoint.GOLD).Should().Be(0);
+        _player.Inventory.Items.Should().BeEmpty();
+
+        Tick(map, TimeSpan.FromSeconds(7)); // Game:Drops:OwnershipSeconds in this fixture
+        await friend.PickupAsync(ground);
+        friend.GetPoint(EPoint.GOLD).Should().Be(500);
+    }
+
+    [Fact]
+    public void ClaimedByAPickup_IsNotDestroyed_UntilTheClaimIsReleased()
+    {
+        var map = NewMap();
+        var before = _events.Count;
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0);
+        Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Single();
+        ground.TryClaim().Should().BeTrue();
+
+        Tick(map, TimeSpan.FromSeconds(300));
+        GroundItems(map).Should().ContainSingle("a pickup in progress holds it");
+
+        ground.ReleaseClaim(); // the pickup failed (no space)
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+        _events.Count.Should().Be(before);
+    }
+
+    [Fact]
+    public void ClaimNeverReleased_DestroyedAfterTenRetries()
+    {
+        var map = NewMap();
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0);
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Single().TryClaim().Should().BeTrue();
+
+        Tick(map, TimeSpan.FromSeconds(300));
+        for (var i = 1; i < 9; i++) Tick(map, TimeSpan.FromSeconds(1)); // 10 tries: at 300 s and 301-309 s
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Drops_AtMostFourPerSecond()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        _player.SetPoint(EPoint.GOLD, 100);
+
+        for (var i = 0; i < 10; i++) _player.DropGold(1);
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().HaveCount(4);
+        _player.GetPoint(EPoint.GOLD).Should().Be(96, "a refused drop keeps the gold");
+
+        Tick(map, TimeSpan.FromSeconds(1));
+        _player.DropGold(1);
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().HaveCount(5);
+    }
+
     // S1-37
     [Fact]
     public void ShopOpenTwice_OneVisitor()
@@ -436,5 +730,72 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         shop.Visitors.Should().BeEmpty();
         foreach (var p in players) p.Dispose();
+    }
+
+    // S1-42 (review of #43): the database stored the item and only the cache write after it failed. The database
+    // is what login loads, so the item is the player's and it is paid.
+    [Fact]
+    public async Task ShopBuy_CacheFailsAfterDatabase_ChargesAndKeepsItem()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        _serverCache.FailSet = key => key.StartsWith("item:", StringComparison.Ordinal);
+
+        var buy = () => shop.BuyAsync(_player, 0, 1);
+
+        await buy.Should().ThrowAsync<InvalidOperationException>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(990);
+        var item = _player.Inventory.Items.Should().ContainSingle().Which;
+        (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
+    }
+
+    [Fact]
+    public async Task DropWholeStack_DatabaseFails_KeepsItem()
+    {
+        var item = await GiveStackAsync(5);
+        await FailOnAsync(FAIL_DELETE);
+
+        var drop = () => _player.DropItemAsync(item, 5);
+
+        await drop.Should().ThrowAsync<Exception>();
+        _player.Inventory.Items.Should().Contain(item);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+    }
+
+    [Fact]
+    public async Task DropPartStack_DatabaseFails_KeepsCount()
+    {
+        var item = await GiveStackAsync(5);
+        await FailOnAsync(FAIL_UPDATE);
+
+        var drop = () => _player.DropItemAsync(item, 2);
+
+        await drop.Should().ThrowAsync<Exception>();
+        item.Count.Should().Be(5);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
+    }
+
+    /// <summary>The in-memory store, but <see cref="SetAsync"/> throws for the keys <see cref="FailSet"/> picks.</summary>
+    private sealed class FlakyRedisStore(IRedisStore inner) : IRedisStore
+    {
+        public Func<string, bool>? FailSet { get; set; }
+
+        public ValueTask<string> SetAsync(string key, object item) => FailSet?.Invoke(key) == true
+            ? throw new InvalidOperationException("simulated cache failure")
+            : inner.SetAsync(key, item);
+
+        public IRedisListWrapper<T> CreateList<T>(string name) => inner.CreateList<T>(name);
+        public ValueTask<long> DelAsync(string key) => inner.DelAsync(key);
+        public ValueTask<T> GetAsync<T>(string key) => inner.GetAsync<T>(key);
+        public ValueTask<long> ExistsAsync(string key) => inner.ExistsAsync(key);
+        public ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => inner.ExpireAsync(key, seconds);
+        public ValueTask<bool> PingAsync() => inner.PingAsync();
+        public ValueTask<long> PublishAsync(string key, object obj) => inner.PublishAsync(key, obj);
+        public IRedisSubscriber Subscribe() => inner.Subscribe();
+        public ValueTask<string[]> KeysAsync(string key) => inner.KeysAsync(key);
+        public ValueTask<long> PersistAsync(string key) => inner.PersistAsync(key);
+        public ValueTask<string> FlushAllAsync() => inner.FlushAllAsync();
+        public ValueTask DelAllAsync(string pattern) => inner.DelAllAsync(pattern);
+        public ValueTask<long> IncrAsync(string key) => inner.IncrAsync(key);
     }
 }

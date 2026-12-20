@@ -70,9 +70,9 @@ public class PlayerManager : IPlayerManager
 
     public async Task SetPlayerAsync(PlayerData data)
     {
-        // Database first: if it fails or the process dies, the cache is not ahead of it
+        // The write-behind queue updates the cache after the commit (ADR-003), so the cache is never ahead of
+        // the database, also for a change the database refused
         await _dbPlayerRepository.SetPlayerAsync(data);
-        await _cachePlayerRepository.SetPlayerAsync(data);
     }
 
     public async Task<PlayerData[]> GetPlayersAsync(Guid accountId)

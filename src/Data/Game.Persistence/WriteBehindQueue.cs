@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,12 +17,18 @@ namespace QuantumCore.Game.Persistence;
 /// coalesces what is queued (last write per item <see cref="Guid"/> and per player wins), writes each batch in
 /// one transaction and only then updates the cache. FIFO with a single consumer, so batches commit in the order
 /// the changes were made: a crash keeps a prefix of the changes, never a later change without an earlier one.
+/// Changes made inside <see cref="BeginUnit"/> (gold and item of a shop deal) are never split between batches.
 /// Stopping the host drains the queue (<see cref="StopAsync"/>); disposing without stopping does not.
 /// </summary>
 public sealed class WriteBehindQueue : IHostedService, IDisposable
 {
     internal const int MAX_BATCH = 256;
     private const int PENDING_WARNING = 10_000;
+    private const int MAX_ATTEMPTS = 5;
+    private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(30);
+
+    private static readonly Meter Meter = new("QuantumCore:Persistence");
+    private static readonly Counter<long> DeadLetterCounter = Meter.CreateCounter<long>("WriteBehindDeadLetters");
 
     private readonly Channel<Op> _channel = Channel.CreateUnbounded<Op>(new UnboundedChannelOptions { SingleReader = true });
 
@@ -28,13 +36,17 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private readonly ILogger<WriteBehindQueue> _logger;
     private readonly CancellationTokenSource _kill = new();
     private readonly Task _loop;
+    private readonly AsyncLocal<List<Op>?> _unit = new();
+    private readonly ConcurrentDictionary<uint, byte> _deadPlayers = new();
     private long _pending;
     private long _committed;
+    private long _deadLettered;
     private int _disposed;
 
     // Reused by the single consumer
     private readonly Dictionary<Guid, ItemOp> _items = new();
     private readonly Dictionary<uint, PlayerData> _players = new();
+    private readonly List<Op> _batch = new();
     private readonly List<TaskCompletionSource> _flushes = new();
     private readonly List<Guid> _deleteIds = new();
     private readonly List<Guid> _saveIds = new();
@@ -48,14 +60,52 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         _loop = Task.Run(() => RunAsync(_kill.Token));
     }
 
+    /// <summary>
+    /// A unit of changes that the database could not take while it answered (dead letter). The game server
+    /// disconnects these players, so the next login reads them from the database again (the source of truth).
+    /// Raised on the consumer thread.
+    /// </summary>
+    public event Action<uint>? PlayerDeadLettered;
+
     /// <summary>Changes enqueued and not yet committed</summary>
     public long Pending => Interlocked.Read(ref _pending);
 
-    /// <summary>Changes committed since start, in enqueue order</summary>
+    /// <summary>Changes committed since start, in enqueue order (dead letters count as done)</summary>
     internal long Committed => Interlocked.Read(ref _committed);
+
+    internal long DeadLettered => Interlocked.Read(ref _deadLettered);
+
+    /// <summary>First wait between two attempts of a batch; doubles each time, up to 30 s</summary>
+    internal TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(1);
 
 #pragma warning disable VSTHRD003 // the loop was started by this instance
     internal Task Loop => _loop;
+
+    /// <summary>
+    /// Until the returned scope is disposed, the changes of this flow (also across awaits) are held and then
+    /// queued as one unit, which a batch never splits: both or neither reach the database. Nested calls join
+    /// the outer unit.
+    /// </summary>
+    public UnitScope BeginUnit()
+    {
+        if (_unit.Value is not null)
+        {
+            return default;
+        }
+
+        _unit.Value = new List<Op>();
+        return new UnitScope(this);
+    }
+
+    private void EndUnit()
+    {
+        var ops = _unit.Value;
+        _unit.Value = null;
+        if (ops is { Count: > 0 })
+        {
+            Write(new Op(default, null, null, ops.ToArray(), null), ops.Count);
+        }
+    }
 
     /// <summary>Inserts or updates the item row (by <see cref="ItemInstance.Id"/>, given one if empty)</summary>
     public void SaveItem(ItemInstance item)
@@ -66,21 +116,84 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             item.Id = Guid.NewGuid();
         }
 
-        Enqueue(new Op(new ItemOp(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position,
-            item.Count), null, null));
+        if (_deadPlayers.ContainsKey(item.PlayerId))
+        {
+            return; // see SavePlayer
+        }
+
+        Enqueue(new Op(ItemSave(item), null, null, null, null));
     }
 
     public void DeleteItem(Guid id)
     {
-        Enqueue(new Op(new ItemOp(true, id, 0, 0, default, 0, 0), null, null));
+        Enqueue(new Op(ItemDelete(id), null, null, null, null));
+    }
+
+    /// <summary>
+    /// Like <see cref="SaveItem"/>, but completes when the row is committed and throws if it was dead-lettered.
+    /// For changes others can see right away (an item on the ground). Inside <see cref="BeginUnit"/> it only
+    /// joins the unit.
+    /// </summary>
+    public Task SaveItemCommittedAsync(ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (item.Id == Guid.Empty)
+        {
+            item.Id = Guid.NewGuid();
+        }
+
+        return EnqueueCommittedAsync(ItemSave(item));
+    }
+
+    /// <summary>Like <see cref="DeleteItem"/>, but as <see cref="SaveItemCommittedAsync"/></summary>
+    public Task DeleteItemCommittedAsync(Guid id) => EnqueueCommittedAsync(ItemDelete(id));
+
+    private static ItemOp ItemSave(ItemInstance item) =>
+        new(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position, item.Count);
+
+    private static ItemOp ItemDelete(Guid id) => new(true, id, 0, 0, default, 0, 0);
+
+    private async Task EnqueueCommittedAsync(ItemOp item)
+    {
+        if (_unit.Value is { } unit)
+        {
+            unit.Add(new Op(item, null, null, null, null));
+            return;
+        }
+
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interlocked.Increment(ref _pending);
+        if (!_channel.Writer.TryWrite(new Op(item, null, null, null, done)))
+        {
+            Interlocked.Decrement(ref _pending);
+            throw new InvalidOperationException("Write-behind already stopped");
+        }
+
+        await Task.WhenAny(done.Task, _loop);
+        if (!done.Task.IsCompleted)
+        {
+            throw new InvalidOperationException("Write-behind stopped before the change was committed");
+        }
+
+        await done.Task; // throws if dead-lettered
     }
 
     /// <summary>Updates the player row with a copy of <paramref name="player"/> as it is now</summary>
     public void SavePlayer(PlayerData player)
     {
         ArgumentNullException.ThrowIfNull(player);
-        Enqueue(new Op(default, player.Clone(), null));
+        if (_deadPlayers.ContainsKey(player.Id))
+        {
+            // Dead-lettered: what is in memory includes a change the database refused; the next login reads
+            // the database again (ForgetDeadLetter), so nothing of this session is written any more.
+            return;
+        }
+
+        Enqueue(new Op(default, player.Clone(), null, null, null));
     }
+
+    /// <summary>A new session of the player loaded it from the database: its changes are written again</summary>
+    public void ForgetDeadLetter(uint playerId) => _deadPlayers.TryRemove(playerId, out _);
 
     /// <summary>Completes when everything enqueued before the call is committed (or the queue was killed)</summary>
     public Task FlushAsync()
@@ -91,7 +204,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         }
 
         var flush = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!_channel.Writer.TryWrite(new Op(default, null, flush)))
+        if (!_channel.Writer.TryWrite(new Op(default, null, flush, null, null)))
         {
             return Task.CompletedTask; // stopped: nothing more will be committed
         }
@@ -102,18 +215,49 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private void Enqueue(in Op op)
     {
-        var pending = Interlocked.Increment(ref _pending);
-        if (!_channel.Writer.TryWrite(op))
+        if (_unit.Value is { } unit)
         {
-            Interlocked.Decrement(ref _pending);
-            _logger.LogCritical("Write-behind already stopped: a change of {Kind} was not saved",
-                op.Player is null ? "an item" : "a player");
+            unit.Add(op);
             return;
         }
 
-        if (pending % PENDING_WARNING == 0)
+        Write(op, 1);
+    }
+
+    private void Write(in Op op, int changes)
+    {
+        var pending = Interlocked.Add(ref _pending, changes);
+        if (!_channel.Writer.TryWrite(op))
+        {
+            Interlocked.Add(ref _pending, -changes);
+            _logger.LogCritical("Write-behind already stopped: {Changes} changes were not saved", changes);
+            return;
+        }
+
+        if (pending / PENDING_WARNING != (pending - changes) / PENDING_WARNING)
         {
             _logger.LogWarning("Write-behind is {Pending} changes behind the database", pending);
+        }
+    }
+
+    private static int Count(in Op op) => op.Unit?.Length ?? 1;
+
+    private static void Coalesce(in Op op, Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players)
+    {
+        if (op.Unit is not null)
+        {
+            foreach (var inner in op.Unit)
+            {
+                Coalesce(inner, items, players);
+            }
+        }
+        else if (op.Player is not null)
+        {
+            players[op.Player.Id] = op.Player;
+        }
+        else
+        {
+            items[op.Item.Id] = op.Item;
         }
     }
 
@@ -133,22 +277,20 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                         continue;
                     }
 
-                    if (op.Player is not null)
-                    {
-                        _players[op.Player.Id] = op.Player;
-                    }
-                    else
-                    {
-                        _items[op.Item.Id] = op.Item;
-                    }
-
-                    count++;
+                    Coalesce(op, _items, _players);
+                    _batch.Add(op);
+                    count += Count(op);
                 }
 
                 await WriteWithRetryAsync(token);
                 // No await between the commit and these: a batch is either committed and counted or neither
                 Interlocked.Add(ref _committed, count);
                 Interlocked.Add(ref _pending, -count);
+                foreach (var op in _batch)
+                {
+                    op.Done?.TrySetResult(); // no-op for the dead-lettered ones, already failed
+                }
+
                 foreach (var flush in _flushes)
                 {
                     flush.TrySetResult();
@@ -156,6 +298,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
                 _items.Clear();
                 _players.Clear();
+                _batch.Clear();
                 _flushes.Clear();
             }
         }
@@ -165,6 +308,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         }
     }
 
+    /// <summary>
+    /// The whole batch up to 5 times; then, while the database answers <c>SELECT 1</c>, each unit alone, and a
+    /// unit that still fails is a dead letter; while it does not answer, the batch waits (nobody disconnected).
+    /// </summary>
     private async Task WriteWithRetryAsync(CancellationToken token)
     {
         if (_items.Count == 0 && _players.Count == 0)
@@ -176,23 +323,130 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         {
             try
             {
-                await WriteBatchAsync(token);
+                await WriteBatchAsync(_items, _players, token);
                 return;
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
-                // ponytail: retries the whole batch forever (never drops a change); a row that can never be
-                // written (constraint) blocks the queue: split the batch per key if that ever happens
-                var delay = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(attempt, 5)));
-                _logger.LogError(e,
-                    "Write-behind batch of {Items} items and {Players} players failed (attempt {Attempt}), retrying in {Delay}",
-                    _items.Count, _players.Count, attempt, delay);
-                await Task.Delay(delay, token);
+                _logger.LogError(e, "Write-behind batch of {Items} items and {Players} players failed (attempt {Attempt})",
+                    _items.Count, _players.Count, attempt);
+                if (attempt >= MAX_ATTEMPTS && await DatabaseAnswersAsync(token))
+                {
+                    await WriteUnitsAloneAsync(token);
+                    return;
+                }
+
+                await Task.Delay(Delay(attempt), token);
             }
         }
     }
 
-    private async Task WriteBatchAsync(CancellationToken token)
+    private TimeSpan Delay(int attempt) =>
+        TimeSpan.FromTicks(Math.Min(MaxDelay.Ticks, RetryBaseDelay.Ticks << Math.Min(attempt - 1, 10)));
+
+    private async Task WriteUnitsAloneAsync(CancellationToken token)
+    {
+        foreach (var unit in _batch)
+        {
+            var items = new Dictionary<Guid, ItemOp>();
+            var players = new Dictionary<uint, PlayerData>();
+            Coalesce(unit, items, players);
+            for (var attempt = 1;; attempt++)
+            {
+                try
+                {
+                    await WriteBatchAsync(items, players, token);
+                    break;
+                }
+                catch (Exception e) when (!token.IsCancellationRequested)
+                {
+                    if (await DatabaseAnswersAsync(token))
+                    {
+                        await DeadLetterAsync(items, players, e, token);
+                        unit.Done?.TrySetException(new InvalidOperationException(
+                            "The database refused this change (write-behind dead letter)", e));
+                        break;
+                    }
+
+                    _logger.LogError(e, "Write-behind: the database does not answer, waiting");
+                    await Task.Delay(Delay(MAX_ATTEMPTS + attempt), token);
+                }
+            }
+        }
+    }
+
+    private async Task<bool> DatabaseAnswersAsync(CancellationToken token)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            await db.Database.ExecuteSqlRawAsync("SELECT 1", timeout.Token);
+            return true;
+        }
+        catch (Exception) when (!token.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Drops a unit the database refuses while it answers, so it does not stop everybody's saves. Logged with
+    /// the changes (ids, vnums, counts, gold; nothing secret); its players are disconnected and nothing more of
+    /// their session is written (<see cref="SavePlayer"/>).
+    /// </summary>
+    private async Task DeadLetterAsync(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
+        Exception error, CancellationToken token)
+    {
+        Interlocked.Increment(ref _deadLettered);
+        DeadLetterCounter.Add(1);
+        _logger.LogError(error, "Write-behind dead letter, not written: {Changes}",
+            string.Join("; ", items.Values.Select(x => x.ToString())
+                .Concat(players.Values.Select(x =>
+                    $"player {x.Id} gold {x.Gold} level {x.Level} exp {x.Experience} at {x.PositionX},{x.PositionY}"))));
+
+        var affected = new HashSet<uint>(players.Keys);
+        foreach (var op in items.Values)
+        {
+            if (!op.Delete)
+            {
+                affected.Add(op.PlayerId);
+                continue;
+            }
+
+            try
+            {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+                var owner = await db.Items.Where(x => x.Id == op.Id).Select(x => (uint?)x.PlayerId)
+                    .FirstOrDefaultAsync(token);
+                if (owner is { } pid) affected.Add(pid);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                _logger.LogError(e, "Write-behind: could not find the owner of dead-lettered item {ItemId}", op.Id);
+            }
+        }
+
+        affected.Remove(0);
+        foreach (var pid in affected)
+        {
+            _deadPlayers[pid] = 0;
+            try
+            {
+                PlayerDeadLettered?.Invoke(pid);
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Write-behind: disconnecting player {PlayerId} failed", pid);
+            }
+        }
+    }
+
+    private async Task WriteBatchAsync(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
+        CancellationToken token)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
@@ -200,27 +454,27 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
         _deleteIds.Clear();
         _saveIds.Clear();
-        foreach (var (id, op) in _items)
+        foreach (var (id, op) in items)
         {
             (op.Delete ? _deleteIds : _saveIds).Add(id);
         }
 
         _playerIds.Clear();
-        _playerIds.AddRange(_players.Keys);
+        _playerIds.AddRange(players.Keys);
 
         // Before the transaction, so a crash between the commit and the cache update leaves a miss (read from
         // the database), never a cached value older or newer than the database
         if (cache is not null)
         {
-            foreach (var id in _items.Keys)
+            foreach (var id in items.Keys)
             {
-                await cache.DelAsync("item:" + id);
+                await BestEffortAsync(cache.DelAsync("item:" + id));
             }
 
-            foreach (var player in _players.Values)
+            foreach (var player in players.Values)
             {
-                await cache.DelAsync(PlayerKey(player));
-                await cache.DelAsync(AccountSlotKey(player));
+                await BestEffortAsync(cache.DelAsync(PlayerKey(player)));
+                await BestEffortAsync(cache.DelAsync(AccountSlotKey(player)));
             }
         }
 
@@ -238,12 +492,12 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 var now = DateTime.UtcNow;
                 foreach (var id in _saveIds)
                 {
-                    var op = _items[id];
+                    var op = items[id];
                     var entity = new Item
                     {
                         Id = id,
                         PlayerId = op.PlayerId,
-                        ItemId = op.ItemId,
+                        ItemId = op.ItemId, // also updated: refining changes the vnum of the same instance
                         Window = (byte)op.Window,
                         Position = op.Position,
                         Count = op.Count,
@@ -255,7 +509,6 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                         var entry = db.Items.Attach(entity);
                         entry.State = EntityState.Modified;
                         entry.Property(x => x.CreatedAt).IsModified = false;
-                        entry.Property(x => x.ItemId).IsModified = false;
                     }
                     else
                     {
@@ -271,31 +524,46 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 var entities = await db.Players.Where(x => _playerIds.Contains(x.Id)).ToListAsync(token);
                 foreach (var entity in entities)
                 {
-                    DbPlayerRepository.CopyTo(_players[entity.Id], entity);
+                    DbPlayerRepository.CopyTo(players[entity.Id], entity);
                 }
             }
 
+            // A new context per batch: a failed batch leaves no Added entity behind for the next one
             await db.SaveChangesAsync(token);
             await tx.CommitAsync(CancellationToken.None); // once committing, commit: the counters follow it
         }
 
         if (cache is not null)
         {
+            // Best effort: the database is the truth, a cache failure never retries nor undoes the batch
             foreach (var id in _saveIds)
             {
-                var op = _items[id];
-                await cache.SetAsync("item:" + id, new ItemInstance
+                var op = items[id];
+                await BestEffortAsync(cache.SetAsync("item:" + id, new ItemInstance
                 {
                     Id = id, PlayerId = op.PlayerId, ItemId = op.ItemId, Window = op.Window,
                     Position = op.Position, Count = op.Count
-                });
+                }));
             }
 
-            foreach (var player in _players.Values)
+            foreach (var player in players.Values)
             {
-                await cache.SetAsync(PlayerKey(player), player);
-                await cache.SetAsync(AccountSlotKey(player), player);
+                await BestEffortAsync(cache.SetAsync(PlayerKey(player), player));
+                await BestEffortAsync(cache.SetAsync(AccountSlotKey(player), player));
             }
+        }
+    }
+
+    private async Task BestEffortAsync<T>(ValueTask<T> cacheCall)
+    {
+        try
+        {
+            await cacheCall;
+        }
+        catch (Exception e)
+        {
+            // ponytail: one warning per key; a cache outage logs a lot, add a rate limit if it ever matters
+            _logger.LogWarning(e, "Write-behind: cache update failed, the database is unaffected");
         }
     }
 
@@ -333,6 +601,16 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         _kill.Dispose();
     }
 
+    /// <summary>Ends a <see cref="BeginUnit"/>: its changes are queued together</summary>
+    public readonly struct UnitScope : IDisposable
+    {
+        private readonly WriteBehindQueue? _queue;
+
+        internal UnitScope(WriteBehindQueue queue) => _queue = queue;
+
+        public void Dispose() => _queue?.EndUnit();
+    }
+
     private readonly record struct ItemOp(
         bool Delete,
         Guid Id,
@@ -342,5 +620,11 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         uint Position,
         byte Count);
 
-    private readonly record struct Op(ItemOp Item, PlayerData? Player, TaskCompletionSource? Flush);
+    /// <summary>One change, a flush marker, or a unit of changes; <c>Done</c> completes when it is committed</summary>
+    private readonly record struct Op(
+        ItemOp Item,
+        PlayerData? Player,
+        TaskCompletionSource? Flush,
+        Op[]? Unit,
+        TaskCompletionSource? Done);
 }

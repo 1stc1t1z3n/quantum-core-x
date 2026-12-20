@@ -160,20 +160,29 @@ public class Shop : IShop
 
         // todo set bonuses and sockets
 
-        // Pay before getting the item: the write-behind queue (ADR-003) commits in this order, so a crash in
-        // between loses the gold, never gives the item for free
-        p.AddPoint(EPoint.GOLD, -(int)item.Price);
-
-        // Try to place item into players inventory
-        if (!await p.Inventory.PlaceItemAsync(playerItem))
+        // Gold follows the item: charged exactly when it is in the inventory (so in the database), also when a
+        // cache step after the write threw. A failed database write leaves both as they were. One write-behind
+        // unit: item and gold reach the database in the same transaction or not at all (ADR-003).
+        var placed = false;
+        using var unit = p.BeginWriteUnit();
+        try
         {
-            p.AddPoint(EPoint.GOLD, (int)item.Price); // no item, no charge
-            p.Connection.Send(new ShopNoSpaceLeft());
-            return;
+            placed = await p.Inventory.PlaceItemAsync(playerItem);
+        }
+        finally
+        {
+            if (p.Inventory.Items.Contains(playerItem))
+            {
+                p.AddPoint(EPoint.GOLD, -(int)item.Price);
+                p.SendPoints();
+                p.SendItem(playerItem);
+            }
         }
 
-        p.SendPoints();
-        p.SendItem(playerItem);
+        if (!placed)
+        {
+            p.Connection.Send(new ShopNoSpaceLeft()); // no item, no charge
+        }
     }
 
     public async Task SellAsync(IPlayerEntity player, byte position)
@@ -195,10 +204,21 @@ public class Shop : IShop
             return;
         }
 
-        if (await p.DestroyItemAsync(item))
+        // Gold follows the item: paid exactly when it left the inventory (its row is gone), also when the cache
+        // cleanup after the delete threw. A failed database delete leaves both as they were. One write-behind
+        // unit, like BuyAsync.
+        using var unit = p.BeginWriteUnit();
+        try
         {
-            p.AddPoint(EPoint.GOLD, (int)proto.SellPrice);
-            p.SendPoints();
+            await p.DestroyItemAsync(item);
+        }
+        finally
+        {
+            if (!ReferenceEquals(p.Inventory.GetItem(position), item))
+            {
+                p.AddPoint(EPoint.GOLD, (int)proto.SellPrice);
+                p.SendPoints();
+            }
         }
     }
 
