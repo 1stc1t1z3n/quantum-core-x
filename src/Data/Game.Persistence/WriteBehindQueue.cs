@@ -201,7 +201,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         if (!_channel.Writer.TryWrite(op with { Done = done }))
         {
             Interlocked.Add(ref _pending, -Count(op));
-            throw new InvalidOperationException("Write-behind already stopped");
+            throw new WriteBehindStoppedException("Write-behind already stopped");
         }
 
         await Task.WhenAny(done.Task, _loop);

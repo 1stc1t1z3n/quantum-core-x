@@ -1144,10 +1144,11 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         ground.TryClaim().Should().BeTrue("the gold was written to nobody");
     }
 
-    // S1-62: an exception that is not a dead letter does not say the row was not written, so the claim stays: putting
-    // the gold back on the ground after a write would give it twice
+    // S1-97: a queue already stopped (shutdown) wrote nothing, so the gold goes back to the ground, not only to the
+    // memory of a player who is never saved again. Before, the claim stayed and the gold was added in memory.
+    // (A queue that stops while the commit is awaited still keeps the claim: the row may be written, S1-62.)
     [Fact]
-    public async Task GoldPickup_FailsWithoutADeadLetter_KeepsTheClaim()
+    public async Task GoldPickup_QueueAlreadyStopped_GoldStaysOnTheGround()
     {
         _player.Map = Substitute.For<IMap>();
         _player.SetPoint(EPoint.GOLD, 100);
@@ -1157,8 +1158,65 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         var pickup = () => _player.PickupAsync(ground);
 
-        (await pickup.Should().ThrowAsync<InvalidOperationException>()).Which.Should().NotBeOfType<DeadLetterException>();
+        await pickup.Should().ThrowAsync<WriteBehindStoppedException>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+        ground.TryClaim().Should().BeTrue("the gold was written to nobody");
+        _player.Map.DidNotReceive().DespawnEntity(ground);
+    }
+
+    // S1-62: a queue that stops while the commit is awaited (shutdown timeout) does not say the row was not written,
+    // so the claim stays: putting the gold back on the ground after a write would give it twice. The trigger keeps the
+    // batch failing and the long delay keeps it retrying, so the queue is killed with the pickup still waiting.
+    [Fact]
+    public async Task GoldPickup_QueueStoppedBeforeTheCommit_KeepsTheClaim()
+    {
+        _player.Map = Substitute.For<IMap>();
+        await Queue.FlushAsync();
+        var ground = Ground(new ItemInstance { ItemId = 1 }, 1000);
+        await StopWhileTheCommitIsAwaitedAsync(FAIL_PLAYER_UPDATE, () => _player.PickupAsync(ground));
+
         ground.TryClaim().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ItemPickup_QueueStoppedBeforeTheCommit_KeepsTheClaim()
+    {
+        _player.Map = Substitute.For<IMap>();
+        var ground = Ground(new ItemInstance { ItemId = VNUM, Count = 5 }, 5);
+        await StopWhileTheCommitIsAwaitedAsync(FAIL_INSERT, () => _player.PickupAsync(ground));
+
+        ground.TryClaim().Should().BeFalse();
+    }
+
+    private async Task StopWhileTheCommitIsAwaitedAsync(string trigger, Func<Task> pickup)
+    {
+        Queue.RetryBaseDelay = TimeSpan.FromHours(1);
+        await FailOnAsync(trigger);
+        var waiting = pickup(); // enqueued before its first await
+
+        await Queue.StopAsync(new CancellationToken(canceled: true)); // the shutdown timeout: the queue is killed
+
+#pragma warning disable VSTHRD003 // started above on purpose: it must be waiting when the queue stops
+        var awaited = () => waiting;
+#pragma warning restore VSTHRD003
+        (await awaited.Should().ThrowAsync<InvalidOperationException>()).Which.Should()
+            .NotBeOfType<WriteBehindStoppedException>().And.NotBeOfType<DeadLetterException>();
+    }
+
+    // S1-97: the same for an item: not in the inventory, and free on the ground
+    [Fact]
+    public async Task ItemPickup_QueueAlreadyStopped_ItemStaysOnTheGround()
+    {
+        _player.Map = Substitute.For<IMap>();
+        var ground = Ground(new ItemInstance { ItemId = VNUM, Count = 5 }, 5);
+        await Queue.StopAsync(TestContext.Current.CancellationToken);
+
+        var pickup = () => _player.PickupAsync(ground);
+
+        await pickup.Should().ThrowAsync<WriteBehindStoppedException>();
+        _player.Inventory.Items.Should().NotContain(x => x.ItemId == VNUM);
+        ground.TryClaim().Should().BeTrue("the item was written to nobody");
+        _player.Map.DidNotReceive().DespawnEntity(ground);
     }
 
     [Fact]
