@@ -1557,6 +1557,68 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
     }
 
     /// <summary>
+    /// Review of #133: past its end, before the tick deletes it (or while the delete is in flight), the costume can't
+    /// be moved, put on, dropped, sold or given a stone: none of them writes (a move would put the deleted row back),
+    /// and the shop pays nothing
+    /// </summary>
+    [Fact]
+    public async Task ExpiredCostume_MoveUseDropSellRefused_NothingWritten()
+    {
+        var costume = await GiveAsync(TIMED_COSTUME);
+        var slot = costume.Position;
+        costume.Sockets[0] = (int)UnixNow - 1;
+        await Queue.FlushAsync();
+        var (shop, _) = OpenShopAtNpc();
+        var gold = _player.GetPoint(EPoint.GOLD);
+        var committed = Queue.Committed;
+        await FailOnAsync(FAIL_UPDATE); // a write would be refused, and counted as a dead letter
+
+        var (window, position) = _player.ToClientItemPosition(costume.Window, costume.Position);
+        await new ItemMoveHandler(NullLogger<ItemMoveHandler>.Instance).ExecuteAsync(new GamePacketContext<ItemMove>(
+            new ItemMove { FromWindow = window, FromPosition = position, ToWindow = WindowType.INVENTORY, ToPosition = 40 },
+            _connection), TestContext.Current.CancellationToken);
+        await UseAsync(costume);
+        await _player.DropItemAsync(costume, 1);
+        await shop.SellAsync(_player, (byte)costume.Position);
+        await Queue.FlushAsync();
+
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(costume);
+        _player.Inventory.EquipmentWindow.Costume.Should().BeNull();
+        _player.GetPoint(EPoint.GOLD).Should().Be(gold);
+        Queue.Committed.Should().Be(committed, "nothing was written");
+        Queue.DeadLettered.Should().Be(0);
+        (await RowAsync(costume)).Position.Should().Be(slot);
+    }
+
+    /// <summary>
+    /// Review of #133: an item with REAL_TIME made before this change has socket 0 at 0 in the database (no end).
+    /// After the login and a tick it is still there, in memory and in the database: its clock starts now, with the
+    /// limit's duration (the original writes the end when the item is made; reading 0 as "ended" would destroy it).
+    /// </summary>
+    [Fact]
+    public async Task OldTimedItem_NoEndInTheDatabase_ClockStartsOnLogin()
+    {
+        var old = await GiveAsync(TIMED_COSTUME);
+        (await RowAsync(old)).Socket0.Should().Be(0);
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.LoadAsync();
+        var map = NewMap();
+        again.Map = map;
+        map.SpawnEntity(again);
+        var end = (int)UnixNow + 60;
+        Tick(map, TimeSpan.Zero);
+        Tick(map, TimeSpan.FromSeconds(1));
+
+        var loaded = again.Inventory.Items.Should().ContainSingle(x => x.Id == old.Id).Which;
+        loaded.Sockets[0].Should().BeInRange(end, end + 1);
+        (await RowAsync(old)).Socket0.Should().Be(loaded.Sockets[0], "the end is written, not the item deleted");
+        again.IsExpired(loaded).Should().BeFalse();
+    }
+
+    /// <summary>
     /// F2-05: a REAL_TIME_START_FIRST_USE costume keeps its time in the bag; the clock starts when it is first worn
     /// (socket 1) and then runs worn or not, as the original
     /// </summary>

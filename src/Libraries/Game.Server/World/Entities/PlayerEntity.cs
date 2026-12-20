@@ -1059,6 +1059,29 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// Past the end of its duration: it only leaves through the expiry (<see cref="CheckExpiry"/>). Moving, using,
+    /// dropping, selling or giving it is refused, from its end on and while its delete is in flight, so no write puts
+    /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
+    /// </summary>
+    internal bool IsExpired(ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        if (_itemManager.GetItem(item.ItemId) is not { } proto) return false;
+        foreach (var limit in proto.Limits)
+        {
+            var started = (ELimitType)limit.Type switch
+            {
+                ELimitType.REAL_TIME => item.Sockets[0] != 0,
+                ELimitType.REAL_TIME_START_FIRST_USE => item.Sockets[1] != 0,
+                _ => (bool?)null,
+            };
+            if (started is { } s) return s && _time.GetUtcNow().ToUnixTimeSeconds() > item.Sockets[0];
+        }
+
+        return false;
+    }
+
     /// <summary>The last expiry delete started (<see cref="CheckExpiry"/>); tests wait on it</summary>
     internal Task ExpiryInFlight { get; private set; } = Task.CompletedTask;
 
@@ -2036,8 +2059,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// The worn weapon can't come off while a weapon costume is worn (CanUnequipNow); everything else can
     /// </summary>
     internal bool CanUnequip(ItemInstance item) =>
-        Inventory.EquipmentWindow.CostumeWeapon is null || item != Inventory.EquipmentWindow.Weapon ||
-        !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId));
+        (Inventory.EquipmentWindow.CostumeWeapon is null || item != Inventory.EquipmentWindow.Weapon ||
+         !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId))) && !IsExpired(item);
 
     // a weapon other than arrows, a rod or a pick: what the weapon costume shows over
     private static bool LooksLikeTheWeapon(ItemData? proto) =>

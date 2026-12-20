@@ -4,6 +4,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -47,7 +48,8 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
 
         // GetItem only looks in the player's own windows, at that slot; the count must be one he has
         var item = player.GetItem(ctx.Packet.Window, ctx.Packet.Position);
-        if (item is null || ctx.Packet.Count == 0 || ctx.Packet.Count > item.Count)
+        if (item is null || ctx.Packet.Count == 0 || ctx.Packet.Count > item.Count ||
+            (player is PlayerEntity timed && timed.IsExpired(item))) // F2-05: being destroyed
         {
             _logger.LogDebug("Ignore item give from {Window}:{Position} x{Count}", ctx.Packet.Window,
                 ctx.Packet.Position, ctx.Packet.Count);
