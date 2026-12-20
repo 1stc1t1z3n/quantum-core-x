@@ -34,8 +34,9 @@ public class CreateCharacterHandler : IGamePacketHandler<CreateCharacter>
             return;
         }
 
-        var isNameInUse = await _playerManager.IsNameInUseAsync(ctx.Packet.Name);
-        if (isNameInUse)
+        // as the original: 2 to 24 ASCII letters and digits (the 25th byte of the field is the terminator)
+        if (!Names.IsValid(ctx.Packet.Name, 2, PlayerConstants.PLAYER_NAME_MAX_LENGTH - 1) ||
+            await _playerManager.IsNameInUseAsync(ctx.Packet.Name))
         {
             ctx.Connection.Send(new CreateCharacterFailure());
             return;

@@ -37,8 +37,12 @@ public class GuildManager : IGuildManager
 
     public async Task<GuildData?> GetGuildByNameAsync(string name, CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(name);
+        var lower = name.ToLowerInvariant(); // one form per name in every provider (SQLite and Postgres compare cases)
         return await _db.Guilds
-            .Where(x => x.Name == name)
+#pragma warning disable CA1862 // EF translates ToLower to LOWER(); a StringComparison has no SQL translation
+            .Where(x => x.Name.ToLower() == lower)
+#pragma warning restore CA1862
             .SelectData()
             .FirstOrDefaultAsync(token);
     }

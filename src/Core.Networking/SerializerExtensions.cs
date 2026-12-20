@@ -5,6 +5,15 @@ namespace QuantumCore.Networking;
 
 public static class SerializerExtensions
 {
+    /// <summary>
+    /// The client's code page (Windows-1252: all of Portuguese, € at 0x80), one byte per char both ways; a char it
+    /// does not have is written as '?' (each byte reads as a char, as on Windows). Taken from the provider itself, so it
+    /// needs no
+    /// <see cref="Encoding.RegisterProvider"/> first (server, tests and headless client alike).
+    /// </summary>
+    private static readonly Encoding Cp1252 = CodePagesEncodingProvider.Instance.GetEncoding(1252,
+        new EncoderReplacementFallback("?"), new DecoderReplacementFallback("?"))!;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static async ValueTask<T> ReadEnumFromStreamAsync<T>(this Stream stream, byte[] buffer)
     {
@@ -60,10 +69,10 @@ public static class SerializerExtensions
         // the string ends with the first null byte, after that garbage could be in the string
         if (length == -1)
         {
-            return Encoding.ASCII.GetString(buffer.AsSpan(0, size));
+            return Cp1252.GetString(buffer.AsSpan(0, size));
         }
 
-        return Encoding.ASCII.GetString(buffer.AsSpan(0, length));
+        return Cp1252.GetString(buffer.AsSpan(0, length));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -94,24 +103,25 @@ public static class SerializerExtensions
         var length = span.IndexOf((byte)0);
         if (length == -1)
         {
-            return Encoding.ASCII.GetString(span);
+            return Cp1252.GetString(span);
         }
 
-        return Encoding.ASCII.GetString(span[..length]);
+        return Cp1252.GetString(span[..length]);
     }
 
     public static void WriteString(this byte[] bytes, string? str, in int index, in int length)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        if (!string.IsNullOrWhiteSpace(str))
+        var field = bytes.AsSpan(index, length);
+        if (string.IsNullOrWhiteSpace(str))
         {
-            var asciiBytes = Encoding.ASCII.GetBytes(str, 0, Math.Min(str.Length, length));
-            asciiBytes.CopyTo(bytes.AsMemory(index, length));
-            bytes[index + length - 1] = 0; // terminate string
+            field.Clear();
+            return;
         }
-        else
-        {
-            Array.Clear(bytes, index, length);
-        }
+
+        // one byte per char (each half of a surrogate pair is a '?'), so the sizes from string.Length stay right
+        var written = Cp1252.GetBytes(str.AsSpan(0, Math.Min(str.Length, length)), field);
+        field[written..].Clear();
+        field[^1] = 0; // terminate string
     }
 }
