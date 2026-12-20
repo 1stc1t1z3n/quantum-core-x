@@ -10,6 +10,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QuantumCore;
 using QuantumCore.API;
+using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.Caching;
+using QuantumCore.Networking;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
@@ -109,6 +112,10 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Picks the ports of each start attempt; tests replace it to take a port before the server binds it</summary>
     internal Func<(ushort Auth, ushort Game)> FreePorts { get; init; } = GetFreePorts;
 
+    /// <summary>Holds the auth's bind this long into its ExecuteAsync, so it comes after StartAsync returned on every
+    /// OS (as the .NET 10 BackgroundService runs it in CI): a test of the start retry</summary>
+    internal TimeSpan AuthBindDelay { get; init; }
+
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
 
@@ -151,8 +158,8 @@ public sealed class TestServer : IAsyncLifetime
             await SingleHost.MigrateAsync(_host.Services, cts.Token);
             try
             {
-                // both servers bind their port in ExecuteAsync, which since .NET 10 runs after StartAsync returns
-                // (the game's only after the world is loaded): a taken port shows up while waiting for each to listen
+                // both servers bind their port in ExecuteAsync, which can run after StartAsync returned (the auth's in
+                // CI on Linux, the game's always: after the world is loaded): a taken port shows up while waiting
                 await _host.StartAsync(cts.Token);
                 await WaitForListeningAsync(auth: true, cts.Token);
                 await WaitForListeningAsync(auth: false, cts.Token);
@@ -259,6 +266,14 @@ public sealed class TestServer : IAsyncLifetime
             GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
+        if (AuthBindDelay > TimeSpan.Zero)
+        {
+            builder.Services.Remove(builder.Services.Single(x =>
+                x.ServiceType == typeof(IHostedService) && x.ImplementationType == typeof(AuthServer)));
+            var delay = AuthBindDelay;
+            builder.Services.AddHostedService(provider => ActivatorUtilities.CreateInstance<LateAuthServer>(provider, delay));
+        }
+
         var items = builder.Services.Single(x => x.ServiceType == typeof(IItemManager) && !x.IsKeyedService);
         builder.Services.Remove(items);
         builder.Services.AddSingleton<IItemManager>(provider =>
@@ -522,6 +537,22 @@ public sealed class TestServer : IAsyncLifetime
         auth.Start();
         game.Start();
         return ((ushort)((IPEndPoint)auth.LocalEndpoint).Port, (ushort)((IPEndPoint)game.LocalEndpoint).Port);
+    }
+
+    /// <summary>The auth server, its ExecuteAsync (the bind) <paramref name="delay"/> late (<see cref="AuthBindDelay"/>)</summary>
+    private sealed class LateAuthServer(
+        TimeSpan delay,
+        [FromKeyedServices(HostingOptions.MODE_AUTH)] IPacketManager packetManager,
+        ILogger<AuthServer> logger,
+        IServiceProvider serviceProvider,
+        ServerClock clock,
+        ICacheManager cacheManager) : AuthServer(packetManager, logger, serviceProvider, clock, cacheManager)
+    {
+        protected override async Task ExecuteAsync(CancellationToken token)
+        {
+            await Task.Delay(delay, token);
+            await base.ExecuteAsync(token);
+        }
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider
