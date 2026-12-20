@@ -2047,7 +2047,9 @@ namespace QuantumCore.Core.Packets {
         public static GCHandshake Deserialize(ReadOnlySpan<byte> bytes, in int offset = 0)
         {
             var __Type = bytes[(offset + 0)];
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 7;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 1)..(offset + 1 + 4)]) - 6;
+            if (__Size < 0 || __Size % 2 != 0) throw new InvalidDataException(""GCHandshake: size is not a whole number of UInt16"");
+            __Size /= 2;
             var __Flags = new System.UInt16[__Size];
             for (var i = 0; i < __Size; i++)
             {
@@ -2073,7 +2075,9 @@ namespace QuantumCore.Core.Packets {
             try
             {
                 var __Type = await stream.ReadValueFromStreamAsync<Byte>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 7;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 6;
+                if (__Size < 0 || __Size % 2 != 0) throw new InvalidDataException(""GCHandshake: size is not a whole number of UInt16"");
+                __Size /= 2;
                 var __Flags = new System.UInt16[__Size];
                 for (var i = 0; i < __Size; i++)
                 {
@@ -3633,14 +3637,17 @@ namespace QuantumCore.Core.Packets {
         {
             var __Handshake = System.BitConverter.ToUInt32(bytes[(offset + 0)..(offset + 0 + 4)]);
             var __Time = System.BitConverter.ToUInt32(bytes[(offset + 4)..(offset + 4 + 4)]);
-            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 8)..(offset + 8 + 4)]) - 21;
+            var __Size = System.BitConverter.ToUInt32(bytes[(offset + 8)..(offset + 8 + 4)]) - 17;
+            if (__Size < 0 || __Size % 5 != 0) throw new InvalidDataException(""GCHandshake: size is not a whole number of SomeData"");
+            __Size /= 5;
             var __Subs = new QuantumCore.Core.Packets.SomeData[__Size];
             for (var i = 0; i < __Size; i++)
             {
+                __Subs[i] = new QuantumCore.Core.Packets.SomeData();
                 __Subs[i].SomeSubData = System.BitConverter.ToUInt32(bytes[(offset + 12 + 5 * i)..(offset + 12 + 5 * i + 4)]);
                 __Subs[i].SubByte = bytes[(offset + 16 + 5 * i)];
             }
-            var __Delta = System.BitConverter.ToUInt32(bytes[(System.Index)(offset + 17 + __Size)..(System.Index)(offset + 17 + __Size + 4)]);
+            var __Delta = System.BitConverter.ToUInt32(bytes[(System.Index)(offset + 12 + 5 * __Size)..(System.Index)(offset + 12 + 5 * __Size + 4)]);
             var obj = new QuantumCore.Core.Packets.GCHandshake
             {
                 Handshake = __Handshake,
@@ -3664,10 +3671,13 @@ namespace QuantumCore.Core.Packets {
             {
                 var __Handshake = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
                 var __Time = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
-                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 21;
+                var __Size = await stream.ReadValueFromStreamAsync<UInt32>(buffer) - 17;
+                if (__Size < 0 || __Size % 5 != 0) throw new InvalidDataException(""GCHandshake: size is not a whole number of SomeData"");
+                __Size /= 5;
                 var __Subs = new QuantumCore.Core.Packets.SomeData[__Size];
                 for (var i = 0; i < __Size; i++)
                 {
+                    __Subs[i] = new QuantumCore.Core.Packets.SomeData();
                     __Subs[i].SomeSubData = await stream.ReadValueFromStreamAsync<UInt32>(buffer);
                     __Subs[i].SubByte = await stream.ReadValueFromStreamAsync<Byte>(buffer);
                 }
