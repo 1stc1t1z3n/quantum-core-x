@@ -174,6 +174,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly IJobManager _jobManager;
     private readonly IExperienceManager _experienceManager;
     private readonly IQuestManager _questManager;
+    private readonly PvpManager _pvp;
     private readonly ICacheManager _cacheManager;
     private readonly IWorld _world;
     private readonly EventSystem _events;
@@ -193,7 +194,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IJobManager jobManager,
         IExperienceManager experienceManager, IAnimationManager animationManager,
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
-        IServiceProvider serviceProvider, EventSystem events, TimeProvider time)
+        IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
         : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
@@ -209,6 +210,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _events = events;
         _logger = logger;
         _time = time;
+        _pvp = pvp;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
         _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
@@ -296,7 +298,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public override int Damage(IEntity attacker, EDamageType damageType, int damage)
     {
         _lastDamagedTick = Environment.TickCount64;
-        return base.Damage(attacker, damageType, damage);
+        var wasDead = Dead;
+        var dealt = base.Damage(attacker, damageType, damage);
+        if (!wasDead && Dead && attacker is IPlayerEntity killer)
+        {
+            _pvp.Died(this, killer);
+        }
+
+        return dealt;
     }
 
     public async Task ReloadPermissionsAsync()
@@ -1406,6 +1415,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ClearAffects();
         Shop?.Close(this); // logout, lost connection and map change (warp) all end here
+        _pvp.Leave(this);
     }
 
     public async Task OnDespawnAsync()

@@ -128,7 +128,7 @@ public sealed class DeadEntityDamageTests : IAsyncDisposable
         _player.Map = _map;
         _map.GetEntity(mob.Vid).Returns(mob);
 
-        await new AttackHandler(NullLogger<AttackHandler>.Instance).ExecuteAsync(
+        await ActivatorUtilities.CreateInstance<AttackHandler>(_services).ExecuteAsync(
             new GamePacketContext<Attack>(new Attack { Vid = mob.Vid, SkillMotion = ESkill.THREE_WAY_CUT },
                 _connection), TestContext.Current.CancellationToken);
 

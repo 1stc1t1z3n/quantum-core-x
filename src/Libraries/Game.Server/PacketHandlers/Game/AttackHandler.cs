@@ -9,10 +9,12 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 public class AttackHandler : IGamePacketHandler<Attack>
 {
     private readonly ILogger<AttackHandler> _logger;
+    private readonly PvpManager _pvp;
 
-    public AttackHandler(ILogger<AttackHandler> logger)
+    public AttackHandler(ILogger<AttackHandler> logger, PvpManager pvp)
     {
         _logger = logger;
+        _pvp = pvp;
     }
 
     public Task ExecuteAsync(GamePacketContext<Attack> ctx, CancellationToken token = default)
@@ -29,6 +31,11 @@ public class AttackHandler : IGamePacketHandler<Attack>
         if (entity is null)
         {
             return Task.CompletedTask;
+        }
+
+        if (entity is IPlayerEntity victim && !_pvp.CanAttack(attacker, victim))
+        {
+            return Task.CompletedTask; // not a duel partner (nor another empire): the server decides, not the client
         }
 
         _logger.LogDebug("Attack from {Attacker} with type {SkillMotion} target {TargetId}", attacker.Name,

@@ -5,15 +5,17 @@ using QuantumCore.API.Packets;
 
 namespace QuantumCore.Game.Commands;
 
-[Command("pvp", "Mutually enable PVP fight mode between you and another player")]
+[Command("pvp", "Ask another player for a duel, or accept theirs")]
 [CommandNoPermission]
 public class PvpCommand : ICommandHandler<PvpCommandOptions>
 {
     private readonly IWorld _world;
+    private readonly PvpManager _pvp;
 
-    public PvpCommand(IWorld world)
+    public PvpCommand(IWorld world, PvpManager pvp)
     {
         _world = world;
+        _pvp = pvp;
     }
 
     public Task ExecuteAsync(CommandContext<PvpCommandOptions> context)
@@ -30,19 +32,7 @@ public class PvpCommand : ICommandHandler<PvpCommandOptions>
             return Task.CompletedTask;
         }
 
-        // PVP_MODE_FIGHT = 2 — both clients add each other to the PVP key map
-        var packet = new Pvp
-        {
-            VidSrc = context.Player.Vid,
-            VidDst = target.Vid,
-            Mode = 2,
-        };
-
-        context.Player.Connection.Send(packet);
-        target.Connection.Send(packet);
-
-        context.Player.SendChatInfo($"PVP fight mode enabled with {target.Name}");
-
+        _pvp.Request(context.Player, target);
         return Task.CompletedTask;
     }
 }
