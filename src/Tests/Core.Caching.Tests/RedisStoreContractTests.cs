@@ -159,6 +159,28 @@ public abstract class RedisStoreContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task IfEquals_ActsOnlyWhileTheKeyHoldsTheValueAsync()
+    {
+        // GameConnection ends a session only if the account key is still its own (a uint session key)
+        await Store.SetAsync("account:token:1", 7u);
+
+        (await Store.ExpireIfEqualsAsync("account:token:1", 8u, TimeSpan.FromMilliseconds(1))).Should().Be(0);
+        (await Store.DelIfEqualsAsync("account:token:1", 8u)).Should().Be(0);
+        (await Store.ExpireIfEqualsAsync("missing", 7u, TimeSpan.FromSeconds(1))).Should().Be(0);
+        (await Store.DelIfEqualsAsync("missing", 7u)).Should().Be(0);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        (await Store.GetAsync<uint>("account:token:1")).Should().Be(7u, "a different value leaves the key alone");
+
+        (await Store.ExpireIfEqualsAsync("account:token:1", 7u, TimeSpan.FromMilliseconds(1))).Should().Be(1);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        (await Store.ExistsAsync("account:token:1")).Should().Be(0, "the same value set the TTL");
+
+        await Store.SetAsync("account:token:1", 7u);
+        (await Store.DelIfEqualsAsync("account:token:1", 7u)).Should().Be(1);
+        (await Store.ExistsAsync("account:token:1")).Should().Be(0);
+    }
+
+    [Fact]
     public async Task ExpiredKey_IsGoneAsync()
     {
         await Store.SetAsync("k", "v");

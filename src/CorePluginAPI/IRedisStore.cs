@@ -16,4 +16,12 @@ public interface IRedisStore
     ValueTask<string> FlushAllAsync();
     ValueTask DelAllAsync(string pattern);
     ValueTask<long> IncrAsync(string key);
+
+    /// <summary>EXPIRE only while the key holds <paramref name="value"/> (compared as SetAsync stores it), in one
+    /// step: 1 if it was set</summary>
+    ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry);
+
+    /// <summary>DEL only while the key holds <paramref name="value"/> (compared as SetAsync stores it), in one
+    /// step: 1 if it was deleted</summary>
+    ValueTask<long> DelIfEqualsAsync(string key, object value);
 }

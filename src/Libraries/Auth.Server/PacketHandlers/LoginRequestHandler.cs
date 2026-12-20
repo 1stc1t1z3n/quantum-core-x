@@ -138,7 +138,6 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
     private async Task<string> DecideAlreadyLoggedInStatusAsync(AccountData account)
     {
         var attemptKey = $"account:attempt:success:{account.Id}";
-        var accountKey = $"account:token:{account.Id}";
         // increment the attempts in Shared cache
         var attempts = await _cacheManager.Shared.IncrAsync(attemptKey);
         // set expiration on the key
@@ -150,12 +149,12 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
             return LoginFailedBecause.ALREADY_LOGGED_IN.AsString(EnumFormat.EnumMemberValue)!;
         }
 
-        // publish a message through redis to drop the connection
+        // Drop the old connection, but keep refusing: its core deletes the account key only after the logout save
+        // (GameConnection.OnCloseAsync). Deleting it here let the new login load the database before that save, or
+        // while the old session was still in the game on another core: a rollback or a dupe.
         await _cacheManager.PublishAsync("account:drop-connection", account.Id);
-        // delete the account key
-        await _cacheManager.Shared.DelAsync(accountKey);
         await _cacheManager.Shared.DelAsync(attemptKey);
 
-        return "";
+        return LoginFailedBecause.ALREADY_LOGGED_IN.AsString(EnumFormat.EnumMemberValue)!;
     }
 }
