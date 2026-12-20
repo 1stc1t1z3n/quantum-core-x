@@ -160,10 +160,23 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         return EnqueueCommittedAsync(new Op(default, player.Clone(), null, null, null));
     }
 
-    private static ItemOp ItemSave(ItemInstance item) =>
-        new(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position, item.Count);
+    private static ItemOp ItemSave(ItemInstance item)
+    {
+        // Refused here, on the caller: in the batch it would poison the other changes
+        if (item.Sockets is not { Length: ItemInstance.SOCKET_COUNT } ||
+            item.Attributes is not { Length: ItemInstance.ATTRIBUTE_COUNT })
+        {
+            throw new ArgumentException(
+                $"An item has {ItemInstance.SOCKET_COUNT} sockets and {ItemInstance.ATTRIBUTE_COUNT} bonuses",
+                nameof(item));
+        }
 
-    private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0);
+        // Copies the slots: the item may change again before the batch is written
+        return new ItemOp(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position, item.Count,
+            [.. item.Sockets], [.. item.Attributes]);
+    }
+
+    private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0, [], []);
 
     private async Task EnqueueCommittedAsync(Op op)
     {
@@ -557,6 +570,23 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                         Window = (byte)op.Window,
                         Position = op.Position,
                         Count = op.Count,
+                        Socket0 = op.Sockets[0],
+                        Socket1 = op.Sockets[1],
+                        Socket2 = op.Sockets[2],
+                        AttrType0 = op.Attributes[0].Type,
+                        AttrValue0 = op.Attributes[0].Value,
+                        AttrType1 = op.Attributes[1].Type,
+                        AttrValue1 = op.Attributes[1].Value,
+                        AttrType2 = op.Attributes[2].Type,
+                        AttrValue2 = op.Attributes[2].Value,
+                        AttrType3 = op.Attributes[3].Type,
+                        AttrValue3 = op.Attributes[3].Value,
+                        AttrType4 = op.Attributes[4].Type,
+                        AttrValue4 = op.Attributes[4].Value,
+                        AttrType5 = op.Attributes[5].Type,
+                        AttrValue5 = op.Attributes[5].Value,
+                        AttrType6 = op.Attributes[6].Type,
+                        AttrValue6 = op.Attributes[6].Value,
                         CreatedAt = now,
                         UpdatedAt = now,
                     };
@@ -598,7 +628,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 await BestEffortAsync(cache.SetAsync("item:" + id, new ItemInstance
                 {
                     Id = id, PlayerId = op.PlayerId, ItemId = op.ItemId, Window = op.Window,
-                    Position = op.Position, Count = op.Count
+                    Position = op.Position, Count = op.Count, Sockets = [.. op.Sockets],
+                    Attributes = [.. op.Attributes]
                 }));
             }
 
@@ -674,7 +705,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         uint ItemId,
         WindowType Window,
         uint Position,
-        byte Count);
+        byte Count,
+        int[] Sockets,
+        ItemAttribute[] Attributes);
 
     /// <summary>One change, a flush marker, or a unit of changes; <c>Done</c> completes when it is committed</summary>
     private readonly record struct Op(

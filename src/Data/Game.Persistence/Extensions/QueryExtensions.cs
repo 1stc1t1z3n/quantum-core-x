@@ -107,7 +107,15 @@ public static class QueryExtensions
             ItemId = x.ItemId,
             Window = (WindowType)x.Window,
             Position = x.Position,
-            Count = x.Count
+            Count = x.Count,
+            Sockets = new[] { x.Socket0, x.Socket1, x.Socket2 },
+            Attributes = new[]
+            {
+                new ItemAttribute(x.AttrType0, x.AttrValue0), new ItemAttribute(x.AttrType1, x.AttrValue1),
+                new ItemAttribute(x.AttrType2, x.AttrValue2), new ItemAttribute(x.AttrType3, x.AttrValue3),
+                new ItemAttribute(x.AttrType4, x.AttrValue4), new ItemAttribute(x.AttrType5, x.AttrValue5),
+                new ItemAttribute(x.AttrType6, x.AttrValue6)
+            }
         });
     }
 }

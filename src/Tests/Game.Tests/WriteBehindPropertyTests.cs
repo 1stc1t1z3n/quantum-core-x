@@ -26,6 +26,7 @@ using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
@@ -40,6 +41,8 @@ namespace Game.Tests;
 /// sequences of buy, sell, drop, gold drop, pickup, move and warp, with crashes (and, in the second test, database
 /// failures) in between, on a real SQLite database.
 /// <list type="bullet">
+/// <item>Bought singles carry sockets and bonuses (F2-01), and <c>Enchant</c> changes them: the saved state
+/// compares them too.</item>
 /// <item>Every operation keeps the universe (gold and items in the inventory and on the ground) or, in the shop,
 /// changes it by exactly the price and the item: nothing is created or lost in memory.</item>
 /// <item>After a flush and on a warp the database is exactly the memory (0 losses).</item>
@@ -63,6 +66,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private readonly string _connectionString = $"Data Source=props_{Guid.NewGuid():N}.db";
     private readonly IItemManager _itemManager = Substitute.For<IItemManager, ILoadable>();
     private World? _world;
+    private int _created; // gives every single its own sockets and bonuses
 
     public WriteBehindPropertyTests()
     {
@@ -72,8 +76,19 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             STACK => new ItemData { Id = STACK, Size = 1, SellPrice = 50 },
             var id => new ItemData { Id = id, Size = 1 },
         });
-        _itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>())
-            .Returns(call => new ItemInstance { ItemId = call.Arg<ItemData>().Id, Count = call.Arg<byte>() });
+        _itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>()).Returns(call =>
+        {
+            var item = new ItemInstance { ItemId = call.Arg<ItemData>().Id, Count = call.Arg<byte>() };
+            if (item.ItemId == SINGLE)
+            {
+                var n = (short)(++_created % 1_000);
+                item.Sockets = [n, -n, 0];
+                item.Attributes = [new ItemAttribute(1, n), new ItemAttribute(53, (short)-n), default, default, default,
+                    default, default];
+            }
+
+            return item;
+        });
     }
 
     public async ValueTask InitializeAsync()
@@ -105,6 +120,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record DropGold(uint Amount) : Op;
     private sealed record Pickup(int Index) : Op;
     private sealed record Move(int Index, ushort To) : Op;
+    private sealed record Enchant(int Index, short Value) : Op; // a bonus change (scroll), saved like the game saves
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
@@ -117,6 +133,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
         (4, Gen.Int[0, 30].Select(x => (Op)new Pickup(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 89], (i, t) => (Op)new Move(i, (ushort)t))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[-500, 500], (i, v) => (Op)new Enchant(i, (short)v))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
         (1, Gen.Const<Op>(new Crash())));
@@ -147,6 +164,19 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task GoldPickupBehindARefusedBuy_GoldStaysOnTheGround() =>
         RunAsync([new DropGold(5), new DatabaseFails(3), new Buy(0), new Pickup(0)]);
+
+    // Found by the test above (seed apfxEmKlNji4): the refused pickup put the item back in the slot it was
+    // dropped from, the inventory took that for a stored item and the claim was released: in the inventory and
+    // on the ground at once
+    [Fact]
+    public Task PickupRefused_BackToTheSlotItWasDroppedFrom_OnlyOnTheGround() =>
+        RunAsync([new Buy(0), new Drop(0, 0), new DatabaseFails(2), new Pickup(0), new Enchant(0, 156)]);
+
+    // F2-01: an item with bonuses, changed and dropped while the database refuses, is dead-lettered like any
+    // other: it comes back with the bonuses it had in the database, and nothing of it stays on the ground
+    [Fact]
+    public Task BonusItemChangedAndDroppedDuringARefusal_ComesBackAsSaved() =>
+        RunAsync([new Buy(0), new Flush(), new DatabaseFails(4), new Enchant(0, 7), new Drop(0, 1), new Pickup(0)]);
 
     private async Task RunAsync(Op[] ops)
     {
@@ -284,6 +314,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                         ToWindow = WindowType.INVENTORY, ToPosition = move.To,
                     }, session.Connection));
                 break;
+            case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
+                item.Sockets[2] = enchant.Value;
+                item.Attributes[6] = new ItemAttribute(7, enchant.Value);
+                world.Queue.SaveItem(item);
+                break;
             case Warp:
                 session.Teleport(0, 0); // flushes, then the destination core loads the player from the database
                 var memory = State.Of(session, world.Map).Saved;
@@ -312,7 +347,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var ground = World.Ground(map);
             var gold = (long)player.GetPoint(EPoint.GOLD);
             return new State(
-                SavedKey(inventory.Select(x => (x.Id, x.ItemId, x.Count, x.Position)), gold),
+                SavedKey(inventory, gold),
                 GroundKey(ground),
                 gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
                 Count(SINGLE), Count(STACK));
@@ -322,11 +357,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         }
 
         public static string GroundKey(IEnumerable<GroundItem> ground) => string.Join(",",
-            ground.Select(x => x.Item.ItemId == GOLD_VNUM ? $"g{x.Amount}" : $"{x.Item.ItemId}x{x.Item.Count}").Order());
+            ground.Select(x => x.Item.ItemId == GOLD_VNUM ? $"g{x.Amount}" : $"{x.Item.ItemId}x{x.Item.Count}{Slots(x.Item)}").Order());
 
         /// <summary>Gold and items, each with its <see cref="ItemInstance.Id"/> (a row is one instance)</summary>
-        public static string SavedKey(IEnumerable<(Guid Id, uint ItemId, byte Count, uint Position)> items, long gold) =>
-            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}#{x.Id:N}").Order());
+        public static string SavedKey(IEnumerable<ItemInstance> items, long gold) =>
+            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}#{x.Id:N}{Slots(x)}").Order());
+
+        // Sockets and bonuses (F2-01): an item that lost or mixed them up is not the same item
+        private static string Slots(ItemInstance item) =>
+            $"[{string.Join("/", item.Sockets)}|{string.Join("/", item.Attributes.Select(a => $"{a.Type}:{a.Value}"))}]";
 
         /// <summary>Only the shop changes the universe, by exactly the price and the item</summary>
         public void ShouldFollow(State before, Op op)
@@ -461,9 +500,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
             var items = await db.Items.AsNoTracking()
                 .Where(x => x.PlayerId == PID && x.Window == (byte)WindowType.INVENTORY)
-                .Select(x => new { x.Id, x.ItemId, x.Count, x.Position }).ToListAsync();
+                .SelectInstance().ToListAsync();
             var gold = await db.Players.Where(x => x.Id == PID).Select(x => x.Gold).SingleAsync();
-            return State.SavedKey(items.Select(x => (x.Id, x.ItemId, x.Count, x.Position)), gold);
+            return State.SavedKey(items, gold);
         }
 
         /// <summary>The database is one of these states (and the ground too, if asked), the newest first</summary>

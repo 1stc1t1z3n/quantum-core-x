@@ -1,6 +1,8 @@
 using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
@@ -50,6 +52,50 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         rows[0].PlayerId.Should().Be(character.Id);
         rows[0].Window.Should().Be((byte)WindowType.INVENTORY);
         rows[0].Position.Should().Be(picked.Position);
+    }
+
+    /// <summary>
+    /// F2-01: a sword with a socket and 2 bonuses keeps them through the client (SetItem), a drop and a pickup,
+    /// and the database (read again from the rows).
+    /// </summary>
+    [Fact]
+    public async Task ItemWithBonuses_DroppedPickedUpSavedAndReadAgain_KeepsTheBonusesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("bonus", "Bonus", ct);
+        await using var _ = bot;
+        var player = server.Player("Bonus");
+        int[] sockets = [28030, 0, 0];
+        ItemAttribute[] bonuses =
+            [new(1, 500), new(53, -10), default, default, default, default, default];
+        var given = await server.GiveItemAsync(player, TestServer.Sword, i =>
+        {
+            i.Sockets = [.. sockets];
+            i.Attributes = [.. bonuses];
+        });
+        var slot = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword, HeadlessClient.DefaultTimeout,
+            ct);
+        ShouldCarry(slot);
+
+        await bot.SendAsync(new ItemDrop { Window = slot.Window, Position = slot.Position, Count = slot.Count }, ct);
+        var ground = await bot.WaitForAsync<GroundItemAdd>(g => g.ItemId == TestServer.Sword,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.SendAsync(new ItemPickup { Vid = ground.Vid }, ct);
+        ShouldCarry(await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword,
+            HeadlessClient.DefaultTimeout, ct));
+
+        await server.Services.GetRequiredService<WriteBehindQueue>().FlushAsync();
+        using var scope = server.Services.CreateScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<IItemRepository>().GetItemAsync(given.Id);
+        saved.Should().NotBeNull();
+        saved.Sockets.Should().Equal(sockets);
+        saved.Attributes.Should().Equal(bonuses);
+
+        void ShouldCarry(SetItem packet)
+        {
+            packet.Sockets.Should().Equal(sockets);
+            packet.Bonuses.Select(b => new ItemAttribute(b.BonusId, b.Value)).Should().Equal(bonuses);
+        }
     }
 
     /// <summary>

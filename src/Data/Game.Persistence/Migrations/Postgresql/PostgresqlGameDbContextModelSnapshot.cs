@@ -16,7 +16,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220000342_AddPlayerRandomHpSp";
+    public override string LastMigrationId => "20261220024735_AddItemSocketsAndAttributes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -243,6 +243,48 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid")
                     .HasDefaultValueSql("gen_random_uuid()");
 
+                b.Property<byte>("AttrType0")
+                    .HasColumnType("smallint");
+
+                b.Property<byte>("AttrType1")
+                    .HasColumnType("smallint");
+
+                b.Property<byte>("AttrType2")
+                    .HasColumnType("smallint");
+
+                b.Property<byte>("AttrType3")
+                    .HasColumnType("smallint");
+
+                b.Property<byte>("AttrType4")
+                    .HasColumnType("smallint");
+
+                b.Property<byte>("AttrType5")
+                    .HasColumnType("smallint");
+
+                b.Property<byte>("AttrType6")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue0")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue1")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue2")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue3")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue4")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue5")
+                    .HasColumnType("smallint");
+
+                b.Property<short>("AttrValue6")
+                    .HasColumnType("smallint");
+
                 b.Property<byte>("Count")
                     .HasColumnType("smallint");
 
@@ -259,6 +301,15 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<long>("Position")
                     .HasColumnType("bigint");
+
+                b.Property<int>("Socket0")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Socket1")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Socket2")
+                    .HasColumnType("integer");
 
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()

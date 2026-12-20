@@ -15,7 +15,7 @@ public partial class SetItem
     [Field(4)] public uint Flags { get; set; }
     [Field(5)] public uint AntiFlags { get; set; }
     [Field(6)] public byte Highlight { get; set; }
-    [Field(7, ArrayLength = 3)] public uint[] Sockets { get; set; } = new uint[3];
+    [Field(7, ArrayLength = 3)] public int[] Sockets { get; set; } = new int[3];
 
     [Field(8, ArrayLength = 7)]
     public ItemBonus[] Bonuses { get; set; } = new ItemBonus[7]

@@ -235,10 +235,12 @@ public sealed class TestServer : IAsyncLifetime
         World.GetPlayer(name) ?? throw new InvalidOperationException($"{name} is not online");
 
     /// <summary>Puts an item in the player's inventory, like the GM command <c>/item</c> (ItemCommand)</summary>
-    public async Task<ItemInstance> GiveItemAsync(IPlayerEntity player, uint itemId)
+    public async Task<ItemInstance> GiveItemAsync(IPlayerEntity player, uint itemId,
+        Action<ItemInstance>? setup = null)
     {
         ArgumentNullException.ThrowIfNull(player);
         var instance = new ItemInstance { ItemId = itemId, Count = 1, PlayerId = player.Player.Id };
+        setup?.Invoke(instance);
         if (!await player.Inventory.PlaceItemAsync(instance))
         {
             throw new InvalidOperationException("No place in inventory");

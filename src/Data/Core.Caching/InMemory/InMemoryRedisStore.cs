@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using QuantumCore.API;
 
@@ -64,9 +65,11 @@ public class InMemoryRedisStore : IRedisStore
 
     public ValueTask<string> SetAsync(string key, object item)
     {
+        // A copy, as Redis keeps: a caller that changes the object afterwards does not change the cache
+        var copy = JsonSerializer.SerializeToUtf8Bytes(item);
         lock (_lock)
         {
-            _dict[key] = (item, null);
+            _dict[key] = (copy, null);
         }
 
         return ValueTask.FromResult(key);
@@ -76,7 +79,13 @@ public class InMemoryRedisStore : IRedisStore
     {
         lock (_lock)
         {
-            return TryGetLive(key, out var value) ? ValueTask.FromResult((T)value.Value) : default;
+            if (!TryGetLive(key, out var value))
+            {
+                return default;
+            }
+
+            // INCR keeps a number, SET a JSON copy
+            return ValueTask.FromResult(value.Value is byte[] json ? JsonSerializer.Deserialize<T>(json)! : (T)value.Value);
         }
     }
 
@@ -200,7 +209,7 @@ public class InMemoryRedisStore : IRedisStore
                 tuple = (0, null);
             }
 
-            var incremented = (int)tuple.Value + 1;
+            var incremented = (tuple.Value is byte[] json ? JsonSerializer.Deserialize<int>(json) : (int)tuple.Value) + 1;
             _dict[key] = (incremented, tuple.Expiry);
             return ValueTask.FromResult((long)incremented);
         }
