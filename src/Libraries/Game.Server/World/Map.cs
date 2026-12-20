@@ -19,7 +19,7 @@ using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.World;
 
-public class Map : IMap
+public class Map : IMap, IMovementTerrain
 {
     public const uint MAP_UNIT = 25600;
     private const int SPAWN_BASE_OFFSET = 5;
@@ -407,6 +407,10 @@ public class Map : IMap
     {
         return _attributes?.GetAttributesAt(coords).HasAnyFlags(flags) ?? false;
     }
+
+    bool IMovementTerrain.IsWalkable(int x, int y) =>
+        IsPositionInside(x, y) &&
+        !IsAttr(new Coordinates((uint)x, (uint)y), EMapAttributes.BLOCK | EMapAttributes.OBJECT);
 
     public void SpawnEntity(IEntity entity)
     {

@@ -460,6 +460,25 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GotoCommand_MovementCheckStartsAtTheNewPositionAsync()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // spawn entities
+        var player = (PlayerEntity)_player;
+        player.Move((int)(Map.MAP_UNIT * 10), (int)(Map.MAP_UNIT * 26));
+        var (oldX, oldY) = (player.PositionX, player.PositionY);
+
+        await _commandManager.HandleAsync(_connection, "/goto 11 27");
+
+        // S1-05: the client reports positions around the new place; the old one is now too far
+        var (x, y) = (player.PositionX, player.PositionY);
+        player.AcceptClientPosition(x + 100, y).Should().BeTrue();
+        player.AcceptClientPosition(oldX, oldY).Should().BeFalse();
+        player.PositionX.Should().Be(x + 100);
+    }
+
+    [Fact]
     public async Task GotoCommand_MapAsync()
     {
         var world = await PrepareWorldAsync();
