@@ -153,6 +153,44 @@ public class UniqueNameTests(TestDatabases databases)
         await Guilds(scope).Invoking(x => x.CreateGuildAsync("lobos", players[4].Id, ct))
             .Should().ThrowAsync<NameInUseException>();
         (await db.LogNamesTheMigrationRenamesAsync(NullLogger.Instance, ct)).Should().BeEmpty("already migrated");
+
+        // Down drops the indexes: names that differ only in case are accepted again (the renames stay)
+        await db.GetService<IMigrator>().MigrateAsync(migrations[index - 1], cancellationToken: ct);
+        await repository.CreateAsync(Player("cAiXa"));
+        await Guilds(scope).CreateGuildAsync("lobos", players[4].Id, ct);
+        // compared here, not in SQL: MySQL's = ignores case
+        var afterDown = await db.Players.AsNoTracking().Select(x => x.Name).ToListAsync(ct);
+        afterDown.Should().Contain(["Caixa", "cAiXa", renames[0].NewName]);
+        (await db.Guilds.AsNoTracking().Select(x => x.Name).ToListAsync(ct)).Should().Contain(["Lobos", "lobos"]);
+    }
+
+    /// <summary>
+    /// The write-behind player update leaves the name alone: a copy cached before the migration renamed it (here the
+    /// name another character has, ignoring case) neither writes the old name back nor is dead-lettered by the index
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task SavePlayer_WithAStaleName_KeepsTheNameInTheDatabaseAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = await BuildAsync(provider);
+        await using var scope = services.CreateAsyncScope();
+        var repository = scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
+        await repository.CreateAsync(Player("Caixa"));
+        var renamed = Player("Caixa~2");
+        await repository.CreateAsync(renamed);
+        var queue = services.GetRequiredService<WriteBehindQueue>();
+
+        var stale = (await repository.GetPlayerAsync(renamed.Id))!;
+        stale.Name = "CAIXA";
+        stale.Level = 5;
+        await repository.SetPlayerAsync(stale);
+
+        queue.DeadLettered.Should().Be(0);
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        var row = await db.Players.AsNoTracking().SingleAsync(x => x.Id == renamed.Id, ct);
+        row.Name.Should().Be("Caixa~2");
+        row.Level.Should().Be(5, "the rest of the update is written");
     }
 
     /// <summary>The create that loses the race answers like the name check: name in use, the connection stays</summary>
