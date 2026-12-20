@@ -269,8 +269,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>
     /// Tick only: the logout (World.DespawnPlayerAsync) began. This entity never enters the world again (a new login
     /// makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no connection.
+    /// Volatile: WarpAsync reads it between its awaits, off the tick.
     /// </summary>
-    internal bool LeftTheGame { get; set; }
+    internal bool LeftTheGame { get => _leftTheGame; set => _leftTheGame = value; }
+    private volatile bool _leftTheGame;
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -743,6 +745,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        if (LeftTheGame)
+        {
+            // S1-135: the close ran first (this was posted to the tick): the player was saved and left the world
+            LogWarpDropped();
+            return;
+        }
+
         // Set destination before despawn so Persist() saves the new position to the DB
         PositionX = x;
         PositionY = y;
@@ -794,9 +803,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpAsync(Warp packet)
     {
+        // S1-135: a close may run between the awaits here, or before this (Warp yields first). As in the original,
+        // where a character without its connection cannot warp: once the player left the world (the close saved it)
+        // no session key for a reconnect and no second snapshot. The close after a Warp the client got is the
+        // normal case and keeps the key (GameConnection.EndSessionAsync)
+        if (LeftTheGame)
+        {
+            LogWarpDropped();
+            return;
+        }
+
         await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
         // in the snapshot below: the destination core reads it from the database
         await CalculatePlayedTimeAsync();
+        if (await DroppedAfterTheKeyAsync()) return;
+
         // The destination core reads this player from the database as soon as the client reconnects: commit
         // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
         // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
@@ -806,11 +827,29 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             // not on the caller's context: Warp blocks it until this completes
             await _writeBehind.FlushAsync().ConfigureAwait(false);
+            // the longest await here: a close meanwhile leaves the session ending in 30 s (WarpPending), not gone
+            if (await DroppedAfterTheKeyAsync()) return;
         }
 
         Connection.Send(packet);
         await _world.DespawnPlayerAsync(this);
     }
+
+    /// <summary>
+    /// Closed after the key was issued: the client never gets the Warp, so nobody may log in with that key.
+    /// ponytail: no test pauses WarpAsync between its awaits (the E2E covers the check in Warp(x, y) only); add a
+    /// seam in the cache or the write-behind if this regresses.
+    /// </summary>
+    private async Task<bool> DroppedAfterTheKeyAsync()
+    {
+        if (!LeftTheGame) return false;
+        await _cacheManager.Server.DelAsync($"token:{Connection.SessionKey}");
+        LogWarpDropped();
+        return true;
+    }
+
+    private void LogWarpDropped() =>
+        _logger.LogInformation("Warp of {Name} dropped: the player already left the world", Name);
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
 
