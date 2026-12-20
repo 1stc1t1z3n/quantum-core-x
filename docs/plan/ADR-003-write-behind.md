@@ -29,8 +29,10 @@ Estado: **proposto** (dezembro 2026). Item S1-03; passo 2 do plano de migração
    crash deixa na BD um **prefixo** das alterações: nunca uma alteração sem as anteriores. Assim não há
    dupe quando um item muda de dono entre lotes: a troca é a mesma linha (`Guid`) com outro dono; o drop
    apaga a linha e o pickup insere uma instância nova (S1-12), sempre depois do `DELETE`. O ouro não é um
-   item: quando sai (drop) ou entra (pickup) no jogador, o snapshot do jogador entra na fila logo ali. Assim
-   a perda do dono entra antes do ganho de quem apanha. Repetir um lote (retry) dá o mesmo resultado: os
+   item: cada mudança de ouro põe logo o snapshot do jogador na fila (`AddPoint`/`SetPoint`). Regra para quem
+   move valor: **tirar primeiro, dar depois**. Drop e depois pickup; na loja, pagar e depois receber o item
+   (`Shop.BuyAsync` passou a cobrar antes de pôr o item e devolve o ouro se não houver espaço). Um crash
+   entre os dois perde, nunca duplica. Repetir um lote (retry) dá o mesmo resultado: os
    valores são absolutos e as chaves são o `Guid`/PID.
 6. **Falhas:** o lote falhado é repetido inteiro, com espera de 2 s a 30 s, sem largar nada (erro no log,
    sem dados do jogador). Uma linha que nunca entra (restrição) bloqueia a fila: para o evitar, apagar um
@@ -38,7 +40,8 @@ Estado: **proposto** (dezembro 2026). Item S1-03; passo 2 do plano de migração
 7. **Ler o que se escreveu:** as leituras da BD nos repositórios (`GetItemIdsForPlayerAsync`, `GetItemAsync`,
    `GetPlayersAsync`, `GetPlayerAsync`) esperam primeiro pelo `FlushAsync`, que acaba quando tudo o que entrou
    antes está gravado. Sem alterações pendentes, não espera nada.
-8. **Jogador:** snapshot no tick a cada 60 s (sem I/O: só põe na fila) e quando o ouro muda de mãos. Ao sair,
+8. **Jogador:** snapshot no tick a cada `Game:PlayerSnapshotSeconds` (30 s por omissão; sem I/O: só põe na
+   fila) e a cada mudança de ouro. Ao sair,
    `SetPlayerAsync` põe na fila e espera pelo commit, como hoje (a transição entre cores não fica pior).
 9. **Cache:** o consumidor apaga as chaves (`item:{id}`, `player:{pid}`, `players:{conta}:{slot}`) **antes**
    da transação e volta a escrevê-las **depois** do commit. Se o processo morrer pelo meio, a chave falta e a
@@ -59,7 +62,7 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 ## Fora (por agora)
 
 - Skills (`PlayerSkills.PersistAsync`), quickslots e guildas continuam com I/O direto (saem do tick com o S1-01).
-- Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot de 60 s;
+- Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot periódico;
   falta um snapshot de todos no `StopAsync` do `GameServer`.
 - Transição entre cores: o core de destino não espera pela fila do de origem (como hoje). Falta gravar
   e esperar antes de enviar o `Warp`.
@@ -67,5 +70,5 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 - Um lote que nunca entra bloqueia a fila (ver 6). Se acontecer, partir o lote por chave e pôr de parte a
   que falha.
 - Sem log de auditoria das trocas (agente `persistence-engineer`); vem com a troca entre jogadores.
-- Intervalo de 60 s e lote de 256 fixos no código.
+- Lote de 256 fixo no código.
 - O pipeline da cache (uma ida ao Redis por chave, duas vezes por lote).

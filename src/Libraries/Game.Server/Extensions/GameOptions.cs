@@ -22,6 +22,12 @@ public class GameOptions
     public DropOptions Drops { get; set; } = new DropOptions();
 
     public GuildOptions Guild { get; set; } = new GuildOptions();
+
+    /// <summary>
+    /// Seconds between the snapshots of an online player (position, gold, level...) put in the write-behind
+    /// queue (ADR-003). A crash loses at most this much of the player row; gold changes are saved at once.
+    /// </summary>
+    public int PlayerSnapshotSeconds { get; set; } = 30;
 }
 
 public class GuildOptions

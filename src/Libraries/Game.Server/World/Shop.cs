@@ -160,14 +160,17 @@ public class Shop : IShop
 
         // todo set bonuses and sockets
 
+        // Pay before getting the item: the write-behind queue (ADR-003) commits in this order, so a crash in
+        // between loses the gold, never gives the item for free
+        p.AddPoint(EPoint.GOLD, -(int)item.Price);
+
         // Try to place item into players inventory
         if (!await p.Inventory.PlaceItemAsync(playerItem))
         {
+            p.AddPoint(EPoint.GOLD, (int)item.Price); // no item, no charge
             p.Connection.Send(new ShopNoSpaceLeft());
-            return; // no item, no charge
+            return;
         }
-
-        p.AddPoint(EPoint.GOLD, -(int)item.Price);
 
         p.SendPoints();
         p.SendItem(playerItem);

@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
@@ -154,8 +155,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
 
-    // ponytail: fixed interval, move to GameOptions if servers need to tune it
-    private static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(60);
+    private readonly TimeSpan _snapshotInterval;
     private ServerTimestamp? _lastSnapshot;
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
@@ -192,6 +192,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
         _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
+        _snapshotInterval = TimeSpan.FromSeconds(Math.Max(1,
+            _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.PlayerSnapshotSeconds ?? 30));
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -625,7 +627,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         base.Update(ctx);
 
         _lastSnapshot ??= ctx.Timestamp;
-        if (ctx.ElapsedSince(_lastSnapshot.Value) >= SnapshotInterval)
+        if (ctx.ElapsedSince(_lastSnapshot.Value) >= _snapshotInterval)
         {
             _lastSnapshot = ctx.Timestamp;
             SavePlayerSnapshot();
@@ -764,6 +766,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             case EPoint.GOLD:
                 var gold = Player.Gold + value;
                 Player.Gold = (uint)Math.Min(uint.MaxValue, Math.Max(0, gold));
+                SavePlayerSnapshot();
                 break;
             case EPoint.ST:
                 Player.St += (byte)value;
@@ -889,6 +892,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 break;
             case EPoint.GOLD:
                 Player.Gold = value;
+                SavePlayerSnapshot();
                 break;
             case EPoint.PLAY_TIME:
                 Player.PlayTime = value;
@@ -1040,8 +1044,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// Queues a copy of the player row (no I/O, safe in the tick). Also right after gold leaves or enters the
-    /// player, so the queue (FIFO) commits the dropper's loss before the picker's gain: no dupe after a crash.
+    /// Queues a copy of the player row (no I/O, safe in the tick). Also on every gold change, so the queue (FIFO)
+    /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
+    /// crash. Code that moves value must take it first and give it after (see <see cref="Shop"/>).
     /// </summary>
     private void SavePlayerSnapshot()
     {
@@ -1134,7 +1139,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (item.ItemId == 1)
         {
             SetPoint(EPoint.GOLD, (uint)Math.Min(uint.MaxValue, (ulong)GetPoint(EPoint.GOLD) + groundItem.Amount));
-            SavePlayerSnapshot();
             this.SendPoints();
             Map.DespawnEntity(groundItem);
 
@@ -1174,7 +1178,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
-        SavePlayerSnapshot();
         this.SendPoints();
 
         var item = _itemManager.CreateItem(proto); // count will be overwritten as it's gold
