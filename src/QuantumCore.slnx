@@ -29,6 +29,7 @@
         <Project Path="Tests/Game.Commands.Tests/Game.Commands.Tests.csproj" />
         <Project Path="Tests/Game.Tests/Game.Tests.csproj" />
         <Project Path="Tests/HeadlessClient.Tests/HeadlessClient.Tests.csproj" />
+        <Project Path="Tests/LoadTest.Tests/LoadTest.Tests.csproj" />
     </Folder>
     <Folder Name="/Tools/">
         <Project Path="Tools/QuantumCore.HeadlessClient/QuantumCore.HeadlessClient.csproj" />

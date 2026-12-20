@@ -96,6 +96,21 @@ public sealed class PacketConnectionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TryTake_TakesOnlyAMatchOnceAndNeverWaitsAsync()
+    {
+        _bot.TryTake<Empire>(null, out _).Should().BeFalse("nothing came in yet");
+        await ServerSendsAsync(new Empire { EmpireId = EEmpire.JINNO });
+        await ServerSendsAsync(new Empire { EmpireId = EEmpire.CHUNJO });
+        await _bot.WaitForAsync<Empire>(e => e.EmpireId == EEmpire.CHUNJO, Timeout,
+            TestContext.Current.CancellationToken);
+
+        _bot.TryTake<Empire>(e => e.EmpireId == EEmpire.CHUNJO, out _).Should().BeFalse("WaitFor already took it");
+        _bot.TryTake<Empire>(null, out var first).Should().BeTrue();
+        first!.EmpireId.Should().Be(EEmpire.JINNO);
+        _bot.TryTake<Empire>(null, out _).Should().BeFalse("each packet is taken once");
+    }
+
+    [Fact]
     public async Task WaitFor_FailsAtOnceWhenTheServerClosesAsync()
     {
         var wait = _bot.WaitForAsync<Characters>(null, TimeSpan.FromSeconds(30),

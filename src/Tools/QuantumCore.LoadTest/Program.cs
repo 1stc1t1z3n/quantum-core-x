@@ -6,8 +6,10 @@ using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Shop;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.HeadlessClient;
 using QuantumCore.LoadTest;
@@ -35,9 +37,14 @@ namespace QuantumCore.LoadTest
     {
         public const string Usage = """
             QuantumCore.LoadTest [serve] [--bots 50] [--minutes 5] [--ramp 10] [--move-ms 1000] [--chat-ms 10000]
+                                 [--shop-ms 30000] [--mix move=60,attack=25,chat=10,shop=5] [--monsters 0]
                                  [--concurrent-logins 0]
                                  [--host 127.0.0.1 --port 11002 --game-port 13001] [--prefix lt] [--password ...]
               sem --host: arranca o Single (Development, SQLite temporário) num processo filho e lê o tick dele
+              --move-ms:  tempo médio entre dois passos de um bot (mínimo 400)
+              --chat-ms / --shop-ms: tempo mínimo entre duas falas (mínimo 1000) / duas idas à loja (mínimo 5000)
+              --mix:      peso de cada ação de um passo; um chat ou loja antes do tempo mínimo passa a movimento
+              --monsters: cães à volta do início no servidor filho (0 = metade dos bots, pelo menos 5)
               --concurrent-logins N: no máximo N logins ao mesmo tempo (0 = sem limite)
               serve:      só o servidor, com as contas <prefix>0..N-1; escreve MARK/STOP na consola
             """;
@@ -48,11 +55,21 @@ namespace QuantumCore.LoadTest
         /// <summary>Logins started per second</summary>
         public double Ramp { get; init; } = 10;
 
-        /// <summary>Mean time between two moves of one bot</summary>
+        /// <summary>Mean time between two steps of one bot (S2-29: one action of <see cref="Mix"/> each)</summary>
         public int MoveMs { get; init; } = 1000;
 
-        /// <summary>Time between two chat messages of one bot (each one also measures the round trip)</summary>
+        /// <summary>Least time between two chat lines of one bot (each one also measures the round trip)</summary>
         public int ChatMs { get; init; } = 10_000;
+
+        /// <summary>Least time between two shop visits of one bot</summary>
+        public int ShopMs { get; init; } = 30_000;
+
+        public Mix Mix { get; init; } = Mix.Default;
+
+        /// <summary>Monsters the "serve" child keeps around the start (respawned by the map); 0 = auto</summary>
+        public int Monsters { get; init; }
+
+        public int MonsterCount => Monsters > 0 ? Monsters : Math.Max(5, Bots / 2);
 
         /// <summary>Logins in flight at once; 0 = no limit (each bot logs in at its ramp time)</summary>
         public int ConcurrentLogins { get; init; }
@@ -78,6 +95,9 @@ namespace QuantumCore.LoadTest
                     "--ramp" => o with { Ramp = double.Parse(v, inv) },
                     "--move-ms" => o with { MoveMs = int.Parse(v, inv) },
                     "--chat-ms" => o with { ChatMs = int.Parse(v, inv) },
+                    "--shop-ms" => o with { ShopMs = int.Parse(v, inv) },
+                    "--mix" => o with { Mix = Mix.Parse(v) },
+                    "--monsters" => o with { Monsters = int.Parse(v, inv) },
                     "--concurrent-logins" => o with { ConcurrentLogins = int.Parse(v, inv) },
                     "--host" => o with { Host = v },
                     "--port" => o with { AuthPort = ushort.Parse(v, inv) },
@@ -88,8 +108,11 @@ namespace QuantumCore.LoadTest
                 };
             }
 
-            if (o.Bots < 1 || o.Ramp <= 0 || o.MoveMs < 1 || o.ChatMs < 1 || o.ConcurrentLogins < 0)
-                throw new ArgumentException("--bots, --ramp, --move-ms e --chat-ms têm de ser positivos");
+            if (o.Bots < 1 || o.Ramp <= 0 || o.ConcurrentLogins < 0 || o.Monsters < 0)
+                throw new ArgumentException("--bots e --ramp têm de ser positivos, --concurrent-logins e --monsters não negativos");
+            // a real player's pace: under the chat limit (S2-10) and the packet limit (S2-35) whatever the mix
+            if (o.MoveMs < 400 || o.ChatMs < 1000 || o.ShopMs < 5000)
+                throw new ArgumentException("--move-ms tem de ser 400 ou mais, --chat-ms 1000 ou mais, --shop-ms 5000 ou mais");
             return o;
         }
     }
@@ -125,18 +148,51 @@ namespace QuantumCore.LoadTest
         public static string Key(Exception e) => Key($"{e.GetType().Name}: {e.Message}");
     }
 
-    /// <summary>The bots: ramp of logins, then walk and talk until the end, then a last round trip each</summary>
+    /// <summary>
+    /// The bots: ramp of logins, then the scenario (S2-29: walk, fight, talk, shop, see <see cref="Scenario"/>) until
+    /// the end, then a last round trip each
+    /// </summary>
     internal static class LoadRun
     {
-        private sealed class Bot(int index)
+        /// <summary>Hits on one monster before the bot looks for another (bare-handed at level 1, a dog takes dozens)</summary>
+        private const int MaxHitsPerFight = 60;
+
+        /// <summary>Hits without an answer in one fight before the bot gives the monster up</summary>
+        private const int MaxMissesPerFight = 3;
+
+        /// <summary>A hit without its DamageInfo by then missed: the monster moved, died or is gone</summary>
+        private static readonly TimeSpan HitTimeout = TimeSpan.FromSeconds(2);
+
+        /// <summary>As a player at the restart window</summary>
+        private static readonly TimeSpan RestartDelay = TimeSpan.FromSeconds(3);
+
+        /// <summary>How far a step walks, and how far from where it entered the game a bot may go</summary>
+        private const int StepRange = 700, HomeRange = 1500;
+
+        internal sealed class Bot(int index)
         {
             public int Index { get; } = index;
+            public Stopwatch Clock { get; } = Stopwatch.StartNew();
             public HeadlessClient.HeadlessClient? Client { get; set; }
             public Character? Character { get; set; }
+            public uint Vid { get; set; }
             public double LoginMs { get; set; } = double.NaN;
             public ConcurrentBag<double> ChatRtt { get; } = [];
+            public ConcurrentBag<double> ShopRtt { get; } = [];
             public bool Disconnected { get; set; }
             public long Moves { get; set; }
+
+            // what the bot saw: the monsters in view and where they went (SpawnCharacter, CharacterMoveOut)
+            public Dictionary<uint, (int X, int Y)> Monsters { get; } = [];
+            public (int X, int Y) Position { get; set; }
+            public TimeSpan? DiedAt { get; set; }
+            public long Fights { get; set; }
+            public long Hits { get; set; }
+            public long Kills { get; set; }
+            public long Misses { get; set; }
+            public long Deaths { get; set; }
+            public long ShopVisits { get; set; }
+            public long Purchases { get; set; }
         }
 
         private static readonly ConcurrentDictionary<string, int> ErrorCounts = new();
@@ -199,11 +255,17 @@ namespace QuantumCore.LoadTest
                 var classes = Enum.GetValues<EPlayerClassGendered>();
                 bot.Character = await client.CreateOrSelectCharacterAsync($"Lt{bot.Index}",
                     classes[bot.Index % classes.Length]);
+                // sent at the selection: the bot's own VID, to tell its death from the others'
+                bot.Vid = (await client.WaitForAsync<CharacterDetails>(null,
+                    HeadlessClient.HeadlessClient.DefaultTimeout)).Vid;
+                bot.Position = (bot.Character.PositionX, bot.Character.PositionY);
                 await client.EnterGameAsync();
                 // sent after IWorld.SpawnEntity, unlike GcPhase(GAME)
                 await client.WaitForAsync<SkillLevels>(null, HeadlessClient.HeadlessClient.DefaultTimeout);
                 bot.LoginMs = stopwatch.Elapsed.TotalMilliseconds;
                 bot.Client = client;
+                // the monsters in view now, before the rest of the ramp fills the inbox with the other bots
+                ReadInbox(bot);
             }
             catch (Exception e)
             {
@@ -216,33 +278,41 @@ namespace QuantumCore.LoadTest
             }
         }
 
-#pragma warning disable CA5394 // seeded per bot on purpose: the same walk on every run
+#pragma warning disable CA5394 // seeded per bot on purpose: the same scenario on every run
         private static async Task BehaveAsync(Bot bot, Options o, CancellationToken ct)
         {
             var rng = new Random(bot.Index);
-            var character = bot.Character!;
-            var nextChat = Stopwatch.GetTimestamp() + TimeSpan.FromMilliseconds(rng.Next(o.ChatMs)).Ticks *
-                Stopwatch.Frequency / TimeSpan.TicksPerSecond;
+            var scenario = new Scenario(o.Mix, TimeSpan.FromMilliseconds(o.ChatMs), TimeSpan.FromMilliseconds(o.ShopMs));
+            var clock = bot.Clock;
             var seq = 0;
             while (!ct.IsCancellationRequested && !bot.Disconnected)
             {
                 try
                 {
                     await Task.Delay(o.MoveMs / 2 + rng.Next(o.MoveMs), ct);
-                    // random walk around the spawn point, so every bot stays in view of every other one
-                    await bot.Client!.SendAsync(new CharacterMove
+                    ReadInbox(bot);
+                    if (bot.DiedAt is { } died)
                     {
-                        MovementType = CharacterMovementType.MOVE,
-                        Rotation = (byte)rng.Next(72),
-                        PositionX = character.PositionX + rng.Next(-1000, 1001),
-                        PositionY = character.PositionY + rng.Next(-1000, 1001),
-                        Time = (uint)Environment.TickCount
-                    }, ct);
-                    bot.Moves++;
-                    if (Stopwatch.GetTimestamp() >= nextChat)
+                        if (clock.Elapsed - died < RestartDelay) continue;
+                        await bot.Client!.ChatAsync("/restart_here", ct);
+                        bot.DiedAt = null;
+                        continue;
+                    }
+
+                    switch (scenario.Next(rng.Next(o.Mix.Total), clock.Elapsed))
                     {
-                        nextChat = Stopwatch.GetTimestamp() + o.ChatMs * Stopwatch.Frequency / 1000;
-                        await ChatRoundTripAsync(bot, ++seq, ct);
+                        case BotAction.Attack when bot.Monsters.Count > 0:
+                            await FightAsync(bot, rng, ct);
+                            break;
+                        case BotAction.Shop when bot.Monsters.Count > 0:
+                            await ShopAsync(bot, rng, ct);
+                            break;
+                        case BotAction.Chat:
+                            await ChatRoundTripAsync(bot, ++seq, ct);
+                            break;
+                        default: // a move, or a fight or a visit with no monster in view
+                            await WalkAsync(bot, rng, ct);
+                            break;
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -251,9 +321,167 @@ namespace QuantumCore.LoadTest
                 }
                 catch (Exception e)
                 {
-                    Fail(bot, "movimento", e);
+                    Fail(bot, "cenário", e);
                 }
             }
+        }
+
+        /// <summary>
+        /// What came in since the last step: monsters seen, moved, dead or gone, and the bot's own death. The rest
+        /// of what the bot does not wait for (moves and chat of the others, hits, items) is dropped here, so the
+        /// inbox does not fill up with 250 bots in view.
+        /// </summary>
+        private static void ReadInbox(Bot bot)
+        {
+            var client = bot.Client!;
+            while (client.TryTake<SpawnCharacter>(null, out var spawn))
+            {
+                if (spawn.CharacterType == EEntityType.MONSTER) bot.Monsters[spawn.Vid] = (spawn.PositionX, spawn.PositionY);
+            }
+
+            while (client.TryTake<CharacterMoveOut>(null, out var move))
+            {
+                if (bot.Monsters.ContainsKey(move.Vid)) bot.Monsters[move.Vid] = (move.PositionX, move.PositionY);
+            }
+
+            while (client.TryTake<CharacterDead>(null, out var dead))
+            {
+                if (dead.Vid != bot.Vid)
+                {
+                    bot.Monsters.Remove(dead.Vid);
+                }
+                else if (bot.DiedAt is null)
+                {
+                    bot.DiedAt = bot.Clock.Elapsed;
+                    bot.Deaths++;
+                }
+            }
+
+            while (client.TryTake<RemoveCharacter>(null, out var gone)) bot.Monsters.Remove(gone.Vid);
+            while (client.TryTake<ChatOutcoming>(null, out _)) { }
+            while (client.TryTake<DamageInfo>(null, out _)) { }
+            while (client.TryTake<SetItem>(null, out _)) { }
+        }
+
+        /// <summary>Random walk near where the bot entered the game, so every bot stays in view of every other one</summary>
+        private static async Task WalkAsync(Bot bot, Random rng, CancellationToken ct)
+        {
+            var home = bot.Character!;
+            var x = Math.Clamp(bot.Position.X + rng.Next(-StepRange, StepRange + 1), home.PositionX - HomeRange,
+                home.PositionX + HomeRange);
+            var y = Math.Clamp(bot.Position.Y + rng.Next(-StepRange, StepRange + 1), home.PositionY - HomeRange,
+                home.PositionY + HomeRange);
+            await MoveAsync(bot, x, y, ct);
+        }
+
+        private static async Task MoveAsync(Bot bot, int x, int y, CancellationToken ct)
+        {
+            await bot.Client!.SendAsync(new CharacterMove
+            {
+                MovementType = CharacterMovementType.MOVE,
+                Rotation = (byte)((int)(Math.Atan2(y - bot.Position.Y, x - bot.Position.X) * 36 / Math.PI + 72) % 72),
+                PositionX = x,
+                PositionY = y,
+                Time = (uint)Environment.TickCount
+            }, ct);
+            bot.Position = (x, y);
+            bot.Moves++;
+        }
+
+        /// <summary>A little under a player's run (600 units/s, PlayerEntity.FALLBACK_RUN_ANIMATION_SPEED)</summary>
+        private const double RunUnitsPerMs = 0.5;
+
+        /// <summary>
+        /// Runs next to a monster in view and hits it, at HeadlessClient.AttackInterval (400 ms, the server's limit is
+        /// 294 bare-handed), until it dies, a hit misses or <see cref="MaxHitsPerFight"/>
+        /// </summary>
+        internal static async Task FightAsync(Bot bot, Random rng, CancellationToken ct)
+        {
+            var client = bot.Client!;
+            var (vid, (x, y)) = bot.Monsters.ElementAt(rng.Next(bot.Monsters.Count));
+            bot.Fights++;
+            await RunToAsync(bot, x + 100, y, ct); // within the melee reach (300)
+            var misses = 0;
+            for (var hit = 0; hit < MaxHitsPerFight; hit++)
+            {
+                // HeadlessClient.SendAsync waits AttackInterval since the previous hit: the server refuses a faster one
+                await client.SendAsync(new Attack { Vid = vid, Time = (uint)Environment.TickCount }, ct);
+                try
+                {
+                    await client.WaitForAsync<DamageInfo>(d => d.Vid == vid, HitTimeout, ct);
+                    bot.Hits++;
+                    // the CharacterDead of the last hit comes right after its DamageInfo: wait for it in the pause the
+                    // next hit takes anyway, or that hit goes to a dead monster and the kill is lost
+                    await Task.Delay(client.AttackInterval, ct);
+                }
+                catch (TimeoutException)
+                {
+                    // it walked off (it goes for the bot once hit): run after it, as a player does, a few times
+                    bot.Misses++;
+                    ReadInbox(bot);
+                    if (bot.DiedAt is not null) return;
+                    if (++misses > MaxMissesPerFight || !bot.Monsters.TryGetValue(vid, out var at))
+                    {
+                        bot.Monsters.Remove(vid);
+                        return;
+                    }
+
+                    await RunToAsync(bot, at.X + 100, at.Y, ct);
+                    continue;
+                }
+
+                if (client.TryTake<CharacterDead>(d => d.Vid == vid, out _))
+                {
+                    bot.Kills++;
+                    bot.Monsters.Remove(vid);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>Moves and waits until the server has the bot there: a hit before that is out of reach</summary>
+        private static async Task RunToAsync(Bot bot, int x, int y, CancellationToken ct)
+        {
+            var distance = Math.Sqrt(Math.Pow(x - bot.Position.X, 2) + Math.Pow(y - bot.Position.Y, 2));
+            await MoveAsync(bot, x, y, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(distance / RunUnitsPerMs), ct);
+        }
+
+        /// <summary>
+        /// Clicks a monster in view: the "serve" child opens its shop from every one (Sword+0, its gold topped up). Buys the
+        /// first item, closes the shop. The round trip is from the click to the answer to the purchase.
+        /// </summary>
+        private static async Task ShopAsync(Bot bot, Random rng, CancellationToken ct)
+        {
+            var client = bot.Client!;
+            var (vid, (x, y)) = bot.Monsters.ElementAt(rng.Next(bot.Monsters.Count));
+            await MoveAsync(bot, x + 100, y, ct); // the shop opens from 1000 units at most
+            var start = Stopwatch.GetTimestamp();
+            await client.SendAsync(new ClickNpc { Vid = vid }, ct);
+            ShopOpen open;
+            try
+            {
+                open = await client.WaitForAsync<ShopOpen>(s => s.Vid == vid, HitTimeout, ct);
+            }
+            catch (TimeoutException)
+            {
+                bot.Monsters.Remove(vid); // gone, or a server without the LoadTest shop (--host)
+                return;
+            }
+
+            bot.ShopVisits++;
+            var offer = open.Items.FirstOrDefault(i => i is { ItemId: not 0 });
+            if (offer is not null)
+            {
+                await client.SendAsync(new ShopBuy { Position = offer.Position, Count = 1 }, ct);
+                var reply = await client.WaitForAsync<object>(
+                    p => p is SetItem item && item.ItemId == offer.ItemId || p is ShopNotEnoughMoney or ShopNoSpaceLeft,
+                    HeadlessClient.HeadlessClient.DefaultTimeout, ct);
+                if (reply is SetItem) bot.Purchases++;
+                bot.ShopRtt.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            }
+
+            await client.SendAsync(new ShopClose(), ct);
         }
 #pragma warning restore CA5394
 
@@ -304,13 +532,19 @@ namespace QuantumCore.LoadTest
                 var w = Console.Out;
                 w.WriteLine($"### {o.Bots} bots, {o.Minutes:0.#} min (rampa {o.Ramp:0.#}/s, " +
                             $"logins em simultâneo {(o.ConcurrentLogins == 0 ? "sem limite" : o.ConcurrentLogins)}, " +
-                            $"movimento {o.MoveMs} ms, chat {o.ChatMs} ms)");
+                            $"passo {o.MoveMs} ms, chat {o.ChatMs} ms, loja {o.ShopMs} ms, mistura {o.Mix})");
                 w.WriteLine();
                 w.WriteLine($"- No jogo: {online.Length}/{o.Bots} (rampa de {rampSeconds:0.0} s); " +
                             $"desligados durante a carga: {online.Count(b => b.Disconnected)}");
                 w.WriteLine($"- Login até ao mundo (ms, p50/p95/p99/máx): {login.Ms}");
                 w.WriteLine($"- Ida e volta do chat (ms, p50/p95/p99/máx, n={rtt.Count}): {rtt.Ms}");
+                var shop = Percentiles.Of(online.SelectMany(b => b.ShopRtt));
                 w.WriteLine($"- Movimentos enviados: {online.Sum(b => b.Moves)}");
+                w.WriteLine($"- Combate: {online.Sum(b => b.Fights)} lutas, {online.Sum(b => b.Hits)} golpes, " +
+                            $"{online.Sum(b => b.Kills)} monstros mortos, {online.Sum(b => b.Misses)} golpes sem " +
+                            $"resposta; bots mortos {online.Sum(b => b.Deaths)}");
+                w.WriteLine($"- Loja: {online.Sum(b => b.ShopVisits)} visitas, {online.Sum(b => b.Purchases)} compras; " +
+                            $"do clique à resposta da compra (ms, p50/p95/p99/máx, n={shop.Count}): {shop.Ms}");
                 if (server is not null)
                 {
                     foreach (var window in server.Windows)
@@ -386,7 +620,8 @@ namespace QuantumCore.LoadTest
             foreach (var arg in new[]
                      {
                          "serve", "--bots", o.Bots.ToString(CultureInfo.InvariantCulture), "--port", "0",
-                         "--game-port", "0", "--prefix", o.Prefix, "--password", o.Password
+                         "--game-port", "0", "--prefix", o.Prefix, "--password", o.Password,
+                         "--monsters", o.MonsterCount.ToString(CultureInfo.InvariantCulture)
                      })
                 info.ArgumentList.Add(arg);
 
