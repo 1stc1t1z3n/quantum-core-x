@@ -21,6 +21,12 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
 diferença.
 
+- **#157: nomes únicos na BD, ignorando maiúsculas.**
+  - Há um tipo novo, `QuantumCore.API.NameInUseException`.
+  - O `IGuildManager.CreateGuildAsync` lança-o quando outra guild tem o mesmo nome sem contar maiúsculas (uma
+    criação em corrida que a BD recusou). O mesmo vale para o `IPlayerManager.CreateAsync` do servidor.
+  - A migração `UniqueNamesIgnoreCase` renomeia os nomes que já estavam duplicados para `nome~id` e mantém o id
+    mais baixo. Quem guardou um nome antigo fora da BD vê o nome novo.
 - **#152: strings dos pacotes em Windows-1252.** Todas as strings dos pacotes (e o `WriteString` e o
   `ReadNullTerminatedString` de `QuantumCore.Networking`) passam de ASCII para cp1252, a code page do client: "olá"
   já não chega como "ol?". Um char que o cp1252 não tem vai como '?'. O `IGuildManager.GetGuildByNameAsync` passa a

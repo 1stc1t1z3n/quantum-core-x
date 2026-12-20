@@ -1,4 +1,5 @@
 ﻿using CommandLine;
+using QuantumCore.API;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Packets.Guild;
@@ -52,7 +53,18 @@ public class GuildCreateCommand : ICommandHandler<GuildCreateCommandOptions>
         }
 
         var player = context.Player.Player;
-        var guild = await _guildManager.CreateGuildAsync(context.Arguments.Name, player.Id);
+        GuildData guild;
+        try
+        {
+            guild = await _guildManager.CreateGuildAsync(context.Arguments.Name, player.Id);
+        }
+        catch (NameInUseException)
+        {
+            // the same answer as the name check: another create took it in between (the database decided)
+            context.Player.SendChatInfo("Guild name already in use");
+            return;
+        }
+
         foreach (var nearbyPlayer in context.Player.NearbyPlayers)
         {
             nearbyPlayer.Connection.Send(new GuildName { Id = guild.Id, Name = guild.Name });

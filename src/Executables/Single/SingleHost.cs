@@ -2,6 +2,7 @@ using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.Auth;
@@ -76,6 +77,8 @@ public static class SingleHost
         using var serviceScope = services.CreateScope();
         var gameDb = serviceScope.ServiceProvider.GetRequiredService<GameDbContext>();
         var accountDb = serviceScope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        var logger = serviceScope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(nameof(SingleHost));
+        await gameDb.LogNamesTheMigrationRenamesAsync(logger, cancellationToken);
         await gameDb.Database.MigrateAsync(cancellationToken);
         await gameDb.RevokeSeedOperatorOutsideDevelopmentAsync(cancellationToken);
         await accountDb.Database.MigrateAsync(cancellationToken);

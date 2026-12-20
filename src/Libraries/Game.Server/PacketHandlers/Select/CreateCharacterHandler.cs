@@ -1,6 +1,7 @@
 using QuantumCore.API.Game.Types;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
@@ -42,9 +43,19 @@ public class CreateCharacterHandler : IGamePacketHandler<CreateCharacter>
             return;
         }
 
+        PlayerData player;
+        try
+        {
+            player = await _playerManager.CreateAsync(accountId.Value, ctx.Packet.Name, ctx.Packet.Class,
+                ctx.Packet.Appearance);
+        }
+        catch (NameInUseException)
+        {
+            // the same answer as the name check: another create took it in between (the database decided)
+            ctx.Connection.Send(new CreateCharacterFailure());
+            return;
+        }
 
-        var player = await _playerManager.CreateAsync(accountId.Value, ctx.Packet.Name, ctx.Packet.Class,
-            ctx.Packet.Appearance);
         // Query responsible host for the map
         var host = _world.GetMapHost(player.PositionX, player.PositionY);
 

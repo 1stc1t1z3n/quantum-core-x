@@ -1,4 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types;
 using QuantumCore.Game.Persistence.Entities;
@@ -77,7 +78,17 @@ public class DbPlayerRepository : IDbPlayerRepository
             UpdatedAt = DateTime.UtcNow
         };
         _db.Add(entity);
-        await _db.SaveChangesAsync();
+        try
+        {
+            await _db.SaveChangesAsync();
+        }
+        catch (DbUpdateException e) when (UniqueNames.Violates(e, UniqueNames.PLAYER_INDEX))
+        {
+            // another create took the name (in any case) after the name check: the index refused this one
+            _db.Entry(entity).State = EntityState.Detached;
+            throw new NameInUseException($"The name {player.Name} is in use", e);
+        }
+
         player.Id = entity.Id;
     }
 
@@ -123,7 +134,8 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.BodyPart = data.BodyPart;
         entity.HairPart = data.HairPart;
         entity.SashPart = data.SashPart;
-        entity.Name = data.Name;
+        // not the Name: it never changes after the create, and a copy cached before UniqueNamesIgnoreCase renamed
+        // a duplicate would write the old name back and break the unique index
         entity.GivenStatusPoints = data.GivenStatusPoints;
         entity.AvailableStatusPoints = data.AvailableStatusPoints;
         entity.AvailableSkillPoints = data.AvailableSkillPoints;
