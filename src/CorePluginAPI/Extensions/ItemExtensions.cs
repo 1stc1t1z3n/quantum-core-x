@@ -152,6 +152,12 @@ public static class ItemExtensions
         return null;
     }
 
+    /// <summary>
+    /// Key of the cached list of a player's item ids in one window. The window is its number, never the enum name:
+    /// login reads and rebuilds this key, a write to another key never reaches it.
+    /// </summary>
+    public static string ItemListKey(uint player, WindowType window) => $"items:{player}:{(byte)window}";
+
     extension(IItemRepository repository)
     {
         public async Task<ItemInstance?> GetItemAsync(ICacheManager cacheManager,
@@ -185,7 +191,7 @@ public static class ItemExtensions
             WindowType window)
         {
             ArgumentNullException.ThrowIfNull(cacheManager);
-            var key = "items:" + player + ":" + (byte)window;
+            var key = ItemListKey(player, window);
 
             var list = cacheManager.Server.CreateList<Guid>(key);
 
@@ -262,8 +268,9 @@ public static class ItemExtensions
 
             if (item.PlayerId != 0)
             {
-                var oldList = cacheManager.Server.CreateList<Guid>($"items:{item.PlayerId}:{item.Window}");
-                await oldList.RemAsync(1, item.Id);
+                // Dropped, not edited: in a write unit the delete is only committed later, and a list without an
+                // item the database still has would hide it (the next read rebuilds the list from the database)
+                await cacheManager.Server.DelAsync(ItemListKey(item.PlayerId, item.Window));
             }
 
             var removedFromCache = await cacheManager.Server.DelAsync(key) != 0;
@@ -321,28 +328,16 @@ public static class ItemExtensions
 
             if (isPlayerDifferent || isWindowDifferent)
             {
+                // Both lists are dropped, not edited: in a write unit the row is only committed later, so an edited
+                // list could be ahead of the database. The next read rebuilds them from the database.
                 if (previousOwner != 0)
                 {
-                    // Remove from the previous list (uses the values from BEFORE the move)
-                    var oldKey = $"items:{previousOwner}:{previousWindow}";
-                    if (await cacheManager.Server.ExistsAsync(oldKey) > 0)
-                    {
-                        var oldList = cacheManager.Server.CreateList<Guid>(oldKey);
-                        await oldList.RemAsync(1, item.Id);
-                    }
+                    await cacheManager.Server.DelAsync(ItemListKey(previousOwner, previousWindow));
                 }
 
                 if (owner != 0)
                 {
-                    // Only mutate an existing list: creating one with a single item would hide the
-                    // player's other items until the next rebuild.
-                    var newKey = $"items:{owner}:{window}";
-                    if (await cacheManager.Server.ExistsAsync(newKey) > 0)
-                    {
-                        var newList = cacheManager.Server.CreateList<Guid>(newKey);
-                        await newList.RemAsync(1, item.Id);
-                        await newList.PushAsync(item.Id);
-                    }
+                    await cacheManager.Server.DelAsync(ItemListKey(owner, window));
                 }
             }
         }
