@@ -1,4 +1,4 @@
-﻿using AwesomeAssertions;
+using AwesomeAssertions;
 using NSubstitute;
 using Core.Persistence;
 using QuantumCore.API.Core.Models;
