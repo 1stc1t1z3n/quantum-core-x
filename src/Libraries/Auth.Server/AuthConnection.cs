@@ -7,6 +7,14 @@ using QuantumCore.Networking;
 
 namespace QuantumCore.Auth;
 
+/// <remarks>
+/// Sends no Ping, unlike the original, which pings every connection once a minute, the auth one too, and the client
+/// answers it at the login screen (S1-85). Here an auth connection lives at most <see cref="HostingOptions.LoginTimeout"/>
+/// (it never logs in), and that costs a player nothing: the client opens a new auth connection on every login
+/// attempt (connecting drops the old socket), and the server closing the old one at the login screen only puts the
+/// client offline, without a message. The one exception, quitting while it waits for the matrix card, is a China
+/// login this server does not use.
+/// </remarks>
 public class AuthConnection : Connection, IAuthConnection
 {
     private readonly IServerBase _server;
