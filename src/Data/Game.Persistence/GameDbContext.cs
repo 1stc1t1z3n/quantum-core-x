@@ -11,11 +11,24 @@ public abstract class GameDbContext : DbContext
 {
     private readonly ILoggerFactory _loggerFactory;
     private readonly IHostEnvironment _hostEnvironment;
+    private readonly IInterceptor[] _interceptors;
 
-    protected GameDbContext(ILoggerFactory loggerFactory, IHostEnvironment hostEnvironment)
+    /// <param name="interceptors">Registered in DI (none in production; the tests use one to refuse writes).
+    /// Any <see cref="IInterceptor"/> in DI, also one a plugin registers, sees every command on the game database:
+    /// plugins are trusted code, but this is the door to every read and write.</param>
+    protected GameDbContext(ILoggerFactory loggerFactory, IHostEnvironment hostEnvironment,
+        IEnumerable<IInterceptor> interceptors)
     {
         _loggerFactory = loggerFactory;
         _hostEnvironment = hostEnvironment;
+        _interceptors = [.. interceptors];
+    }
+
+    /// <summary>The interceptors from DI; each provider's OnConfiguring calls it</summary>
+    protected void UseInterceptors(DbContextOptionsBuilder optionsBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(optionsBuilder);
+        if (_interceptors.Length > 0) optionsBuilder.AddInterceptors(_interceptors);
     }
 
     public DbSet<Player> Players { get; set; } = null!;
@@ -85,5 +98,6 @@ public abstract class GameDbContext : DbContext
         }
 
         optionsBuilder.UseLoggerFactory(_loggerFactory);
+        UseInterceptors(optionsBuilder);
     }
 }

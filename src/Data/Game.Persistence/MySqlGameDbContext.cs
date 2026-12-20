@@ -1,5 +1,6 @@
 ﻿using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -12,8 +13,8 @@ internal class MySqlGameDbContext : GameDbContext
     private readonly IOptionsSnapshot<DatabaseOptions> _options;
 
     public MySqlGameDbContext(IOptionsSnapshot<DatabaseOptions> options, ILoggerFactory loggerFactory,
-        IHostEnvironment hostEnvironment)
-        : base(loggerFactory, hostEnvironment)
+        IHostEnvironment hostEnvironment, IEnumerable<IInterceptor> interceptors)
+        : base(loggerFactory, hostEnvironment, interceptors)
     {
         _options = options;
     }

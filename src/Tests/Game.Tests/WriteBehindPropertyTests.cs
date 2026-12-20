@@ -1,7 +1,10 @@
 using System.Net;
 using AwesomeAssertions;
+using Core.Persistence;
 using CsCheck;
+using Game.Tests.Extensions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -33,9 +36,11 @@ using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Tests;
 
 #pragma warning disable VSTHRD003 // awaits the queue's own loop
 #pragma warning disable CA2000 // sessions are replaced on warp, crash and dead letter, and disposed by hand
+#pragma warning disable xUnit1026 // the provider of a theory is read by InitializeAsync (TestDatabases.CurrentProvider)
 
 namespace Game.Tests;
 
@@ -70,13 +75,20 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
     private static readonly bool LongRun = Environment.GetEnvironmentVariable("QC_PROPERTY_LONG") == "1";
 
-    private readonly string _connectionString = $"Data Source=props_{Guid.NewGuid():N}.db";
+    private readonly TestDatabases _databases;
+    private DatabaseProvider _provider;
+    private string _connectionString = null!;
+    // the refused writes outlive a crash, like the triggers they replace (World.FailItemsAsync)
+    private readonly WriteFailures _writeFailures = new();
     private readonly IItemManager _itemManager = Substitute.For<IItemManager, ILoadable>();
     private World? _world;
     private int _created; // gives every single its own sockets and bonuses
 
-    public WriteBehindPropertyTests()
+    private World CreateWorld() => World.Create(_provider, _connectionString, _itemManager, _writeFailures);
+
+    public WriteBehindPropertyTests(TestDatabases databases)
     {
+        _databases = databases;
         _itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() switch
         {
             // a weapon, so it can also be worn (Equip)
@@ -115,7 +127,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _world = World.Create(_connectionString, _itemManager);
+        _provider = TestDatabases.CurrentProvider;
+        _connectionString = _provider == DatabaseProvider.SQLITE
+            ? $"Data Source=props_{Guid.NewGuid():N}.db"
+            : await _databases.CreateAsync(_provider);
+        _world = CreateWorld();
         await using var scope = _world.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
         await db.Database.EnsureDeletedAsync(TestContext.Current.CancellationToken);
@@ -199,8 +215,12 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task WithCrashes_NoLossNoDupe() => CheckAsync(GameOp, RunAsync);
 
-    [Fact]
-    public Task WithCrashesAndDatabaseFailures_NoLossNoDupe() => CheckAsync(WithDatabaseFailures, RunAsync);
+    // S1-43 follow-up: also on MySQL and PostgreSQL, with fewer samples (each one is many round trips to a container)
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public Task WithCrashesAndDatabaseFailures_NoLossNoDupe(DatabaseProvider provider) =>
+        CheckAsync(WithDatabaseFailures, RunAsync,
+        iter: provider == DatabaseProvider.SQLITE ? 200 : 20);
 
     [Fact]
     public Task RefusedOperations_MemoryAsBefore() => CheckAsync(RefusedInMemory,
@@ -298,7 +318,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 case Crash:
                     session.Dispose();
                     await world.KillAsync();
-                    _world = world = World.Create(_connectionString, _itemManager);
+                    _world = world = CreateWorld();
                     if (failing > 0) await world.FailItemsAsync(false);
                     failing = 0;
                     session = await world.LoginAsync(); // the ground was in memory: gone
@@ -537,6 +557,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed class World : IAsyncDisposable
     {
         private readonly FakeTimeProvider _time = new();
+        private WriteFailures _writeFailures = null!;
         private readonly IWorld _gameWorld = Substitute.For<IWorld>();
         private readonly EventSystem _events;
         private readonly ServerClock _clock;
@@ -570,7 +591,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         public Map Map { get; }
         public Shop Shop { get; }
 
-        public static World Create(string connectionString, IItemManager itemManager)
+        public static World Create(DatabaseProvider provider, string connectionString, IItemManager itemManager,
+            WriteFailures writeFailures)
         {
             World? world = null;
             var services = new ServiceCollection()
@@ -583,7 +605,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                     .AddQuantumCoreDefaults()
                     .AddInMemoryCollection(new Dictionary<string, string?>
                     {
-                        { "Database:Provider", "sqlite" }, { "Database:ConnectionString", connectionString },
+                        { "Database:Provider", provider.ToString() }, { "Database:ConnectionString", connectionString },
                     })
                     .Build())
                 .AddKeyedSingleton<IRedisStore>(CacheStoreType.SHARED, new InMemoryRedisStore())
@@ -596,8 +618,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 .AddSingleton<EventSystem>()
                 .Replace(new ServiceDescriptor(typeof(IWorld), _ => world!._gameWorld, ServiceLifetime.Singleton))
                 .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => world!._time, ServiceLifetime.Singleton))
+                .AddSingleton<IInterceptor>(writeFailures)
                 .BuildServiceProvider();
-            world = new World(services);
+            world = new World(services) { _writeFailures = writeFailures };
             // the bonuses of the singles (1 and 53) are not in it: a change draws all new ones
             services.GetRequiredService<ItemAttributeTables>().Normal = ItemAttributeTables.Parse(string.Join('\n',
                 "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0", "PENETRATE_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0",
@@ -700,28 +723,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 saved, groundNow, string.Join(" | ", history.Select(x => $"{x.Saved}, ground {x.Ground}")));
         }
 
-        private static readonly string[] FailTriggers =
-        [
-            "CREATE TRIGGER IF NOT EXISTS fail_insert BEFORE INSERT ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
-            "CREATE TRIGGER IF NOT EXISTS fail_update BEFORE UPDATE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
-            "CREATE TRIGGER IF NOT EXISTS fail_delete BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
-        ];
-
-        private static readonly string[] DropTriggers =
-        [
-            "DROP TRIGGER IF EXISTS fail_insert", "DROP TRIGGER IF EXISTS fail_update",
-            "DROP TRIGGER IF EXISTS fail_delete",
-        ];
+        private static readonly Func<System.Data.Common.DbCommand, bool>[] ItemChanges =
+            [WriteFailures.Matches("INSERT", "Items"), WriteFailures.Matches("UPDATE", "Items"),
+                WriteFailures.Matches("DELETE", "Items")];
 
         /// <summary>The database refuses every change of the items table (it still answers SELECT 1)</summary>
-        public async Task FailItemsAsync(bool fail)
+        public Task FailItemsAsync(bool fail)
         {
-            await using var scope = Services.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
-            foreach (var sql in fail ? FailTriggers : DropTriggers)
-            {
-                await db.Database.ExecuteSqlRawAsync(sql);
-            }
+            _writeFailures.When(fail ? command => ItemChanges.Any(x => x(command)) : null);
+            return Task.CompletedTask;
         }
 
         /// <summary>The process dies: the queue stops at once (no drain), the open transaction rolls back</summary>
