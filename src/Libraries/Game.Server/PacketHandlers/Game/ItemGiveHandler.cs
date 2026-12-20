@@ -19,13 +19,21 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
         _logger = logger;
     }
 
-    public async Task ExecuteAsync(GamePacketContext<ItemGive> ctx, CancellationToken token = default)
+    public Task ExecuteAsync(GamePacketContext<ItemGive> ctx, CancellationToken token = default)
     {
         var player = ctx.Connection.Player;
         if (player is null)
         {
             ctx.Connection.Close();
-            return;
+            return Task.CompletedTask;
+        }
+
+        // The original also refuses while the player cannot handle items (CanHandleItem: own shop, refine,
+        // cube, warping); none of those exist here yet. A dead player gives nothing.
+        if (player.Dead)
+        {
+            _logger.LogDebug("Ignore item give from dead player {Name}", player.Name);
+            return Task.CompletedTask;
         }
 
         // Only an NPC or monster of the player's own map (GetEntity looks there) and near him, like the original
@@ -34,7 +42,7 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
             player.DistanceTo(entity) > GIVE_MAX_DISTANCE)
         {
             _logger.LogDebug("Ignore item give to {Vid}: no NPC there or too far", ctx.Packet.TargetVid);
-            return;
+            return Task.CompletedTask;
         }
 
         // GetItem only looks in the player's own windows, at that slot; the count must be one he has
@@ -43,10 +51,13 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
         {
             _logger.LogDebug("Ignore item give from {Window}:{Position} x{Count}", ctx.Packet.Window,
                 ctx.Packet.Position, ctx.Packet.Count);
-            return;
+            return Task.CompletedTask;
         }
 
         _logger.LogInformation("Item give to {Entity}", entity);
-        await GameEventManager.OnNpcGiveAsync(entity.EntityClass, player, item);
+        // Not awaited, like ClickNpcHandler: the quest may answer with a dialog
+        GameEventManager.RunWithoutWaiting(
+            GameEventManager.OnNpcGiveAsync(entity.EntityClass, player, item, ctx.Packet.Count), _logger);
+        return Task.CompletedTask;
     }
 }
