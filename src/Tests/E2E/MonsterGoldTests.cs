@@ -34,9 +34,8 @@ public sealed class MonsterGoldTests(TestServer server) : IClassFixture<TestServ
 
         await TestServer.KillAsync(bot, player, dog, ct);
         var pile = await bot.WaitForAsync<GroundItemAdd>(g => g.ItemId == Gold, HeadlessClient.DefaultTimeout, ct);
-        // The piles are announced by the tick of the kill. A chat line is no barrier for that (chat is handled off
-        // the tick, S1-60: its answer could come back halfway through the piles); the answer to a TargetChange comes
-        // from a later tick, after every pile.
+        // The piles are announced by the tick of the kill; the answer to a TargetChange comes from a later tick,
+        // after every pile.
         await bot.SendAsync(new TargetChange { TargetVid = dog.Vid }, ct);
         await bot.WaitForAsync<SetTarget>(t => t.TargetVid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
         var piles = bot.PacketLog.Select(p => p.Packet).OfType<GroundItemAdd>().Count(g => g.ItemId == Gold);

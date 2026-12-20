@@ -10,8 +10,9 @@
   desligamentos, tick p99 de 27 ms com 250 bots, mas o **período** do tick passa dos 50 ms a partir de
   100 bots. O tick já corre numa thread dedicada (S1-01 passo 1); a medição depois disso é o S1-59.
 - Sprint 1 (20 dez. 2026): a maior parte das correções de segurança e de estabilidade está no `main`
-  (validação de movimento, limites de pacotes, itens no chão, sessão, guildas, lojas). Falta o essencial
-  do ADR-001: fila de entrada e handlers no tick (S1-60) e write-behind (S1-03, em revisão).
+  (validação de movimento, limites de pacotes, itens no chão, sessão, guildas, lojas). O passo 2 do
+  ADR-001 está feito: inbox por ligação e handlers no tick (S1-60) e write-behind (S1-03). O S1-01 só
+  espera pela corrida real de 250 bots durante 30 min (S1-59).
 - O que já existe: login/auth, seleção de personagem, mapas e spawns, movimento, combate básico,
   skills e affects, itens/inventário/equipamento, lojas de NPC, drops e pickup, party, whisper,
   guildas, PvP por comando, quests simples, comandos de GM, métricas (Prometheus/OpenTelemetry),
