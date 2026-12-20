@@ -16,7 +16,7 @@ Nenhum código, trecho ou asset foi copiado.
 incluem o header. Os pacotes do client para o servidor (CG) levam mais 1 byte de sequência no fim,
 salvo onde se diz o contrário. `TItemPos` são 3 bytes: janela (u8) e célula (u16). Yang em 4 bytes
 (`FULL_YANG` está desligado nos dois lados). Os headers novos citados aqui (0x3A, 0x3C, 0xCD, 0xD1,
-0xD3, 0xD7, 0xD8, 0xD9, 0xDA) estão livres no nosso `CorePluginAPI/Packets`.
+0xD3, 0xD7, 0xD8, 0xD9, 0xDA) estão livres no nosso `Libraries/QuantumCore.Protocol/Packets/Game`.
 
 **Dados.** `item_proto`, `mob_proto`, `item_attr`, `dragon_soul_table.txt`, `blend.txt` e as quests
 vêm do servidor do utilizador, não do repo. Quando se citam vnums, são os do Ulthar SF v2, como
