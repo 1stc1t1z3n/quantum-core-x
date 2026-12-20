@@ -40,6 +40,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public IInventory Inventory { get; private set; }
     public IList<Guid> Groups { get; private set; }
     public IShop? Shop { get; set; }
+
+    /// <summary>NPC the open <see cref="Shop"/> was opened at; buy and sell are checked against it.</summary>
+    internal IEntity? ShopKeeper { get; set; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }
     public IQuest? CurrentQuest { get; set; }
@@ -148,6 +151,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
     private const int MANA_REGEN_INTERVAL = 3 * 1000;
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
+    private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
@@ -1056,6 +1060,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        if (count == 0)
+        {
+            count = item.Count; // like the original: 0 drops the whole stack, never a 0-count item
+        }
+
         if (item.Count == count)
         {
             RemoveItem(item);
@@ -1092,6 +1101,25 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ArgumentNullException.ThrowIfNull(groundItem);
         if (Map is null) return;
 
+        if (this.DistanceTo(groundItem) > PICKUP_MAX_DISTANCE)
+        {
+            return;
+        }
+
+        // Ownership applies to gold too.
+        if (!string.IsNullOrEmpty(groundItem.OwnerName) && !string.Equals(groundItem.OwnerName, Name))
+        {
+            this.SendChatInfo("This item is not yours");
+            return;
+        }
+
+        // The map only removes the item on the next tick: claim it now so a repeated (or parallel) pickup
+        // can't credit it twice.
+        if (!groundItem.TryClaim())
+        {
+            return;
+        }
+
         var item = groundItem.Item;
         if (item.ItemId == 1)
         {
@@ -1102,14 +1130,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        if (groundItem.OwnerName is not null && !string.Equals(groundItem.OwnerName, Name))
-        {
-            this.SendChatInfo("This item is not yours");
-            return;
-        }
-
+        // If PlaceItemAsync throws, the claim stays on purpose: releasing it could let the item be taken twice.
         if (!await Inventory.PlaceItemAsync(item)) // TODO
         {
+            groundItem.ReleaseClaim();
             this.SendChatInfo("No inventory space left");
             return;
         }

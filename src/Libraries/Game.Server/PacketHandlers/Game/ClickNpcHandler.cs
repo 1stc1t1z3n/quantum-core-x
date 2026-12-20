@@ -18,8 +18,7 @@ public class ClickNpcHandler : IGamePacketHandler<ClickNpc>
         var entity = player.Map?.GetEntity(ctx.Packet.Vid);
         if (entity is null)
         {
-            ctx.Connection.Close();
-            return;
+            return; // stale or unknown VID (e.g. the NPC just despawned): ignore, like the original
         }
 
         await GameEventManager.OnNpcClickAsync(entity.EntityClass, player, entity.Vid);

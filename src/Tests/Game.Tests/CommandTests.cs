@@ -436,6 +436,9 @@ public class CommandTests : IAsyncLifetime
         var groundItem = Substitute.For<IGroundItem>();
         groundItem.Item.Returns(new ItemInstance { ItemId = 1 });
         groundItem.Amount.Returns(2_500_000_000u);
+        groundItem.TryClaim().Returns(true);
+        groundItem.PositionX.Returns(_player.PositionX);
+        groundItem.PositionY.Returns(_player.PositionY);
 
         await _player.PickupAsync(groundItem);
 

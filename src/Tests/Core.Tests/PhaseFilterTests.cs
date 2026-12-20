@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -10,6 +11,7 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Networking;
+using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Networking;
 using Xunit;
 
@@ -47,23 +49,91 @@ public class PhaseFilterTests
         LoginOnlyProbe.Calls.Should().Be(runs ? 1 : 0);
     }
 
-    private static (TestServer, IConnection) Create(EPhase phase, Type handlerType)
+    [Fact]
+    public async Task PluginReplacingHandlerWithoutAttribute_KeepsThePhasesOfTheReplacedOneAsync()
+    {
+        // Registration order: the plugin comes last and wins (PacketManager), like replacing TokenLoginHandler
+        var (server, connection) = Create(EPhase.LOGIN, typeof(LoginOnlyProbe), typeof(PluginProbe));
+
+        await server.CallListenerAsync(connection, new ChatIncoming { Message = "x" });
+
+        PluginProbe.Calls.Should().Be(1);
+        LoginOnlyProbe.Calls.Should().Be(0);
+        Closes(connection).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CharacterMoveInLogin_IsIgnoredWithoutClosingAsync()
+    {
+        // The original ignores moves in the login phase (they can still come right after a warp)
+        var (server, connection) = CreateFor(EPhase.LOGIN, [typeof(CharacterMove)], [typeof(CharacterMoveHandler)]);
+
+        await server.CallListenerAsync(connection, new CharacterMove());
+
+        Closes(connection).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task PacketWithoutHandler_IsLoggedAtMostOnceASecondWithoutPayloadAsync()
+    {
+        var (server, connection) = CreateFor(EPhase.LOGIN, [typeof(ChatIncoming)], []);
+
+        for (var i = 0; i < 10; i++)
+        {
+            await server.CallListenerAsync(connection, new ChatIncoming { Message = "segredo" });
+        }
+
+        server.Log.Messages.Should().ContainSingle(m => m.Contains("Could not find a handler"));
+        server.Log.Messages.Should().NotContain(m => m.Contains("segredo"));
+    }
+
+    private static int Closes(IConnection connection) =>
+        connection.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IConnection.Close));
+
+    private static (TestServer, IConnection) Create(EPhase phase, params Type[] handlerTypes) =>
+        CreateFor(phase, [typeof(ChatIncoming)], handlerTypes);
+
+    private static (TestServer, IConnection) CreateFor(EPhase phase, Type[] packetTypes, Type[] handlerTypes)
     {
         GameOnlyProbe.Calls = 0;
         LoginOnlyProbe.Calls = 0;
+        PluginProbe.Calls = 0;
         var services = new ServiceCollection().AddOptions().BuildServiceProvider();
-        var packetManager = new PacketManager(NullLogger<PacketManager>.Instance, [typeof(ChatIncoming)],
-            [handlerType]);
+        var packetManager = new PacketManager(NullLogger<PacketManager>.Instance, packetTypes, handlerTypes);
         var connection = Substitute.For<IGameConnection>();
         connection.Phase.Returns(phase);
-        return (new TestServer(packetManager, services), connection);
+        return (new TestServer(packetManager, services, new ListLogger()), connection);
     }
 
-    private sealed class TestServer(IPacketManager packetManager, IServiceProvider services)
-        : ServerBase<IConnection>(packetManager, NullLogger.Instance, services, new ServerClock(TimeProvider.System),
+    private sealed class TestServer(IPacketManager packetManager, IServiceProvider services, ListLogger log)
+        : ServerBase<IConnection>(packetManager, log, services, new ServerClock(TimeProvider.System),
             HostingOptions.MODE_GAME)
     {
+        public ListLogger Log { get; } = log;
+
         protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.CompletedTask;
+    }
+}
+
+internal sealed class ListLogger : ILogger
+{
+    public ConcurrentQueue<string> Messages { get; } = new();
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter) => Messages.Enqueue(formatter(state, exception));
+}
+
+// A plugin's replacement for LoginOnlyProbe, without [PacketPhase]
+public class PluginProbe : IGamePacketHandler<ChatIncoming>
+{
+    public static int Calls { get; set; }
+
+    public Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default)
+    {
+        Calls++;
+        return Task.CompletedTask;
     }
 }
 
