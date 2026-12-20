@@ -257,14 +257,24 @@ public abstract class Entity : IEntity
         }
     }
 
+    /// <summary>
+    /// Hit rate of a normal hit, 0.7 to 1.0 for the attacker minus the victim's evasion. Like the original
+    /// (CalcAttackRating), the victim's part uses the victim's DX with the attacker's level: the victim's own level
+    /// does not count. Kept on purpose, so the balance is the original's (docs/design/game-loop-e-balanceamento.md).
+    /// </summary>
+    private double AttackRating(IEntity victim)
+    {
+        var level = GetPoint(EPoint.LEVEL);
+        var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + level * 2) / 6);
+        var victimRating = Math.Min(90, (victim.GetPoint(EPoint.DX) * 4 + level * 2) / 6);
+        return (attackerRating + 210.0) / 300.0 - (victimRating * 2 + 5f) / (victimRating + 95) * 3.0 / 10.0;
+    }
+
     private void MeleeAttack(IEntity victim)
     {
         // todo verify victim is in range
 
-        var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + GetPoint(EPoint.LEVEL) * 2) / 6);
-        var victimRating = Math.Min(90, (victim.GetPoint(EPoint.DX) * 4 + victim.GetPoint(EPoint.LEVEL) * 2) / 6);
-        var attackRating = (attackerRating + 210.0) / 300.0 -
-                           (victimRating * 2 + 5f) / (victimRating + 95) * 3.0 / 10.0;
+        var attackRating = AttackRating(victim);
 
         var minDamage = GetMinDamage();
         var maxDamage = GetMaxDamage();
@@ -274,7 +284,7 @@ public abstract class Entity : IEntity
         var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
         attack = (int)Math.Floor(attack * attackRating);
         attack += (int)GetPoint(EPoint.LEVEL) * 2 + GetBonusDamage() * 2;
-        attack *= (int)((100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
+        attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
         attack = CalculateAttackBonus(victim, attack);
         SendDebugDamage(victim, $"{this}->{victim} With bonus and level {attack}");
 
@@ -302,10 +312,7 @@ public abstract class Entity : IEntity
     {
         // todo verify victim is in range
 
-        var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + GetPoint(EPoint.LEVEL) * 2) / 6);
-        var victimRating = Math.Min(90, (victim.GetPoint(EPoint.DX) * 4 + victim.GetPoint(EPoint.LEVEL) * 2) / 6);
-        var attackRating = (attackerRating + 210.0) / 300.0 -
-                           (victimRating * 2 + 5f) / (victimRating + 95) * 3.0 / 10.0;
+        var attackRating = AttackRating(victim);
 
         var minDamage = GetMinDamage();
         var maxDamage = GetMaxDamage();
@@ -314,7 +321,7 @@ public abstract class Entity : IEntity
         var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
         attack = (int)Math.Floor(attack * attackRating);
         attack += (int)GetPoint(EPoint.LEVEL) * 2 + GetBonusDamage() * 2;
-        attack *= (int)((100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
+        attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
         attack = CalculateAttackBonus(victim, attack);
 
         var defence = (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + victim.GetPoint(EPoint.DEFENCE_BONUS)) /
@@ -423,10 +430,7 @@ public abstract class Entity : IEntity
         var criticalPercentage = (int)attacker.GetPoint(EPoint.CRITICAL_PERCENTAGE);
         if (criticalPercentage > 0)
         {
-            // Soft cap: raw values >= 10 become 5 + (raw-10)/4; below 10 are halved (matches C++ battle.cpp)
-            criticalPercentage = criticalPercentage >= 10
-                ? 5 + (criticalPercentage - 10) / 4
-                : criticalPercentage / 2;
+            // Normal hits use the raw percentage, like the original; the soft cap (5 + (x - 10) / 4) is for skills
             var resist = (int)GetPoint(EPoint.RESIST_CRITICAL);
             criticalPercentage = Math.Max(0, criticalPercentage - resist);
             if (criticalPercentage > 0 && CoreRandom.PercentageCheck((uint)criticalPercentage))
