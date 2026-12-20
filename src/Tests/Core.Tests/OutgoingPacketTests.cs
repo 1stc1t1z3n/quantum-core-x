@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
 using QuantumCore.API.Packets.QuickBar;
@@ -295,6 +296,27 @@ public class OutgoingPacketTests
         update[5..15].Should().Equal(wire);
         info.Length.Should().Be(56);
         info[30..40].Should().Equal(wire);
+    }
+
+    /// <summary>
+    /// The affect flags where the original client reads them: dwAffectFlag[2] (DWORD bits[0], then bits[1]) at byte 35
+    /// of TPacketGCCharacterAdd (43 bytes, with dwLevel and dwAIFlag) and byte 18 of TPacketGCCharacterUpdate (41
+    /// bytes). Bit n is the client's affect n: the movement speed potion (AFF_MOV_SPEED_POTION, 12th of the original's
+    /// list) is bit 11; bit 32 is the first of bits[1].
+    /// </summary>
+    [Fact]
+    public void CharacterAddAndUpdate_AffectFlags()
+    {
+        const ulong flags = (ulong)EAffectFlags.MOVEMENT_SPEED_POTION | 1UL << 32;
+        byte[] wire = [0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
+
+        var add = _serializer.Serialize(new SpawnCharacter { Vid = 7, Affects = flags });
+        var update = _serializer.Serialize(new CharacterUpdate { Vid = 7, Affects = flags });
+
+        add.Length.Should().Be(43);
+        add[35..43].Should().Equal(wire);
+        update.Length.Should().Be(41);
+        update[18..26].Should().Equal(wire);
     }
 
     [Fact]

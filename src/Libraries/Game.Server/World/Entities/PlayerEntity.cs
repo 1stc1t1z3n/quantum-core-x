@@ -2734,6 +2734,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         AssertTheTick();
         if (value == 0 && !evenIfZero) return;
+        var flags = AffectFlags;
 
         // Replace existing affect with same type+applyOn
         var existing = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
@@ -2793,6 +2794,23 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // Recalculate defence if the affect modifies it
         if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
         if (!isPassive) SaveAffects();
+
+        if (AffectFlags != flags) this.SendCharacterUpdate(); // the effect starts for whoever is around (UpdatePacket)
+    }
+
+    /// <summary>The flags of the affects on (the original's m_afAffectFlag); the passive skills show none</summary>
+    public ulong AffectFlags
+    {
+        get
+        {
+            ulong flags = 0;
+            foreach (var affect in _activeAffects)
+            {
+                if (!affect.IsPassive) flags |= affect.Flag;
+            }
+
+            return flags;
+        }
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
@@ -2912,6 +2930,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void RemoveAffect(ActiveAffect affect)
     {
         AssertTheTick();
+        var flags = AffectFlags;
         if (!_activeAffects.Remove(affect)) return;
         _affectBonus[(byte)affect.ApplyOn] -= affect.Value;
 
@@ -2920,6 +2939,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
         if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
+
+        if (AffectFlags != flags) this.SendCharacterUpdate(); // the effect ends for whoever is around
     }
 
     /// <summary>

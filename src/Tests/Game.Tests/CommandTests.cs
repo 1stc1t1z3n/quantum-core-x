@@ -1654,6 +1654,29 @@ public class CommandTests : IAsyncLifetime
         player.GetAffectBonus(EApplyType.STR).Should().Be(0);
     }
 
+    // Like the original's m_afAffectFlag: the affects' flags, sent in CharacterUpdate (UpdatePacket) when they change,
+    // on add and on end; the passive skills and a replaced affect with the same flag send nothing
+    [Fact]
+    public void AffectFlags_FollowTheAffects_AndAnUpdateGoesOnEachChange()
+    {
+        var player = (PlayerEntity)_player;
+        var sent = ((MockedGameConnection)_connection).SentPackets;
+        const uint potion = (uint)EAffectFlags.MOVEMENT_SPEED_POTION, berserk = (uint)EAffectFlags.JEONGWIHON;
+        ulong[] Updates() => [.. sent.OfType<CharacterUpdate>().Select(x => x.Affects)];
+
+        player.AddAffect(1, EApplyType.STR, 5, berserk, -1, 0, isPassive: true);
+        player.AddAffect(200, EApplyType.MOV_SPEED, 20, potion, -1, 0);
+        player.AddAffect(200, EApplyType.MOV_SPEED, 30, potion, -1, 0); // the same flag: nothing new to see
+        player.AddAffect(94, EApplyType.ATTACK_SPEED, 10, berserk, -1, 0);
+        player.AffectFlags.Should().Be(potion | berserk);
+
+        player.RemoveAffect(200, EApplyType.MOV_SPEED);
+        player.RemoveAffects(94);
+
+        player.AffectFlags.Should().Be(0);
+        Updates().Should().Equal(potion, potion | berserk, berserk, 0UL);
+    }
+
     private abstract record AffectOp;
     private sealed record AddOp(uint Type, EApplyType ApplyOn, int Value, int Duration, bool Sp, bool Passive) : AffectOp;
     private sealed record RemoveOneOp(uint Type, EApplyType ApplyOn) : AffectOp;

@@ -25,6 +25,12 @@ public interface IPlayerEntity : IEntity
     EAntiFlags AntiFlagClass { get; }
     EAntiFlags AntiFlagGender { get; }
 
+    /// <summary>
+    /// The visual effects of the affects on (the original's m_afAffectFlag, dwAffectFlag[2] of CharacterAdd and
+    /// CharacterUpdate): bit n is the client's affect n, as <see cref="Types.Skills.EAffectFlags"/>
+    /// </summary>
+    ulong AffectFlags { get; }
+
     Task LoadAsync();
     Task ReloadPermissionsAsync();
     T? GetQuestInstance<T>() where T : class, IQuest;
