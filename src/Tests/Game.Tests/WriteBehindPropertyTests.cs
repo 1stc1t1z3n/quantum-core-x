@@ -367,14 +367,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     /// that the dead letter could discard</param>
     private async Task RunAsync(Op[] ops, bool memoryIsTheDatabase)
     {
-        if (_world!.Queue.Loop.IsCompleted)
-        {
-            // a failed sample stopped between a shutdown or a crash and the new world: shrinking goes on in a new one
-            await _world.DisposeAsync();
-            _world = CreateWorld();
-        }
-
-        var world = _world;
+        var world = _world!;
         await world.ResetAsync();
         var session = await world.LoginAsync();
         var history = new List<State> { State.Of(session, world.Map) }; // since the database was last == memory
@@ -418,8 +411,16 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                     await world.Queue.FlushAsync();
                     break;
                 case Shutdown shutdown when failing == 0:
-                    var saved = await ShutdownAsync(world, session, shutdown.Then);
-                    _world = world = CreateWorld();
+                    string saved;
+                    try
+                    {
+                        saved = await ShutdownAsync(world, session, shutdown.Then);
+                    }
+                    finally
+                    {
+                        _world = world = CreateWorld(); // like the crash: a failed check leaves no stopped world behind
+                    }
+
                     (await world.DatabaseStateAsync()).Should().Be(saved, "nothing is written after the shutdown");
                     session = await world.LoginAsync();
                     history = [State.Of(session, world.Map)];
@@ -486,31 +487,37 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     /// </summary>
     private static async Task<string> ShutdownAsync(World world, PlayerEntity session, Op then)
     {
-        await world.Queue.StopAsync(CancellationToken.None);
-        var stop = State.Of(session, world.Map);
-        (await world.DatabaseStateAsync()).Should().Be(stop.Saved, "the shutdown writes everything queued");
-        var refused = false;
         try
         {
-            session = await ApplyAsync(world, session, then, failing: true); // a warp loads what the database has
-        }
-        catch (WriteBehindStoppedException)
-        {
-            refused = true;
-        }
+            await world.Queue.StopAsync(CancellationToken.None);
+            var stop = State.Of(session, world.Map);
+            (await world.DatabaseStateAsync()).Should().Be(stop.Saved, "the shutdown writes everything queued");
+            var refused = false;
+            try
+            {
+                session = await ApplyAsync(world, session, then, failing: true); // a warp loads what the database has
+            }
+            catch (WriteBehindStoppedException)
+            {
+                refused = true;
+            }
 
-        world.Tick(0);
-        var after = State.Of(session, world.Map);
-        if (refused)
-        {
-            (after.Saved, after.Ground).Should().Be((stop.Saved, stop.Ground),
-                "{0} after the shutdown was refused, so memory is as it was before it", then);
-        }
+            world.Tick(0);
+            var after = State.Of(session, world.Map);
+            if (refused)
+            {
+                (after.Saved, after.Ground).Should().Be((stop.Saved, stop.Ground),
+                    "{0} after the shutdown was refused, so memory is as it was before it", then);
+            }
 
-        after.ShouldFollow(stop, then);
-        session.Dispose();
-        await world.KillAsync();
-        return stop.Saved;
+            after.ShouldFollow(stop, then);
+            return stop.Saved;
+        }
+        finally
+        {
+            session.Dispose();
+            await world.KillAsync(); // also after a failed check: the dead world's services are not left behind
+        }
     }
 
     /// <summary>
