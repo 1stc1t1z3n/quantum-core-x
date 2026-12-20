@@ -27,6 +27,8 @@ Section: `Hosting`
 |`Hosting:IpAddress`|`string`|`0.0.0.0`|`false`|`127.0.0.1`|only IP addresses no host names|
 |`Hosting:Port`|`ushort`||`false`|`13001`|default value 13001 (game) and 11002 (auth)|
 |`Hosting:MaxConnectionsPerIp`|`int`|`5`|`false`|`5`, `0`|connections open at once from one IP address (IPv6: one /64); one more is closed on accept. Counted by the game and the auth server apart. `0`: no limit (tests, load tests: every bot is on 127.0.0.1). Loopback has no exception|
+|`Hosting:MinClientVersion`|`string`|`null`|`false`|`1.2.0`|auth server: a client of ours sends its version before the login; one below this is refused with the login status `VERSION`, after a packet with the version it needs (GC 0xF2). `null`: no minimum. Major, minor and patch only: a revision (`1.2.0.5`) stops the start. The original client sends no version: see `AllowLegacyClient`|
+|`Hosting:AllowLegacyClient`|`bool`|`true`|`false`|`true`, `false`|auth server: the original client, which sends no version, can log in. `false`: it is refused with the status `VERSION` (it shows its text for an unknown status), and never gets the 0xF2 packet, which it does not know|
 |`Hosting:PacketLimits:Enabled`|`bool`|`true`|`false`|`false`|packet limits per connection (see below). `false`: none|
 |`Hosting:PacketLimits:PerSecond`|`int`|`300`|`false`|`300`, `0`|packets a second of one connection; more are dropped. `0`: no limit|
 |`Hosting:PacketLimits:CloseAtPerSecond`|`int`|`1000`|`false`|`1000`, `0`|packets a second of one connection, dropped ones included, above which it closes. `0`: never|
