@@ -72,7 +72,9 @@ public class QuickSlotBar : IQuickSlotBar
     {
         var key = $"player:quickbar:{Player.Player.Id}";
 
-        await _cacheManager.SetAsync(key, _slots);
+        // Login reads the cache first: it is never ahead of the database. Removed before the write (a refused
+        // write or a crash leaves a miss, read from the database) and written only once the database has it.
+        await _cacheManager.DelAsync(key);
         var dbPlayer = await _db.Players
             .Include(x => x.QuickSlots)
             .FirstAsync(x => x.Id == Player.Player.Id);
@@ -85,6 +87,7 @@ public class QuickSlotBar : IQuickSlotBar
         }
 
         await _db.SaveChangesAsync();
+        await _cacheManager.SetAsync(key, _slots);
     }
 
     public void Send()
