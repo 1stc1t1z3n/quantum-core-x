@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using Core.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
 using QuantumCore.API.Packets.QuickBar;
@@ -244,19 +245,31 @@ public class IncomingPacketTests
         result.Should().BeEquivalentTo(expected);
     }
 
+    /// <summary>
+    /// S2-16: TPacketCGItemDrop2 with ENABLE_CHEQUE_SYSTEM, pack 1:
+    /// <c>BYTE header; TItemPos Cell (BYTE window_type, WORD cell); DWORD gold; DWORD cheque; BYTE count;</c>
+    /// 13 bytes plus the sequence byte the client sends after it (SendSequence).
+    /// </summary>
     [Fact]
     public void ItemDrop()
     {
-        var expected = new AutoFaker<ItemDrop>().Generate();
-        var bytes = Array.Empty<byte>()
-            .Append((byte)expected.Window)
-            .Concat(BitConverter.GetBytes(expected.Position))
-            .Concat(BitConverter.GetBytes(expected.Gold))
-            .Append(expected.Count)
-            .ToArray();
-        var result = _serializer.Deserialize<ItemDrop>(bytes);
+        byte[] body =
+        [
+            0x01, // window_type INVENTORY
+            0x05, 0x00, // cell 5
+            0x10, 0x27, 0x00, 0x00, // gold 10000
+            0x03, 0x00, 0x00, 0x00, // cheque (won) 3
+            0x02, // count 2
+        ];
 
-        result.Should().BeEquivalentTo(expected);
+        var result = _serializer.Deserialize<ItemDrop>(body);
+
+        new ItemDrop().GetSize().Should().Be(13 + 1); // + sequence
+        result.Window.Should().Be(WindowType.INVENTORY);
+        result.Position.Should().Be(5);
+        result.Gold.Should().Be(10000);
+        result.Won.Should().Be(3);
+        result.Count.Should().Be(2);
     }
 
     [Fact]
