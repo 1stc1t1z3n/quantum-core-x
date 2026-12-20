@@ -5,6 +5,7 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.World.Entities;
@@ -200,6 +201,45 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
 
         await bot.SendAsync(new ItemUse { Window = sword.Window, Position = sword.Position }, ct);
         await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.CRITICAL_PERCENTAGE] == before + 1,
+            HeadlessClient.DefaultTimeout, ct);
+    }
+
+    /// <summary>
+    /// F2-05: a player near another puts on a body armour, then a body costume over it, then takes the costume off:
+    /// the other one sees (CharacterUpdate) the armour, the costume, and the armour again
+    /// </summary>
+    [Fact]
+    public async Task BodyCostume_TheNeighbourSeesItAndTheArmourAgainAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("desfile", "Desfile", ct);
+        await using var _ = bot;
+        var (viewer, _) = await server.EnterGameAsync("plateia", "Plateia", ct);
+        await using var __ = viewer;
+        var player = server.Player("Desfile");
+        await viewer.WaitForAsync<SpawnCharacter>(s => s.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
+
+        await WearAsync(bot, player, TestServer.Armour, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.Armour,
+            HeadlessClient.DefaultTimeout, ct);
+        var costume = await WearAsync(bot, player, TestServer.BodyCostume, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.BodyCostume,
+            HeadlessClient.DefaultTimeout, ct);
+        player.Player.BodyPart.Should().Be(TestServer.BodyCostume);
+
+        await bot.SendAsync(new ItemUse { Window = costume.Window, Position = costume.Position }, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.Armour,
+            HeadlessClient.DefaultTimeout, ct);
+        player.Inventory.EquipmentWindow.Costume.Should().BeNull();
+    }
+
+    /// <summary>Gives the item and wears it (ItemUse); returns where the client sees it worn</summary>
+    private async Task<SetItem> WearAsync(HeadlessClient bot, IPlayerEntity player, uint vnum, CancellationToken ct)
+    {
+        await server.GiveItemAsync(player, vnum);
+        var slot = await bot.WaitForAsync<SetItem>(i => i.ItemId == vnum, HeadlessClient.DefaultTimeout, ct);
+        await bot.SendAsync(new ItemUse { Window = slot.Window, Position = slot.Position }, ct);
+        return await bot.WaitForAsync<SetItem>(i => i.ItemId == vnum && i.Position != slot.Position,
             HeadlessClient.DefaultTimeout, ct);
     }
 

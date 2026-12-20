@@ -28,6 +28,18 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## #PRNUM (F2-05): fatos de corpo, cabelo e arma
+
+- O `IEquipment` ganhou o `CostumeWeapon` (slot 22, `EquipmentSlot.COSTUME_WEAPON`).
+- Saíram a extensão `ItemInstance?.GetHairPartOffsetForClient(EPlayerClass)` e a classe `ItemConstants` (com os
+  `HairPartIdOffsets`). O cabelo do fato passa a ser a forma do VALUE3 do proto, como no original, e fica no
+  `PlayerData.HairPart`.
+- Novo: `IPlayerEntity.Parts()` (extensão em `PlayerExtensions`), com a aparência que os outros veem: o fato de
+  corpo por cima da armadura, o fato de arma por cima da arma e o cabelo pela forma.
+- Valores novos nos enums: `EItemSubtype` (2 a 4), `ELimitType` (2 a 5) e `EItemType` (`ROD` 13, `PICK` 24).
+- **Plugins:** quem implementa o `IEquipment` acrescenta o `CostumeWeapon`. Quem usava o
+  `GetHairPartOffsetForClient` lê o `Player.HairPart` ou o `Parts()[3]`.
+
 ## #115 (S1-39): `CalculateAttackDamage` e `GetHitRate` removidos
 
 - O `IPlayerEntity` perdeu o `CalculateAttackDamage(uint)` e o `GetHitRate()`. Nenhum código os chamava, e as

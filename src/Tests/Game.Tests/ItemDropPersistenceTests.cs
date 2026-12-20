@@ -52,6 +52,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private const uint ADD_BONUS = 71085, CHANGE_BONUS = 71084; // USE_ADD_ATTRIBUTE, USE_CHANGE_ATTRIBUTE
     private const uint ADD_FIFTH = 70024, GREEN_ADD = 71152; // USE_ADD_ATTRIBUTE2; the add item up to level 40
     private const uint WEAPON_50 = 299; // a weapon for level 50
+    private const uint BODY_COSTUME = 41001, SWORD_COSTUME = 42100; // F2-05
 
     private readonly ServiceProvider _services;
     private readonly AsyncServiceScope _scope;
@@ -91,6 +92,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
             {
                 Id = WEAPON_50, Size = 1, Type = (byte)EItemType.WEAPON, WearFlags = (uint)EWearFlags.WEAPON,
                 Limits = [new ItemLimitData { Type = (byte)ELimitType.LEVEL, Value = 50 }],
+            },
+            BODY_COSTUME or SWORD_COSTUME => new ItemData
+            {
+                Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.COSTUME,
+                Subtype = (byte)(call.Arg<uint>() == BODY_COSTUME ? 0 : 3), Values = [0, 0, 0, 0, 0, 0],
+                Applies = [new ItemApplyData { Type = (byte)EApplyType.MAX_HP, Value = 100 }],
             },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -1410,6 +1417,62 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(weapon);
         BonusPoints().Should().Be(worn);
+    }
+
+    /// <summary>
+    /// F2-05: a body costume the database refuses goes back to the inventory, and with it the look (the others are
+    /// sent the body without it) and its bonus
+    /// </summary>
+    [Fact]
+    public async Task EquipCostume_RefusedByTheDatabase_LookAndBonusBack()
+    {
+        var costume = await GiveAsync(BODY_COSTUME);
+        var slot = costume.Position;
+        var maxHp = _player.GetPoint(EPoint.MAX_HP);
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(costume)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Costume.Should().BeNull();
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(costume);
+        (await RowAsync(costume)).Position.Should().Be(slot);
+        _player.Parts()[0].Should().Be(0);
+        _player.Player.BodyPart.Should().Be(0);
+        _player.GetPoint(EPoint.MAX_HP).Should().Be(maxHp);
+        _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<CharacterUpdate>().Last().Parts[0]
+            .Should().Be(0, "the last look sent is without the costume");
+    }
+
+    /// <summary>
+    /// F2-05: under a weapon costume the weapon can't be taken off, dragged out, dropped or destroyed; nothing is
+    /// written. With the costume off it comes off.
+    /// </summary>
+    [Fact]
+    public async Task WeaponUnderACostume_StaysOn_NothingWritten()
+    {
+        var weapon = await GiveAsync(WEAPON_A);
+        await UseAsync(weapon);
+        var costume = await GiveAsync(SWORD_COSTUME);
+        await UseAsync(costume);
+        _player.Inventory.EquipmentWindow.CostumeWeapon.Should().BeSameAs(costume);
+        _player.Parts()[1].Should().Be((ushort)SWORD_COSTUME);
+        await FailOnAsync(FAIL_UPDATE); // a write would throw
+
+        await UseAsync(weapon);
+        var (window, position) = _player.ToClientItemPosition(weapon.Window, weapon.Position);
+        await new ItemMoveHandler(NullLogger<ItemMoveHandler>.Instance).ExecuteAsync(new GamePacketContext<ItemMove>(
+            new ItemMove { FromWindow = window, FromPosition = position, ToWindow = WindowType.INVENTORY, ToPosition = 40 },
+            _connection), TestContext.Current.CancellationToken);
+        await _player.DropItemAsync(weapon, 1);
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(weapon);
+        (await RowAsync(weapon)).Position.Should().Be(WeaponSlot);
+        await StopFailingAsync();
+
+        await UseAsync(costume);
+        await UseAsync(weapon);
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeNull();
+        _player.Parts()[1].Should().Be(0);
     }
 
     /// <summary>

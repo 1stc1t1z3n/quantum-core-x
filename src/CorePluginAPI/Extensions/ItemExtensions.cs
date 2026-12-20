@@ -1,7 +1,6 @@
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Players;
-using static QuantumCore.API.ItemConstants;
 
 namespace QuantumCore.API.Extensions;
 
@@ -55,40 +54,14 @@ public static class ItemExtensions
                 {
                     return EquipmentSlot.HAIR;
                 }
+
+                if (item.IsSubtype(EItemSubtype.COSTUME_WEAPON))
+                {
+                    return EquipmentSlot.COSTUME_WEAPON;
+                }
             }
 
             return ((EWearFlags)item.WearFlags).GetWearSlot();
-        }
-    }
-
-    extension(ItemInstance? itemInstance)
-    {
-        public uint GetHairPartOffsetForClient(EPlayerClass playerClass)
-        {
-            if (itemInstance is null)
-            {
-                return 0;
-            }
-
-            var itemId = itemInstance.ItemId;
-            if (itemId < HairPartIdOffsets.WAR_OFFSET_BASE)
-            {
-                return 0;
-            }
-
-            switch (playerClass)
-            {
-                case EPlayerClass.WARRIOR:
-                    return itemId - HairPartIdOffsets.WAR_OFFSET_BASE; // 73001 - 72000 = 1001 start hair number from
-                case EPlayerClass.NINJA:
-                    return itemId - HairPartIdOffsets.NINJA_OFFSET_BASE;
-                case EPlayerClass.SURA:
-                    return itemId - HairPartIdOffsets.SURA_OFFSET_BASE;
-                case EPlayerClass.SHAMAN:
-                    return itemId - HairPartIdOffsets.SHAMAN_OFFSET_BASE;
-                default:
-                    throw new NotImplementedException();
-            }
         }
     }
 

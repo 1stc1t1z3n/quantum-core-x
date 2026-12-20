@@ -24,6 +24,7 @@ public class ClearInventoryCommand : ICommandHandler
             .Append(ctx.Player.Inventory.EquipmentWindow.Body)
             .Append(ctx.Player.Inventory.EquipmentWindow.Bracelet)
             .Append(ctx.Player.Inventory.EquipmentWindow.Costume)
+            .Append(ctx.Player.Inventory.EquipmentWindow.CostumeWeapon)
             .Append(ctx.Player.Inventory.EquipmentWindow.Earrings)
             .Append(ctx.Player.Inventory.EquipmentWindow.Hair)
             .Append(ctx.Player.Inventory.EquipmentWindow.Head)

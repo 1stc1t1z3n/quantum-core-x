@@ -4,6 +4,7 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Game.Extensions;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -31,6 +32,11 @@ public class ItemDestroyHandler : IGamePacketHandler<ItemDestroy>
         if (item is null)
         {
             return;
+        }
+
+        if (player is PlayerEntity worn && !worn.CanUnequip(item))
+        {
+            return; // the weapon stays on under a weapon costume (F2-05)
         }
 
         player.RemoveItem(item);

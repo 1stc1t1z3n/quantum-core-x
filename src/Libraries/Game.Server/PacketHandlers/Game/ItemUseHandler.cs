@@ -55,6 +55,12 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 
         if (ctx.Packet.Window == WindowType.INVENTORY && ctx.Packet.Position >= player.Inventory.Size)
         {
+            if (player is PlayerEntity worn && !worn.CanUnequip(item))
+            {
+                player.SendChatInfo("Take the weapon costume off first");
+                return;
+            }
+
             var equippedAt = item.Position;
             player.RemoveItem(item);
             bool placed;
