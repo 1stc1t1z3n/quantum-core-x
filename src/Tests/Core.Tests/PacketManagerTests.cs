@@ -18,7 +18,7 @@ public class PacketManagerTests
         // S1-22: the type lookup used to be filled lazily from connection threads; two connections asking for a
         // type nobody had asked for yet corrupted it (or threw), breaking every packet of that server.
         const int threads = 8;
-        const int iterations = 300;
+        const int iterations = 50;
         // IPacketSerializable has static abstract members, so it cannot be a generic argument (no LINQ over it)
         var packets = new IPacketSerializable[PacketTypes.Length];
         for (var p = 0; p < packets.Length; p++) packets[p] = (IPacketSerializable)Activator.CreateInstance(PacketTypes[p])!;

@@ -286,7 +286,8 @@ public class MonsterEntity : Entity
         foreach (var drop in drops)
         {
             // todo: if drop is yang, adjust the amount in function below instead of '1'
-            _map.AddGroundItem(drop, PositionX, PositionY, 1, LastAttacker.Name);
+            // Like the original: the killer owns item drops for a while; monster gold has no owner.
+            _map.AddGroundItem(drop, PositionX, PositionY, 1, drop.ItemId == 1 ? null : LastAttacker.Name);
         }
     }
 

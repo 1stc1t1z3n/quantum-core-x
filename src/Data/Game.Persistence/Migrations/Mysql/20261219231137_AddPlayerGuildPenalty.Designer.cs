@@ -13,7 +13,7 @@ namespace QuantumCore.Game.Persistence.Migrations.Mysql;
 
 [DbContext(typeof(MySqlGameDbContext))]
 [Migration("20261219231137_AddPlayerGuildPenalty")]
-partial class _20261219231137_AddPlayerGuildPenalty
+partial class AddPlayerGuildPenalty
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

@@ -24,19 +24,12 @@ public sealed class PhaseFilterTests(TestServer server) : IClassFixture<TestServ
         await server.CreateAccountAsync("carregar");
         await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "carregar",
             TestServer.Password, cancellationToken: ct);
-        await TestServer.CharacterLoadLock.WaitAsync(ct);
-        try
-        {
-            await bot.CreateOrSelectCharacterAsync("Carregar", EPlayerClassGendered.SURA_MALE, ct);
+        // returns on GcPhase(LOADING), which the server sends before loading the player
+        await bot.CreateOrSelectCharacterAsync("Carregar", EPlayerClassGendered.SURA_MALE, ct);
 
-            // LOADING: the player exists but has not entered the game; a command would answer with chat info
-            await bot.SendAsync(Command("antes"), ct);
-            await bot.EnterGameAsync(ct);
-        }
-        finally
-        {
-            TestServer.CharacterLoadLock.Release();
-        }
+        // LOADING: the player has not entered the game; a command would answer with chat info
+        await bot.SendAsync(Command("antes"), ct);
+        await bot.EnterGameAsync(ct);
 
         await bot.WaitForAsync<SkillLevels>(null, HeadlessClient.DefaultTimeout, ct);
         await BarrierAsync(bot, "depois");
@@ -48,7 +41,7 @@ public sealed class PhaseFilterTests(TestServer server) : IClassFixture<TestServ
     public async Task Sec15_LoginPacketsRepeatedInGame_AreIgnoredAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        var (bot, character) = await server.EnterNewCharacterAsync("repetir", "Repetir", ct);
+        var (bot, character) = await server.EnterGameAsync("repetir", "Repetir", ct);
         await using var _ = bot;
         var before = bot.PacketLog.Count;
 

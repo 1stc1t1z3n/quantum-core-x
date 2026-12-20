@@ -40,6 +40,13 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
             return Task.CompletedTask;
         }
 
+        // S1-05: every movement type reports the client's position; a refused one is neither used nor sent on
+        if (ctx.Connection.Player is PlayerEntity mover &&
+            !mover.AcceptClientPosition(ctx.Packet.PositionX, ctx.Packet.PositionY))
+        {
+            return Task.CompletedTask;
+        }
+
         _logger.LogDebug("Received movement packet with type {MovementType}", ctx.Packet.MovementType);
         if (ctx.Packet.MovementType == CharacterMovementType.MOVE)
         {

@@ -40,6 +40,12 @@ public class GuildOptions
 public class DropOptions
 {
     /// <summary>
+    /// Seconds only the killer (or their party) can pick up a monster drop. The original uses 10, raised to 30 in
+    /// its Europe locales (SetOwnership); 30 is this project's choice.
+    /// </summary>
+    public int OwnershipSeconds { get; set; } = 30;
+
+    /// <summary>
     /// Contains the delta chances for normal and boss monsters
     /// <remarks>Delta chance is applied in auxiliary item drop calculations in basis of the monster level that got killed.
     /// Check <see cref="QuantumCore.Game.Services.DropProvider"/> for implementation details</remarks>
