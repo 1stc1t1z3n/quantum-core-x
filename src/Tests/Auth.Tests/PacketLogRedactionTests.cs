@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using QuantumCore;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Core.Networking;
@@ -105,7 +106,8 @@ public class PacketLogRedactionTests
     {
         private readonly ServerClock _clock = new(TimeProvider.System);
 
-        public TestConnection(ILogger logger, IPacketReader reader, TcpClient client) : base(logger, reader)
+        public TestConnection(ILogger logger, IPacketReader reader, TcpClient client)
+            : base(logger, reader, new HostingOptions())
         {
             Init(client);
         }

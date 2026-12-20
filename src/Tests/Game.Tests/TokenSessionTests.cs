@@ -3,7 +3,9 @@ using System.Net;
 using System.Net.Sockets;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NSubstitute;
+using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Guild;
@@ -364,8 +366,15 @@ public sealed class TokenSessionTests : IAsyncLifetime
         IPacketReader packetReader,
         ICacheManager cacheManager,
         EventSystem events)
-        : GameConnection(server, client, logger, world, packetReader, cacheManager, events)
+        : GameConnection(server, client, logger, world, packetReader, cacheManager, events, DefaultHosting())
     {
+        private static IOptionsMonitor<HostingOptions> DefaultHosting()
+        {
+            var hosting = Substitute.For<IOptionsMonitor<HostingOptions>>();
+            hosting.Get(Arg.Any<string?>()).Returns(new HostingOptions());
+            return hosting;
+        }
+
         public Task EndAsync(bool expected) => OnCloseAsync(expected);
         public void FinishHandshake() => OnHandshakeFinished();
     }
