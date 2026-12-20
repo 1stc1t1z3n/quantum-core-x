@@ -45,6 +45,12 @@ public interface IPacketSerializable
     static abstract byte? SubHeader { get; }
 
     /// <summary>
+    /// Bytes between the header and the sub header: 0, or the fields before it (TPacketGCShop: header, WORD size,
+    /// subheader gives 2)
+    /// </summary>
+    static abstract int SubHeaderOffset { get; }
+
+    /// <summary>
     /// Does not contain a dynamic field?
     /// May be string or array
     /// This is required to read bytes continuously while deserializing

@@ -11,6 +11,7 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Shop;
+using QuantumCore.Game.Packets.General;
 using QuantumCore.Networking;
 using Xunit;
 
@@ -18,7 +19,7 @@ namespace Core.Tests;
 
 public class NetworkingTests
 {
-    private static IPacketReader GetReader(int bufferSize = 32)
+    private static IPacketReader GetReader(int bufferSize = 32, Type[]? packetTypes = null)
     {
         var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
@@ -32,7 +33,7 @@ public class NetworkingTests
             .AddKeyedSingleton<IPacketManager>(HostingOptions.MODE_GAME, (provider, _) =>
             {
                 return new PacketManager(provider.GetRequiredService<ILogger<PacketManager>>(),
-                    [typeof(Attack), typeof(CharacterDead), typeof(ChatIncoming), typeof(ShopBuy)]);
+                    packetTypes ?? [typeof(Attack), typeof(CharacterDead), typeof(ChatIncoming), typeof(ShopBuy)]);
             })
             .AddKeyedSingleton<IPacketReader, PacketReader>(HostingOptions.MODE_GAME)
             .BuildServiceProvider();
@@ -70,6 +71,65 @@ public class NetworkingTests
         results.Should().HaveCount(1);
         results[0].Should().BeEquivalentTo(obj);
     }
+
+    /// <summary>
+    /// TPacketGCShop puts the subheader after the WORD size: the client side (headless client) reads the three shop
+    /// packets and the packet after them in step
+    /// </summary>
+    [Fact]
+    public async Task SubHeaderAfterTheSize_IsReadAsync()
+    {
+        var open = new ShopOpen { Vid = 1234 };
+        for (var i = 0; i < open.Items.Length; i++)
+        {
+            open.Items[i] = new ShopItem
+            {
+                ItemId = (uint)i, Price = 50, Count = 1, Position = (byte)i,
+                Bonuses = [.. Enumerable.Range(0, 7).Select(_ => new ItemBonus())]
+            };
+        }
+
+        byte[] bytes =
+        [
+            .. Bytes(open), .. Bytes(new ShopNotEnoughMoney()), .. Bytes(new ShopNoSpaceLeft()),
+            .. Bytes(new CharacterDead { Vid = 7 })
+        ];
+
+        using var stream = new MemoryStream(bytes);
+        var results = await GetReader(packetTypes: ShopClientPackets)
+            .EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        results.Should().HaveCount(4);
+        results[0].Should().BeOfType<ShopOpen>().Which.Should().BeEquivalentTo(open);
+        results[1].Should().BeOfType<ShopNotEnoughMoney>();
+        results[2].Should().BeOfType<ShopNoSpaceLeft>();
+        results[3].Should().BeOfType<CharacterDead>().Which.Vid.Should().Be(7);
+    }
+
+    /// <summary>A shop packet whose size is not 4 means the reader lost step: it stops there</summary>
+    [Fact]
+    public async Task ShopPacketWithAnotherSize_EndsTheReadAsync()
+    {
+        byte[] bytes = [0x26, 0x05, 0x00, 0x05, 0x0e, 7, 0, 0, 0];
+
+        using var stream = new MemoryStream(bytes);
+        var results = await GetReader(packetTypes: ShopClientPackets)
+            .EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        results.Should().BeEmpty();
+    }
+
+    private static byte[] Bytes<T>(T packet) where T : IPacketSerializable
+    {
+        var bytes = new byte[packet.GetSize()];
+        packet.Serialize(bytes);
+        return bytes;
+    }
+
+    private static readonly Type[] ShopClientPackets =
+        [typeof(ShopOpen), typeof(ShopNotEnoughMoney), typeof(ShopNoSpaceLeft), typeof(CharacterDead)];
 
     [Fact]
     public async Task MultipleWithSequenceAsync()

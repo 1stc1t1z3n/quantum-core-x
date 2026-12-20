@@ -88,6 +88,18 @@ internal class DeserializeGenerator
             }
         }
 
+        // A get-only Size of a static packet (Size => GetSize()) is not set on the object, so its value would be
+        // dropped: check it against the static size instead, so a reader that lost step stops at this packet
+        if (fields.All(x => !x.HasDynamicLength) &&
+            fields.FirstOrDefault(x => x is { Name: "Size", IsReadonly: true, SemanticType.Name: "UInt16" }) is
+                { } sizeField && fields.All(x => x.SizeFieldName != sizeField.Name))
+        {
+            var wireSize = GeneratorContext.GetStaticSizeOfType(fields) + 1 + (_context.GetSubHeaderForType(type) is null ? 0 : 1) +
+                           (_context.HasTypeSequence(type) ? 1 : 0);
+            sb.AppendLine(
+                $"{indentPrefix}if ({GetVariableNameForExpression(sizeField.Name)} != {wireSize}) throw new InvalidDataException(\"{type.Identifier.Text}: size is not {wireSize}\");");
+        }
+
         // apply variables
         dynamicByteIndexLocal = new StringBuilder(dynamicByteIndex);
         if (type is RecordDeclarationSyntax)

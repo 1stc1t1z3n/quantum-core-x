@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using AutoBogus;
 using AwesomeAssertions;
 using Bogus;
@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
 using QuantumCore.API.Packets.QuickBar;
+using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Shop;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Packets.General;
@@ -433,6 +434,14 @@ public class OutgoingPacketTests
                         .Concat(BitConverter.GetBytes(bonus.Value))))
                 ))
         );
+    }
+
+    /// <summary>TPacketGCGuild + DWORD pid: the WORD before the subheader, like the other guild packets</summary>
+    [Fact]
+    public void GuildMemberAdd()
+    {
+        _serializer.Serialize(new GuildMemberAddPacket { PlayerId = 0x01020304 }).Should()
+            .Equal(0x4B, 0x00, 0x00, 0x04, 0x04, 0x03, 0x02, 0x01);
     }
 
     /// <summary>S2-17: TPacketGCShop, pack 1: <c>BYTE header; WORD size; BYTE subheader;</c>, size = 4</summary>
