@@ -281,6 +281,17 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public void RollInclusive_DrawsFromTheEntitysRandom()
+    {
+        using var player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, _playerDataFaker.Generate());
+
+        player.Random = FixedRandom.Lowest;
+        player.RollInclusive(1, 100).Should().Be(1);
+        player.Random = FixedRandom.Highest;
+        player.RollInclusive(1, 100).Should().Be(100, "both ends are included");
+    }
+
+    [Fact]
     public async Task CommandTeleportToAsync()
     {
         var world = await PrepareWorldAsync();
