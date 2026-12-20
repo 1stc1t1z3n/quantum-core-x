@@ -59,6 +59,12 @@ public sealed class TestServer : IAsyncLifetime
     /// </summary>
     public const uint PenetrationStone = 28030;
 
+    /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
+    public const uint AddBonus = 71085;
+
+    /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
+    public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
+
     /// <summary>
     /// <c>mob_drop_item.txt</c>: the dog's drop group, 3 of an item that is not in the <c>item_proto</c> seed. A kill
     /// skips items without a proto, so no test ever gets it on the ground; the target board (F2-15) lists it.
@@ -111,6 +117,7 @@ public sealed class TestServer : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "atlasinfo.txt"), $"{MapName} 409600 896000 4 5\n");
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "mob_drop_item.txt"), MobDropItems);
+        await File.WriteAllTextAsync(Path.Combine(_dataDir, "item_attr.txt"), ItemAttr);
         foreach (var proto in new[] { "item_proto", "mob_proto" })
         {
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Seed", proto), Path.Combine(_dataDir, proto));
@@ -223,7 +230,15 @@ public sealed class TestServer : IAsyncLifetime
             Applies = [new ItemApplyData { Type = (byte)EApplyType.PENETRATE_PCT, Value = 5 }],
         };
 
-        public ItemData? GetItem(uint id) => id == PenetrationStone ? Stone : items.GetItem(id);
+        private static readonly ItemData Add = new()
+        {
+            Id = AddBonus, Name = "Reinforce Item", Size = 1, Type = (byte)EItemType.USE, Subtype = 19,
+        };
+
+        public ItemData? GetItem(uint id) => id switch
+        {
+            PenetrationStone => Stone, AddBonus => Add, _ => items.GetItem(id),
+        };
 
         public bool TryGetItem(uint id, [NotNullWhen(true)] out ItemData? itemData)
         {

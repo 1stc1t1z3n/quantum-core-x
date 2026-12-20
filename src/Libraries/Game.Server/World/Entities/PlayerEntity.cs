@@ -1,4 +1,4 @@
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -340,52 +340,66 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>
     /// Puts <paramref name="stone"/> in socket <paramref name="socket"/> of <paramref name="target"/> (checked by
     /// <see cref="MetinStones.FreeSocket"/>): 30 % it holds the stone, else a broken stone; one stone is used either
-    /// way. Both rows go in one write unit, queued before anything else can throw, so the database gets both or
-    /// neither; memory, client and cache follow only after the commit. A refusal leaves both items as they were and
-    /// throws <see cref="DeadLetterException"/>.
+    /// way (<see cref="UseOneOnAsync"/>).
     /// </summary>
     internal async Task<bool> InsertStoneAsync(ItemInstance stone, ItemInstance target, int socket)
     {
         ArgumentNullException.ThrowIfNull(stone);
         ArgumentNullException.ThrowIfNull(target);
         var success = RollInclusive(1, 100) <= MetinStones.SUCCESS_PERCENT;
-        var (old, count) = (target.Sockets[socket], stone.Count);
+        var sockets = (int[])target.Sockets.Clone();
+        sockets[socket] = success ? (int)stone.ItemId : (int)MetinStones.BROKEN_STONE;
+        await UseOneOnAsync(stone, target, sockets, target.Attributes);
+        return success;
+    }
+
+    /// <summary>
+    /// One of <paramref name="used"/> (a stone, a bonus item) used up on <paramref name="target"/>, which gets
+    /// <paramref name="sockets"/> and <paramref name="attributes"/> (new arrays, or its own when nothing changes). Both
+    /// rows go in one write unit, queued before anything else can throw, so the database gets both or neither;
+    /// client and cache follow only after the commit. A refusal puts both items back as they were and throws
+    /// <see cref="DeadLetterException"/>.
+    /// </summary>
+    internal async Task UseOneOnAsync(ItemInstance used, ItemInstance target, int[] sockets,
+        ItemAttribute[] attributes)
+    {
+        ArgumentNullException.ThrowIfNull(used);
+        ArgumentNullException.ThrowIfNull(target);
+        var (oldSockets, oldAttributes, count) = (target.Sockets, target.Attributes, used.Count);
         try
         {
             using var unit = BeginWriteUnit();
-            target.Sockets[socket] = success ? (int)stone.ItemId : (int)MetinStones.BROKEN_STONE;
+            (target.Sockets, target.Attributes) = (sockets, attributes);
             await _itemRepository.SaveItemToDatabaseAsync(target);
             if (count == 1)
             {
-                await _itemRepository.DeleteItemAsync(stone);
+                await _itemRepository.DeleteItemAsync(used);
             }
             else
             {
-                stone.Count--;
-                await _itemRepository.SaveItemToDatabaseAsync(stone);
+                used.Count--;
+                await _itemRepository.SaveItemToDatabaseAsync(used);
             }
 
             await unit.CommitAsync();
         }
         catch
         {
-            (target.Sockets[socket], stone.Count) = (old, count);
+            (target.Sockets, target.Attributes, used.Count) = (oldSockets, oldAttributes, count);
             throw;
         }
 
         this.SendItem(target);
         if (count == 1)
         {
-            RemoveItem(stone);
-            this.SendRemoveItem(stone.Window, (ushort)stone.Position);
-            await stone.DestroyAsync(_cacheManager);
+            RemoveItem(used);
+            this.SendRemoveItem(used.Window, (ushort)used.Position);
+            await used.DestroyAsync(_cacheManager);
         }
         else
         {
-            this.SendItem(stone);
+            this.SendItem(used);
         }
-
-        return success;
     }
 
     /// <summary>One per-level HP/SP draw from the job's range.</summary>
