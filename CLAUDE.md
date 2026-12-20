@@ -83,6 +83,9 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 | `devops-sre` | CI, Docker/Aspire, observabilidade, deploy, backups |
 | `code-reviewer` | Revisão de PRs contra estas regras (só leitura) |
 | `tech-scout` | Investiga tecnologias para o servidor e o client e recomenda (só investiga; relatórios em `docs/research/`) |
+| `balance-designer` | Game loop, curva de XP, economia, balanço PvP/PvE em números e simulações (`docs/design/`, `tools/analysis/`) |
+| `art-director` | Trabalho gráfico do client: UI/UX, modelos 3D, animações, texturas, efeitos, packs (só no workspace privado do client) |
+| `quest-designer` | Cadeias de quests, diálogos PT-PT, diárias/semanais, eventos (specs em `docs/design/missoes/`) |
 
 O `tech-lead` coordena: recebe o pedido, consulta o `producer`/`game-designer` quando é
 funcionalidade, distribui pelos engenheiros, e no fim passa pelo `code-reviewer` e pelo
