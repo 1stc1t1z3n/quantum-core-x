@@ -223,9 +223,10 @@ public class MonsterEntity : Entity
             case EPoint.MAX_HP:
                 return Proto.Hp;
             // the mob_proto resistances, in the order of both: sword, two-handed, dagger, bell, fan, bow, fire,
-            // lightning, magic, wind (the 11th, poison, has no point)
+            // lightning, magic, wind (the 11th, poison, has no point). Signed, as the original's char cResists: a
+            // negative one (more damage) comes back as its two's complement, read with (int)GetPoint
             case >= EPoint.RESIST_SWORD and <= EPoint.RESIST_WIND:
-                return Proto.Resists.ElementAtOrDefault(point - EPoint.RESIST_SWORD);
+                return unchecked((uint)(sbyte)Proto.Resists.ElementAtOrDefault(point - EPoint.RESIST_SWORD));
             // what the attack bonus (CalcAttBonus) asks of a monster: it has none of them (no items, no affects)
             case >= EPoint.ATTACK_BONUS_HUMAN and <= EPoint.RESIST_SHAMAN:
             case >= EPoint.RESIST_ICE and <= EPoint.RESIST_DARK:

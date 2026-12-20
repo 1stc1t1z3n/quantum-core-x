@@ -490,7 +490,8 @@ public abstract class Entity : IEntity
 
     /// <summary>
     /// A wind, lightning or fire skill against a monster loses the monster's resistance to that element in percent
-    /// (char_skill.cpp, in this order, each step truncated); nothing against a player.
+    /// (char_skill.cpp, in this order, each step truncated); nothing against a player. A negative resistance (signed,
+    /// as the mob_proto) adds damage: −30 makes 1000 into 1300.
     /// </summary>
     // ponytail: no offensive skill deals damage yet; the skill damage calls this when it lands
     internal static int SkillElementResist(int damage, ESkillFlags flags, IEntity victim)
@@ -498,9 +499,9 @@ public abstract class Entity : IEntity
         if ((victim as Entity)?.MonsterRace is null) return damage;
 
         long value = damage;
-        if (flags.HasFlag(ESkillFlags.WIND)) value = value * (100 - victim.GetPoint(EPoint.RESIST_WIND)) / 100;
-        if (flags.HasFlag(ESkillFlags.ELEC)) value = value * (100 - victim.GetPoint(EPoint.RESIST_ELECTRIC)) / 100;
-        if (flags.HasFlag(ESkillFlags.FIRE)) value = value * (100 - victim.GetPoint(EPoint.RESIST_FIRE)) / 100;
+        if (flags.HasFlag(ESkillFlags.WIND)) value = value * (100 - (int)victim.GetPoint(EPoint.RESIST_WIND)) / 100;
+        if (flags.HasFlag(ESkillFlags.ELEC)) value = value * (100 - (int)victim.GetPoint(EPoint.RESIST_ELECTRIC)) / 100;
+        if (flags.HasFlag(ESkillFlags.FIRE)) value = value * (100 - (int)victim.GetPoint(EPoint.RESIST_FIRE)) / 100;
         return (int)Math.Max(0, value);
     }
 

@@ -1,12 +1,16 @@
 ﻿using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using QuantumCore.API;
+using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
+using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
 
 namespace Game.Tests;
@@ -163,6 +167,30 @@ public class AttackBonusTests
         monster[EPoint.RESIST_ELECTRIC] = 10;
 
         Entity.SkillElementResist(1000, flags, monster).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// #117 review: the mob_proto resistances are signed (the original's char cResists); Ulthar has some down to −30.
+    /// A real monster with −30 fire takes 1000 × (100 + 30) / 100 = 1300 from a fire skill.
+    /// </summary>
+    [Fact]
+    public void Skill_AgainstMonsterWithNegativeResistance_MoreDamage()
+    {
+        var monsters = Substitute.For<IMonsterManager>();
+        var resists = new byte[11];
+        resists[6] = unchecked((byte)(sbyte)-30); // MOB_RESIST_FIRE
+        resists[9] = 20; // MOB_RESIST_WIND
+        monsters.GetMonster(101).Returns(new MonsterData { Id = 101, Hp = 100, Resists = resists });
+        using var services = new ServiceCollection().AddLogging().AddSingleton(monsters)
+            .AddSingleton(Substitute.For<IDropProvider>()).AddSingleton(Substitute.For<IAnimationManager>())
+            .AddSingleton(Substitute.For<IWorld>()).BuildServiceProvider();
+        var map = Substitute.For<IMap>();
+        var mob = new MonsterEntity(monsters, Substitute.For<IDropProvider>(), Substitute.For<IAnimationManager>(),
+            services, map, NullLogger.Instance, 101, 0, 0);
+
+        Entity.SkillElementResist(1000, ESkillFlags.FIRE, mob).Should().Be(1300);
+        Entity.SkillElementResist(1000, ESkillFlags.WIND, mob).Should().Be(800);
+        Entity.SkillElementResist(1000, ESkillFlags.FIRE | ESkillFlags.WIND, mob).Should().Be(1040); // 1300 × 0.8
     }
 
     [Fact]
