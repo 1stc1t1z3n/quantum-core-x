@@ -54,6 +54,14 @@ internal class SerializeGenerator
                     "            ");
                 source.AppendLine(line);
             }
+
+            // A subheader after the last field (e.g. TPacketGCShop: header, size, subheader)
+            if (subHeader is not null && subHeader.Value.Position == fields.Length)
+            {
+                source.AppendLine(
+                    $"            bytes[offset + {staticByteIndex}{dynamicByteIndex}] = 0x{Convert.ToString(subHeader.Value.Value, 16).PadLeft(2, '0')};");
+                staticByteIndex++;
+            }
         }
 
         if (hasSequence)
