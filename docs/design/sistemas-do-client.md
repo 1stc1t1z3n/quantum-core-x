@@ -142,15 +142,23 @@ Tudo no cálculo do bónus de ataque, depois do ataque base e antes da defesa:
    terra nem trevas nos mobs).
 4. **PvP:** nenhum bónus nem resistência de elemento entra.
 
-**Decisões de design (proponho):**
-- **Elemento e raça somam, em vez da cadeia de "senão".** No original deste client, um mob de
-  Relâmpago que também seja animal perde o bónus contra animais, o que surpreende os jogadores (o
-  oficial da Gameforge soma os dois). Fica escrito no teste qual das duas regras seguimos.
-- Fogo e Gelo de ataque passam a usar as flags `ATT_FIRE`/`ATT_ICE` como os outros quatro; as flags
-  de raça antigas continuam a dar o bónus de raça antigo (o mesmo ponto 50/51). Assim o bónus "Força
-  contra Fogo" funciona contra os mobs que o client mostra como de fogo.
-- PvP sem elementos, como no original (PvP legível: os bónus de PvP continuam a ser classe e
-  humano).
+**Decisão (Hélder, 2026-12-20): igual ao original em tudo.** O jogo fica o mais próximo possível
+do original, por isso as duas propostas que esta secção fazia (elemento e raça a somar; Fogo e Gelo
+pelas flags `ATT_FIRE`/`ATT_ICE`) caíram. O servidor segue as regras 1 a 4 acima à letra:
+- **Elemento ou raça, nunca os dois.** Uma só cadeia de "senão", pela ordem Relâmpago, Vento, Terra,
+  Trevas, animal, morto-vivo, diabo, humano, orc, esotérico, inseto, fogo, gelo, deserto, árvore. Um
+  mob de Relâmpago que também seja animal leva só o bónus de Relâmpago, mesmo que o jogador não tenha
+  nenhum. Exemplo: ataque 1000 com 20 % contra Relâmpago e 20 % contra animais dá 1200 contra um
+  animal de Relâmpago (antes, a somar, dava 1440).
+- **`ATT_FIRE` e `ATT_ICE` não dão bónus de ataque.** Os pontos 50 e 51 só contam contra mobs com
+  as flags de raça antigas `FIRE`/`ICE`. As duas flags continuam a valer para a resistência do
+  jogador (regra 2). Um mob `ATT_FIRE` que seja animal leva o bónus contra animais.
+- **Sem teto no cálculo.** O original não limita nenhum destes pontos no golpe. O
+  `Game:Battle:ElementApplyCap` (20 por omissão) só avisa no arranque sobre `item_proto` acima do
+  teto (ver Riscos).
+- Cada passo é inteiro e trunca como em C, sobre o valor já acumulado.
+- PvP sem elementos, como no original (os bónus de PvP continuam a ser classe e humano).
+- Ficam de fora só os bónus de casamento do início do `CalcAttBonus`, porque ainda não há casamento.
 
 ### O que já existe no QuantumCore
 - `EApplyType` vai até 91 (`ANTI_PENETRATE_PCT`): **faltam 92 a 99**.
