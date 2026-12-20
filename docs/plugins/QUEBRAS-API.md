@@ -47,6 +47,18 @@ diferença.
   `Hosting:MinClientVersion` antes de qualquer handler, incluindo o handler de um plugin que substitua o
   `LoginRequestHandler`.
 
+## #169 (S1-10): expiração do convite de grupo
+
+- O `TryAddPendingInvite` ganhou o `out long invite`, que identifica o convite. O `IPartyManager` ganhou o
+  `ExpireInvite(inviteeId, leaderId, invite)`. É o temporizador desse convite: tira-o quando este tem 10 s e
+  devolve `TimeSpan.Zero`; quando é mais novo, devolve o tempo que lhe falta; quando já não existe (respondido,
+  logout ou substituído por um convite novo), devolve `null`.
+- O construtor do `PartyInviteHandler` ganhou o `EventSystem`.
+- **Muda o comportamento:** as mensagens de grupo passam a PT-PT, com o prefixo `<Grupo>`. Um convite sem resposta
+  avisa o líder aos 10 s ("X recusou o convite para o grupo."), como no original.
+- **Plugins:** quem implementa o `IPartyManager` acrescenta o `ExpireInvite` e o `out` do `TryAddPendingInvite`;
+  quem o chama passa o `out`.
+
 ## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
 
 Os pacotes, o serializer e os tipos que os pacotes levam passaram para um assembly novo, `QuantumCore.Protocol`

@@ -1153,21 +1153,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // todo add defence bonus from quests
     }
 
+    // the speeds as the original's points, the whole sum (GetPoint reads it, the character window shows it); the
+    // byte properties get them limited, as its GetLimitPoint for the packets and the movement
+    private int _movementSpeedPoint = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
+    private int _attackSpeedPoint = PlayerConstants.DEFAULT_ATTACK_SPEED;
+
     private void CalculateMovement()
     {
-        MovementSpeed = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
         float modifier = _equipmentBonus[(byte)EApplyType.MOV_SPEED];
-        var calculatedSpeed = MovementSpeed * (1 + modifier / 100);
-
-        MovementSpeed = (byte)Math.Min(calculatedSpeed, byte.MaxValue);
+        _movementSpeedPoint = (int)(PlayerConstants.DEFAULT_MOVEMENT_SPEED * (1 + modifier / 100));
+        MovementSpeed = LimitPoint(_movementSpeedPoint, PLAYER_MOVEMENT_SPEED_LIMIT);
         _logger.LogDebug("Calculate Movement value for {Name}, result: {MovementSpeed}", Name, MovementSpeed);
     }
 
     private void CalculateAttackSpeed()
     {
-        AttackSpeed = PlayerConstants.DEFAULT_ATTACK_SPEED;
         float modifier = _equipmentBonus[(byte)EApplyType.ATTACK_SPEED];
-        AttackSpeed = (byte)Math.Min(AttackSpeed * (1 + modifier / 100), byte.MaxValue);
+        _attackSpeedPoint = (int)(PlayerConstants.DEFAULT_ATTACK_SPEED * (1 + modifier / 100));
+        AttackSpeed = LimitPoint(_attackSpeedPoint, PLAYER_ATTACK_SPEED_LIMIT);
     }
 
     public override void Die()
@@ -1857,10 +1860,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 return Player.Dx;
             case EPoint.IQ:
                 return Player.Iq;
-            case EPoint.ATTACK_SPEED:
-                return AttackSpeed;
+            case EPoint.ATTACK_SPEED: // the whole sum, as the original's GetPoint (a point is unsigned here)
+                return (uint)Math.Max(_attackSpeedPoint, 0);
             case EPoint.MOVE_SPEED:
-                return MovementSpeed;
+                return (uint)Math.Max(_movementSpeedPoint, 0);
             case EPoint.GOLD:
                 return Player.Gold;
             case EPoint.MIN_WEAPON_DAMAGE:
