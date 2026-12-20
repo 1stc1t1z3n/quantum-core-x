@@ -47,6 +47,13 @@ public class ItemRepository : IItemRepository
 
     public async Task SaveItemAsync(ItemInstance item)
     {
+        await SaveItemToDatabaseAsync(item);
+        var key = $"item:{item.Id}";
+        await _cacheManager.SetAsync(key, item);
+    }
+
+    public async Task SaveItemToDatabaseAsync(ItemInstance item)
+    {
         ArgumentNullException.ThrowIfNull(item);
         if (item.Id != Guid.Empty)
         {
@@ -74,11 +81,17 @@ public class ItemRepository : IItemRepository
 #pragma warning disable VSTHRD103 // use async overload - no because efcore
             _db.Items.Add(dbItem);
 #pragma warning restore VSTHRD103
-            await _db.SaveChangesAsync();
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch
+            {
+                // else the next SaveChanges of this context inserts it after all: an item nobody paid for
+                _db.Entry(dbItem).State = EntityState.Detached;
+                throw;
+            }
             item.Id = dbItem.Id;
         }
-
-        var key = $"item:{item.Id}";
-        await _cacheManager.SetAsync(key, item);
     }
 }

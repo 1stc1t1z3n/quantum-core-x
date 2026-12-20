@@ -171,7 +171,8 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     [Fact]
     public async Task GetPlayer_OnlyInDb_CreatesCacheAsync()
     {
-        var playerId = (uint)RandomNumberGenerator.GetInt32(0, 100);
+        // Fixed and unique in this class: the DB is shared by its tests, and 0 would let the DB generate the id
+        const uint playerId = 401;
         await _dbPlayerRepository.CreateAsync(new PlayerData
         {
             Id = playerId, Name = "1234", AccountId = new Guid("AB79A4E3-21E3-4A7A-AB84-C9A94C3DC041")
@@ -224,8 +225,8 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     [Fact]
     public async Task GetPlayerByAccountIdAndSlot_OnlyInDb_CreatesCacheAsync()
     {
-        // 0 would let the DB generate its own id
-        var playerId = (uint)RandomNumberGenerator.GetInt32(1, 100);
+        // Fixed and unique in this class: the DB is shared by its tests, and 0 would let the DB generate the id
+        const uint playerId = 402;
         var accountId = Guid.NewGuid();
         await _dbPlayerRepository.CreateAsync(new PlayerData { AccountId = accountId, Id = playerId, Name = "1234" });
         var player = await _playerManager.GetPlayerAsync(accountId, 0);
@@ -241,7 +242,8 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     [Fact]
     public async Task GetPlayerById_NotFoundAsync()
     {
-        var output = await _playerManager.GetPlayerAsync((uint)RandomNumberGenerator.GetInt32(0, 100));
+        // No test of this class creates this id (the DB is shared by them)
+        var output = await _playerManager.GetPlayerAsync(999);
 
         output.Should().BeNull();
     }

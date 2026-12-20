@@ -48,6 +48,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private readonly PlayerEntity _player;
     private readonly IGameConnection _connection = Substitute.For<IGameConnection>();
     private readonly IItemManager _itemManager;
+    private readonly FlakyRedisStore _serverCache = new(new InMemoryRedisStore());
     private readonly IWorld _world = Substitute.For<IWorld>();
     private readonly FakeTimeProvider _time = new();
     private readonly ServerClock _clock;
@@ -78,7 +79,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
                 })
                 .Build())
             .AddKeyedSingleton<IRedisStore>(CacheStoreType.SHARED, new InMemoryRedisStore())
-            .AddKeyedSingleton<IRedisStore>(CacheStoreType.SERVER, new InMemoryRedisStore())
+            .AddKeyedSingleton<IRedisStore>(CacheStoreType.SERVER, _serverCache)
             .Replace(new ServiceDescriptor(typeof(IItemManager), _ => itemManager, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(IExperienceManager), _ => Substitute.For<IExperienceManager>(),
                 ServiceLifetime.Singleton))
@@ -387,6 +388,67 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
     }
 
+    // S1-42: a database that fails in the middle of a sale or a purchase leaves item and gold as they were.
+    private const string FAIL_DELETE =
+        "CREATE TRIGGER fail_items BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+    private const string FAIL_INSERT =
+        "CREATE TRIGGER fail_items BEFORE INSERT ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+
+    private const string FAIL_UPDATE =
+        "CREATE TRIGGER fail_items BEFORE UPDATE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+
+    private Task<int> FailOnAsync(string trigger) =>
+        _db.Database.ExecuteSqlRawAsync(trigger, TestContext.Current.CancellationToken);
+
+    private Task<int> StopFailingAsync() =>
+        _db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_items", TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task ShopSell_DatabaseFails_KeepsItemAndGold()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
+        var item = await GiveStackAsync(1);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        await FailOnAsync(FAIL_DELETE);
+
+        var sell = () => shop.SellAsync(_player, (byte)item.Position);
+
+        await sell.Should().ThrowAsync<Exception>();
+        _player.Inventory.Items.Should().Contain(item);
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+
+        // the next try, with the database back, sells it once
+        await StopFailingAsync();
+        await shop.SellAsync(_player, (byte)item.Position);
+        _player.Inventory.Items.Should().NotContain(item);
+        _player.GetPoint(EPoint.GOLD).Should().Be(107);
+        (await RowsAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ShopBuy_DatabaseFails_KeepsGoldAndFreesTheSlot()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        await FailOnAsync(FAIL_INSERT);
+
+        var buy = () => shop.BuyAsync(_player, 0, 1);
+
+        await buy.Should().ThrowAsync<Exception>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(1000);
+        _player.Inventory.Items.Should().BeEmpty();
+        (await RowsAsync()).Should().BeEmpty();
+
+        // with the database back: the first slot is free again, one item, one row, charged once
+        await StopFailingAsync();
+        await shop.BuyAsync(_player, 0, 1);
+        _player.GetPoint(EPoint.GOLD).Should().Be(990);
+        _player.Inventory.Items.Should().ContainSingle().Which.Position.Should().Be(0);
+        (await RowsAsync()).Should().ContainSingle();
+    }
+
     // S1-36: ground items, like the original (item.cpp StartDestroyEvent/SetOwnership, char_item.cpp)
 
     private Map NewMap() => new(Substitute.For<IMonsterManager>(), Substitute.For<IAnimationManager>(),
@@ -623,5 +685,72 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         shop.Visitors.Should().BeEmpty();
         foreach (var p in players) p.Dispose();
+    }
+
+    // S1-42 (review of #43): the database stored the item and only the cache write after it failed. The database
+    // is what login loads, so the item is the player's and it is paid.
+    [Fact]
+    public async Task ShopBuy_CacheFailsAfterDatabase_ChargesAndKeepsItem()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        _serverCache.FailSet = key => key.StartsWith("item:", StringComparison.Ordinal);
+
+        var buy = () => shop.BuyAsync(_player, 0, 1);
+
+        await buy.Should().ThrowAsync<InvalidOperationException>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(990);
+        var item = _player.Inventory.Items.Should().ContainSingle().Which;
+        (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
+    }
+
+    [Fact]
+    public async Task DropWholeStack_DatabaseFails_KeepsItem()
+    {
+        var item = await GiveStackAsync(5);
+        await FailOnAsync(FAIL_DELETE);
+
+        var drop = () => _player.DropItemAsync(item, 5);
+
+        await drop.Should().ThrowAsync<Exception>();
+        _player.Inventory.Items.Should().Contain(item);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+    }
+
+    [Fact]
+    public async Task DropPartStack_DatabaseFails_KeepsCount()
+    {
+        var item = await GiveStackAsync(5);
+        await FailOnAsync(FAIL_UPDATE);
+
+        var drop = () => _player.DropItemAsync(item, 2);
+
+        await drop.Should().ThrowAsync<Exception>();
+        item.Count.Should().Be(5);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
+    }
+
+    /// <summary>The in-memory store, but <see cref="SetAsync"/> throws for the keys <see cref="FailSet"/> picks.</summary>
+    private sealed class FlakyRedisStore(IRedisStore inner) : IRedisStore
+    {
+        public Func<string, bool>? FailSet { get; set; }
+
+        public ValueTask<string> SetAsync(string key, object item) => FailSet?.Invoke(key) == true
+            ? throw new InvalidOperationException("simulated cache failure")
+            : inner.SetAsync(key, item);
+
+        public IRedisListWrapper<T> CreateList<T>(string name) => inner.CreateList<T>(name);
+        public ValueTask<long> DelAsync(string key) => inner.DelAsync(key);
+        public ValueTask<T> GetAsync<T>(string key) => inner.GetAsync<T>(key);
+        public ValueTask<long> ExistsAsync(string key) => inner.ExistsAsync(key);
+        public ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => inner.ExpireAsync(key, seconds);
+        public ValueTask<bool> PingAsync() => inner.PingAsync();
+        public ValueTask<long> PublishAsync(string key, object obj) => inner.PublishAsync(key, obj);
+        public IRedisSubscriber Subscribe() => inner.Subscribe();
+        public ValueTask<string[]> KeysAsync(string key) => inner.KeysAsync(key);
+        public ValueTask<long> PersistAsync(string key) => inner.PersistAsync(key);
+        public ValueTask<string> FlushAllAsync() => inner.FlushAllAsync();
+        public ValueTask DelAllAsync(string pattern) => inner.DelAllAsync(pattern);
+        public ValueTask<long> IncrAsync(string key) => inner.IncrAsync(key);
     }
 }

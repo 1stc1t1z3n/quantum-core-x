@@ -247,9 +247,20 @@ public class Inventory : IInventory
             var position = page.Place(item);
             if (position != -1)
             {
-                await item.SetAsync(_cacheManager, Owner, Window, (uint)(position + i * _width * _height),
-                    _itemRepository);
-                _items.Add(item);
+                var slot = (uint)(position + i * _width * _height);
+                try
+                {
+                    await item.SetAsync(_cacheManager, Owner, Window, slot, _itemRepository);
+                }
+                finally
+                {
+                    // SetAsync puts the item back when the database write fails: then free the slot again.
+                    // If only a cache step after the write threw, the item is stored, so it stays.
+                    if (IsStoredAt(item, slot))
+                        _items.Add(item);
+                    else
+                        page.RemoveItem(position);
+                }
 
 
                 var wearSlot = _itemManager.GetWearSlot(item.ItemId);
@@ -286,13 +297,27 @@ public class Inventory : IInventory
 
         if (_pages[page].Place(item, position - page * pageSize))
         {
-            _items.Add(item);
-            await item.SetAsync(_cacheManager, Owner, Window, position, _itemRepository);
+            try
+            {
+                await item.SetAsync(_cacheManager, Owner, Window, position, _itemRepository);
+            }
+            finally
+            {
+                // like above: the slot follows the database write
+                if (IsStoredAt(item, position))
+                    _items.Add(item);
+                else
+                    _pages[page].RemoveItem(position - page * pageSize);
+            }
+
             return true;
         }
 
         return false;
     }
+
+    private bool IsStoredAt(ItemInstance item, uint position) =>
+        item.PlayerId == Owner && item.Window == Window && item.Position == position;
 
     public void RemoveItem(ItemInstance item)
     {
