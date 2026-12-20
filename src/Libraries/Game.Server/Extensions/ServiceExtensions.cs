@@ -1,6 +1,8 @@
 ﻿using Core.Persistence.Extensions;
 using Game.Caching.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.Core.Utils;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Extensions;
@@ -51,6 +53,9 @@ public static class ServiceExtensions
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();
         services.AddSingleton<EventSystem>();
+        // the game's dice (drops, damage, mob AI, spawns): crypto backed, thread safe and allocation free, as the
+        // static CoreRandom calls it replaces; tests register a seeded Random before this (S1-81)
+        services.TryAddSingleton<Random>(SecureRandom.Instance);
         services.AddLoadable<IAnimationManager, AnimationManager>();
         services.AddLoadable<IChatManager, ChatManager>();
         services.AddLoadable<IItemManager, ItemManager>();

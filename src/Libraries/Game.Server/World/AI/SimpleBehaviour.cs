@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Security.Cryptography;
 using EnumsNET;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
@@ -16,11 +15,15 @@ using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.World.Entities;
 
+
+// the DI's Random: SecureRandom (crypto) in production, a seeded one in tests (S1-81)
+#pragma warning disable CA5394
 namespace QuantumCore.Game.World.AI;
 
 public class SimpleBehaviour : IBehaviour
 {
     private readonly IMonsterManager _monsterManager;
+    private readonly Random _random;
     private MonsterData? _proto;
     private IEntity? _entity;
     private TimeSpan _nextMovementIn;
@@ -62,9 +65,10 @@ public class SimpleBehaviour : IBehaviour
     private const double PREFERRED_ATTACK_RANGE_PERCENTAGE_RANGED = 0.8;
     private const double PREFERRED_ATTACK_RANGE_PERCENTAGE = 0.9;
 
-    public SimpleBehaviour(IMonsterManager monsterManager)
+    public SimpleBehaviour(IMonsterManager monsterManager, Random? random = null)
     {
         _monsterManager = monsterManager;
+        _random = random ?? SecureRandom.Instance;
         CalculateNextMovement();
     }
 
@@ -85,7 +89,7 @@ public class SimpleBehaviour : IBehaviour
 
     private void CalculateNextMovement()
     {
-        var delayMs = RandomNumberGenerator.GetInt32(10000, 20000);
+        var delayMs = _random.Next(10000, 20000);
         _nextMovementIn = TimeSpan.FromMilliseconds(delayMs);
     }
 
@@ -95,8 +99,8 @@ public class SimpleBehaviour : IBehaviour
 
         for (var attempt = 0; attempt < MAX_POSITION_ATTEMPTS; attempt++)
         {
-            var distance = RandomNumberGenerator.GetInt32(MOVE_MIN_DISTANCE, MOVE_MAX_DISTANCE + 1);
-            var (angleDx, angleDy) = MathUtils.GetDeltaByDegree(RandomNumberGenerator.GetInt32(0, 360));
+            var distance = _random.Next(MOVE_MIN_DISTANCE, MOVE_MAX_DISTANCE + 1);
+            var (angleDx, angleDy) = MathUtils.GetDeltaByDegree(_random.Next(0, 360));
 
             var delta = new Vector2((float)(distance * angleDx), (float)(distance * angleDy));
 
@@ -344,12 +348,12 @@ public class SimpleBehaviour : IBehaviour
             if (currentDistance < 500.0)
             {
                 // apply a slight rotation by summing two random numbers (statistically they should be close)
-                angle = rotationFromTarget + RandomNumberGenerator.GetInt32(-90, 91) +
-                        RandomNumberGenerator.GetInt32(-90, 91);
+                angle = rotationFromTarget + _random.Next(-90, 91) +
+                        _random.Next(-90, 91);
             }
             else
             {
-                angle = RandomNumberGenerator.GetInt32(0, 360);
+                angle = _random.Next(0, 360);
             }
 
             var (angleDx, angleDy) = MathUtils.GetDeltaByDegree(angle);

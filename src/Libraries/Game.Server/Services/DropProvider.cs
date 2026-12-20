@@ -17,6 +17,9 @@ using QuantumCore.Game.Drops;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.World.Entities;
 
+
+// the DI's Random: SecureRandom (crypto) in production, a seeded one in tests (S1-81)
+#pragma warning disable CA5394
 namespace QuantumCore.Game.Services;
 
 internal sealed class DropProvider : IDropProvider, ILoadable
@@ -34,11 +37,13 @@ internal sealed class DropProvider : IDropProvider, ILoadable
     private readonly IParserService _parserService;
     private readonly IFileProvider _fileProvider;
     private readonly DropOptions _options;
+    private readonly Random _random; // the DI's Random: SecureRandom in production, a fixed one in tests
 
     public DropProvider(ILogger<DropProvider> logger, IOptions<GameOptions> gameOptions, IItemManager itemManager,
-        IParserService parserService, IFileProvider fileProvider)
+        IParserService parserService, IFileProvider fileProvider, Random random)
     {
         ArgumentNullException.ThrowIfNull(gameOptions);
+        _random = random;
         _logger = logger;
         _options = gameOptions.Value.Drops;
         _itemManager = itemManager;
@@ -213,9 +218,9 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         // long: the rate, the bonuses and the premium multiply it, and a configured rate can be large
         long deltaPercentage = LevelDeltaPercent(player, monster, monster is { IsStone: false, Rank: >= EMonsterLevel.BOSS });
 
-        if (1 == CoreRandom.GenerateInt32(1, 50001))
+        if (1 == _random.Next(1, 50001))
             deltaPercentage += 1000;
-        else if (1 == CoreRandom.GenerateInt32(1, 10001))
+        else if (1 == _random.Next(1, 10001))
             deltaPercentage += 500;
 
         _logger.LogDebug("CalculateDropPercentages for level: {Level} rank: {Rank} percentage: {DeltaPercentage}",
@@ -313,7 +318,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         ArgumentNullException.ThrowIfNull(monster);
 
         var mob = monster.Proto;
-        if (mob.MaxGold == 0 || !CoreRandom.PercentageCheck(GoldDropPercent(player, monster)))
+        if (mob.MaxGold == 0 || _random.Next(1, 101) > GoldDropPercent(player, monster))
         {
             return [];
         }
@@ -377,13 +382,13 @@ internal sealed class DropProvider : IDropProvider, ILoadable
     }
 
     /// <summary>The original's number(min, max), both included</summary>
-    private static int Roll(int min, int max) => CoreRandom.GenerateInt32(min, max + 1);
+    private int Roll(int min, int max) => _random.Next(min, max + 1);
 
-    private static long RollGold(MonsterData mob)
+    private long RollGold(MonsterData mob)
     {
         var min = Math.Min(mob.MinGold, mob.MaxGold);
         var max = Math.Min(Math.Max(mob.MinGold, mob.MaxGold), uint.MaxValue - 1);
-        return CoreRandom.GenerateUInt32(min, max + 1);
+        return _random.NextInt64(min, (long)max + 1);
     }
 
     #endregion
@@ -401,7 +406,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         foreach (var drop in commonDrops)
         {
             var percent = (drop.Chance * delta) / 100;
-            var target = CoreRandom.GenerateInt32(1, range + 1);
+            var target = _random.Next(1, range + 1);
 
             if (_logger.IsEnabled(LogLevel.Debug))
             {
@@ -450,7 +455,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
             foreach (var drop in mobItemGroupDrops.Drops)
             {
                 var percent = drop.Chance * delta / 100;
-                var target = CoreRandom.GenerateInt32(1, range + 1);
+                var target = _random.Next(1, range + 1);
 
                 if (_logger.IsEnabled(LogLevel.Debug))
                 {
@@ -498,7 +503,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
 
         var items = new List<ItemInstance>();
         var percent = 40000 * delta / mobDrops.MinKillCount;
-        var target = CoreRandom.GenerateInt32(1, range + 1);
+        var target = _random.Next(1, range + 1);
 
         if (_logger.IsEnabled(LogLevel.Debug))
         {
@@ -509,7 +514,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
 
         if (percent >= target)
         {
-            var randomDrop = mobDrops.GetDrop();
+            var randomDrop = mobDrops.GetDrop(_random);
             var itemProto = _itemManager.GetItem(randomDrop?.ItemProtoId ?? 0);
             if (itemProto is not null)
             {
@@ -540,7 +545,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
             foreach (var drop in levelDrop.Drops)
             {
                 var percent = drop.Chance;
-                var target = CoreRandom.GenerateInt32(1, 1_000_000 + 1);
+                var target = _random.Next(1, 1_000_000 + 1);
 
                 if (_logger.IsEnabled(LogLevel.Debug))
                 {
@@ -578,7 +583,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         foreach (var drop in etcDrops)
         {
             var percent = drop.Multiplier * delta / 100;
-            var target = CoreRandom.GenerateInt32(1, range + 1);
+            var target = _random.Next(1, range + 1);
 
             if (_logger.IsEnabled(LogLevel.Debug))
             {
@@ -635,8 +640,8 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         var stoneInfo = _options.MetinStones[index];
 
         // ItemProtoId of the spirit stone
-        var spiritStoneId = (int)_options.SpiritStones[CoreRandom.GenerateInt32(0, _options.SpiritStones.Count)];
-        var rank = CoreRandom.GenerateInt32(0, 101);
+        var spiritStoneId = (int)_options.SpiritStones[_random.Next(0, _options.SpiritStones.Count)];
+        var rank = _random.Next(0, 101);
 
         // determine the rank (+0, +1, +2...)
         foreach (var rankChance in stoneInfo.RankChance)
@@ -663,7 +668,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         if (spiritStoneId == 0) return [];
 
         var percent = chance * delta * 400;
-        var target = CoreRandom.GenerateInt32(1, range + 1);
+        var target = _random.Next(1, range + 1);
 
         if (_logger.IsEnabled(LogLevel.Debug))
         {

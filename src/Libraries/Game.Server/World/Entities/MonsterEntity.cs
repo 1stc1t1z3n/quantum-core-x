@@ -70,6 +70,7 @@ public class MonsterEntity : Entity
 #pragma warning restore CA1062
     {
         ArgumentNullException.ThrowIfNull(monsterManager);
+        Random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
         Proto = monsterManager.GetMonster(id)
                 ?? throw new InvalidOperationException(
                     $"Could not find mob proto for ID {id}. Cannot create mob entity");
@@ -88,7 +89,7 @@ public class MonsterEntity : Entity
         if (Proto.Type == (byte)EEntityType.MONSTER)
         {
             // it's a monster
-            _behaviour = new SimpleBehaviour(monsterManager);
+            _behaviour = new SimpleBehaviour(monsterManager, Random);
         }
         else if (Proto.Type == EEntityType.NPC)
         {

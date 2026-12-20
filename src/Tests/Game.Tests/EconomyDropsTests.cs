@@ -76,8 +76,9 @@ public sealed class EconomyDropsTests : IAsyncDisposable
     }
 
     /// <summary>Drop tables of a fresh <see cref="GameOptions"/>: nothing configured</summary>
-    private DropProvider Drops() => new(NullLogger<DropProvider>.Instance, Options.Create(new GameOptions()), _items,
-        Substitute.For<IParserService>(), Substitute.For<IFileProvider>());
+    private DropProvider Drops(Random? dice = null) => new(NullLogger<DropProvider>.Instance,
+        Options.Create(new GameOptions()), _items, Substitute.For<IParserService>(), Substitute.For<IFileProvider>(),
+        dice ?? FixedRandom.Highest);
 
     private PlayerEntity Player(byte level)
     {
@@ -102,7 +103,7 @@ public sealed class EconomyDropsTests : IAsyncDisposable
 
     // Point 1: without configured tables (GameOptions as new) every kill threw ArgumentOutOfRangeException
     // (index -1). Point 2: GetMobItemRate was 100_000_000, which overflowed the int (100 -> 14_100_654).
-    // The original adds 1000 (1 in 50000) or 500 (1 in 10000) at random, so those are accepted too.
+    // The original adds 1000 (1 in 50000) or 500 (1 in 10000) at random: the highest dice never hit those.
     [Theory]
     [InlineData(1, 1, EMonsterLevel.PAWN, 100)] // same level: index 15
     [InlineData(10, 1, EMonsterLevel.PAWN, 70)] // 9 levels below: index 6
@@ -112,12 +113,12 @@ public sealed class EconomyDropsTests : IAsyncDisposable
     public void DropPercentages_WithoutConfiguredTables_AreTheOriginal(byte playerLevel, byte mobLevel,
         EMonsterLevel rank, int expected)
     {
-        var drops = Drops();
+        var drops = Drops(FixedRandom.Highest);
         var mob = Monster(drops, mobLevel, rank);
 
         var (delta, range) = drops.CalculateDropPercentages(Player(playerLevel), mob);
 
-        delta.Should().BeOneOf(expected, expected + 500, expected + 1000);
+        delta.Should().Be(expected);
         range.Should().Be(4_000_000);
     }
 
@@ -175,12 +176,15 @@ public sealed class EconomyDropsTests : IAsyncDisposable
     }
 
     // Point 3: monster gold, like the original's RewardGold. A king of the player's level always drops (100%) and,
-    // not being a metin, bursts into 25-35 piles without an owner.
-    [Fact]
-    public void KillingAKing_DropsGoldPilesWithoutAnOwner()
+    // not being a metin, bursts into 25-35 piles without an owner: 25 with the lowest dice, 35 with the highest.
+    [Theory]
+    [InlineData(false, 35)]
+    [InlineData(true, 25)]
+    public void KillingAKing_DropsGoldPilesWithoutAnOwner(bool lowestDice, int expectedPiles)
     {
         var player = Player(1);
-        var mob = Monster(Drops(), 1, EMonsterLevel.KING, minGold: 100, maxGold: 100);
+        var dice = lowestDice ? FixedRandom.Lowest : FixedRandom.Highest;
+        var mob = Monster(Drops(dice), 1, EMonsterLevel.KING, minGold: 100, maxGold: 100);
 
         mob.Damage(player, EDamageType.NORMAL, 100);
 
@@ -189,7 +193,7 @@ public sealed class EconomyDropsTests : IAsyncDisposable
             .Select(c => c.GetArguments())
             .Where(a => ((ItemInstance)a[0]!).ItemId == GOLD)
             .ToList();
-        piles.Count.Should().BeInRange(25, 35);
+        piles.Count.Should().Be(expectedPiles);
         piles.Should().AllSatisfy(a =>
         {
             ((uint)a[3]!).Should().BePositive();

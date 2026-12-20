@@ -30,6 +30,7 @@ public class ServiceTests
             .AddSingleton(Substitute.For<IParserService>())
             .AddSingleton(Substitute.For<IStructuredFileProvider>())
             .AddLogging()
+            .AddSingleton<Random>(QuantumCore.Core.Utils.SecureRandom.Instance)
             .AddLoadable<IAnimationManager, AnimationManager>()
             .AddLoadable<IChatManager, ChatManager>()
             .AddLoadable<IItemManager, ItemManager>()

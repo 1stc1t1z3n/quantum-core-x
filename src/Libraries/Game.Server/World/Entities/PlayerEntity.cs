@@ -222,6 +222,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA1062
     {
         ArgumentNullException.ThrowIfNull(player);
+        Random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
+#pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
+        RollInclusive = (min, max) => Random.Next(min, max + 1);
+#pragma warning restore CA5394
         Connection = connection;
         _itemManager = itemManager;
         _jobManager = jobManager;
@@ -262,7 +266,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>Random integer between min and max, both inclusive. Tests replace it to make draws fixed.</summary>
-    internal Func<int, int, int> RollInclusive { get; set; } = (min, max) => CoreRandom.GenerateInt32(min, max + 1);
+    internal Func<int, int, int> RollInclusive { get; set; } // the entity's Random by default; a test may replace it
 
     /// <summary>
     /// Max HP/SP as the original: start value + the per-level draws kept on the character + HT (IQ) times the

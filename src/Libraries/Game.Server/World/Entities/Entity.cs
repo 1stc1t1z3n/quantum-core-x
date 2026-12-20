@@ -10,6 +10,9 @@ using QuantumCore.Core.Constants;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 
+
+// the DI's Random: SecureRandom (crypto) in production, a seeded one in tests (S1-81)
+#pragma warning disable CA5394
 namespace QuantumCore.Game.World.Entities;
 
 public abstract class Entity : IEntity
@@ -86,6 +89,9 @@ public abstract class Entity : IEntity
     private float _rotation;
     private bool _positionChanged;
     protected PlayerEntity? LastAttacker { get; private set; }
+
+    /// <summary>The dice of this entity's combat rolls: the DI's one for monsters and players (S1-81).</summary>
+    internal Random Random { get; set; } = SecureRandom.Instance;
 
     protected Entity(IAnimationManager animationManager, uint vid)
     {
@@ -279,7 +285,7 @@ public abstract class Entity : IEntity
         var minDamage = GetMinDamage();
         var maxDamage = GetMaxDamage();
 
-        var damage = CoreRandom.GenerateInt32(minDamage, maxDamage + 1) * 2;
+        var damage = Random.Next(minDamage, maxDamage + 1) * 2;
         SendDebugDamage(victim, $"{this}->{victim} Base Attack value: {damage}");
         var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
         attack = (int)Math.Floor(attack * attackRating);
@@ -300,7 +306,7 @@ public abstract class Entity : IEntity
         SendDebugDamage(victim, $"{this}->{victim} Melee damage: {damage}");
         if (damage < 3)
         {
-            damage = CoreRandom.GenerateInt32(1, 6);
+            damage = Random.Next(1, 6);
         }
 
         // todo reduce damage by weapon type resist
@@ -317,7 +323,7 @@ public abstract class Entity : IEntity
         var minDamage = GetMinDamage();
         var maxDamage = GetMaxDamage();
 
-        var damage = CoreRandom.GenerateInt32(minDamage, maxDamage + 1) * 2;
+        var damage = Random.Next(minDamage, maxDamage + 1) * 2;
         var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
         attack = (int)Math.Floor(attack * attackRating);
         attack += (int)GetPoint(EPoint.LEVEL) * 2 + GetBonusDamage() * 2;
@@ -334,7 +340,7 @@ public abstract class Entity : IEntity
         damage = Math.Max(0, attack - defence);
         if (damage < 3)
         {
-            damage = CoreRandom.GenerateInt32(1, 6);
+            damage = Random.Next(1, 6);
         }
 
         // todo reduce damage by weapon type resist
@@ -353,7 +359,7 @@ public abstract class Entity : IEntity
 
         // Dodge check — ranged attacks only; victim rolls against their DODGE stat
         var dodgePct = victim.GetPoint(EPoint.DODGE);
-        if (dodgePct > 0 && CoreRandom.PercentageCheck(dodgePct))
+        if (dodgePct > 0 && Random.Next(1, 101) <= dodgePct)
         {
             victim.Damage(this, EDamageType.NORMAL_RANGE, 0);
             return;
@@ -437,7 +443,7 @@ public abstract class Entity : IEntity
             // Normal hits use the raw percentage, like the original; the soft cap (5 + (x - 10) / 4) is for skills
             var resist = (int)GetPoint(EPoint.RESIST_CRITICAL);
             criticalPercentage = Math.Max(0, criticalPercentage - resist);
-            if (criticalPercentage > 0 && CoreRandom.PercentageCheck((uint)criticalPercentage))
+            if (criticalPercentage > 0 && Random.Next(1, 101) <= (uint)criticalPercentage)
             {
                 isCritical = true;
                 damage *= 2;
@@ -453,7 +459,7 @@ public abstract class Entity : IEntity
         {
             var resist = GetPoint(EPoint.RESIST_PENETRATE);
             penetratePercentage = resist > penetratePercentage ? 0 : penetratePercentage - resist;
-            if (CoreRandom.PercentageCheck(penetratePercentage))
+            if (Random.Next(1, 101) <= penetratePercentage)
             {
                 isPenetrate = true;
                 damage += (int)(GetPoint(EPoint.DEFENCE_GRADE) * (100 + GetPoint(EPoint.DEFENCE_BONUS)) / 100);
