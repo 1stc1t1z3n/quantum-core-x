@@ -12,7 +12,7 @@ namespace QuantumCore.Game.Persistence.Migrations.Sqlite;
 
 [DbContext(typeof(SqliteGameDbContext))]
 [Migration("20261219231102_AddPlayerGuildPenalty")]
-partial class _20261219231102_AddPlayerGuildPenalty
+partial class AddPlayerGuildPenalty
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
