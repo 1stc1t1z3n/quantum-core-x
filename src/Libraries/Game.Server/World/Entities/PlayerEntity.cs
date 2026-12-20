@@ -1346,11 +1346,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
-    /// <summary>
-    /// Queues a copy of the player row (no I/O, safe in the tick). Also on every gold change, so the queue (FIFO)
-    /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
-    /// crash. Code that moves value between an item and gold does it in one unit (<see cref="BeginWriteUnit"/>).
-    /// </summary>
     /// <summary>Queues the player row and waits for its commit; throws if it was refused or the player is dead-lettered</summary>
     private Task SavePlayerCommittedAsync()
     {
@@ -1369,6 +1364,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return _writeBehind.SavePlayerCommittedAsync(Player);
     }
 
+    /// <summary>
+    /// Queues a copy of the player row (no I/O, safe in the tick). Also on every gold change, so the queue (FIFO)
+    /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
+    /// crash. Code that moves value between an item and gold does it in one unit (<see cref="BeginWriteUnit"/>).
+    /// </summary>
     // ponytail: the tick snapshot and a handler's (shop unit) run on different threads until S1-01; a tick
     // snapshot in the middle of a unit can be queued before it.
     private void SavePlayerSnapshot()
@@ -1562,15 +1562,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // The higher gold is committed before the gold leaves the ground; if it is refused (dead letter), the
             // gold stays there for anyone (ADR-003 5b)
             var gold = GetPoint(EPoint.GOLD);
-            SetPoint(EPoint.GOLD, (uint)Math.Min(uint.MaxValue, (ulong)gold + groundItem.Amount));
+            var added = (uint)Math.Min(groundItem.Amount, uint.MaxValue - gold);
+            SetPoint(EPoint.GOLD, gold + added);
             try
             {
                 await SavePlayerCommittedAsync();
             }
-            catch
+            catch (DeadLetterException)
             {
-                // it throws only when the row was not written (dead letter, queue stopped): nobody has the gold
-                SetPoint(EPoint.GOLD, gold);
+                // Only a dead letter says the row was not written: nobody has the gold, so it goes back to the ground.
+                // Takes back only what this pickup added: the gold may have changed while the commit was awaited.
+                // Any other exception may come after the write: the claim stays, so the gold is never had twice.
+                SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - Math.Min(added, GetPoint(EPoint.GOLD)));
                 groundItem.ReleaseClaim();
                 throw;
             }

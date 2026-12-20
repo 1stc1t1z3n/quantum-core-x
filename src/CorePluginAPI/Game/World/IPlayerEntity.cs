@@ -36,7 +36,11 @@ public interface IPlayerEntity : IEntity
     void SetPoint(EPoint point, uint value);
     Task DropItemAsync(ItemInstance item, byte count);
     Task PickupAsync(IGroundItem groundItem);
-    /// <summary>Completes when the gold is on the ground (after the lower gold is saved); throws if it was refused</summary>
+    /// <summary>
+    /// Completes when the gold is on the ground (after the lower gold is saved); throws if it was refused. Inside a
+    /// write unit (<c>BeginWriteUnit</c>) the save joins the unit and is not waited for: the gold is on the ground
+    /// before the unit commits.
+    /// </summary>
     Task DropGoldAsync(uint amount);
     ItemInstance? GetItem(WindowType window, ushort position);
     bool IsSpaceAvailable(ItemInstance item, WindowType window, ushort position);
