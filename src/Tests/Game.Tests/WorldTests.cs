@@ -76,6 +76,7 @@ public class WorldTests : IAsyncLifetime
             {
                 var mock = Substitute.For<ICacheManager>();
                 mock.KeysAsync("maps:*").Returns(returnThis);
+                mock.Shared.KeysAsync(Arg.Any<string>()).Returns([]);
                 mock.Subscribe().Returns(Substitute.For<IRedisSubscriber>());
                 return mock;
             }, ServiceLifetime.Singleton))

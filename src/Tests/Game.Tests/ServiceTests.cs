@@ -22,6 +22,7 @@ public class ServiceTests
     {
         var services = new ServiceCollection()
             .AddSingleton(Substitute.For<IGameServer>())
+            .AddSingleton(Substitute.For<IServerBase>())
             .AddSingleton(Substitute.For<IConfiguration>())
             .AddSingleton(Substitute.For<ICacheManager>())
             .AddSingleton(Substitute.For<IFileProvider>())

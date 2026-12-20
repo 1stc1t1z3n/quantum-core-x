@@ -74,7 +74,9 @@ public class TokenLoginHandlerTests
             {
                 AccountId = accountId, Username = USERNAME, Ip = "127.0.0.1"
             }));
-            sharedStore.GetAsync<uint>(accountTokenKey).Returns(new ValueTask<uint>(0));
+            sharedStore.GetAsync<uint>(accountTokenKey).Returns(new ValueTask<uint>(TOKEN_KEY)); // auth's session
+            sharedStore.ExpireIfEqualsAsync(accountTokenKey, Arg.Any<object>(), Arg.Any<TimeSpan>())
+                .Returns(new ValueTask<long>(1));
             serverStore.DelAsync(tokenCacheKey).Returns(new ValueTask<long>(1));
             sharedStore.ExpireAsync(accountTokenKey, Arg.Any<TimeSpan>()).Returns(new ValueTask<long>(1));
             serverStore.SetAsync(Arg.Any<string>(), Arg.Any<object>()).Returns(new ValueTask<string>("OK"));

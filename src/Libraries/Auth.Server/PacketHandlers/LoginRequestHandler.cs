@@ -110,19 +110,15 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
         // Generate authentication token
         var authToken = CoreRandom.GenerateUInt32();
 
-        // Store auth token
+        // Store the auth token and relate the account to it, each with its TTL in one command: no core wipes these
+        // at start any more, so a crash between a SET and its EXPIRE left the account in ALREADY forever and the
+        // token reusable
         await _cacheManager.Server.SetAsync($"token:{authToken}",
             new Token
             {
                 Username = account.Username, AccountId = account.Id, Ip = ctx.Connection.RemoteIpAddress.ToString()
-            });
-        // Set expiration on token
-        await _cacheManager.Server.ExpireAsync($"token:{authToken}", ExpiresIn.ThirtySeconds);
-
-        // Relate the account ID to the token
-        await _cacheManager.Shared.SetAsync($"account:token:{account.Id}", authToken);
-        // Set expiration on account token
-        await _cacheManager.Shared.ExpireAsync($"account:token:{account.Id}", ExpiresIn.ThirtySeconds);
+            }, ExpiresIn.ThirtySeconds);
+        await _cacheManager.Shared.SetAsync($"account:token:{account.Id}", authToken, ExpiresIn.ThirtySeconds);
 
         // Send the auth token to the client and let it connect to our game server
         ctx.Connection.Send(new LoginSuccess { Key = authToken, Result = 1 });
