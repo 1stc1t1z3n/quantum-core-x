@@ -38,7 +38,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## SB-04: pacotes na biblioteca `QuantumCore.Protocol`
+## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
 
 Os pacotes, o serializer e os tipos que os pacotes levam passaram para um assembly novo, `QuantumCore.Protocol`
 (`src/Libraries/QuantumCore.Protocol`), que o servidor e os clients partilham. **Os namespaces não mudam** e os
