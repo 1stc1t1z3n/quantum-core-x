@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
@@ -43,6 +44,8 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 {
     private const uint PLAYER_ID = 1;
     private const uint VNUM = 27001;
+    private const uint WEAPON_A = 19;
+    private const uint WEAPON_B = 29;
 
     private readonly ServiceProvider _services;
     private readonly AsyncServiceScope _scope;
@@ -60,7 +63,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     public ItemDropPersistenceTests()
     {
         var itemManager = Substitute.For<IItemManager, ILoadable>();
-        itemManager.GetItem(Arg.Any<uint>()).Returns(call => new ItemData { Id = call.Arg<uint>(), Size = 1 });
+        itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() is WEAPON_A or WEAPON_B
+            ? new ItemData { Id = call.Arg<uint>(), Size = 1, WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 10, 20, 0] }
+            : new ItemData { Id = call.Arg<uint>(), Size = 1 });
         itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>())
             .Returns(call => new ItemInstance { ItemId = call.Arg<ItemData>().Id, Count = call.Arg<byte>() });
 
@@ -872,6 +877,119 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         part.Count.Should().Be(2);
         part.Sockets.Should().Equal(item.Sockets).And.NotBeSameAs(item.Sockets);
         part.Attributes.Should().Equal(item.Attributes).And.NotBeSameAs(item.Attributes);
+    }
+
+    private async Task<ItemInstance> GiveAsync(uint vnum)
+    {
+        var item = new ItemInstance { ItemId = vnum, Count = 1 };
+        (await _player.Inventory.PlaceItemAsync(item)).Should().BeTrue();
+        return item;
+    }
+
+    private ItemUseHandler UseHandler => new(_itemManager, NullLogger<ItemUseHandler>.Instance,
+        _services.GetRequiredService<IOptions<GameOptions>>());
+
+    private Task UseAsync(ItemInstance item)
+    {
+        var (window, position) = _player.ToClientItemPosition(item.Window, item.Position);
+        return UseHandler.ExecuteAsync(new GamePacketContext<ItemUse>(
+            new ItemUse { Window = window, Position = position }, _connection));
+    }
+
+    private uint WeaponSlot => (uint)_player.Inventory.EquipmentWindow.GetWearPosition(_itemManager, WEAPON_A);
+
+    private async Task<Item> RowAsync(ItemInstance item)
+    {
+        await Queue.FlushAsync();
+        return await _db.Items.AsNoTracking().SingleAsync(x => x.Id == item.Id);
+    }
+
+    /// <summary>The client was last told that this slot holds this item (0: nothing)</summary>
+    private void ClientShouldSee(uint slot, uint vnum)
+    {
+        var (window, position) = _player.ToClientItemPosition(WindowType.INVENTORY, slot);
+        _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<SetItem>()
+            .Last(x => x.Window == window && x.Position == position).ItemId.Should().Be(vnum);
+    }
+
+    /// <summary>Equipping a weapon the database refuses: back in the inventory slot, as the database has it</summary>
+    [Fact]
+    public async Task Equip_RefusedByTheDatabase_BackInTheInventory()
+    {
+        var weapon = await GiveAsync(WEAPON_A);
+        var slot = weapon.Position;
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(weapon)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeNull();
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(weapon);
+        _player.Inventory.Items.Should().Contain(weapon);
+        weapon.Position.Should().Be(slot);
+        (await RowAsync(weapon)).Position.Should().Be(slot);
+        ClientShouldSee(slot, WEAPON_A);
+        ClientShouldSee(WeaponSlot, 0);
+    }
+
+    /// <summary>A swap the database refuses: both weapons where they were, never both in one slot of the database</summary>
+    [Fact]
+    public async Task Swap_RefusedByTheDatabase_BothBackWhereTheyWere()
+    {
+        var worn = await GiveAsync(WEAPON_A);
+        await UseAsync(worn);
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(worn);
+        var other = await GiveAsync(WEAPON_B);
+        var slot = other.Position;
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(other)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(worn);
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(other);
+        (worn.Position, other.Position).Should().Be((WeaponSlot, slot));
+        (await RowAsync(worn)).Position.Should().Be(WeaponSlot);
+        (await RowAsync(other)).Position.Should().Be(slot);
+        ClientShouldSee(WeaponSlot, WEAPON_A);
+        ClientShouldSee(slot, WEAPON_B);
+    }
+
+    /// <summary>Dragging a weapon to its equipment slot when the database refuses: back in the inventory</summary>
+    [Fact]
+    public async Task MoveToEquipment_RefusedByTheDatabase_BackInTheInventory()
+    {
+        var weapon = await GiveAsync(WEAPON_A);
+        var slot = weapon.Position;
+        var (toWindow, toPosition) = _player.ToClientItemPosition(WindowType.INVENTORY, WeaponSlot);
+        await FailOnAsync(FAIL_UPDATE);
+
+        var move = () => new ItemMoveHandler(NullLogger<ItemMoveHandler>.Instance).ExecuteAsync(
+            new GamePacketContext<ItemMove>(new ItemMove
+            {
+                FromWindow = WindowType.INVENTORY, FromPosition = (ushort)slot, ToWindow = toWindow,
+                ToPosition = toPosition,
+            }, _connection));
+        await move.Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeNull();
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(weapon);
+        (await RowAsync(weapon)).Position.Should().Be(slot);
+        ClientShouldSee(slot, WEAPON_A);
+        ClientShouldSee(WeaponSlot, 0);
+    }
+
+    /// <summary>Taking a weapon off when the database refuses: still worn</summary>
+    [Fact]
+    public async Task Unequip_RefusedByTheDatabase_StillWorn()
+    {
+        var weapon = await GiveAsync(WEAPON_A);
+        await UseAsync(weapon);
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(weapon)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(weapon);
+        (await RowAsync(weapon)).Position.Should().Be(WeaponSlot);
+        ClientShouldSee(WeaponSlot, WEAPON_A);
     }
 
     private static ItemInstance WithBonuses(ItemInstance item)

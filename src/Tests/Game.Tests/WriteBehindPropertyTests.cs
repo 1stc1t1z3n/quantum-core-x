@@ -9,6 +9,7 @@ using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
@@ -72,7 +73,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     {
         _itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() switch
         {
-            SINGLE => new ItemData { Id = SINGLE, Size = 1, SellPrice = 10 },
+            // a weapon, so it can also be worn (Equip)
+            SINGLE => new ItemData
+            {
+                Id = SINGLE, Size = 1, SellPrice = 10, WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 10, 20, 0]
+            },
             STACK => new ItemData { Id = STACK, Size = 1, SellPrice = 50 },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -120,7 +125,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record DropGold(uint Amount) : Op;
     private sealed record Pickup(int Index) : Op;
     private sealed record Move(int Index, ushort To) : Op;
-    private sealed record Enchant(int Index, short Value) : Op; // a bonus change (scroll), saved like the game saves
+    private sealed record Enchant(int Index, short Value) : Op;
+    private sealed record Equip(int Index) : Op; // use a single: put on, swap with the worn one, or take off // a bonus change (scroll), saved like the game saves
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
@@ -134,6 +140,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (4, Gen.Int[0, 30].Select(x => (Op)new Pickup(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 89], (i, t) => (Op)new Move(i, (ushort)t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[-500, 500], (i, v) => (Op)new Enchant(i, (short)v))),
+        (2, Gen.Int[0, 30].Select(x => (Op)new Equip(x))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
         (1, Gen.Const<Op>(new Crash())));
@@ -141,6 +148,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private static Gen<Op> WithDatabaseFailures => Gen.Frequency<Op>(
         (12, GameOp),
         (1, Gen.Int[1, 6].Select(x => (Op)new DatabaseFails(x))));
+
+    private static IEnumerable<ItemInstance> Worn(PlayerEntity player) =>
+        player.Inventory.EquipmentWindow.Weapon is { } weapon ? [weapon] : [];
 
     private static string Print(Op[] ops) => string.Join(" ", ops.Select(x => x.ToString()));
 
@@ -178,7 +188,18 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     public Task BonusItemChangedAndDroppedDuringARefusal_ComesBackAsSaved() =>
         RunAsync([new Buy(0), new Flush(), new DatabaseFails(4), new Enchant(0, 7), new Drop(0, 1), new Pickup(0)]);
 
-    private async Task RunAsync(Op[] ops)
+    // The equipment undo: a swap the database refuses puts both weapons back, so memory is the database (the
+    // session is still disconnected by the dead letter)
+    [Fact]
+    public Task SwapRefused_BothBack_MemoryIsTheDatabase() =>
+        RunAsync([new Buy(0), new Buy(0), new Equip(0), new DatabaseFails(1), new Equip(1)], memoryIsTheDatabase: true);
+
+    private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
+
+    /// <param name="memoryIsTheDatabase">also check, when a failure ends, that memory before the relogin is what
+    /// the database has (the refused operations were undone); true only when nothing was queued before the failure
+    /// that the dead letter could discard</param>
+    private async Task RunAsync(Op[] ops, bool memoryIsTheDatabase)
     {
         var world = _world!;
         await world.ResetAsync();
@@ -233,7 +254,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 if (--failing == 0)
                 {
-                    (session, history) = await EndFailureAsync(world, session, history, deadLettered);
+                    (session, history) = await EndFailureAsync(world, session, history, deadLettered, memoryIsTheDatabase);
                 }
 
                 continue;
@@ -249,7 +270,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
         if (failing > 0)
         {
-            (session, _) = await EndFailureAsync(world, session, history, deadLettered);
+            (session, _) = await EndFailureAsync(world, session, history, deadLettered, memoryIsTheDatabase);
         }
 
         await world.Queue.FlushAsync();
@@ -263,7 +284,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     /// the player logs in again from the database.
     /// </summary>
     private static async Task<(PlayerEntity, List<State>)> EndFailureAsync(World world, PlayerEntity session,
-        List<State> history, long deadLetteredBefore)
+        List<State> history, long deadLetteredBefore, bool memoryIsTheDatabase)
     {
         // the failure lasts until the queue has decided (dead letter or written): else a retry that happens to
         // come after the recovery decides it, and the same sequence passes or fails with the timing
@@ -278,6 +299,12 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         }
 
         await world.ShouldBeOneOfAsync(history, ground: true);
+        if (memoryIsTheDatabase)
+        {
+            (await world.DatabaseStateAsync()).Should().Be(State.Of(session, world.Map).Saved,
+                "the refused operations were undone in memory");
+        }
+
         session.Dispose(); // disconnected; its saves are ignored after the dead letter
         var next = await world.LoginAsync();
         return (next, [State.Of(next, world.Map)]);
@@ -314,6 +341,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                         ToWindow = WindowType.INVENTORY, ToPosition = move.To,
                     }, session.Connection));
                 break;
+            case Equip equip when Worn(session).Concat(items).Where(x => x.ItemId == SINGLE).ToArray() is { Length: > 0 } singles:
+                await world.UseAsync(session, singles[equip.Index % singles.Length]);
+                break;
             case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
                 item.Sockets[2] = enchant.Value;
                 item.Attributes[6] = new ItemAttribute(7, enchant.Value);
@@ -343,7 +373,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     {
         public static State Of(PlayerEntity player, Map map)
         {
-            var inventory = player.Inventory.Items.ToArray();
+            var inventory = player.Inventory.Items.Concat(Worn(player)).ToArray();
             var ground = World.Ground(map);
             var gold = (long)player.GetPoint(EPoint.GOLD);
             return new State(
@@ -469,6 +499,16 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x.SetProperty(p => p.Gold, START_GOLD));
             foreach (var ground in Ground(Map)) Map.DespawnEntity(ground);
             Tick();
+        }
+
+        /// <summary>Uses an item as the client does (ItemUse): equips it, swaps it or takes it off</summary>
+        public Task UseAsync(PlayerEntity player, ItemInstance item)
+        {
+            var (window, position) = player.ToClientItemPosition(item.Window, item.Position);
+            return new ItemUseHandler(Services.GetRequiredService<IItemManager>(), NullLogger<ItemUseHandler>.Instance,
+                    Services.GetRequiredService<IOptions<GameOptions>>())
+                .ExecuteAsync(new GamePacketContext<ItemUse>(new ItemUse { Window = window, Position = position },
+                    player.Connection));
         }
 
         /// <summary>Character select and load, as a client (re)connecting: from the database</summary>

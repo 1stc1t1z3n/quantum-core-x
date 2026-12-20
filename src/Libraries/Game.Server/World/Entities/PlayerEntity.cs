@@ -1734,11 +1734,92 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// Puts the item (already taken out of its slot in memory) at the given slot and writes it. If the database
+    /// refuses (dead letter), the item goes back to the slot it came from (<see cref="UndoMoves"/>) and the
+    /// <see cref="DeadLetterException"/> is rethrown.
+    /// </summary>
     public async Task SetItemAsync(ItemInstance item, WindowType window, ushort position)
     {
         ArgumentNullException.ThrowIfNull(item);
         (window, position) = ToInternalItemPosition(window, position);
+        var from = item.Position; // the item still has the slot it is leaving
+        try
+        {
+            await SetItemAtAsync(item, window, position);
+        }
+        catch (DeadLetterException)
+        {
+            UndoMoves((item, from, position));
+            throw;
+        }
+    }
 
+    /// <summary>
+    /// The database refused these moves (dead letter): each item leaves the slot it was moved to (if it got there)
+    /// and goes back to the one the database still has, in memory too. The points are recalculated and the client
+    /// is sent the real slots. Positions are internal ones of the inventory window (equipment after it).
+    /// </summary>
+    internal void UndoMoves(params ReadOnlySpan<(ItemInstance Item, uint From, uint To)> moves)
+    {
+        var inventory = (Inventory)Inventory;
+        foreach (var (item, _, to) in moves)
+        {
+            if (to >= Inventory.Size ? Inventory.EquipmentWindow.GetItem((ushort)to) != item : Inventory.GetItem((ushort)to) != item)
+            {
+                continue; // never got there (or something else is there)
+            }
+
+            item.Position = to; // removal goes by the item's position
+            if (to >= Inventory.Size) Inventory.RemoveEquipment(item);
+            else Inventory.RemoveItem(item);
+        }
+
+        foreach (var (item, from, _) in moves)
+        {
+            item.PlayerId = Player.Id;
+            item.Window = WindowType.INVENTORY;
+            item.Position = from;
+            bool back;
+            if (from >= Inventory.Size)
+            {
+                back = Inventory.EquipmentWindow.GetItem((ushort)from) is null;
+                if (back) Inventory.SetEquipment(item, (ushort)from); // memory only, like its removal
+            }
+            else
+            {
+                back = inventory.PutBack(item);
+            }
+
+            if (!back)
+            {
+                _logger.LogError("Could not put item {Id} back in slot {Position} after a refused move", item.Id, from);
+            }
+        }
+
+        CalculateDefence();
+        CalculateMovement();
+        CalculateAttackSpeed();
+        foreach (var (_, from, to) in moves)
+        {
+            if (to != from)
+            {
+                var (window, position) = ToClientItemPosition(WindowType.INVENTORY, to);
+                this.SendRemoveItem(window, position);
+            }
+        }
+
+        foreach (var (item, _, _) in moves)
+        {
+            this.SendItem(item);
+        }
+
+        this.SendCharacterUpdate();
+        this.SendPoints();
+    }
+
+    private async Task SetItemAtAsync(ItemInstance item, WindowType window, ushort position)
+    {
         switch (window)
         {
             case WindowType.INVENTORY:
