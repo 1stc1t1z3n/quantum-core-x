@@ -1110,6 +1110,30 @@ public class CommandTests : IAsyncLifetime
         failed.Should().Be(!lucky);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LearnSkillByBook_PassiveAtG1_NeedsElevenReads(bool savedWithZero)
+    {
+        // the original: read_count >= level - 20 for every level of a passive, so G1 (30) takes 11 successful reads
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000; // the first read creates the skill
+        ((PlayerEntity)_player).Random = new FixedRandom((_, _) => 66);
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
+        _player.Skills.SetLevel(ESkill.LEADERSHIP, ESkillLevel.GRAND_MASTER_G1);
+        if (savedWithZero) ((QuantumCore.API.Game.Skills.Skill)_player.Skills[ESkill.LEADERSHIP]!).ReadsRequired = 0; // a save from before the fix
+        _player.Player.Experience = 11 * 20000;
+
+        for (var read = 1; read <= 10; read++)
+        {
+            _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
+            LeadershipLevel.Should().Be(ESkillLevel.GRAND_MASTER_G1, $"read {read} of 11");
+        }
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
+        LeadershipLevel.Should().Be(ESkillLevel.GRAND_MASTER_G2);
+    }
+
     [Fact]
     public void LearnSkillByBook_ClassSkillWithoutSkillGroup_IsRefused()
     {
