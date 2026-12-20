@@ -206,6 +206,46 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
     }
 
     /// <summary>
+    /// F2-24: the cleaning scroll used on a sash that absorbed the armour (ItemUseToItem): the client gets the sash
+    /// without the absorbed item and its bonuses, with its absorption, and the scroll is used up; the database too
+    /// </summary>
+    [Fact]
+    public async Task SashClean_ForgetsTheAbsorbedItem_ScrollUsedUpAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("limpador", "Limpador", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Limpador");
+        var given = await server.GiveItemAsync(player, TestServer.Sash, s =>
+        {
+            s.Sockets[0] = 15;
+            s.Sockets[1] = (int)TestServer.Armour;
+            s.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        });
+        var sash = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sash, HeadlessClient.DefaultTimeout, ct);
+        await server.GiveItemAsync(player, TestServer.SashClean);
+        var scroll = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.SashClean,
+            HeadlessClient.DefaultTimeout, ct);
+
+        await bot.SendAsync(new ItemUseToItem
+        {
+            SourceWindow = scroll.Window, SourcePosition = scroll.Position, TargetWindow = sash.Window,
+            TargetPosition = sash.Position,
+        }, ct);
+
+        var cleaned = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sash && i.Sockets[1] == 0,
+            HeadlessClient.DefaultTimeout, ct);
+        cleaned.Sockets[0].Should().Be(15, "the absorption stays");
+        cleaned.Bonuses.Should().OnlyContain(b => b.BonusId == 0 && b.Value == 0);
+        await bot.WaitForAsync<SetItem>(i => i.ItemId == 0 && i.Window == scroll.Window && i.Position == scroll.Position,
+            HeadlessClient.DefaultTimeout, ct); // used up
+        await server.Services.GetRequiredService<WriteBehindQueue>().FlushAsync();
+        using var scope = server.Services.CreateScope();
+        var row = await scope.ServiceProvider.GetRequiredService<IItemRepository>().GetItemAsync(given.Id);
+        (row!.Sockets[1], row.Attributes[0].Type).Should().Be((0, (byte)0));
+    }
+
+    /// <summary>
     /// F2-05: a player near another puts on a body armour, then a body costume over it, then takes the costume off:
     /// the other one sees (CharacterUpdate) the armour, the costume, and the armour again
     /// </summary>
