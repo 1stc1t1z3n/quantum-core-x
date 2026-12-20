@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace QuantumCore.Game.Persistence.Migrations.Postgresql;
 
 /// <inheritdoc />
-public partial class _20261220103234_AddPlayerAffects : Migration
+public partial class _20261220120004_AddPlayerAffects : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

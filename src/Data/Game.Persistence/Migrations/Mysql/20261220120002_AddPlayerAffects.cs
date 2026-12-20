@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace QuantumCore.Game.Persistence.Migrations.Mysql;
 
 /// <inheritdoc />
-public partial class _20261220103232_AddPlayerAffects : Migration
+public partial class _20261220120002_AddPlayerAffects : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

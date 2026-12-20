@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace QuantumCore.Game.Persistence.Migrations.Sqlite;
 
 /// <inheritdoc />
-public partial class _20261220103230_AddPlayerAffects : Migration
+public partial class _20261220120000_AddPlayerAffects : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

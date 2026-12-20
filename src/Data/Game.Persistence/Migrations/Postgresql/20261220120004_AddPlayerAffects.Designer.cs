@@ -12,8 +12,8 @@ using QuantumCore.Game.Persistence;
 namespace QuantumCore.Game.Persistence.Migrations.Postgresql;
 
 [DbContext(typeof(PostgresqlGameDbContext))]
-[Migration("20261220103234_AddPlayerAffects")]
-partial class _20261220103234_AddPlayerAffects
+[Migration("20261220120004_AddPlayerAffects")]
+partial class _20261220120004_AddPlayerAffects
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
