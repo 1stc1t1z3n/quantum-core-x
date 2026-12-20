@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using QuantumCore.Game;
+using QuantumCore.Tests;
 
 namespace Game.Tests;
 
@@ -149,9 +150,38 @@ public class SimulationThreadTests
 
         var offTheTick = () => tick.Simulation.AssertTick("Health");
         offTheTick.Should().Throw<InvalidOperationException>().WithMessage("Health ran on thread *");
+        tick.Simulation.FailedChecks.Should().ContainSingle("kept for the tests, whatever the caller does with the throw")
+            .Which.Should().StartWith("Health ran on thread ");
 
         tick.Stop();
         offTheTick.Should().NotThrow("no tick runs: tests and tools call the world directly");
+    }
+
+    [Fact]
+    public void AnEntityInTheWorld_MovedOffTheTick_FailsTheDebugCheck()
+    {
+        using var world = new TickWorld(mobs: 1, players: 1);
+        var simulation = world.Get<SimulationThread>();
+        var player = world.Players[0];
+        var entered = new Thread(simulation.Enter); // the tick is another thread
+        entered.Start();
+        entered.Join();
+        try
+        {
+            ((Action)(() => player.PositionX += 100)).Should().Throw<InvalidOperationException>()
+                .WithMessage("PositionX ran on thread *");
+            ((Action)(() => player.Goto(player.PositionX + 500, player.PositionY, default)))
+                .Should().Throw<InvalidOperationException>().WithMessage("Goto ran on thread *");
+            ((Action)(() => player.Mana = 1)).Should().Throw<InvalidOperationException>()
+                .WithMessage("Mana ran on thread *");
+            ((Action)player.Stop).Should().Throw<InvalidOperationException>().WithMessage("Stop ran on thread *");
+        }
+        finally
+        {
+            simulation.Exit();
+        }
+
+        player.PositionX += 100; // no tick runs: allowed
     }
 #endif
 }

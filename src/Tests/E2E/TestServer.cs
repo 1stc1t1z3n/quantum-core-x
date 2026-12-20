@@ -575,6 +575,7 @@ public sealed class TestServer : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        var simulation = _host?.Services.GetService<SimulationThread>();
         try
         {
             if (_host is not null)
@@ -604,6 +605,12 @@ public sealed class TestServer : IAsyncLifetime
             {
                 // best effort: a leftover temp folder is not worth failing the run
             }
+        }
+
+        // S1-60: a debug check that failed in a handler is only logged there (and not always); here it fails the test
+        if (simulation is not null && simulation.FailedChecks.TryPeek(out var offTheTick))
+        {
+            throw new InvalidOperationException($"The world was changed off the tick: {offTheTick}");
         }
     }
 
