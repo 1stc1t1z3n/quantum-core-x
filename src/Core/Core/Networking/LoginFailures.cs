@@ -19,11 +19,11 @@ public static class LoginFailures
 
     public static string AccountKey(Guid account) => $"login:failed:account:{account}";
 
-    /// <summary>True when the failures under <paramref name="key"/> reached <paramref name="limit"/> (0: no limit)</summary>
-    public static async ValueTask<bool> IsLockedAsync(IRedisStore store, string key, int limit)
+    /// <summary>The failures under <paramref name="key"/>; 0 without reading when <paramref name="limit"/> is 0 (no limit)</summary>
+    public static async ValueTask<int> FailuresAsync(IRedisStore store, string key, int limit)
     {
         ArgumentNullException.ThrowIfNull(store);
-        return limit > 0 && await store.GetAsync<int>(key) >= limit;
+        return limit > 0 ? await store.GetAsync<int>(key) : 0;
     }
 
     /// <summary>Counts a failure (not when <paramref name="limit"/> is 0, no limit); true when it reached the limit</summary>

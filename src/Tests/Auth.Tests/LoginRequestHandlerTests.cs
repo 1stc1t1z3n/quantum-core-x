@@ -21,6 +21,7 @@ public class LoginRequestHandlerTests
     private const string WRONG = "Errada-456";
     private static readonly Guid AccountId = Guid.Parse("4d7c5f61-2a3b-4f0e-9c1d-6e8a7b9c0d12");
     private static readonly string AccountTokenKey = $"account:token:{AccountId}";
+    private static readonly string AccountFailures = $"login:failed:account:{AccountId}";
     private static readonly IPAddress Attacker = IPAddress.Parse("198.51.100.7");
     private static readonly IPAddress Victim = IPAddress.Parse("203.0.113.9");
 
@@ -124,21 +125,42 @@ public class LoginRequestHandlerTests
     }
 
     /// <summary>
-    /// Locking an account takes the failures of several IPs (30, from at least 3 at 10 each): one attacker alone
-    /// cannot keep its owner out. The owner's right password clears the account's count before that.
+    /// Locking an account takes the failures of several IPs (30, from at least 3 at 10 each), and the owner's right
+    /// password clears the count before that. Once locked, only the IPs with failures are refused on it: a clean IP
+    /// still has its password checked, so the owner gets in, and a wrong guess from it makes it one of them.
     /// </summary>
     [Fact]
-    public async Task WrongPasswords_ForOneAccount_FromSeveralIps_LockIt_AndTheRightOneClearsThemAsync()
+    public async Task LockedAccount_RefusesTheIpsWithFailures_AndLetsTheOwnerInFromACleanOneAsync()
     {
         await FailFromIpsAsync(_limits.MaxLoginFailuresPerAccount - 1, 1);
         (await LoginAsync(Connection(Victim))).Should().BeNull("one short of the limit");
-        (await _shared.ExistsAsync($"login:failed:account:{AccountId}")).Should().Be(0, "the right password cleared it");
+        (await _shared.ExistsAsync(AccountFailures)).Should().Be(0, "the right password cleared it");
+        await _shared.DelAsync(AccountTokenKey); // that session ended
 
         await FailFromIpsAsync(_limits.MaxLoginFailuresPerAccount, 100);
+        _log.Lines.Should().ContainSingle(l => l.Contains($"Logins for {USERNAME} refused"));
+
+        (await LoginAsync(Connection(IPAddress.Parse("192.0.2.100")))).Should().Be("BLOCK", "an IP that guessed");
+        var newGuesser = IPAddress.Parse("198.51.100.50");
+        (await LoginAsync(Connection(newGuesser), password: WRONG)).Should().Be("WRONGPWD", "a clean IP is checked");
+        (await LoginAsync(Connection(newGuesser))).Should().Be("BLOCK", "its guess made it one that guessed");
+
+        (await LoginAsync(Connection(Victim))).Should().BeNull("the owner, from a clean IP");
+        (await _shared.ExistsAsync(AccountFailures)).Should().Be(0);
+        _limits.MaxLoginFailuresPerAccount.Should().BeGreaterThan(_limits.MaxLoginFailuresPerIp * 2);
+    }
+
+    /// <summary>Without the per-IP count there is no clean IP to tell apart: a locked account refuses everyone</summary>
+    [Fact]
+    public async Task LockedAccount_WithoutThePerIpLimit_RefusesEveryoneAsync()
+    {
+        _limits.MaxLoginFailuresPerIp = 0;
+        for (var i = 0; i < _limits.MaxLoginFailuresPerAccount; i++)
+        {
+            await LoginAsync(Connection(Attacker), password: WRONG);
+        }
 
         (await LoginAsync(Connection(Victim))).Should().Be("BLOCK");
-        _log.Lines.Should().ContainSingle(l => l.Contains($"Logins for {USERNAME} refused"));
-        _limits.MaxLoginFailuresPerAccount.Should().BeGreaterThan(_limits.MaxLoginFailuresPerIp * 2);
     }
 
     /// <summary>The lock ends once <see cref="HostingOptions.LoginLockout"/> passes after the last failure</summary>
@@ -170,6 +192,17 @@ public class LoginRequestHandlerTests
         connection.DidNotReceiveWithAnyArgs().Close();
         (await _shared.KeysAsync("login:*")).Should().BeEmpty();
         (await LoginAsync(connection)).Should().BeNull();
+    }
+
+    /// <summary>A negative limit turned it off and a lockout of 0 deleted the counter at once: refused at start</summary>
+    [Fact]
+    public void LoginLimits_NegativeOrNoLockout_AreInvalid()
+    {
+        new HostingOptions().LoginLimitsAreValid.Should().BeTrue();
+        new HostingOptions { MaxLoginFailuresPerIp = -1 }.LoginLimitsAreValid.Should().BeFalse();
+        new HostingOptions { MaxLoginFailuresPerAccount = -1 }.LoginLimitsAreValid.Should().BeFalse();
+        new HostingOptions { MaxLoginFailuresPerConnection = -1 }.LoginLimitsAreValid.Should().BeFalse();
+        new HostingOptions { LoginLockout = TimeSpan.Zero }.LoginLimitsAreValid.Should().BeFalse();
     }
 
     /// <summary>SEC-10: the password never reaches the log, at any level</summary>

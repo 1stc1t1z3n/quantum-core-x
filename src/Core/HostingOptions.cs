@@ -42,4 +42,11 @@ public class HostingOptions
     /// <summary>S2-09: a login lock ends this long after the last failure that counted (the logins refused while
     /// locked do not count)</summary>
     public TimeSpan LoginLockout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The login limits are not negative and the lockout is above 0 (a PEXPIRE of 0 deletes the counter)</summary>
+    public bool LoginLimitsAreValid => MaxLoginFailuresPerConnection >= 0 && MaxLoginFailuresPerIp >= 0 &&
+                                       MaxLoginFailuresPerAccount >= 0 && LoginLockout > TimeSpan.Zero;
+
+    public const string LoginLimitsError =
+        "Hosting:MaxLoginFailuresPerConnection, PerIp and PerAccount cannot be negative and Hosting:LoginLockout must be above 0";
 }

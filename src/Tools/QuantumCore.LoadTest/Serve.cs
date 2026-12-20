@@ -43,13 +43,13 @@ internal static class Serve
         {
             opts.Port = gamePort;
             opts.MaxConnectionsPerIp = 0;
-            opts.MaxLoginFailuresPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 10_000; // counted, never reached
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
-            opts.MaxLoginFailuresPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 10_000; // counted, never reached
         });
         builder.Logging.AddProvider(logs);
         using var host = builder.Build();

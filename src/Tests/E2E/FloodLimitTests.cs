@@ -77,46 +77,70 @@ public sealed class FloodLimitTests
     }
 
     /// <summary>
-    /// SEC-38: 30 lines in under a second, then 30 <c>/stat st</c>: 10 of each pass and the rest is dropped (the
-    /// stat points spent show it); of 5 shouts in a row only the first; the connection stays open
+    /// SEC-38, as the original: the 10th line in 5 s closes the connection (CHAT_HACK), after 9 went out
     /// </summary>
     [Fact]
-    public async Task ChatFlood_PassesTheLimitPerWindow_AndOneShoutIn15SecondsAsync()
+    public async Task ChatFlood_TheTenthLineIn5Seconds_ClosesTheConnectionAsync()
     {
         var ct = TestContext.Current.CancellationToken;
         var chat = new ChatOptions();
         await using var server = new TestServer
         {
-            GameSettings = opts => opts.Chat.MessagesPerWindow = chat.MessagesPerWindow,
+            GameSettings = opts => opts.Chat.FloodLinesPerWindow = chat.FloodLinesPerWindow,
         };
         await server.InitializeAsync();
         var (bot, _) = await server.EnterGameAsync("inundar", "Inunda", ct);
         await using var __ = bot;
-        var window = TimeSpan.FromSeconds(chat.WindowSeconds) + TimeSpan.FromMilliseconds(300);
+        var (listener, _) = await server.EnterGameAsync("ouvir", "Ouvinte", ct);
+        await using var ___ = listener;
 
         for (var i = 1; i <= 30; i++) await bot.ChatAsync($"linha {i}", ct);
-        await Task.Delay(window, ct);
-        await bot.SyncAsync(ct);
-        Received(bot, ChatMessageType.NORMAL, "Inunda: linha ").Should().Be(chat.MessagesPerWindow);
 
-        var player = server.Player("Inunda");
-        player.AddPoint(EPoint.STATUS_POINTS, 30);
-        await Task.Delay(window, ct);
-        for (var i = 0; i < 30; i++) await bot.ChatAsync("/stat st", ct);
-        await Task.Delay(window, ct);
-        await bot.SyncAsync(ct);
-        player.GetPoint(EPoint.STATUS_POINTS).Should().Be(30u - (uint)chat.MessagesPerWindow, "the commands count too");
-
-        await Task.Delay(window, ct);
-        for (var i = 0; i < 5; i++)
-        {
-            await bot.SendAsync(new ChatIncoming { MessageType = ChatMessageType.SHOUT, Message = "grito" }, ct);
-        }
-
-        await bot.SyncAsync(ct);
-        Received(bot, ChatMessageType.SHOUT, "Inunda: grito").Should().Be(1, "the next waits 15 s");
-        server.Logs.Should().NotContain(m => m.Contains("chat flood"), "dropped, not closed");
+        var closed = () => bot.WaitForAsync<object>(_ => false, Client.DefaultTimeout, ct);
+        await closed.Should().ThrowAsync<IOException>();
+        await listener.SyncAsync(ct); // its own line, after the 9 it was sent
+        Received(listener, ChatMessageType.NORMAL, "Inunda: linha ").Should().Be(chat.FloodLinesPerWindow - 1,
+            "the player next to the flooder sees the 9 that went out");
+        server.Logs.Should().Contain(m => m.Contains("Closing the connection of Inunda: chat flood"));
     }
+
+    /// <summary>
+    /// SEC-38, as the original: the commands do not count (30 <c>/stat st</c> all spend a point); a shout needs level
+    /// 15, with the original's message, and of 5 in a row only the first goes out
+    /// </summary>
+    [Fact]
+    public async Task Commands_DoNotCount_AndAShoutNeedsLevel15_ThenWaits15SecondsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chat = new ChatOptions();
+        await using var server = new TestServer
+        {
+            GameSettings = opts => opts.Chat.FloodLinesPerWindow = chat.FloodLinesPerWindow,
+        };
+        await server.InitializeAsync();
+        var (bot, _) = await server.EnterGameAsync("gritar", "Grita", ct);
+        await using var __ = bot;
+        var player = server.Player("Grita");
+
+        player.AddPoint(EPoint.STATUS_POINTS, 30);
+        for (var i = 0; i < 30; i++) await bot.ChatAsync("/stat st", ct);
+        await bot.SyncAsync(ct);
+        player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0u, "every command ran");
+
+        await ShoutAsync(bot, ct);
+        await bot.WaitForAsync<ChatOutcoming>(m => m.MessageType == ChatMessageType.INFO &&
+                                                   m.Message == "Precisas de ser nível 15 para poderes usar o Chamar.",
+            Client.DefaultTimeout, ct);
+
+        player.Player.Level = 15;
+        for (var i = 0; i < 5; i++) await ShoutAsync(bot, ct);
+        await bot.SyncAsync(ct);
+        Received(bot, ChatMessageType.SHOUT, "Grita: grito").Should().Be(1, "the next waits 15 s");
+        server.Logs.Should().NotContain(m => m.Contains("chat flood"), "2 syncs and 6 shouts: 8 lines");
+    }
+
+    private static Task ShoutAsync(Client bot, CancellationToken ct) =>
+        bot.SendAsync(new ChatIncoming { MessageType = ChatMessageType.SHOUT, Message = "grito" }, ct);
 
     private static int Received(Client bot, ChatMessageType type, string start) =>
         bot.PacketLog.Count(e => !e.Sent && e.Packet is ChatOutcoming c && c.MessageType == type &&

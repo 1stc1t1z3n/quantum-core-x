@@ -42,20 +42,22 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             return;
         }
 
-        // S2-10: every line counts, the commands too
+        var text = PlayerText.Clean(ctx.Packet.Message);
+        if (ctx.Packet.MessageType == ChatMessageType.NORMAL && text.StartsWith('/'))
+        {
+            await _commandManager.HandleAsync(ctx.Connection, text);
+            return;
+        }
+
+        // S2-10: the lines count after the commands, as the original's CHAT_HACK counter, the empty ones too
         var entity = ctx.Connection.Player as PlayerEntity;
         if (entity is not null && !entity.AllowChat()) return;
 
-        var text = PlayerText.Clean(ctx.Packet.Message);
         if (string.IsNullOrWhiteSpace(text)) return; // only control characters (or spaces): nothing to say
 
         if (ctx.Packet.MessageType == ChatMessageType.NORMAL)
         {
-            if (text.StartsWith('/'))
-            {
-                await _commandManager.HandleAsync(ctx.Connection, text);
-            }
-            else if (await PaidAsync(ctx.Connection.Player, text))
+            if (await PaidAsync(ctx.Connection.Player, text))
             {
                 var message = ctx.Connection.Player.Name + ": " + text;
 
@@ -63,7 +65,7 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             }
         }
 
-        // The cooldown before the prisms: the original takes them for a shout it then drops
+        // The level and the cooldown before the prisms: the original takes them for a shout it then refuses
         if (ctx.Packet.MessageType == ChatMessageType.SHOUT && entity?.CanShout() != false &&
             await PaidAsync(ctx.Connection.Player, text))
         {

@@ -61,6 +61,10 @@ Section: `Game:Battle`
 |---|---|---|---|---|---|
 |`MobDamageRate`|`int`|`100`|`false`|`150`|Percent of every monster hit on a player, applied first in the attack bonus, before the element resistance. Same as the original's `mob_dam` event flag: change it for an event; a configuration reload applies at once. Cannot be negative: the start fails, and a reload with a negative value is refused with a warning, keeping the previous rate|
 |`ElementApplyCap`|`int`|`20`|`false`|`15`|Highest element apply (attack bonus against an element, applies 94 to 99, or one of the six element resistances) an item proto should have. At startup, each proto above it logs one warning. The original's protos go up to 10. Cannot be negative|
+|`RefusedAttacksToKick`|`int`|`10`|`false`|`20`|normal hits refused as out of reach by more than `AttackAbuseMargin` that close the connection, on the movement's abuse counter: each is worth 1/this of what closes it, and the counter loses a correction's worth every 10 s. Above `0`|
+|`AttackAbuseMargin`|`int`|`500`|`false`|`300`|how far past the reach of a normal hit (300, or 115 % of a melee monster's range) a refused hit starts to count as abuse. Closer it is only dropped, as the original's VICTIM_FAR: a target that ran off while the client lags lands there. Cannot be negative|
+|`FastAttacksToKick`|`int`|`50`|`false`|`100`, `0`|hits refused as too fast (the original's IS_SPEED_HACK) that close the connection, on the movement's abuse counter: each is worth 1/this of what closes it. 50, as the original's SPEEDHACK_LIMIT_COUNT. `0`: never closes it, only logs a warning every 50 such hits, as the original's European locales|
+|`SpeedHackLimitBonus`|`int`|`80`|`false`|`100`|the original's SPEEDHACK_LIMIT_BONUS: the limit between two hits is the fastest combo step × 100 / (3 × this + the attack speed). Higher is looser. 1 to 10000000|
 
 ### Chat
 
@@ -68,10 +72,12 @@ Section: `Game:Chat`
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
-|`MessagesPerWindow`|`int`|`10`|`false`|`9`, `0`|chat lines, shouts, whispers and commands (`/stat st` too) a player may send in `WindowSeconds`; the rest is dropped without closing the connection. The original counts 10 lines in 5 s (not the commands or whispers) and disconnects at the 10th; `9` with `WindowSeconds` `5` is its limit without the disconnect. `0`: no limit|
-|`WindowSeconds`|`int`|`1`|`false`|`5`|the window of `MessagesPerWindow`. Above `0`|
-|`ShoutCooldownSeconds`|`int`|`15`|`false`|`30`, `0`|seconds between two shouts of a player, as the original; one sooner is dropped before it takes any prism. `0`: none|
-|`DroppedMessagesToKick`|`int`|`100`|`false`|`50`|dropped lines count on the movement's abuse counter, with the refused moves and attacks: each is worth 1/this of what closes the connection, and the counter loses a correction's worth every 10 s. A flood that goes on (a bot) is closed, a few seconds of one is not. Above `0`|
+|`FloodLinesPerWindow`|`int`|`10`|`false`|`10`, `0`|the chat line (normal or shout) or whisper that makes this many in `WindowSeconds` is a flood: it and the next ones in the window are dropped, and `FloodAction` says what else happens. As the original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands (`/stat st` and the others) do not count, as there. `0`: no limit|
+|`WindowSeconds`|`int`|`5`|`false`|`5`, `1`|the window of `FloodLinesPerWindow`, the original's 5. Above `0`|
+|`FloodAction`|`ChatFloodAction`|`Disconnect`|`false`|`Disconnect`, `Drop`|`Disconnect`: the flooding line closes the connection, as the original. `Drop`, the alternative that throws out nobody who types too fast: the lines are only dropped and count on the abuse counter (`DroppedMessagesToKick`)|
+|`DroppedMessagesToKick`|`int`|`100`|`false`|`50`|with `Drop` only: dropped lines count on the movement's abuse counter, with the refused moves and attacks; each is worth 1/this of what closes the connection, and the counter loses a correction's worth every 10 s. A flood that goes on (a bot) is closed, a few seconds of one is not. Above `0`|
+|`ShoutCooldownSeconds`|`int`|`15`|`false`|`30`, `0`|seconds between two shouts of a player, as the original; one sooner is dropped silently, before it takes any prism. `0`: none|
+|`ShoutMinLevel`|`int`|`15`|`false`|`3`, `0`|level a player needs to shout, as the original (15; 3 without a locale). Below, the original's message: "Precisas de ser nível 15 para poderes usar o Chamar." `0`: any level|
 
 ## Jobs
 

@@ -61,7 +61,8 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
     {
         var limits = _hosting.Get(HostingOptions.MODE_AUTH);
         var ipKey = LoginFailures.IpKey(ctx.Connection.RemoteIpAddress);
-        if (await LoginFailures.IsLockedAsync(_cacheManager.Shared, ipKey, limits.MaxLoginFailuresPerIp))
+        var ipFailures = await LoginFailures.FailuresAsync(_cacheManager.Shared, ipKey, limits.MaxLoginFailuresPerIp);
+        if (limits.MaxLoginFailuresPerIp > 0 && ipFailures >= limits.MaxLoginFailuresPerIp)
         {
             Refuse(ctx, limits);
             return;
@@ -80,7 +81,13 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
         }
 
         var accountKey = LoginFailures.AccountKey(account.Id);
-        if (await LoginFailures.IsLockedAsync(_cacheManager.Shared, accountKey, limits.MaxLoginFailuresPerAccount))
+        // A locked account still lets in an IP without failures (when they are counted per IP): its owner gets in
+        // from where nobody guessed, and a guess from a new IP counts there, so that IP is refused from then on. A
+        // distributed attack keeps one guess per IP per lock, and cannot keep the owner out.
+        if (limits.MaxLoginFailuresPerAccount > 0 &&
+            (ipFailures > 0 || limits.MaxLoginFailuresPerIp <= 0) &&
+            await LoginFailures.FailuresAsync(_cacheManager.Shared, accountKey, limits.MaxLoginFailuresPerAccount) >=
+            limits.MaxLoginFailuresPerAccount)
         {
             Refuse(ctx, limits);
             return;

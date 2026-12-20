@@ -83,24 +83,42 @@ public class BattleOptions
 public class ChatOptions
 {
     /// <summary>
-    /// Chat lines, shouts, whispers and commands a player may send in <see cref="WindowSeconds"/>; the rest is
-    /// dropped without closing the connection. The original counts 10 lines in 5 s (not the commands, nor the
-    /// whispers) and disconnects at the 10th. 0: no limit
+    /// The chat line (normal or shout) or whisper that makes this many in <see cref="WindowSeconds"/> is a flood:
+    /// it and the next ones in the window are dropped, and <see cref="FloodAction"/> says what else happens. The
+    /// original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands do not count, as there. 0: no limit
     /// </summary>
-    public int MessagesPerWindow { get; set; } = 10;
+    public int FloodLinesPerWindow { get; set; } = 10;
 
-    /// <summary>The window of <see cref="MessagesPerWindow"/>, in seconds</summary>
-    public int WindowSeconds { get; set; } = 1;
+    /// <summary>The window of <see cref="FloodLinesPerWindow"/>, in seconds (the original's 5)</summary>
+    public int WindowSeconds { get; set; } = 5;
+
+    public ChatFloodAction FloodAction { get; set; } = ChatFloodAction.Disconnect;
+
+    /// <summary>
+    /// With <see cref="ChatFloodAction.Drop"/>: the dropped lines count on the movement's abuse counter (S2-04),
+    /// each worth 1/this of what closes the connection, and the counter loses a correction's worth every 10 s. A
+    /// flood that goes on (a bot) closes it; a few seconds of one, a player holding Enter, does not.
+    /// </summary>
+    public int DroppedMessagesToKick { get; set; } = 100;
 
     /// <summary>Seconds between two shouts of a player, the original's 15; one sooner is dropped, as there. 0: none</summary>
     public int ShoutCooldownSeconds { get; set; } = 15;
 
+    /// <summary>Level a player needs to shout, the original's 15 (3 without a locale); below, its message. 0: any</summary>
+    public int ShoutMinLevel { get; set; } = 15;
+}
+
+/// <summary>S2-10: what a chat flood does besides dropping the line</summary>
+public enum ChatFloodAction
+{
+    /// <summary>Closes the connection at the first flooding line, as the original (CHAT_HACK)</summary>
+    Disconnect,
+
     /// <summary>
-    /// Dropped lines on the movement's abuse counter (S2-04): each is worth 1/this of what closes the connection,
-    /// and the counter loses a correction's worth every 10 s. A flood that goes on (a bot) closes it; a few seconds
-    /// of one, a player holding Enter, does not.
+    /// Only drops the lines and counts them as abuse (<see cref="ChatOptions.DroppedMessagesToKick"/>): an
+    /// alternative that does not throw out a player who types too fast
     /// </summary>
-    public int DroppedMessagesToKick { get; set; } = 100;
+    Drop,
 }
 
 public class GuildOptions

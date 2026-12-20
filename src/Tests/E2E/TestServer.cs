@@ -219,20 +219,21 @@ public sealed class TestServer : IAsyncLifetime
         {
             opts.Port = gamePort;
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
-            opts.MaxLoginFailuresPerIp = 0; // and the refused TokenLogins of some tests count on it
+            // and the refused TokenLogins of some tests count on it: a limit no test reaches, so the count still runs
+            opts.MaxLoginFailuresPerIp = 10_000;
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
-            opts.MaxLoginFailuresPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 10_000;
             Hosting(HostingOptions.MODE_AUTH, opts);
         });
         builder.Services.Configure<GameOptions>(opts =>
         {
-            // SyncAsync's line and the GM commands come faster than anyone types; a test that wants it sets it
-            opts.Chat.MessagesPerWindow = 0;
+            // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
+            opts.Chat.FloodLinesPerWindow = 10_000;
             GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
