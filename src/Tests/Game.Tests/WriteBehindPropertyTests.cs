@@ -147,6 +147,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Bonus(int Item, int Target) : Op; // an add or change bonus item on a single (F2-17)
     private sealed record Equip(int Index) : Op; // use a single: put on, swap with the worn one, or take off // a bonus change (scroll), saved like the game saves
     private sealed record Take(int Index, byte Count) : Op; // a quest takes part or all of a stack
+    private sealed record Destroy(int Index) : Op; // the client destroys an item, worn or in the bag (ItemDestroy)
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
@@ -164,6 +165,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Socket(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Bonus(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
+        (1, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
         (1, Gen.Const<Op>(new Crash())));
@@ -172,9 +174,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (12, GameOp),
         (1, Gen.Int[1, 6].Select(x => (Op)new DatabaseFails(x))));
 
-    // What undoes itself in memory when the database refuses it (stones and bonus items, the gold drop, a whole take),
-    // around short failures, from a bag with a single, a stone and both bonus items: the mix above refuses a stone
-    // or a bonus item about once in 200 samples
+    // What undoes itself in memory when the database refuses it (stones and bonus items, the gold drop, a whole take,
+    // a destroy), around short failures, from a bag with a single, a stone and both bonus items: the mix above
+    // refuses a stone or a bonus item about once in 200 samples
     private static readonly Op[] Bag = [new Buy(0), new Buy(2), new Buy(3), new Buy(4), new Flush()];
 
     private static Gen<Op> RefusedInMemory => Gen.Frequency<Op>(
@@ -184,6 +186,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (i, t) => (Op)new Bonus(i, t))),
         (3, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
+        (2, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
         (1, Gen.Const<Op>(new Flush())),
         (3, Gen.Int[1, 3].Select(x => (Op)new DatabaseFails(x))));
 
@@ -275,6 +278,12 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task TakeWholeRefused_ItemBack_MemoryIsTheDatabase() =>
         RunAsync([new Buy(0), new Flush(), new DatabaseFails(1), new Take(0, 1)], memoryIsTheDatabase: true);
+
+    // The client destroys an item the database refuses to delete: it left the inventory anyway (the row was still
+    // there, so it came back at the next login and its slot was free for another item meanwhile)
+    [Fact]
+    public Task DestroyRefused_ItemStays_MemoryIsTheDatabase() =>
+        RunAsync([new Buy(0), new Flush(), new DatabaseFails(1), new Destroy(0)], memoryIsTheDatabase: true);
 
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
@@ -451,6 +460,12 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             case Take take when Item(take.Index) is { } item:
                 await session.TakeItemAsync(item, take.Count);
                 break;
+            case Destroy destroy when Worn(session).Concat(items).ToArray() is { Length: > 0 } all:
+                var (window, position) = session.ToClientItemPosition(all[destroy.Index % all.Length].Window,
+                    all[destroy.Index % all.Length].Position);
+                await new ItemDestroyHandler().ExecuteAsync(new GamePacketContext<ItemDestroy>(
+                    new ItemDestroy { Window = window, Position = position }, session.Connection));
+                break;
             case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
                 item.Sockets[1] = enchant.Value; // never the open socket 2, where a stone goes
                 item.Attributes[6] = new ItemAttribute(7, enchant.Value);
@@ -520,8 +535,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 Bonus => [(0L, 0L, 0L, 0L), (0L, 0L, 0L, -1L)], // refused, or one used (worked or not)
                 // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
                 // the quest gives nothing back here: it only takes (a whole single with its stones, a stone, or 1-5 of a
-                // stack)
-                Take => [(0L, 0L, 0L, 0L), (0L, -1L, 0L, 0L), (0L, -1L, 0L, -1L), (0L, -1L, 0L, -2L), (0L, -1L, 0L, -3L),
+                // stack); a destroyed item goes whole
+                Take or Destroy => [(0L, 0L, 0L, 0L), (0L, -1L, 0L, 0L), (0L, -1L, 0L, -1L), (0L, -1L, 0L, -2L), (0L, -1L, 0L, -3L),
                     (0L, 0L, 0L, -1L), (0L, 0L, -1L, 0L), (0L, 0L, -2L, 0L), (0L, 0L, -3L, 0L), (0L, 0L, -4L, 0L),
                     (0L, 0L, -5L, 0L)],
                 // a single sold goes with the stones in its sockets (up to 3)

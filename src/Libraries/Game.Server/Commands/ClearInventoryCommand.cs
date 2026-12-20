@@ -9,15 +9,6 @@ namespace QuantumCore.Game.Commands;
 [Command("ipurge", "Clears inventory and equipped items")]
 public class ClearInventoryCommand : ICommandHandler
 {
-    private readonly ICacheManager _cacheManager;
-    private readonly IItemRepository _itemRepository;
-
-    public ClearInventoryCommand(ICacheManager cacheManager, IItemRepository itemRepository)
-    {
-        _cacheManager = cacheManager;
-        _itemRepository = itemRepository;
-    }
-
     public async Task ExecuteAsync(CommandContext ctx)
     {
         var items = ctx.Player.Inventory.Items
@@ -35,9 +26,7 @@ public class ClearInventoryCommand : ICommandHandler
             .ToArray();
         foreach (var item in items)
         {
-            ctx.Player.RemoveItem(item);
-            ctx.Player.SendRemoveItem(item.Window, (ushort)item.Position);
-            await item.DestroyAsync(_cacheManager, _itemRepository);
+            await ctx.Player.DestroyItemAsync(item); // the row first: a refused one stays, in memory too
         }
 
         ctx.Player.SendInventory();
