@@ -110,4 +110,59 @@ public class QuestEventTests
         b.Connection.DidNotReceive().Send(Arg.Any<QuestScript>());
         a.CurrentQuest.Should().BeSameAs(a.Quests[typeof(TestQuest).FullName!]);
     }
+
+    [Fact]
+    public void Answer_OptionNotOffered_IsIgnored()
+    {
+        var quests = Quests();
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        var dialog = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99); // TestQuest offers 2 options
+
+        player.CurrentQuest!.Answer(2).Should().BeFalse("only options 0 and 1 were offered");
+        player.CurrentQuest.Answer(250).Should().BeFalse();
+        dialog.IsCompleted.Should().BeFalse();
+
+        player.CurrentQuest.Answer(1).Should().BeTrue();
+        dialog.IsCompletedSuccessfully.Should().BeTrue();
+        // a second answer (double click, or forged) must not throw on the completed choice
+        player.CurrentQuest.Answer(0).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(251)]
+    [InlineData(254)]
+    [InlineData(255)]
+    public void Answer_Above250_IsContinueLikeTheOriginal(byte answer)
+    {
+        var quests = Quests();
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        var dialog = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99); // a [NEXT] page, then a choice
+
+        // the original's ScriptAnswer: every answer above 250 is "continue", never an option
+        player.CurrentQuest!.Answer(answer).Should().BeTrue();
+        dialog.IsCompleted.Should().BeFalse("the choice still waits for an option");
+    }
+
+    [Fact]
+    public async Task NpcMenu_AnswerOutOfRange_IsIgnoredInsteadOfThrowingAsync()
+    {
+        // Two events on one NPC: GameEventManager asks which one with InternalQuest, then runs events[selected]
+        var npc = 4_100_000_000u;
+        var ran = new List<string>();
+        GameEventManager.RegisterNpcClickEvent("a", npc, (_, _) => { ran.Add("a"); return Task.CompletedTask; });
+        GameEventManager.RegisterNpcClickEvent("b", npc, (_, _) => { ran.Add("b"); return Task.CompletedTask; });
+        var player = Player(1);
+        var menu = new InternalQuest(new QuantumCore.API.Core.Models.QuestState(), player);
+        player.GetQuestInstance<InternalQuest>().Returns(menu);
+
+        var click = GameEventManager.OnNpcClickAsync(npc, player, 99);
+        menu.Answer(7).Should().BeFalse();
+        click.IsFaulted.Should().BeFalse("events[7] does not exist");
+
+        menu.Answer(1).Should().BeTrue();
+        await click;
+        ran.Should().Equal("b");
+    }
 }
