@@ -194,6 +194,16 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     public Task SwapRefused_BothBack_MemoryIsTheDatabase() =>
         RunAsync([new Buy(0), new Buy(0), new Equip(0), new DatabaseFails(1), new Equip(1)], memoryIsTheDatabase: true);
 
+    // Found by the test above (seed ca2eh6wcGcya, shrunk): after a dead letter the swap (Equip 7) is discarded,
+    // but SetAsync had already cached both weapons at their new slots (a unit is cached before its commit). The
+    // next login read the cache: memory had the swap the database never got.
+    [Fact]
+    public Task SwapDiscardedAfterADeadLetter_LoginReadsTheDatabase() =>
+        RunAsync([new Pickup(26), new Enchant(20, -384), new DatabaseFails(2), new Move(30, 39), new Buy(0),
+            new DatabaseFails(1), new Buy(1), new Buy(0), new Drop(4, 3), new Buy(0), new DropGold(25), new Equip(24),
+            new DatabaseFails(6), new DatabaseFails(5), new Drop(13, 1), new Drop(14, 4), new Enchant(8, -172),
+            new Enchant(1, -62), new Equip(7)]);
+
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
     /// <param name="memoryIsTheDatabase">also check, when a failure ends, that memory before the relogin is what
