@@ -1492,6 +1492,8 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
             new ItemMove { FromWindow = window, FromPosition = position, ToWindow = WindowType.INVENTORY, ToPosition = 40 },
             _connection), TestContext.Current.CancellationToken);
         await _player.DropItemAsync(weapon, 1);
+        await new ItemDestroyHandler().ExecuteAsync(new GamePacketContext<ItemDestroy>(
+            new ItemDestroy { Window = window, Position = position }, _connection), TestContext.Current.CancellationToken);
 
         _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(weapon);
         (await RowAsync(weapon)).Position.Should().Be(WeaponSlot);
