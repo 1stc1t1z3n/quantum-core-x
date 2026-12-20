@@ -38,6 +38,7 @@ using QuantumCore.Game.Skills;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Networking;
+using QuantumCore.Game;
 
 // cannot cast MockedGameConnection to IGameConnection ???
 #pragma warning disable CS8602
@@ -488,6 +489,32 @@ public class CommandTests : IAsyncLifetime
 
         Assert.Equal((int)(_player.Map.Position.X + 11 * 100), _player.PositionX);
         Assert.Equal((int)(_player.Map.Position.Y + 27 * 100), _player.PositionY);
+    }
+
+    [Fact]
+    public async Task GotoCommand_WithTheTickRunning_PlacesThePlayerOnTheTickAsync()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // spawn entities
+        _player.Move((int)(Map.MAP_UNIT * 10), (int)(Map.MAP_UNIT * 26));
+        var simulation = _services.GetRequiredService<SimulationThread>();
+        var tick = new Thread(simulation.Enter); // S1-60: a tick runs on another thread
+        tick.Start();
+        tick.Join();
+        try
+        {
+            await _commandManager.HandleAsync(_connection, "/goto 11 27");
+
+            _player.PositionX.Should().Be((int)(10 * Map.MAP_UNIT), "only the tick moves the player");
+            world.Update(Tick());
+            _player.PositionX.Should().Be((int)(_player.Map!.Position.X + 11 * 100));
+            _player.PositionY.Should().Be((int)(_player.Map.Position.Y + 27 * 100));
+        }
+        finally
+        {
+            simulation.Exit();
+        }
     }
 
     [Fact]

@@ -10,6 +10,9 @@ using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore.Game.PacketHandlers.Game;
+using QuantumCore.Game.World.Entities;
 
 #pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
 
@@ -25,6 +28,8 @@ public class World : IWorld
     // lock and the VID is an Interlocked counter; S1-60 moves the handlers into the tick and the lock can go
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _playersLock = new();
+    private readonly List<IPlayerEntity> _drained = new(); // tick only: the players whose queue this tick runs
+    private ILogger? _moveLogger;
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
 
@@ -192,10 +197,33 @@ public class World : IWorld
     {
         // HookManager.Instance.CallHook<IHookWorldUpdate>(ctx);
 
+        DrainPlayerInboxes();
+
         foreach (var map in _maps.Values)
         {
             map.Update(ctx);
         }
+    }
+
+    /// <summary>
+    /// S1-60 (ADR-001 step 1): first in the tick, the moves and placements the connections queued. The players are
+    /// copied out of the lock first: EnterGame and logout still take it on the connection threads.
+    /// </summary>
+    private void DrainPlayerInboxes()
+    {
+        lock (_playersLock)
+        {
+            foreach (var player in _players.Values) _drained.Add(player);
+        }
+
+        _moveLogger ??= _serviceProvider.GetService<ILogger<CharacterMoveHandler>>() ??
+                        (ILogger)NullLogger.Instance;
+        foreach (var player in _drained)
+        {
+            if (player is PlayerEntity entity) entity.DrainInbox(_moveLogger);
+        }
+
+        _drained.Clear();
     }
 
     public IMap? GetMapAt(uint x, uint y)

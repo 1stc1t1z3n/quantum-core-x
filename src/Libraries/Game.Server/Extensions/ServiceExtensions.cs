@@ -66,6 +66,7 @@ public static class ServiceExtensions
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();
         services.AddSingleton<EventSystem>();
+        services.AddSingleton<SimulationThread>();
         // the game's dice (drops, damage, mob AI, spawns): crypto backed, thread safe and allocation free, as the
         // static CoreRandom calls it replaces; tests register a seeded Random before this (S1-81)
         services.TryAddSingleton<Random>(SecureRandom.Instance);

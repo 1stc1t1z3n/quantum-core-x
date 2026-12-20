@@ -27,6 +27,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Skills;
+using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game.World.Entities;
 
@@ -229,6 +230,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal const double FALLBACK_RUN_ANIMATION_SPEED = 600;
     private bool _isDisposed;
+    private readonly SimulationThread? _simulation;
+
+    /// <summary>What this player's connection hands to the tick (S1-60)</summary>
+    internal PlayerInbox Inbox { get; } = new();
+
+    /// <summary>The tick runs: moves and placements of this player go through <see cref="Inbox"/></summary>
+    internal bool QueuesForTheTick => _simulation?.IsRunning == true;
 
     public PlayerEntity(PlayerData player, IGameConnection connection, IItemManager itemManager,
         IJobManager jobManager,
@@ -236,7 +244,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
         IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
-        : base(animationManager, world.GenerateVid(), movedFromOtherThreads: true)
+        : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
     {
         ArgumentNullException.ThrowIfNull(player);
@@ -273,6 +281,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         PositionX = player.PositionX;
         PositionY = player.PositionY;
         _movement = new MovementValidator(PositionX, PositionY);
+        _simulation = serviceProvider.GetService<SimulationThread>();
         QuickSlotBar = ActivatorUtilities.CreateInstance<QuickSlotBar>(_scope.ServiceProvider, this);
         Skills = ActivatorUtilities.CreateInstance<PlayerSkills>(_scope.ServiceProvider, this);
 
@@ -661,12 +670,59 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        // S1-60: the position is the tick's. Off the tick (a command, the restart) the placement waits for it,
+        // and the tick shows the character again there (the caller already showed it where it was)
+        if (QueuesForTheTick && !_simulation!.IsCurrent)
+        {
+            if (!Inbox.TryEnqueue(new PlayerInbox.Item(null, x, y)))
+            {
+                _logger.LogWarning("Placement of {Name} at ({X}, {Y}) dropped: its queue for the tick is full", Name,
+                    x, y);
+            }
+
+            return;
+        }
+
+        Place(x, y);
+    }
+
+    private void Place(int x, int y)
+    {
         PositionX = x;
         PositionY = y;
 
         // Reset movement info
         Stop();
         _movement.Reset(x, y);
+    }
+
+    /// <summary>
+    /// Tick only (S1-60): runs what the connection queued, in its order, then lets the read loop go on. A failing
+    /// item is dropped and the connection kept, as a failing handler (SEC-07).
+    /// </summary>
+    internal void DrainInbox(ILogger moveLogger)
+    {
+        while (Inbox.TryDequeue(out var item))
+        {
+            try
+            {
+                if (item.Move is { } move)
+                {
+                    CharacterMoveHandler.Apply(Connection, move, moveLogger);
+                }
+                else
+                {
+                    Place(item.X, item.Y);
+                    ShowAgain();
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Queued {Item} of {Name} failed", item.Move is null ? "placement" : "move", Name);
+            }
+        }
+
+        Inbox.SignalEmptied();
     }
 
     /// <summary>
@@ -719,7 +775,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Stop();
         PositionX = x;
         PositionY = y;
+        ShowAgain();
+    }
 
+    /// <summary>Shows the character again where it is, to itself and to the players around</summary>
+    private void ShowAgain()
+    {
         var remove = new RemoveCharacter { Vid = Vid };
         Connection.Send(remove);
         ShowEntity(Connection);
