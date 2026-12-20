@@ -8,6 +8,7 @@ using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Core.Event;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Persistence.Extensions;
@@ -44,6 +45,7 @@ public static class ServiceExtensions
         });
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
+        services.AddSingleton<EventSystem>();
         services.AddLoadable<IAnimationManager, AnimationManager>();
         services.AddLoadable<IChatManager, ChatManager>();
         services.AddLoadable<IItemManager, ItemManager>();

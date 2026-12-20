@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using EnumsNET;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
@@ -19,7 +20,7 @@ using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.World;
 
-public class Map : IMap
+public class Map : IMap, IMovementTerrain
 {
     public const uint MAP_UNIT = 25600;
     private const int SPAWN_BASE_OFFSET = 5;
@@ -50,6 +51,7 @@ public class Map : IMap
     private readonly ICacheManager _cacheManager;
     private readonly IWorld _world;
     private readonly ILogger _logger;
+    private readonly EventSystem _events;
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
@@ -73,6 +75,7 @@ public class Map : IMap
         _dropProvider = dropProvider;
         _server = server;
         _serviceProvider = serviceProvider;
+        _events = serviceProvider.GetRequiredService<EventSystem>();
         Name = name;
         Position = position;
         Width = width;
@@ -389,7 +392,7 @@ public class Map : IMap
         ArgumentNullException.ThrowIfNull(group);
         if (group.SpawnPoint is null) return;
 
-        EventSystem.EnqueueEvent(() =>
+        _events.EnqueueEvent(() =>
         {
             // TODO
             SpawnGroup(group);
@@ -407,6 +410,10 @@ public class Map : IMap
     {
         return _attributes?.GetAttributesAt(coords).HasAnyFlags(flags) ?? false;
     }
+
+    bool IMovementTerrain.IsWalkable(int x, int y) =>
+        IsPositionInside(x, y) &&
+        !IsAttr(new Coordinates((uint)x, (uint)y), EMapAttributes.BLOCK | EMapAttributes.OBJECT);
 
     public void SpawnEntity(IEntity entity)
     {

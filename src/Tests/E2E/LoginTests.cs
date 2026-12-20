@@ -16,7 +16,7 @@ public sealed class LoginTests(TestServer server) : IClassFixture<TestServer>
         var ct = TestContext.Current.CancellationToken;
         TestContext.Current.TestOutputHelper?.WriteLine($"server started in {server.StartupTime.TotalMilliseconds:0} ms");
 
-        var (bot, character) = await server.EnterNewCharacterAsync("lusitano", "Viriato", ct);
+        var (bot, character) = await server.EnterGameAsync("lusitano", "Viriato", ct);
         await using var _ = bot;
 
         // PID 1 is the seeded GM "Admin"; the bot must be a normal player

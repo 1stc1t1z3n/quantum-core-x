@@ -1,0 +1,85 @@
+using AwesomeAssertions;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
+using QuantumCore.Game.World.Entities;
+using QuantumCore.HeadlessClient;
+using Xunit;
+
+namespace E2E;
+
+public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
+{
+    private const int MaxHits = 300;
+
+    [Fact]
+    public async Task AttackMonster_DealsDamageAndKillGivesExperienceAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("cacador", "Cacador", ct);
+        await using var _ = bot;
+        var player = server.Player("Cacador");
+        var dog = await SpawnDogNextToAsync(bot, player, ct);
+
+        var first = await bot.AttackAsync(dog.Vid, ct);
+        first.Damage.Should().BePositive();
+        await bot.SyncAsync(ct);
+        dog.Health.Should().Be((int)dog.Proto.Hp - first.Damage);
+
+        await KillAsync(bot, dog, first.Damage, ct);
+
+        // the kill sends the new points; 15 XP of a level 1 dog at level 1
+        var points = await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.EXPERIENCE] > 0,
+            HeadlessClient.DefaultTimeout, ct);
+        var experience = points.Points[(int)EPoint.EXPERIENCE];
+        experience.Should().Be(dog.Proto.Experience);
+        player.GetPoint(EPoint.EXPERIENCE).Should().Be(experience);
+    }
+
+    /// <summary>
+    /// A dead monster stays on the map for 5 s (MonsterEntity.Update). Hitting it then must not give the XP again
+    /// (S1-44: <c>Entity.Damage</c> ignores dead entities).
+    /// </summary>
+    [Fact]
+    public async Task AttackDeadMonster_GivesNoExperienceAgainAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("necro", "Necro", ct);
+        await using var _ = bot;
+        var player = server.Player("Necro");
+        var dog = await SpawnDogNextToAsync(bot, player, ct);
+        await KillAsync(bot, dog, 0, ct);
+        await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.EXPERIENCE] > 0,
+            HeadlessClient.DefaultTimeout, ct);
+        var experience = player.GetPoint(EPoint.EXPERIENCE);
+
+        await bot.SendAsync(new Attack { Vid = dog.Vid }, ct);
+        await bot.SyncAsync(ct);
+
+        player.GetPoint(EPoint.EXPERIENCE).Should().Be(experience);
+    }
+
+    private async Task<MonsterEntity> SpawnDogNextToAsync(HeadlessClient bot, IPlayerEntity player,
+        CancellationToken ct)
+    {
+        var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
+        // it joins the map, and the attack handler can find it, on the next tick
+        await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+        return dog;
+    }
+
+    /// <summary>Hits until the damage adds up to the dog's HP, then waits for its death</summary>
+    private static async Task KillAsync(HeadlessClient bot, MonsterEntity dog, int damageSoFar,
+        CancellationToken ct)
+    {
+        for (var hits = 0; damageSoFar < dog.Proto.Hp; hits++)
+        {
+            hits.Should().BeLessThan(MaxHits);
+            damageSoFar += (await bot.AttackAsync(dog.Vid, ct)).Damage;
+        }
+
+        await bot.WaitForAsync<CharacterDead>(d => d.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+        dog.Dead.Should().BeTrue();
+    }
+}

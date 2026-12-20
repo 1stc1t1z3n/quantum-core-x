@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <RootNamespace>QuantumCore.LoadTest</RootNamespace>
+        <AssemblyName>QuantumCore.LoadTest</AssemblyName>
+        <!-- the "serve" child is this same exe hosting Single: same GC as Single (Web SDK default) -->
+        <ServerGarbageCollection>true</ServerGarbageCollection>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\Executables\Single\Single.csproj"/>
+        <ProjectReference Include="..\QuantumCore.HeadlessClient\QuantumCore.HeadlessClient.csproj"/>
+    </ItemGroup>
+
+</Project>

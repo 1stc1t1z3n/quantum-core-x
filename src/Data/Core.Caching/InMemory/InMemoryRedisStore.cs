@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -7,93 +6,110 @@ using QuantumCore.API;
 namespace QuantumCore.Caching.InMemory;
 
 /// <summary>
-/// Basic implementation of a in-memory equivalent of redis
+/// Basic implementation of a in-memory equivalent of redis. Safe to use from many threads: like Redis, each
+/// operation is atomic.
 /// </summary>
 public class InMemoryRedisStore : IRedisStore
 {
+    // ponytail: one lock for the whole store, like the single thread of Redis. A ConcurrentDictionary alone
+    // would not make INCR or "delete only if not expired" atomic. Per-key locks if this store ever runs in production.
+    private readonly Lock _lock = new();
     private readonly Dictionary<string, (object Value, DateTime? Expiry)> _dict = new();
     private readonly List<InMemoryRedisSubscriber> _subscribers = [];
 
+    /// <summary>Caller holds <see cref="_lock"/>. Drops the entry if it has expired.</summary>
+    private bool TryGetLive(string key, out (object Value, DateTime? Expiry) value)
+    {
+        if (!_dict.TryGetValue(key, out value))
+        {
+            return false;
+        }
+
+        if (value.Expiry is not null && value.Expiry < DateTime.UtcNow)
+        {
+            _dict.Remove(key);
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsLive((object Value, DateTime? Expiry) value) => value.Expiry is null || value.Expiry >= DateTime.UtcNow;
+
     public IRedisListWrapper<T> CreateList<T>(string name)
     {
-        if (_dict.TryGetValue(name, out var value))
+        lock (_lock)
         {
-            if (value.Expiry is not null && value.Expiry < DateTime.UtcNow)
-            {
-                _dict.Remove(name);
-            }
-            else
+            if (TryGetLive(name, out var value))
             {
                 Debug.Assert(value.Value.GetType().IsAssignableTo(typeof(IRedisListWrapper<T>)), "type mismatch");
                 return (IRedisListWrapper<T>)value.Value;
             }
-        }
 
-        var list = new InMemoryRedisListWrapper<T>();
-        _dict.Add(name, (list, null));
-        return list;
+            var list = new InMemoryRedisListWrapper<T>();
+            _dict.Add(name, (list, null));
+            return list;
+        }
     }
 
     public ValueTask<long> DelAsync(string key)
     {
-        // Like Redis: 0 when there was nothing (or only an expired entry) to delete
-        var deleted = _dict.Remove(key, out var value) && (value.Expiry is null || value.Expiry >= DateTime.UtcNow);
-        return ValueTask.FromResult(deleted ? 1L : 0L);
+        lock (_lock)
+        {
+            // Like Redis: 0 when there was nothing (or only an expired entry) to delete
+            var deleted = _dict.Remove(key, out var value) && IsLive(value);
+            return ValueTask.FromResult(deleted ? 1L : 0L);
+        }
     }
 
     public ValueTask<string> SetAsync(string key, object item)
     {
-        _dict[key] = (item, null);
+        lock (_lock)
+        {
+            _dict[key] = (item, null);
+        }
+
         return ValueTask.FromResult(key);
     }
 
     public ValueTask<T> GetAsync<T>(string key)
     {
-        if (_dict.TryGetValue(key, out var value))
+        lock (_lock)
         {
-            if (value.Expiry is not null && value.Expiry < DateTime.UtcNow)
-            {
-                _dict.Remove(key);
-                return default;
-            }
-
-            return ValueTask.FromResult((T)value.Value);
+            return TryGetLive(key, out var value) ? ValueTask.FromResult((T)value.Value) : default;
         }
-
-        return default;
     }
 
     public async ValueTask<long> ExistsAsync(string key)
     {
-        if (_dict.TryGetValue(key, out var value))
+        object found;
+        lock (_lock)
         {
-            if (value.Expiry is not null && value.Expiry < DateTime.UtcNow)
+            if (!TryGetLive(key, out var value))
             {
-                _dict.Remove(key);
                 return 0;
             }
 
-            if (value.Value is IRedisListWrapper enumerable && await enumerable.LenAsync() == 0)
-            {
-                // empty list equals no result
-                return 0;
-            }
-
-            return 1;
+            found = value.Value;
         }
 
-        return 0;
+        // empty list equals no result (the list has its own lock)
+        return found is IRedisListWrapper list && await list.LenAsync() == 0 ? 0 : 1;
     }
 
     public ValueTask<long> ExpireAsync(string key, TimeSpan seconds)
     {
-        if (_dict.TryGetValue(key, out var tuple))
+        lock (_lock)
         {
-            tuple.Expiry = DateTime.UtcNow + seconds;
-            _dict[key] = tuple;
-        }
+            // Like Redis: 0 when the key does not exist
+            if (!TryGetLive(key, out var tuple))
+            {
+                return ValueTask.FromResult(0L);
+            }
 
-        return ValueTask.FromResult(1L);
+            _dict[key] = (tuple.Value, DateTime.UtcNow + seconds);
+            return ValueTask.FromResult(1L);
+        }
     }
 
     public ValueTask<bool> PingAsync()
@@ -104,20 +120,19 @@ public class InMemoryRedisStore : IRedisStore
     public ValueTask<long> PublishAsync(string key, object obj)
     {
         ArgumentNullException.ThrowIfNull(obj);
-        var callbacks = _subscribers
-            .SelectMany(x => x.Callbacks)
-            .Where(x => x.Key == key)
-            .Select(x => x.Value)
-            .ToArray();
-        foreach (var callback in callbacks)
+        InMemoryRedisSubscriber[] subscribers;
+        lock (_lock)
         {
-            var actionType = typeof(Action<>).MakeGenericType(obj.GetType());
-            var methodInfo = actionType.GetMethod(nameof(Action<>.Invoke))!;
+            subscribers = [.. _subscribers];
+        }
 
-            foreach (var action in (IEnumerable)callback)
-            {
-                methodInfo.Invoke(action, [obj]);
-            }
+        // Callbacks run outside every lock, so they can use the store
+        var callbacks = subscribers.Select(x => x.GetCallbacks(key)).Where(x => x is not null).ToArray();
+        var actionType = typeof(Action<>).MakeGenericType(obj.GetType());
+        var methodInfo = actionType.GetMethod(nameof(Action<>.Invoke))!;
+        foreach (var action in callbacks.SelectMany(x => x!))
+        {
+            methodInfo.Invoke(action, [obj]);
         }
 
         return ValueTask.FromResult((long)callbacks.Length);
@@ -126,15 +141,22 @@ public class InMemoryRedisStore : IRedisStore
     public IRedisSubscriber Subscribe()
     {
         var sub = new InMemoryRedisSubscriber();
-        _subscribers.Add(sub);
+        lock (_lock)
+        {
+            _subscribers.Add(sub);
+        }
+
         return sub;
     }
 
     public ValueTask<string[]> KeysAsync(string key)
     {
         var regex = RedisPatternToRegex(key);
-        var matchedKeys = _dict.Keys.Where(x => regex.IsMatch(x)).ToArray();
-        return ValueTask.FromResult(matchedKeys);
+        lock (_lock)
+        {
+            var matchedKeys = _dict.Where(x => IsLive(x.Value) && regex.IsMatch(x.Key)).Select(x => x.Key).ToArray();
+            return ValueTask.FromResult(matchedKeys);
+        }
     }
 
     public ValueTask<long> PersistAsync(string key)
@@ -145,7 +167,10 @@ public class InMemoryRedisStore : IRedisStore
 
     public ValueTask<string> FlushAllAsync()
     {
-        _dict.Clear();
+        lock (_lock)
+        {
+            _dict.Clear();
+        }
 
         return ValueTask.FromResult("");
     }
@@ -153,11 +178,13 @@ public class InMemoryRedisStore : IRedisStore
     public ValueTask DelAllAsync(string pattern)
     {
         var regex = RedisPatternToRegex(pattern);
-
-        var keys = _dict.Keys.Where(x => regex.IsMatch(x)).ToArray();
-        foreach (var key in keys)
+        lock (_lock)
         {
-            _dict.Remove(key);
+            var keys = _dict.Keys.Where(x => regex.IsMatch(x)).ToArray();
+            foreach (var key in keys)
+            {
+                _dict.Remove(key);
+            }
         }
 
         return ValueTask.CompletedTask;
@@ -165,14 +192,18 @@ public class InMemoryRedisStore : IRedisStore
 
     public ValueTask<long> IncrAsync(string key)
     {
-        if (!_dict.TryGetValue(key, out var tuple) || tuple.Expiry is not null && tuple.Expiry < DateTime.UtcNow)
+        lock (_lock)
         {
-            // according to redis docs the value is set to 0 if it does not exist before incrementing
-            tuple = (0, null);
-        }
+            if (!TryGetLive(key, out var tuple))
+            {
+                // according to redis docs the value is set to 0 if it does not exist before incrementing
+                tuple = (0, null);
+            }
 
-        _dict[key] = ((int)tuple.Value + 1, tuple.Expiry);
-        return ValueTask.FromResult(Convert.ToInt64(_dict[key].Value));
+            var incremented = (int)tuple.Value + 1;
+            _dict[key] = (incremented, tuple.Expiry);
+            return ValueTask.FromResult((long)incremented);
+        }
     }
 
     /// <summary>
