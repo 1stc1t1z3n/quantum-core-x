@@ -79,16 +79,22 @@ internal sealed class SimulationThread
     /// <summary>
     /// Debug builds: throws when the tick runs and this is another thread. On the paths only the tick may take
     /// (spawn, despawn, placement, the inboxes): a race found by a test instead of a corrupted world in production.
+    /// Each failure is also kept in <see cref="FailedChecks"/>: a handler's caller only logs what it throws.
     /// </summary>
     [Conditional("DEBUG")]
     public void AssertTick([System.Runtime.CompilerServices.CallerMemberName] string what = "")
     {
         if (IsRunning && !IsCurrent)
         {
-            throw new InvalidOperationException(
-                $"{what} ran on thread {Environment.CurrentManagedThreadId}, not on the tick ({Volatile.Read(ref _id)})");
+            var failure =
+                $"{what} ran on thread {Environment.CurrentManagedThreadId}, not on the tick ({Volatile.Read(ref _id)})";
+            FailedChecks.Enqueue(failure);
+            throw new InvalidOperationException(failure);
         }
     }
+
+    /// <summary>The debug checks that failed (<see cref="AssertTick"/>), for the tests: empty in Release</summary>
+    internal ConcurrentQueue<string> FailedChecks { get; } = new();
 
     private Task RunHereAsync(Func<Task> work)
     {

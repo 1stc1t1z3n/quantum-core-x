@@ -150,6 +150,8 @@ public class SimulationThreadTests
 
         var offTheTick = () => tick.Simulation.AssertTick("Health");
         offTheTick.Should().Throw<InvalidOperationException>().WithMessage("Health ran on thread *");
+        tick.Simulation.FailedChecks.Should().ContainSingle("kept for the tests, whatever the caller does with the throw")
+            .Which.Should().StartWith("Health ran on thread ");
 
         tick.Stop();
         offTheTick.Should().NotThrow("no tick runs: tests and tools call the world directly");
