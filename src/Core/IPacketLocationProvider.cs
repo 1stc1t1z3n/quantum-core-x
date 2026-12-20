@@ -1,4 +1,5 @@
 ﻿using System.Reflection;
+using QuantumCore.Networking;
 
 namespace QuantumCore;
 
@@ -8,5 +9,10 @@ namespace QuantumCore;
 /// </summary>
 public interface IPacketLocationProvider
 {
+    /// <summary>Assemblies with the packet handlers</summary>
     IReadOnlyCollection<Assembly> GetPacketAssemblies();
+
+    /// <summary>The packets of this server that are read in <paramref name="direction"/> (see
+    /// <see cref="ProtocolPackets"/>)</summary>
+    IReadOnlyCollection<Type> GetPacketTypes(EDirection direction);
 }

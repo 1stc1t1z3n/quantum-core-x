@@ -71,6 +71,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
     public const uint SashClean = 85009;
 
+    /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
+    public const uint StatReset = 70014;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -277,6 +280,11 @@ public sealed class TestServer : IAsyncLifetime
             Subtype = (byte)EItemSubtype.COSTUME_SASH, Values = [4, 0, 0, 0, 0, 0],
         };
 
+        private static readonly ItemData StatResetProto = new()
+        {
+            Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -287,7 +295,7 @@ public sealed class TestServer : IAsyncLifetime
             Prism => PrismProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
-            Sash => SashProto, SashClean => SashCleanProto,
+            Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
             _ => items.GetItem(id),
         };
 
