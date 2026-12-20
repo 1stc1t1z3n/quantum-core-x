@@ -73,7 +73,21 @@ public sealed class RedisStore : IRedisStore
         await _connection.GetSubscriber().PublishAsync(RedisChannel.Literal(key), Serialize(obj));
 
     public IRedisSubscriber Subscribe() => new RedisSubscriber(_connection.GetSubscriber());
-    public async ValueTask<string[]> KeysAsync(string key) => (string[])(await _db.ExecuteAsync("KEYS", key))!;
+    /// <summary>
+    /// SCAN with a cursor (<see cref="IServer.KeysAsync"/>), page by page: KEYS walks the whole keyspace in one
+    /// command and blocks Valkey for every core meanwhile. SCAN may return a key twice, so the result is distinct.
+    /// </summary>
+    public async ValueTask<string[]> KeysAsync(string key)
+    {
+        var keys = new HashSet<string>();
+        foreach (var server in _connection.GetServers())
+        {
+            if (server.IsReplica) continue;
+            await foreach (var k in server.KeysAsync(_db.Database, key)) keys.Add(k!);
+        }
+
+        return [.. keys];
+    }
     public async ValueTask<long> PersistAsync(string key) => await _db.KeyPersistAsync(key) ? 1 : 0;
 
     public async ValueTask<string> FlushAllAsync() => (await _db.ExecuteAsync("FLUSHALL")).ToString();

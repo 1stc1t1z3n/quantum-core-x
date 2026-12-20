@@ -100,6 +100,19 @@ public abstract class RedisStoreContractTests : IAsyncLifetime
         (await Store.KeysAsync("*")).Should().Equal("player:1");
     }
 
+    /// <summary>More keys than one SCAN page (250 in StackExchange.Redis): every page, each key once</summary>
+    public const int ManyKeys = 1000;
+
+    [Fact]
+    public async Task Keys_WithMoreKeysThanOneScanPage_ReturnsEachMatchOnceAsync()
+    {
+        for (var i = 0; i < ManyKeys; i++) await Store.SetAsync($"many:{i}", i);
+        await Store.SetAsync("other", 1);
+
+        (await Store.KeysAsync("many:*")).Should()
+            .BeEquivalentTo(Enumerable.Range(0, ManyKeys).Select(i => $"many:{i}"));
+    }
+
     [Fact]
     public async Task DelAsync_ReturnsHowManyKeysWereDeleted_LikeRedisAsync()
     {
