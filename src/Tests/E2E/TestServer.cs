@@ -69,6 +69,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The prism (Vidro da Perspicácia) an item link in the chat uses up, not in the seed</summary>
     public const uint Prism = 71113;
 
+    /// <summary>Leather shoes (ARMOR_FOOTS), not in the seed either: the movement speed tests give them a bonus</summary>
+    public const uint Boots = 15000;
+
     /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
     public const uint SashClean = 85009;
 
@@ -298,6 +301,12 @@ public sealed class TestServer : IAsyncLifetime
             Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
         };
 
+        private static readonly ItemData BootsProto = new()
+        {
+            Id = Boots, Name = "Leather Shoes", Size = 2, Type = (byte)EItemType.ARMOR, Subtype = 4,
+            WearFlags = (uint)EWearFlags.SHOES, Values = [0, 0, 0, 0, 0, 0],
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -305,7 +314,7 @@ public sealed class TestServer : IAsyncLifetime
 
         public ItemData? GetItem(uint id) => id switch
         {
-            Prism => PrismProto,
+            Prism => PrismProto, Boots => BootsProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,

@@ -1160,16 +1160,15 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private void CalculateMovement()
     {
-        float modifier = _equipmentBonus[(byte)EApplyType.MOV_SPEED];
-        _movementSpeedPoint = (int)(PlayerConstants.DEFAULT_MOVEMENT_SPEED * (1 + modifier / 100));
+        // the original's ComputePoints: 100, and the bonuses (APPLY_MOV_SPEED) added as points, not a percentage
+        _movementSpeedPoint = PlayerConstants.DEFAULT_MOVEMENT_SPEED + GetBonus(EApplyType.MOV_SPEED);
         MovementSpeed = LimitPoint(_movementSpeedPoint, PLAYER_MOVEMENT_SPEED_LIMIT);
         _logger.LogDebug("Calculate Movement value for {Name}, result: {MovementSpeed}", Name, MovementSpeed);
     }
 
     private void CalculateAttackSpeed()
     {
-        float modifier = _equipmentBonus[(byte)EApplyType.ATTACK_SPEED];
-        _attackSpeedPoint = (int)(PlayerConstants.DEFAULT_ATTACK_SPEED * (1 + modifier / 100));
+        _attackSpeedPoint = PlayerConstants.DEFAULT_ATTACK_SPEED + GetBonus(EApplyType.ATTACK_SPEED);
         AttackSpeed = LimitPoint(_attackSpeedPoint, PLAYER_ATTACK_SPEED_LIMIT);
     }
 

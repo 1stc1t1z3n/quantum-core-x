@@ -1917,8 +1917,8 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         again.Inventory.EquipmentWindow.Weapon.Should().NotBeNull().And.Match<ItemInstance>(x => x.Id == weapon.Id);
         again.GetPoint(EPoint.MAX_HP).Should().Be(again.Player.MaxHp + 500);
         again.GetPoint(EPoint.CRITICAL_PERCENTAGE).Should().Be(10);
-        again.GetPoint(EPoint.MOVE_SPEED).Should().Be(165, "150 × 1.1");
-        again.GetPoint(EPoint.ATTACK_SPEED).Should().Be(120, "100 × 1.2");
+        again.GetPoint(EPoint.MOVE_SPEED).Should().Be(110, "100 + 10, as the original's points");
+        again.GetPoint(EPoint.ATTACK_SPEED).Should().Be(120, "100 + 20");
         again.Health.Should().Be(again.GetPoint(EPoint.MAX_HP));
         again.Mana.Should().Be(again.GetPoint(EPoint.MAX_SP));
     }
