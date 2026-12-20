@@ -35,8 +35,11 @@ public class GuildRenameRankHandler : IGamePacketHandler<GuildRenameRank>
             return;
         }
 
+        var name = PlayerText.Clean(ctx.Packet.Name);
+        if (string.IsNullOrWhiteSpace(name)) return; // no rank without a name
+
         var guildId = ctx.Connection.Player.Player.GuildId.Value;
-        await _guildManager.RenameRankAsync(guildId, ctx.Packet.Position, ctx.Packet.Name, token);
+        await _guildManager.RenameRankAsync(guildId, ctx.Packet.Position, name, token);
         var ranks = await _guildManager.GetRanksAsync(guildId, token);
         ctx.Connection.SendGuildRanks(ranks);
     }
