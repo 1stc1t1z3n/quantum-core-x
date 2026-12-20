@@ -48,7 +48,7 @@ namespace Game.Tests;
 /// Drop/pickup against a real <see cref="ItemRepository"/> (SQLite) and an in-memory cache. The theories with a
 /// <see cref="DatabaseProvider"/> run on MySQL and PostgreSQL too (<see cref="TestDatabases.CurrentProvider"/>).
 /// </summary>
-public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
+public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
 {
     private const uint PLAYER_ID = 1;
     private const uint OTHER_PLAYER = 999; // only in a delete: no row needed

@@ -21,6 +21,31 @@ internal static class Sash
     public static bool IsSash(ItemData? proto) =>
         proto is not null && proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_SASH);
 
+    /// <summary>What a sash can absorb: a weapon or a body armour</summary>
+    public static bool CanBeAbsorbed(ItemData? proto) =>
+        proto is not null && (proto.IsType(EItemType.WEAPON) || proto.IsType(EItemType.ARMOR) && proto.Subtype == ARMOR_BODY);
+
+    /// <summary>The grade, 1 to 4, in VALUE0 of the proto (anything else counts as 1, as the original)</summary>
+    public static int Grade(ItemData proto) => proto.Values.ElementAtOrDefault(0) is var g && g is 2 or 3 or 4 ? g : 1;
+
+    /// <summary>Gold a combination costs, by the grade of the sashes (charged on success and on failure)</summary>
+    public static uint CombinePrice(int grade) => grade switch { 2 => 200_000, 3 => 300_000, 4 => 500_000, _ => 100_000 };
+
+    /// <summary>Chance in % that a combination succeeds</summary>
+    public static int CombineChance(int grade) => grade switch { 2 => 70, 3 => 50, 4 => 30, _ => 80 };
+
+    /// <summary>
+    /// The absorption a combination gives, as the original's (min, max): grade 1 gives 5, 2 gives 10, 3 draws 12 to
+    /// 19 and 4 draws its current + 1 up to + 5. Never above our cap; the draw is min + 1 to max when they differ.
+    /// </summary>
+    public static (int Min, int Max) CombineAbsorption(int grade, int current) => grade switch
+    {
+        1 => (5, 5),
+        2 => (10, 10),
+        3 => (11, 19),
+        _ => (current, Math.Min(current + 5, MAX_ABSORPTION)),
+    };
+
     /// <summary>
     /// The absorption %, capped. A sash still without one (socket 0 at 0, the original sets it when the item gets an
     /// owner) counts as its grade's (VALUE0): 1, 5, 10, and 11 for grade 4, the lowest of its 11-19 draw.

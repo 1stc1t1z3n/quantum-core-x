@@ -9,6 +9,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.API.Packets.Quest;
+using QuantumCore.API.Packets.Sash;
 using QuantumCore.Extensions;
 using QuantumCore.Networking;
 using Xunit;
@@ -472,6 +473,44 @@ public class OriginalPacketSizeTests
 
         U32(bytes, 2).Should().Be(314);
         bytes[6].Should().Be(1);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketSash (F2-04), the same struct both ways: header, BYTE subheader, bool bWindow, DWORD dwPrice, BYTE bPos,
+    // TItemPos tPos (BYTE window_type, WORD cell), DWORD dwItemVnum, DWORD dwMinAbs, DWORD dwMaxAbs; 23 bytes
+    [Fact]
+    public void SashRequest_Is23()
+    {
+        var packet = new SashRequest
+        {
+            Action = SashAction.Add, Combination = 1, Price = 0x01020304, Slot = 255, ItemWindow = WindowType.INVENTORY,
+            ItemCell = 0x0A0B, ResultVnum = 85001, MinAbsorption = 11, MaxAbsorption = 19,
+        };
+        var bytes = Serialize(packet, 23, header: 0xD3, sequence: true);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)1, (byte)1));
+        U32(bytes, 3).Should().Be(0x01020304u);
+        (bytes[7], bytes[8]).Should().Be(((byte)255, (byte)WindowType.INVENTORY));
+        U16(bytes, 9).Should().Be(0x0A0B);
+        (U32(bytes, 11), U32(bytes, 15), U32(bytes, 19)).Should().Be((85001u, 11u, 19u));
+        ReadsBack(packet, bytes);
+    }
+
+    [Fact]
+    public void SashReply_Is23()
+    {
+        var packet = new SashReply
+        {
+            Event = SashEvent.Refined, Combination = 1, Price = 500_000, Slot = 1, ItemCell = 0x0102,
+            ResultVnum = 85004, MinAbsorption = 18, MaxAbsorption = 100,
+        };
+        var bytes = Serialize(packet, 23, header: 0xD7, sequence: false);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)4, (byte)1));
+        U32(bytes, 3).Should().Be(500_000u);
+        (bytes[7], bytes[8]).Should().Be(((byte)1, (byte)WindowType.INVENTORY));
+        U16(bytes, 9).Should().Be(0x0102);
+        (U32(bytes, 11), U32(bytes, 15), U32(bytes, 19)).Should().Be((85004u, 18u, 100u));
         ReadsBack(packet, bytes);
     }
 }

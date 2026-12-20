@@ -390,20 +390,20 @@ public abstract class Entity : IEntity
     public virtual int GetMobDamageRate() => 100;
 
     // the elements of a monster's attack, in the original's order (ATT_ELEC, ATT_FIRE, ATT_ICE, ATT_WIND, ATT_EARTH,
-    // ATT_DARK): what a player gains against it, what a player resists from it
-    private static readonly (ERaceFlags Flag, EPoint Bonus, EPoint Resist)[] Elements =
+    // ATT_DARK): what a player resists from it
+    private static readonly (ERaceFlags Flag, EPoint Resist)[] Elements =
     [
-        (ERaceFlags.ATTACK_ELEC, EPoint.ATTACK_BONUS_ELEC, EPoint.RESIST_ELECTRIC),
-        (ERaceFlags.ATTACK_FIRE, EPoint.ATTACK_BONUS_FIRE, EPoint.RESIST_FIRE),
-        (ERaceFlags.ATTACK_ICE, EPoint.ATTACK_BONUS_ICE, EPoint.RESIST_ICE),
-        (ERaceFlags.ATTACK_WIND, EPoint.ATTACK_BONUS_WIND, EPoint.RESIST_WIND),
-        (ERaceFlags.ATTACK_EARTH, EPoint.ATTACK_BONUS_EARTH, EPoint.RESIST_EARTH),
-        (ERaceFlags.ATTACK_DARK, EPoint.ATTACK_BONUS_DARK, EPoint.RESIST_DARK),
+        (ERaceFlags.ATTACK_ELEC, EPoint.RESIST_ELECTRIC), (ERaceFlags.ATTACK_FIRE, EPoint.RESIST_FIRE),
+        (ERaceFlags.ATTACK_ICE, EPoint.RESIST_ICE), (ERaceFlags.ATTACK_WIND, EPoint.RESIST_WIND),
+        (ERaceFlags.ATTACK_EARTH, EPoint.RESIST_EARTH), (ERaceFlags.ATTACK_DARK, EPoint.RESIST_DARK),
     ];
 
-    // the races, in the original's order (a monster counts as its first one)
-    private static readonly (ERaceFlags Flag, EPoint Bonus)[] Races =
+    // what a player gains against a monster: one chain of "else" in the original's order, four elements and then the
+    // races; a monster counts only as its first flag here. No ATT_FIRE/ATT_ICE: fire and ice go by the old race flags.
+    private static readonly (ERaceFlags Flag, EPoint Bonus)[] MonsterBonuses =
     [
+        (ERaceFlags.ATTACK_ELEC, EPoint.ATTACK_BONUS_ELEC), (ERaceFlags.ATTACK_WIND, EPoint.ATTACK_BONUS_WIND),
+        (ERaceFlags.ATTACK_EARTH, EPoint.ATTACK_BONUS_EARTH), (ERaceFlags.ATTACK_DARK, EPoint.ATTACK_BONUS_DARK),
         (ERaceFlags.ANIMAL, EPoint.ATTACK_BONUS_ANIMAL), (ERaceFlags.UNDEAD, EPoint.ATTACK_BONUS_UNDEAD),
         (ERaceFlags.DEVIL, EPoint.ATTACK_BONUS_DEVIL), (ERaceFlags.HUMAN, EPoint.ATTACK_BONUS_HUMAN),
         (ERaceFlags.ORC, EPoint.ATTACK_BONUS_ORC), (ERaceFlags.MILGYO, EPoint.ATTACK_BONUS_ESOTERICS),
@@ -416,18 +416,16 @@ public abstract class Entity : IEntity
     /// The race, class and element bonuses of a hit, as the original's CalcAttBonus (battle.cpp), every step in integers
     /// on the value so far (<c>attack += attack × bonus / 100</c>, truncated as C):
     /// <list type="bullet">
-    /// <item>against a monster: its element (the first of <see cref="Elements"/>), then its race (the first of
-    /// <see cref="Races"/>), then the bonus against monsters, against metin stones or else against bosses;</item>
+    /// <item>against a monster: the first of <see cref="MonsterBonuses"/> it has (an element or else a race, never
+    /// both), then the bonus against monsters, against metin stones or else against bosses;</item>
     /// <item>against a player: the bonus against humans, then against the victim's job;</item>
     /// <item>a player's hit: less the victim's resistance to the attacker's job;</item>
     /// <item>a monster's hit on a player: first its event rate (<see cref="GetMobDamageRate"/>, as the original before
     /// the bonuses), at the end less 0.3 % per point of the player's resistance to the monster's element.</item>
     /// </list>
-    /// Two choices of the spec (docs/design/sistemas-do-client.md, F2-03), not the original: the element and the race
-    /// add up (the original's chain of "else" gives the race only to a monster with no element), and fire and ice
-    /// count by ATT_FIRE/ATT_ICE as the other elements (the original: only by the old FIRE/ICE race flags); one
-    /// point counts once per hit, so a fire monster that is also of the fire race gets the fire bonus once.
-    /// No elements in PvP, as the original.
+    /// As the original in everything (Hélder's decision, docs/design/sistemas-do-client.md, F2-03): an element
+    /// monster that is also an animal gets only the element; ATT_FIRE/ATT_ICE give no attack bonus; no limit on any
+    /// point; no elements in PvP. The marriage bonuses of the original's first lines are left out: no marriage yet.
     /// </summary>
     internal int CalculateAttackBonus(IEntity victim, int attack)
     {
@@ -440,24 +438,11 @@ public abstract class Entity : IEntity
 
         if (target?.MonsterRace is { } race)
         {
-            EPoint? element = null;
             // bitwise, not HasFlag: unoptimized (Debug, tier-0 JIT) HasFlag boxes both enums, ~800 B a hit
-            foreach (var (flag, bonus, _) in Elements)
+            foreach (var (flag, bonus) in MonsterBonuses)
             {
                 if ((race & flag) != flag) continue;
-                element = bonus;
                 value += value * GetPoint(bonus) / 100;
-                break;
-            }
-
-            foreach (var (flag, bonus) in Races)
-            {
-                if ((race & flag) != flag) continue;
-                if (bonus != element)
-                {
-                    value += value * GetPoint(bonus) / 100;
-                }
-
                 break;
             }
 
@@ -496,7 +481,7 @@ public abstract class Entity : IEntity
 
         if (MonsterRace is { } attackerRace && target?.Job is not null)
         {
-            foreach (var (flag, _, resist) in Elements)
+            foreach (var (flag, resist) in Elements)
             {
                 if ((attackerRace & flag) != flag) continue;
                 value -= value * 30 * victim.GetPoint(resist) / 10000;

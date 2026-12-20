@@ -47,6 +47,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>NPC the open <see cref="Shop"/> was opened at; buy and sell are checked against it.</summary>
     internal IEntity? ShopKeeper { get; set; }
+
+    /// <summary>The sash combination or absorption window an NPC opened (F2-04)</summary>
+    internal SashWindow SashWindow { get; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }
     public IQuest? CurrentQuest { get; set; }
@@ -259,6 +262,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA5394
         Connection = connection;
         _itemManager = itemManager;
+        SashWindow = new SashWindow(itemManager);
         _jobManager = jobManager;
         _experienceManager = experienceManager;
         _questManager = questManager;
@@ -434,22 +438,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// One of <paramref name="used"/> (a stone, a bonus item) used up on <paramref name="target"/>, which gets
-    /// <paramref name="sockets"/> and <paramref name="attributes"/> (new arrays, or its own when nothing changes). Both
-    /// rows go in one write unit, queued before anything else can throw, so the database gets both or neither;
-    /// client and cache follow only after the commit. A refusal puts both items back as they were and throws
+    /// One of <paramref name="used"/> (a stone, a bonus item, a sash) used up on <paramref name="target"/>, which gets
+    /// <paramref name="sockets"/> and <paramref name="attributes"/> (new arrays, or its own when nothing changes) and,
+    /// if not 0, the vnum <paramref name="vnum"/>; <paramref name="gold"/> is paid for it. Rows and gold go in one
+    /// write unit, queued before anything else can throw, so the database gets all or nothing; client and cache
+    /// follow only after the commit. A refusal puts items and gold back as they were and throws
     /// <see cref="DeadLetterException"/>.
     /// </summary>
     internal async Task UseOneOnAsync(ItemInstance used, ItemInstance target, int[] sockets,
-        ItemAttribute[] attributes)
+        ItemAttribute[] attributes, uint vnum = 0, uint gold = 0)
     {
         ArgumentNullException.ThrowIfNull(used);
         ArgumentNullException.ThrowIfNull(target);
         var (oldSockets, oldAttributes, count) = (target.Sockets, target.Attributes, used.Count);
+        var oldVnum = target.ItemId;
+        uint charged = 0;
         try
         {
             using var unit = BeginWriteUnit();
             (target.Sockets, target.Attributes) = (sockets, attributes);
+            if (vnum != 0) target.ItemId = vnum;
             await _itemRepository.SaveItemToDatabaseAsync(target);
             if (count == 1)
             {
@@ -461,14 +469,25 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 await _itemRepository.SaveItemToDatabaseAsync(used);
             }
 
+            if (gold != 0)
+            {
+                var before = Player.Gold;
+                AddPoint(EPoint.GOLD, -(int)gold);
+                charged = before - Player.Gold;
+            }
+
             await unit.CommitAsync();
         }
         catch
         {
-            (target.Sockets, target.Attributes, used.Count) = (oldSockets, oldAttributes, count);
+            (target.Sockets, target.Attributes, used.Count, target.ItemId) = (oldSockets, oldAttributes, count, oldVnum);
+            // Gives back only what was charged (like the refused gold pickup, S1-62): the gold may have changed while
+            // the commit was awaited, and that change stays
+            Player.Gold += charged;
             throw;
         }
 
+        if (gold != 0) this.SendPoints();
         this.SendItem(target);
         if (count == 1)
         {
@@ -913,6 +932,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
+        SashWindow.Close(this);
         base.Die();
 
         var dead = new CharacterDead { Vid = Vid };
@@ -1204,6 +1224,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
     /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
     /// </summary>
+    /// <summary>Expired (<see cref="IsExpired"/>) or in the sash window: it stays where it is</summary>
+    internal bool IsHeld(ItemInstance item) => IsExpired(item) || SashWindow.Holds(item);
+
     internal bool IsExpired(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -2204,7 +2227,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal bool CanUnequip(ItemInstance item) =>
         (Inventory.EquipmentWindow.CostumeWeapon is null || item != Inventory.EquipmentWindow.Weapon ||
-         !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId))) && !IsExpired(item);
+         !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId))) && !IsHeld(item);
 
     // a weapon other than arrows, a rod or a pick: what the weapon costume shows over
     private static bool LooksLikeTheWeapon(ItemData? proto) =>
@@ -2227,10 +2250,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ArgumentNullException.ThrowIfNull(item);
         // Only the inventory: an equipped item is worn, not handed over. An expired one only leaves through the expiry
-        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits
+        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits. One in the
+        // sash window (F2-04) stays there too.
         if (Dead || count == 0 || count > item.Count || item.Window != WindowType.INVENTORY ||
             item.Position >= Inventory.Size || !ReferenceEquals(Inventory.GetItem((ushort)item.Position), item) ||
-            IsExpired(item))
+            IsHeld(item))
         {
             return false;
         }
