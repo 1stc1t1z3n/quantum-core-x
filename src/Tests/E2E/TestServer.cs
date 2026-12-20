@@ -10,6 +10,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QuantumCore;
 using QuantumCore.API;
+using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.Caching;
+using QuantumCore.Networking;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
@@ -17,6 +20,7 @@ using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
+using QuantumCore.Auth;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
@@ -63,6 +67,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>A body armour and a body costume (F2-05) that the <c>item_proto</c> seed does not have</summary>
     public const uint Armour = 11010, BodyCostume = 41001, TimedCostume = 41002, Sash = 85004;
 
+    /// <summary>A bow and its arrows, not in the seed either: the archer of the E2E</summary>
+    public const uint Bow = 2000, Arrows = 8000;
+
     /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
     public const uint AddBonus = 71085;
 
@@ -74,6 +81,9 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
     public const uint StatReset = 70014;
+
+    /// <summary>Purple Potion (L), USE_ABILITY_UP: movement speed +40 for 600 s, not in the seed either</summary>
+    public const uint SpeedPotion = 27105;
 
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
@@ -107,6 +117,10 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>Picks the ports of each start attempt; tests replace it to take a port before the server binds it</summary>
     internal Func<(ushort Auth, ushort Game)> FreePorts { get; init; } = GetFreePorts;
+
+    /// <summary>Holds the auth's bind this long into its ExecuteAsync, so it comes after StartAsync returned on every
+    /// OS (as the .NET 10 BackgroundService runs it in CI): a test of the start retry</summary>
+    internal TimeSpan AuthBindDelay { get; init; }
 
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
@@ -145,14 +159,16 @@ public sealed class TestServer : IAsyncLifetime
             var (authPort, gamePort) = FreePorts();
             Auth = new IPEndPoint(IPAddress.Loopback, authPort);
             Game = new IPEndPoint(IPAddress.Loopback, gamePort);
+            _logs.NewAttempt();
             _host = BuildHost(authPort, gamePort);
             await SingleHost.MigrateAsync(_host.Services, cts.Token);
             try
             {
-                // auth binds its port inside StartAsync; the game port only opens in GameServer.ExecuteAsync,
-                // after the world is loaded, so a taken game port shows up while waiting for it
+                // both servers bind their port in ExecuteAsync, which can run after StartAsync returned (the auth's in
+                // CI on Linux, the game's always: after the world is loaded): a taken port shows up while waiting
                 await _host.StartAsync(cts.Token);
-                await WaitForGameListeningAsync(cts.Token);
+                await WaitForListeningAsync(auth: true, cts.Token);
+                await WaitForListeningAsync(auth: false, cts.Token);
                 break;
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 3)
@@ -192,22 +208,36 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
-    /// <summary>Until the game server logs that it listens; if ExecuteAsync fails first, rethrows why</summary>
-    private async Task WaitForGameListeningAsync(CancellationToken cancellationToken)
+    /// <summary>Until the auth (or the game) server logs that it listens; if its ExecuteAsync fails first, rethrows why.
+    /// The auth's failed bind went unseen before (CI of #176): its tests then logged into another test class's
+    /// server, which had taken the port, and got WRONGPWD</summary>
+    private async Task WaitForListeningAsync(bool auth, CancellationToken cancellationToken)
     {
-        var gameServer = (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
-        var listening = _logs.WaitForGameListeningAsync(cancellationToken);
-        var first = await Task.WhenAny(listening, gameServer.ExecuteTask ?? listening);
+        var server = auth
+            ? _host!.Services.GetServices<IHostedService>().OfType<AuthServer>().Single()
+            : (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
+        var listening = _logs.WaitForListeningAsync(auth, cancellationToken);
+        var first = await Task.WhenAny(listening, server.ExecuteTask ?? listening);
         if (first != listening)
         {
 #pragma warning disable VSTHRD003 // the task belongs to the host started above
             await first;
 #pragma warning restore VSTHRD003
-            throw new InvalidOperationException("The game server stopped before listening");
+            // the auth's ExecuteAsync ends once it listens (its log can win the race); the game's runs until stopped
+            if (!auth) throw new InvalidOperationException("The game server stopped before listening");
         }
 
         await listening;
     }
+
+    /// <summary>
+    /// S2-35: limits no test reaches (some send bursts a player never sends, 30 jumps back to back), so the limiter
+    /// still runs in every E2E; PacketLimitTests uses the defaults
+    /// </summary>
+    private static PacketLimitOptions Unlimited() => new()
+    {
+        PerSecond = 100_000, CloseAtPerSecond = 1_000_000, PerHeaderPerSecond = 100_000, Headers = []
+    };
 
     private IHost BuildHost(ushort authPort, ushort gamePort)
     {
@@ -224,6 +254,7 @@ public sealed class TestServer : IAsyncLifetime
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
             // and the refused TokenLogins of some tests count on it: a limit no test reaches, so the count still runs
             opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
@@ -231,15 +262,25 @@ public sealed class TestServer : IAsyncLifetime
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
             opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_AUTH, opts);
         });
         builder.Services.Configure<GameOptions>(opts =>
         {
             // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
             opts.Chat.FloodLinesPerWindow = 10_000;
+            opts.Chat.WhispersPerBurst = 10_000;
             GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
+        if (AuthBindDelay > TimeSpan.Zero)
+        {
+            builder.Services.Remove(builder.Services.Single(x =>
+                x.ServiceType == typeof(IHostedService) && x.ImplementationType == typeof(AuthServer)));
+            var delay = AuthBindDelay;
+            builder.Services.AddHostedService(provider => ActivatorUtilities.CreateInstance<LateAuthServer>(provider, delay));
+        }
+
         var items = builder.Services.Single(x => x.ServiceType == typeof(IItemManager) && !x.IsKeyedService);
         builder.Services.Remove(items);
         builder.Services.AddSingleton<IItemManager>(provider =>
@@ -298,6 +339,24 @@ public sealed class TestServer : IAsyncLifetime
             Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
         };
 
+        private static readonly ItemData BowProto = new()
+        {
+            Id = Bow, Name = "Bow+0", Size = 2, Type = (byte)EItemType.WEAPON, Subtype = (byte)EWeaponType.BOW,
+            WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 15, 19, 0],
+        };
+
+        private static readonly ItemData ArrowsProto = new()
+        {
+            Id = Arrows, Name = "Arrow", Size = 1, Type = (byte)EItemType.WEAPON, Subtype = (byte)EWeaponType.ARROW,
+            WearFlags = (uint)EWearFlags.ARROW, Values = [0, 0, 0, 3, 0, 0],
+        };
+
+        private static readonly ItemData SpeedPotionProto = new()
+        {
+            Id = SpeedPotion, Name = "Purple Potion(L)", Size = 1, Type = (byte)EItemType.USE, Subtype = 7,
+            Values = [(int)EApplyType.MOV_SPEED, 600, 40, 0, 0, 0],
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -306,9 +365,11 @@ public sealed class TestServer : IAsyncLifetime
         public ItemData? GetItem(uint id) => id switch
         {
             Prism => PrismProto,
+            Bow => BowProto, Arrows => ArrowsProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
+            SpeedPotion => SpeedPotionProto,
             _ => items.GetItem(id),
         };
 
@@ -505,16 +566,41 @@ public sealed class TestServer : IAsyncLifetime
         return ((ushort)((IPEndPoint)auth.LocalEndpoint).Port, (ushort)((IPEndPoint)game.LocalEndpoint).Port);
     }
 
+    /// <summary>The auth server, its ExecuteAsync (the bind) <paramref name="delay"/> late (<see cref="AuthBindDelay"/>)</summary>
+    private sealed class LateAuthServer(
+        TimeSpan delay,
+        [FromKeyedServices(HostingOptions.MODE_AUTH)] IPacketManager packetManager,
+        ILogger<AuthServer> logger,
+        IServiceProvider serviceProvider,
+        ServerClock clock,
+        ICacheManager cacheManager) : AuthServer(packetManager, logger, serviceProvider, clock, cacheManager)
+    {
+        protected override async Task ExecuteAsync(CancellationToken token)
+        {
+            await Task.Delay(delay, token);
+            await base.ExecuteAsync(token);
+        }
+    }
+
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _messages = new();
-        private readonly TaskCompletionSource _gameListening =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource _authListening = NewSignal();
+        private TaskCompletionSource _gameListening = NewSignal();
 
         public IReadOnlyCollection<string> Messages => _messages;
 
-        public Task WaitForGameListeningAsync(CancellationToken cancellationToken) =>
-            _gameListening.Task.WaitAsync(cancellationToken);
+        public Task WaitForListeningAsync(bool auth, CancellationToken cancellationToken) =>
+            (auth ? _authListening : _gameListening).Task.WaitAsync(cancellationToken);
+
+        /// <summary>A start attempt: what the failed one before it logged does not count</summary>
+        public void NewAttempt()
+        {
+            _authListening = NewSignal();
+            _gameListening = NewSignal();
+        }
+
+        private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
 
@@ -534,11 +620,9 @@ public sealed class TestServer : IAsyncLifetime
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
-                if (category == typeof(GameServer).FullName &&
-                    message.StartsWith("Start listening for connections", StringComparison.Ordinal))
-                {
-                    provider._gameListening.TrySetResult();
-                }
+                if (!message.StartsWith("Start listening for connections", StringComparison.Ordinal)) return;
+                if (category == typeof(GameServer).FullName) provider._gameListening.TrySetResult();
+                else if (category == typeof(AuthServer).FullName) provider._authListening.TrySetResult();
             }
         }
     }

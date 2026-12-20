@@ -19,7 +19,7 @@ namespace Core.Tests;
 
 public class NetworkingTests
 {
-    private static IPacketReader GetReader(int bufferSize = 32, Type[]? packetTypes = null)
+    internal static IPacketReader GetReader(int bufferSize = 32, Type[]? packetTypes = null)
     {
         var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()

@@ -12,4 +12,11 @@ public interface IPacketReader
     /// <param name="token"></param>
     /// <returns>An <see cref="IAsyncEnumerable{T}"/> which yields every time a new package is successfully read</returns>
     IAsyncEnumerable<object> EnumerateAsync(Stream stream, CancellationToken token = default);
+
+    /// <summary>The header of a packet this reader read, without allocating (S2-35); false if not one of its own</summary>
+    bool TryGetHeader(object packet, out byte header)
+    {
+        header = 0;
+        return false;
+    }
 }

@@ -24,6 +24,18 @@ public class PacketReader : IPacketReader
         _logger.LogDebug("Using buffer size {BufferSize}", _bufferSize);
     }
 
+    public bool TryGetHeader(object packet, out byte header)
+    {
+        if (packet is IPacketSerializable serializable && _packetManager.TryGetPacketInfo(serializable, out var info))
+        {
+            header = info.Header;
+            return true;
+        }
+
+        header = 0;
+        return false;
+    }
+
     public async IAsyncEnumerable<object> EnumerateAsync(Stream stream,
         [EnumeratorCancellation] CancellationToken token = default)
     {

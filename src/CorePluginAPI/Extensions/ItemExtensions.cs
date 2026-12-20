@@ -126,6 +126,11 @@ public static class ItemExtensions
             return EquipmentSlot.SHIELD;
         }
 
+        if (wearFlags.HasFlag(EWearFlags.ARROW))
+        {
+            return EquipmentSlot.ARROW;
+        }
+
         // Unknown wear flags: not equippable (avoid crashing the packet handler on odd protos)
         return null;
     }

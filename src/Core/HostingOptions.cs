@@ -24,6 +24,19 @@ public class HostingOptions
     /// farms; 0: no limit</summary>
     public int MaxConnectionsPerIp { get; set; } = 5;
 
+    /// <summary>Auth server (S2-26): a client that sends a version below this one cannot log in ("1.2.0"); null: no
+    /// minimum</summary>
+    public Version? MinClientVersion { get; set; }
+
+    /// <summary>Auth server (S2-26): an original client, which sends no version, can log in</summary>
+    public bool AllowLegacyClient { get; set; } = true;
+
+    /// <summary>A client sends major.minor.patch: a minimum with a revision ("1.2.0.5") would refuse them all</summary>
+    public bool MinClientVersionIsValid => MinClientVersion is null || MinClientVersion.Revision < 0;
+
+    public const string MinClientVersionError =
+        "Hosting:MinClientVersion is major.minor.patch (\"1.2.0\"), without a revision: a client sends no revision";
+
     /// <summary>S2-09: wrong logins on one auth connection (a wrong password, an unknown account, a login while
     /// locked) before it closes. The client opens a new auth connection for every attempt, so this only stops a bot
     /// that keeps one open; 0: no limit</summary>
@@ -49,4 +62,7 @@ public class HostingOptions
 
     public const string LoginLimitsError =
         "Hosting:MaxLoginFailuresPerConnection, PerIp and PerAccount cannot be negative and Hosting:LoginLockout must be above 0";
+
+    /// <summary>Packets a connection may send per second (S2-35)</summary>
+    public PacketLimitOptions PacketLimits { get; set; } = new();
 }

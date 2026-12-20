@@ -38,6 +38,22 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## S2-26: versão mínima do client
+
+- **`IAuthConnection`** ganhou a propriedade `Version? ClientVersion { get; set; }`: a versão que um client nosso
+  manda antes do login, ou null para o client original. Um plugin que implemente `IAuthConnection` tem de a
+  acrescentar.
+- Sem quebra, mas muda comportamento: o `AuthConnection` recusa o `LoginRequest` de uma versão abaixo de
+  `Hosting:MinClientVersion` antes de qualquer handler, incluindo o handler de um plugin que substitua o
+  `LoginRequestHandler`.
+
+## #177: alinhamento (rank)
+
+- Membros novos no `IPlayerEntity`: `Alignment` (`int`, o valor interno, entre −200000 e 200000) e
+  `AddAlignment(int amount)`. Quem implementa a interface tem de os acrescentar.
+- Propriedade nova `PlayerData.Alignment` (`int`).
+- Extensão nova `PlayerExtensions.ShownAlignment()`, que devolve o valor que o client vê (um décimo do interno).
+
 ## #169 (S1-10): expiração do convite de grupo
 
 - O `TryAddPendingInvite` ganhou o `out long invite`, que identifica o convite. O `IPartyManager` ganhou o
@@ -49,6 +65,17 @@ diferença.
   avisa o líder aos 10 s ("X recusou o convite para o grupo."), como no original.
 - **Plugins:** quem implementa o `IPartyManager` acrescenta o `ExpireInvite` e o `out` do `TryAddPendingInvite`;
   quem o chama passa o `out`.
+
+## #185 (S2-04): arco e alcance das skills
+
+- O `IPlayerSkills.UseActiveSkill` ganhou o parâmetro opcional `IEntity? target = null`, o alvo da skill. Com
+  ele, uma skill com `TargetRange` é recusada (sem custo) quando o alvo está a `TargetRange + 50` ou mais, como no
+  original. O código-fonte compila sem mudanças, mas um plugin compilado tem de ser recompilado.
+- O `IEquipment` ganhou o `Arrow` (slot 9, `EquipmentSlot.ARROW`).
+- **Muda o comportamento:** o `GetWearSlot` devolve o `EquipmentSlot.ARROW` para um item com o wear flag `ARROW`.
+  Antes as flechas não se podiam vestir.
+- Há um pacote novo, `AddProjectilePacket` (0x45, `HEADER_GC_ADD_FLY_TARGETING`).
+- **Plugins:** quem implementa o `IEquipment` acrescenta o `Arrow`.
 
 ## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
 

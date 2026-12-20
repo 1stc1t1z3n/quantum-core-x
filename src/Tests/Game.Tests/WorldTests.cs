@@ -1,4 +1,5 @@
-﻿using System.Net;
+using Game.Tests.Extensions;
+using System.Net;
 using AwesomeAssertions;
 using Core.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -158,7 +159,7 @@ public class WorldTests : IAsyncLifetime
     {
         _playerEntity.Dispose();
         _gameServer.Dispose();
-        await _services.DisposeAsync();
+        await _services.DisposeDrainedAsync();
     }
 
     [Fact]

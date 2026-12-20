@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using QuantumCore;
+using QuantumCore.API;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Packets;
@@ -138,6 +139,50 @@ public sealed class FloodLimitTests
         Received(bot, ChatMessageType.SHOUT, "Grita: grito").Should().Be(1, "the next waits 15 s");
         server.Logs.Should().NotContain(m => m.Contains("chat flood"), "2 syncs and 6 shouts: 8 lines");
     }
+
+    /// <summary>
+    /// SEC-38, as the original's PMCounter: whispers have their own counter, so 8 lines and 4 whispers close nothing;
+    /// the 5th whisper in a burst closes the connection at once
+    /// </summary>
+    [Fact]
+    public async Task WhisperFlood_HasItsOwnCounter_AndTheFifthInABurstClosesTheConnectionAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chat = new ChatOptions();
+        await using var server = new TestServer
+        {
+            GameSettings = opts =>
+            {
+                opts.Chat.FloodLinesPerWindow = chat.FloodLinesPerWindow;
+                opts.Chat.WhispersPerBurst = chat.WhispersPerBurst;
+            },
+        };
+        await server.InitializeAsync();
+        var (bot, _) = await server.EnterGameAsync("murmurar", "Murmura", ct);
+        await using var __ = bot;
+        var (listener, _) = await server.EnterGameAsync("escutar", "Escuta", ct);
+        await using var ___ = listener;
+        var whisper = new WhisperIncoming { NameTo = "Escuta", Message = "psst" };
+
+        for (var i = 0; i < chat.FloodLinesPerWindow - 2; i++) await bot.ChatAsync($"linha {i}", ct);
+        for (var i = 0; i < chat.WhispersPerBurst; i++) await bot.SendAsync(whisper, ct);
+        await bot.SyncAsync(ct); // the 9th line: open, the whispers did not count on the lines
+        await listener.SyncAsync(ct);
+        Whispers(listener).Should().Be(chat.WhispersPerBurst);
+
+        for (var i = 0; i < 30; i++) await bot.SendAsync(whisper, ct);
+
+        var closed = () => bot.WaitForAsync<object>(_ => false, Client.DefaultTimeout, ct);
+        await closed.Should().ThrowAsync<IOException>();
+        await listener.SyncAsync(ct);
+        // the sync's round trip may end the first burst: 4 more then
+        Whispers(listener).Should().BeLessThanOrEqualTo(2 * chat.WhispersPerBurst);
+        server.Logs.Should().Contain(m => m.Contains("Closing the connection of Murmura: whisper flood"));
+        server.Logs.Should().NotContain(m => m.Contains("chat flood"));
+    }
+
+    private static int Whispers(Client bot) =>
+        bot.PacketLog.Count(e => !e.Sent && e.Packet is WhisperOutcoming { Type: WhisperType.CHAT });
 
     private static Task ShoutAsync(Client bot, CancellationToken ct) =>
         bot.SendAsync(new ChatIncoming { MessageType = ChatMessageType.SHOUT, Message = "grito" }, ct);

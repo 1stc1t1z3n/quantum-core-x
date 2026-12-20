@@ -19,7 +19,8 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 
 internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 {
-    private const byte USE_AFFECT = 8; // the original's EUseSubTypes
+    private const byte USE_ABILITY_UP = 7, USE_AFFECT = 8; // the original's EUseSubTypes
+    private const uint AFFECT_MOV_SPEED = 200, AFFECT_ATT_SPEED = 201; // the original's EAffectTypes
     private const uint GIVE_STAT_RESET_COUNT = 70014; // the original's ITEM_GIVE_STAT_RESET_COUNT_VNUM
 
     private readonly IItemManager _itemManager;
@@ -176,8 +177,8 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             }
 
             // Like the original, the book is used up whenever the checks pass, the read may still fail. One of the
-            // stack, written first: if the database refuses (dead letter) the book stays and nothing is read. The
-            // book affects the read uses up go in the same unit: a crash keeps both or neither.
+            // stack, the read (experience, skill row) and the book affects it uses up in one unit: a crash keeps all
+            // or none, and if the database refuses (dead letter) the book stays and nothing is read.
             if (player is not PlayerEntity entity || entity.Skills is not PlayerSkills skills ||
                 !skills.CanLearnSkillByBook(skill, out var learned))
             {
@@ -186,12 +187,26 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var usedUp = skills.AffectsUsedUpByRead(learned, currentTime);
+            uint spent = 0; // the experience the read takes: given back by difference, it may change during the commit
+            var before = (learned.Level, learned.MasterType, learned.ReadsRequired, learned.NextReadTime);
             await entity.UseOneAsync(item,
-                usedUp.Length == 0 ? null : [.. entity.AffectsToSave().Where(x => !usedUp.Contains(x.Type))]);
-            skills.ReadSkillBook(skill, learned, currentTime);
-
-            var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin, _skillsOptions.SkillBookDelayMax + 1);
-            skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
+                usedUp.Length == 0 ? null : [.. entity.AffectsToSave().Where(x => !usedUp.Contains(x.Type))],
+                () =>
+                {
+                    var experience = entity.Player.Experience;
+                    skills.ReadSkillBook(skill, learned, currentTime, useUpAffects: false);
+                    spent = experience - entity.Player.Experience;
+                    var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin,
+                        _skillsOptions.SkillBookDelayMax + 1);
+                    skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
+                    entity.SaveSkill(learned);
+                },
+                () =>
+                {
+                    entity.Player.Experience += spent;
+                    (learned.Level, learned.MasterType, learned.ReadsRequired, learned.NextReadTime) = before;
+                });
+            foreach (var type in usedUp) entity.RemoveAffects(type); // already saved without them, with the book
         }
         else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_AFFECT && player is PlayerEntity user &&
                  (uint)itemProto.Values[0] is PlayerSkills.AFFECT_SKILL_BOOK_BONUS or PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)
@@ -214,12 +229,30 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                 [.. user.AffectsToSave(), new AffectData(type, (byte)applyOn, value, 0, Math.Max(0, duration), 0)]);
             user.AddAffect(type, applyOn, value, 0, duration, 0, evenIfZero: true);
         }
+        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_ABILITY_UP && player is PlayerEntity drinker &&
+                 (EApplyType)itemProto.Values[0] is EApplyType.MOV_SPEED or EApplyType.ATTACK_SPEED)
+        {
+            // The original's USE_ABILITY_UP (char_item.cpp): values are the apply, its duration in s and value; a new
+            // potion replaces the one that is on. One of the stack and the affect in one unit, as USE_AFFECT.
+            // ponytail: the speed potions only; the stat and grade ones (STR, DEX, ...) when their affects count
+            var applyOn = (EApplyType)itemProto.Values[0];
+            var (type, flag) = applyOn == EApplyType.MOV_SPEED
+                ? (AFFECT_MOV_SPEED, EAffectFlags.MOVEMENT_SPEED_POTION)
+                : (AFFECT_ATT_SPEED, EAffectFlags.ATTACK_SPEED_POTION);
+            var (duration, value) = (itemProto.Values[1], itemProto.Values[2]);
+            await drinker.UseOneAsync(item,
+            [
+                .. drinker.AffectsToSave().Where(a => a.Type != type || a.ApplyOn != (byte)applyOn),
+                new AffectData(type, (byte)applyOn, value, (uint)flag, Math.Max(0, duration), 0)
+            ]);
+            drinker.AddAffect(type, applyOn, value, (uint)flag, duration, 0);
+        }
         else if (itemProto.Id == GIVE_STAT_RESET_COUNT && player is PlayerEntity resetter)
         {
-            // Like the original: one of the stack gives one /stat- (S2-06); written first, so a refusal (dead letter)
-            // keeps the item and gives nothing
-            await resetter.UseOneAsync(item);
-            resetter.AddPoint(EPoint.STAT_RESET_COUNT, 1);
+            // Like the original: one of the stack gives one /stat- (S2-06), in one unit with the player row: a crash
+            // keeps both or neither, and a refusal (dead letter) keeps the item and gives nothing
+            await resetter.UseOneAsync(item, effect: () => resetter.AddPoint(EPoint.STAT_RESET_COUNT, 1),
+                undo: () => resetter.AddPoint(EPoint.STAT_RESET_COUNT, -1));
             resetter.SendPoints();
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
