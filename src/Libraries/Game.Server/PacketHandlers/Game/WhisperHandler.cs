@@ -19,8 +19,8 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
         var sender = ctx.Connection.Player;
         if (sender is null) return Task.CompletedTask;
 
-        var target = sender.Map!.World.GetPlayers()
-            .FirstOrDefault(p => p.Name == ctx.Packet.NameTo);
+        // case-insensitive, as the original's FindPC
+        var target = sender.Map!.World.GetPlayer(ctx.Packet.NameTo);
 
         if (target is null)
         {

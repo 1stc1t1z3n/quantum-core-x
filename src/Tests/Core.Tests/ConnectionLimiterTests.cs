@@ -50,6 +50,32 @@ public class ConnectionLimiterTests
         limiter.TryAcquire(Ip.MapToIPv6()).Should().BeFalse("::ffff:203.0.113.7 is 203.0.113.7");
     }
 
+    // A Release that saw 1 and removed the entry whatever it held then would drop a slot taken meanwhile: more
+    // than the limit open. Two connections at a time race on one IP; the remove must compare the count.
+    [Fact]
+    public async Task ReleaseRacingAnAcquire_NeverDropsASlotTakenMeanwhileAsync()
+    {
+        var limiter = new ConnectionLimiter(2);
+        var open = 0;
+        var over = 0;
+
+        // a slot dropped stays dropped: once one is, the threads waiting fill it, and three are open together
+        await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() =>
+        {
+            for (var i = 0; i < 100_000 && Volatile.Read(ref over) == 0; i++)
+            {
+                if (!limiter.TryAcquire(Ip)) continue;
+                if (Interlocked.Increment(ref open) > 2) Interlocked.Increment(ref over);
+                Thread.SpinWait(20);
+                Interlocked.Decrement(ref open);
+                limiter.Release(Ip);
+            }
+        }, TestContext.Current.CancellationToken)));
+
+        over.Should().Be(0);
+        limiter.Count.Should().Be(0);
+    }
+
     [Fact]
     public void Zero_IsNoLimit()
     {

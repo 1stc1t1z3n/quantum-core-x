@@ -18,9 +18,9 @@ public class GuildCreateCommand : ICommandHandler<GuildCreateCommandOptions>
 
     public async Task ExecuteAsync(CommandContext<GuildCreateCommandOptions> context)
     {
-        if (context.Arguments.Name is null or { Length: <= 0 or > 12 })
+        if (!Names.IsValid(context.Arguments.Name, 2, 12))
         {
-            context.Player.SendChatInfo("Guild name must not be null, empty or longer than 12");
+            context.Player.SendChatInfo("Guild name must be 2 to 12 letters or digits");
             return;
         }
 

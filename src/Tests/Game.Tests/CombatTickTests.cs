@@ -25,6 +25,7 @@ public class CombatTickTests
         var mob = world.AnyMonster;
         mob.Health = 1_000_000_000;
         NextTo(mob, world.Players[0]); // within reach of every player (S2-04): they all stand at the same spot
+        foreach (var p in world.Players) p.Health = int.MaxValue; // the monster hits back once: nobody dies of it
         var attack = new Attack { Vid = mob.Vid };
         var perHit = new long[PLAYERS];
         for (var i = 0; i < PLAYERS; i++)
@@ -102,8 +103,9 @@ public class CombatTickTests
 
         world.Tick(0);
 
+        // then the monster, hit, comes at the attacker: its own move follows
         watcher.Log.Where(t => t == typeof(CharacterMoveOut) || t == typeof(AttackBroadcast)).Should()
-            .Equal(typeof(CharacterMoveOut), typeof(AttackBroadcast));
+            .StartWith([typeof(CharacterMoveOut), typeof(AttackBroadcast)]);
     }
 
     /// <summary>The monsters spawn up to 500 units from the players: put one where a player stands</summary>

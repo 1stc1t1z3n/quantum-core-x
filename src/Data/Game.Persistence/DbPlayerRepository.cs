@@ -33,7 +33,12 @@ public class DbPlayerRepository : IDbPlayerRepository
 
     public async Task<bool> IsNameInUseAsync(string name)
     {
-        return await _db.Players.AnyAsync(x => x.Name == name);
+        // case-insensitive in every provider, as the world's lookup (MySQL is by its collation, SQLite and Postgres not)
+        ArgumentNullException.ThrowIfNull(name);
+        var lower = name.ToLowerInvariant();
+#pragma warning disable CA1862 // EF translates ToLower to LOWER(); a StringComparison has no SQL translation
+        return await _db.Players.AnyAsync(x => x.Name.ToLower() == lower);
+#pragma warning restore CA1862
     }
 
     public async Task CreateAsync(PlayerData player)
