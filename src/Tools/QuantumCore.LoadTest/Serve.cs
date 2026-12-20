@@ -38,8 +38,17 @@ internal static class Serve
         var builder = SingleHost.CreateBuilder(["--environment=Development", "--Serilog:MinimumLevel:Default=Fatal"]);
         builder.Environment.ContentRootPath = dataDir;
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["maps:0"] = MapName });
-        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts => opts.Port = gamePort);
-        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts => opts.Port = authPort);
+        // every bot is on 127.0.0.1: no per-IP limit (S1-84)
+        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts =>
+        {
+            opts.Port = gamePort;
+            opts.MaxConnectionsPerIp = 0;
+        });
+        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
+        {
+            opts.Port = authPort;
+            opts.MaxConnectionsPerIp = 0;
+        });
         builder.Logging.AddProvider(logs);
         using var host = builder.Build();
         await SingleHost.MigrateAsync(host.Services);

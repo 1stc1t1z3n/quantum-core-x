@@ -37,6 +37,9 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private long _noHandlerLastLog;
     private long _handlerErrorCount;
     private long _handlerErrorLastLog;
+    private readonly ConnectionLimiter _perIp;
+    private long _overLimitCount;
+    private long _overLimitLastLog;
 
     public ServerClock Clock { get; }
     public ushort Port { get; }
@@ -65,6 +68,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             ? advertisedIp
             : IpAddress;
         Listener = new TcpListener(IpAddress, Port);
+        _perIp = new ConnectionLimiter(hostingOptions.MaxConnectionsPerIp);
         _phases = packetManager.Packets
             .Where(x => x.PacketHandlerType is not null)
             .ToFrozenDictionary(x => x.PacketType, GetPhases);
@@ -96,6 +100,48 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             var listener = (TcpListener) ar.AsyncState!;
             var client = listener.EndAcceptTcpClient(ar);
 
+            // accept new connections on another thread; first, so a client that fails below cannot stop the accepts
+            Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
+
+            await RunAsync(client);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Failed to accept TCP connection");
+        }
+    }
+
+    /// <summary>One connection from accept to its end, within the per-IP limit (S1-84): over it the socket closes
+    /// before anything is allocated for it; within it the slot is given back however the connection ends (closed
+    /// by either side, a read error, a timeout, a kick) or fails to start</summary>
+    private async Task RunAsync(TcpClient client)
+    {
+        IPAddress ip;
+        try
+        {
+            ip = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
+        }
+        catch (SocketException)
+        {
+            client.Dispose(); // gone before we looked
+            return;
+        }
+
+        if (!_perIp.TryAcquire(ip))
+        {
+            client.Dispose();
+            var count = Interlocked.Increment(ref _overLimitCount);
+            if (ShouldLog(ref _overLimitLastLog))
+            {
+                _logger.LogWarning("Refused a connection from {RemoteIp}: over the limit per IP ({Count} since start)",
+                    ip, count);
+            }
+
+            return;
+        }
+
+        try
+        {
             // will dispose once connection finished executing (canceled or disconnect)
             await using var scope = _serviceProvider.CreateAsyncScope();
 
@@ -103,18 +149,15 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             var connection = ActivatorUtilities.CreateInstance<T>(scope.ServiceProvider, client, this);
             Connections.TryAdd(connection.Id, connection);
 
-            // accept new connections on another thread
-            Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
-
             await connection.StartAsync(_stoppingToken.Token);
             if (connection.ExecuteTask is not null)
             {
                 await connection.ExecuteTask.ConfigureAwait(false);
             }
         }
-        catch (Exception e)
+        finally
         {
-            _logger.LogError(e, "Failed to accept TCP connection");
+            _perIp.Release(ip);
         }
     }
 
