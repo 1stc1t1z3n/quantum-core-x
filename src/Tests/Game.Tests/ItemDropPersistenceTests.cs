@@ -171,7 +171,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 #pragma warning restore VSTHRD003
         };
 
-        var save = _player.OnDespawnAsync(); // QuickSlotBar.PersistAsync waits in the cache, before the database
+        var save = _player.OnDespawnAsync(); // QuickSlotBar.PersistAsync waits in the cache, before Skills.PersistAsync
         await saving.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         _player.Dispose(); // what Map.Update does with a despawned player
         release.SetResult();
@@ -179,6 +179,31 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await save; // before: ObjectDisposedException, the DbContext of the disposed scope
         _serverCache.HoldSet = null;
         await _player.OnDespawnAsync(); // after the dispose there is nothing left to save: returns, no exception
+    }
+
+    // The quick bar was cached before its database write: a refused write left the cache ahead of the database,
+    // and login reads the cache first
+    [Fact]
+    public async Task QuickBar_DatabaseRefusesTheSave_NextLoginHasTheDatabaseBar()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _player.QuickSlotBar.LoadAsync();
+        _player.QuickSlotBar.Add(0, new QuickSlotData { Type = 1, Position = 3 });
+        await _player.QuickSlotBar.PersistAsync();
+        await _db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_quickslots BEFORE INSERT ON PlayerQuickSlots BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            ct);
+
+        _player.QuickSlotBar.Add(1, new QuickSlotData { Type = 1, Position = 4 });
+        var persist = () => _player.QuickSlotBar.PersistAsync();
+        await persist.Should().ThrowAsync<DbUpdateException>();
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.QuickSlotBar.LoadAsync();
+        again.QuickSlotBar.Slots[0].Should().BeEquivalentTo(new QuickSlotData { Type = 1, Position = 3 });
+        again.QuickSlotBar.Slots[1].Should().BeNull("the database refused it");
     }
 
     [Fact]
