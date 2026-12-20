@@ -227,7 +227,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
         IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
-        : base(animationManager, world.GenerateVid())
+        : base(animationManager, world.GenerateVid(), movedFromOtherThreads: true)
 #pragma warning restore CA1062
     {
         ArgumentNullException.ThrowIfNull(player);

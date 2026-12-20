@@ -21,6 +21,11 @@ namespace QuantumCore.Game.World.Entities;
 public abstract class Entity : IEntity
 {
     private readonly IAnimationManager _animationManager;
+
+    // ponytail: a lock until ADR-001 runs the packet handlers on the tick. A player's Goto/Stop come from its
+    // connection's thread, Update from the tick: a tick between Goto's writes lost the move (S1-103). Null for
+    // entities only the tick moves (mobs), so the tick pays nothing for them
+    private readonly Lock? _movementLock;
     public uint Vid { get; }
     public EEmpire Empire { get; private protected set; }
     public abstract EEntityType Type { get; }
@@ -96,10 +101,16 @@ public abstract class Entity : IEntity
     /// <summary>The dice of this entity's combat rolls: the DI's one for monsters and players (S1-81).</summary>
     internal Random Random { get; set; } = SecureRandom.Instance;
 
-    protected Entity(IAnimationManager animationManager, uint vid)
+    protected Entity(IAnimationManager animationManager, uint vid) : this(animationManager, vid, false)
+    {
+    }
+
+    /// <param name="movedFromOtherThreads">Goto/Stop also run outside the tick (a player's packet handlers)</param>
+    private protected Entity(IAnimationManager animationManager, uint vid, bool movedFromOtherThreads)
     {
         _animationManager = animationManager;
         Vid = vid;
+        _movementLock = movedFromOtherThreads ? new Lock() : null;
     }
 
     protected abstract void OnNewNearbyEntity(IEntity entity);
@@ -110,22 +121,35 @@ public abstract class Entity : IEntity
 
     public virtual void Update(TickContext ctx)
     {
-        if (State == EEntityState.MOVING)
+        if (State != EEntityState.MOVING) return;
+
+        if (_movementLock is null)
         {
-            var elapsed = ctx.ElapsedSince(MovementStart);
-            var rate = MovementDuration == 0 ? 1 : elapsed.TotalMilliseconds / (float)MovementDuration;
-            if (rate > 1) rate = 1;
+            Advance(ctx);
+            return;
+        }
 
-            var x = (int)((TargetPositionX - StartPositionX) * rate + StartPositionX);
-            var y = (int)((TargetPositionY - StartPositionY) * rate + StartPositionY);
+        lock (_movementLock)
+        {
+            if (State == EEntityState.MOVING) Advance(ctx);
+        }
+    }
 
-            PositionX = x;
-            PositionY = y;
+    private void Advance(TickContext ctx)
+    {
+        var elapsed = ctx.ElapsedSince(MovementStart);
+        var rate = MovementDuration == 0 ? 1 : elapsed.TotalMilliseconds / (float)MovementDuration;
+        if (rate > 1) rate = 1;
 
-            if (rate >= 1)
-            {
-                State = EEntityState.IDLE;
-            }
+        var x = (int)((TargetPositionX - StartPositionX) * rate + StartPositionX);
+        var y = (int)((TargetPositionY - StartPositionY) * rate + StartPositionY);
+
+        PositionX = x;
+        PositionY = y;
+
+        if (rate >= 1)
+        {
+            State = EEntityState.IDLE;
         }
     }
 
@@ -142,6 +166,20 @@ public abstract class Entity : IEntity
         Goto((int)position.X, (int)position.Y, startAt);
 
     public virtual void Goto(int x, int y, ServerTimestamp startAt)
+    {
+        if (_movementLock is null)
+        {
+            GotoCore(x, y, startAt);
+            return;
+        }
+
+        lock (_movementLock)
+        {
+            GotoCore(x, y, startAt);
+        }
+    }
+
+    private void GotoCore(int x, int y, ServerTimestamp startAt)
     {
         if (PositionX == x && PositionY == y) return;
         if (TargetPositionX == x && TargetPositionY == y) return;
@@ -214,6 +252,20 @@ public abstract class Entity : IEntity
     }
 
     public void Stop()
+    {
+        if (_movementLock is null)
+        {
+            StopCore();
+            return;
+        }
+
+        lock (_movementLock)
+        {
+            StopCore();
+        }
+    }
+
+    private void StopCore()
     {
         State = EEntityState.IDLE;
         MovementDuration = 0;
