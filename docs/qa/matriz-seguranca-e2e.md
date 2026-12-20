@@ -530,14 +530,21 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 
 ### SEC-38 · Flood de chat, shout e comandos
 - **Bot batoteiro:** 30 mensagens normais em menos de 1 s; 5 shouts seguidos; 30 `/stat st` em menos
-  de 1 s (o efeito conta-se nos pontos de estado gastos).
-- **Esperado:** passam no máximo N por janela (ex.: 10 por segundo, como o contador de chat do
-  original); o resto é descartado sem fechar a ligação; shout com cooldown de 15 s; os comandos contam
-  para o mesmo limite.
-- **Bot normal:** conversa normal e um shout de vez em quando passam todos.
-- **Defesa:** P-F. **Hoje: falha até P-F.** `src/Libraries/Game.Server/PacketHandlers/Game/ChatIncomingHandler.cs`
-  não tem limite; o shout tem "todo check 15 seconds cooldown".
-- **Bot:** bruto, estado. open-mt2: `chatFloodSecurity`.
+  de 1 s (o efeito conta-se nos pontos de estado gastos); um shout abaixo do nível 15.
+- **Esperado, como no original:**
+  - à 10.ª linha em 5 s a ligação fecha (o CHAT_HACK do original), e só passam as 9 primeiras;
+  - o modo alternativo `Game:Chat:FloodAction` = `Drop` só descarta o excesso, sem fechar, e um flood que continue
+    fecha a ligação pelo contador de abuso;
+  - os comandos não contam, como no original: os 30 `/stat st` gastam todos um ponto (o flood de pacotes é o
+    S2-35);
+  - o shout tem cooldown de 15 s e só é possível a partir do nível 15, com a mensagem do original ("Precisas de
+    ser nível 15 para poderes usar o Chamar.").
+- **Bot normal:** conversa normal (até 9 linhas em 5 s) e um shout de vez em quando passam todos.
+- **Defesa:** P-F (S2-10). `PlayerEntity.AllowChat` e `CanShout`, chamados pelo
+  `src/Libraries/Game.Server/PacketHandlers/Game/ChatIncomingHandler.cs` e pelo `WhisperHandler` (os whispers
+  contam com as linhas; o original tem para eles outro contador).
+- **Bot:** bruto, estado. open-mt2: `chatFloodSecurity`. Testes: `Game.Tests/ChatFloodTests`, E2E
+  `FloodLimitTests`.
 
 ### SEC-39 · Comandos de GM por jogador normal
 - **Bot batoteiro:** jogador sem grupos envia `/item 27001 200`, `/gold 1000000`, `/level 99`, `/goto`,

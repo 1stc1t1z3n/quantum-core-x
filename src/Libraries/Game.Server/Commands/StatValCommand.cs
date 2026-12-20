@@ -1,20 +1,23 @@
 using CommandLine;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Commands;
 
 // Client sends "/stat_val st|ht|dx|iq [count]" from the character window + button.
 // Normal click: count=1. Ctrl+click: count=10.
-// "/stat" follows the same rules as the original server: only st/ht/dx/iq.
+// Like the original (S2-06): only st/ht/dx/iq, up to 90 each, any count above 0 (limited by the points left and by 90),
+// and never while transformed.
 [Command("stat_val", "Adds status points via client stat name (st/ht/dx/iq)")]
 [Command("stat", "Adds a status point (st/ht/dx/iq)")]
 [CommandNoPermission]
 public class StatValCommand : ICommandHandler<StatValCommandOptions>
 {
-    private const uint StatMax = 99;
+    internal const uint StatMax = 90;
+    internal const string PolymorphedMessage = "You can not change your status while transformed";
 
-    private static readonly Dictionary<string, EPoint> StatMap = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, EPoint> StatMap = new(StringComparer.OrdinalIgnoreCase)
     {
         ["st"] = EPoint.ST,
         ["ht"] = EPoint.HT,
@@ -24,8 +27,14 @@ public class StatValCommand : ICommandHandler<StatValCommandOptions>
 
     public Task ExecuteAsync(CommandContext<StatValCommandOptions> context)
     {
-        if (!StatMap.TryGetValue(context.Arguments.StatName, out var point))
+        if (!StatMap.TryGetValue(context.Arguments.StatName, out var point) || context.Arguments.Count <= 0)
             return Task.CompletedTask;
+
+        if (context.Player is PlayerEntity { IsPolymorphed: true })
+        {
+            context.Player.SendChatInfo(PolymorphedMessage);
+            return Task.CompletedTask;
+        }
 
         // GetPoint returns uint: casting to int turns values above int.MaxValue negative
         var available = context.Player.GetPoint(EPoint.STATUS_POINTS);
@@ -36,8 +45,7 @@ public class StatValCommand : ICommandHandler<StatValCommandOptions>
         if (current >= StatMax)
             return Task.CompletedTask;
 
-        var count = (uint)Math.Clamp(context.Arguments.Count, 1, 10);
-        count = Math.Min(count, available);
+        var count = Math.Min((uint)context.Arguments.Count, available);
         count = Math.Min(count, StatMax - current);
 
         context.Player.AddPoint(point, (int)count);

@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Extensions;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Packets;
@@ -19,6 +20,7 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 {
     private const byte USE_AFFECT = 8; // the original's EUseSubTypes
+    private const uint GIVE_STAT_RESET_COUNT = 70014; // the original's ITEM_GIVE_STAT_RESET_COUNT_VNUM
 
     private readonly IItemManager _itemManager;
     private readonly ILogger<ItemUseHandler> _logger;
@@ -211,6 +213,14 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             await user.UseOneAsync(item,
                 [.. user.AffectsToSave(), new AffectData(type, (byte)applyOn, value, 0, Math.Max(0, duration), 0)]);
             user.AddAffect(type, applyOn, value, 0, duration, 0, evenIfZero: true);
+        }
+        else if (itemProto.Id == GIVE_STAT_RESET_COUNT && player is PlayerEntity resetter)
+        {
+            // Like the original: one of the stack gives one /stat- (S2-06); written first, so a refusal (dead letter)
+            // keeps the item and gives nothing
+            await resetter.UseOneAsync(item);
+            resetter.AddPoint(EPoint.STAT_RESET_COUNT, 1);
+            resetter.SendPoints();
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
         {

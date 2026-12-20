@@ -68,6 +68,7 @@ public enum EPoint
     ATTACK_BONUS = 93,
     DEFENCE_BONUS = 94,
 
+    STAT_RESET_COUNT = 112,
     HORSE_SKILL = 113,
 
     MALL_ATT_BONUS = 114,

@@ -21,6 +21,7 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
     {
         var sender = ctx.Connection.Player;
         if (sender is null) return;
+        if (sender is PlayerEntity flooding && !flooding.AllowChat()) return; // S2-10: with the chat lines
         var message = PlayerText.Clean(ctx.Packet.Message);
 
         // case-insensitive, as the original's FindPC

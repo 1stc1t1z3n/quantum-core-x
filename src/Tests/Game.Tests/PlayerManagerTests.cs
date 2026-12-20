@@ -145,6 +145,20 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
         dbPlayer.RandomSp.Should().Be(45);
     }
 
+    // S2-06: the /stat- resets are kept, like the original's stat_reset_count
+    [Fact]
+    public async Task StatResetCountIsSavedAsync()
+    {
+        var accountId = Guid.NewGuid();
+        await _cachePlayer.SetTempEmpireAsync(accountId, EEmpire.CHUNJO);
+        var player = await _playerManager.CreateAsync(accountId, "Testificate", 0, 1);
+        player.StatResetCount = 7;
+
+        await _dbPlayerRepository.SetPlayerAsync(player);
+
+        (await _dbPlayerRepository.GetPlayerAsync(player.Id))!.StatResetCount.Should().Be(7);
+    }
+
     [Fact]
     public async Task IsNameInUseOtherAccountAsync()
     {

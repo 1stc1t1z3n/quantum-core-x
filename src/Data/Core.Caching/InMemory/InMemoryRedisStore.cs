@@ -266,7 +266,11 @@ public class InMemoryRedisStore : IRedisStore
     private bool Holds(string key, byte[] expected) =>
         TryGetLive(key, out var entry) && entry.Value is byte[] json && json.AsSpan().SequenceEqual(expected);
 
-    public ValueTask<long> IncrAsync(string key)
+    public ValueTask<long> IncrAsync(string key) => ValueTask.FromResult(Incr(key, null));
+
+    public ValueTask<long> IncrAsync(string key, TimeSpan expiry) => ValueTask.FromResult(Incr(key, expiry));
+
+    private long Incr(string key, TimeSpan? expiry)
     {
         lock (_lock)
         {
@@ -277,8 +281,8 @@ public class InMemoryRedisStore : IRedisStore
             }
 
             var incremented = (tuple.Value is byte[] json ? JsonSerializer.Deserialize<int>(json) : (int)tuple.Value) + 1;
-            _dict[key] = (incremented, tuple.Expiry);
-            return ValueTask.FromResult((long)incremented);
+            _dict[key] = (incremented, expiry is { } ttl ? DateTime.UtcNow + ttl : tuple.Expiry);
+            return incremented;
         }
     }
 
