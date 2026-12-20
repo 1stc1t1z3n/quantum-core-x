@@ -1207,6 +1207,37 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         BonusPoints().Should().Be(worn);
     }
 
+    /// <summary>
+    /// F2-02 review: the load puts the equipment on without OnSlotChanged; the bonuses of what is worn count from
+    /// the login, with no slot change, and the player enters with the max HP and SP that include them
+    /// </summary>
+    [Fact]
+    public async Task Login_WornItemBonuses_CountWithoutASlotChange()
+    {
+        var weapon = new ItemInstance { ItemId = WEAPON_A, Count = 1 };
+        weapon.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        weapon.Attributes[1] = new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 10);
+        weapon.Attributes[2] = new ItemAttribute((byte)EApplyType.MOV_SPEED, 10);
+        weapon.Attributes[3] = new ItemAttribute((byte)EApplyType.ATTACK_SPEED, 20);
+        (await _player.Inventory.PlaceItemAsync(weapon)).Should().BeTrue();
+        await UseAsync(weapon);
+        await Queue.FlushAsync();
+        await _player.OnDespawnAsync();
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.LoadAsync();
+
+        again.Inventory.EquipmentWindow.Weapon.Should().NotBeNull().And.Match<ItemInstance>(x => x.Id == weapon.Id);
+        again.GetPoint(EPoint.MAX_HP).Should().Be(again.Player.MaxHp + 500);
+        again.GetPoint(EPoint.CRITICAL_PERCENTAGE).Should().Be(10);
+        again.GetPoint(EPoint.MOVE_SPEED).Should().Be(165, "150 × 1.1");
+        again.GetPoint(EPoint.ATTACK_SPEED).Should().Be(120, "100 × 1.2");
+        again.Health.Should().Be(again.GetPoint(EPoint.MAX_HP));
+        again.Mana.Should().Be(again.GetPoint(EPoint.MAX_SP));
+    }
+
     private async Task<ItemInstance> GiveBonusWeaponAsync()
     {
         var weapon = await GiveAsync(WEAPON_A);

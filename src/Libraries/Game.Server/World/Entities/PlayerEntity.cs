@@ -345,6 +345,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         await Inventory.LoadAsync();
+        RecalculateEquipmentBonus(); // the load puts the equipment on without OnSlotChanged
         await QuickSlotBar.LoadAsync();
         RecalculateMaxHpSp();
         Health = (int)GetPoint(EPoint.MAX_HP); // todo: cache hp of player
@@ -355,10 +356,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
         Player.GuildId = Guild?.Id;
         _questManager.InitializePlayer(this);
-
-        CalculateDefence();
-        CalculateMovement();
-        CalculateAttackSpeed();
     }
 
     public override int Damage(IEntity attacker, EDamageType damageType, int damage)
