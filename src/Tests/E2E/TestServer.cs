@@ -68,6 +68,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The prism (Vidro da Perspicácia) an item link in the chat uses up, not in the seed</summary>
     public const uint Prism = 71113;
 
+    /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
+    public const uint SashClean = 85009;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -262,6 +265,12 @@ public sealed class TestServer : IAsyncLifetime
             Limits = [new ItemLimitData { Type = (byte)ELimitType.REAL_TIME, Value = 86400 }],
         };
 
+        private static readonly ItemData SashCleanProto = new()
+        {
+            Id = SashClean, Name = "Certificate of Reversal+", Size = 1, Type = (byte)EItemType.USE, Subtype = 14,
+            Values = [7, 0, 0, 0, 0, 0],
+        };
+
         private static readonly ItemData SashProto = new()
         {
             Id = Sash, Name = "Sash", Size = 1, Type = (byte)EItemType.COSTUME,
@@ -278,7 +287,7 @@ public sealed class TestServer : IAsyncLifetime
             Prism => PrismProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
-            Sash => SashProto,
+            Sash => SashProto, SashClean => SashCleanProto,
             _ => items.GetItem(id),
         };
 

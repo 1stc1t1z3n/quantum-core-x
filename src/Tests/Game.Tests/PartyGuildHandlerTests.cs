@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Guild;
@@ -573,5 +574,21 @@ public class PartyGuildHandlerTests
         player.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
         await guildManager.DidNotReceive().CreateGuildAsync(Arg.Any<string>(), Arg.Any<uint>(),
             Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>Another create took the name in between (the database's unique index decided): same answer</summary>
+    [Fact]
+    public async Task GuildCreate_NameTakenByARacingCreate_AnswersNameInUseAsync()
+    {
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.GetJoinPenaltyAsync(2, Arg.Any<CancellationToken>()).Returns(new GuildJoinPenalty(0, 0));
+        guildManager.CreateGuildAsync("Lobos", 2, Arg.Any<CancellationToken>()).ThrowsAsync(new NameInUseException());
+        var player = Player(pid: 2, vid: 12);
+
+        await new GuildCreateCommand(guildManager).ExecuteAsync(
+            new CommandContext<GuildCreateCommandOptions>(player, new GuildCreateCommandOptions { Name = "Lobos" }));
+
+        player.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.Message == "Guild name already in use"));
+        player.Connection.DidNotReceive().Send(Arg.Any<GuildName>());
     }
 }

@@ -12,6 +12,7 @@ public interface IGuildManager
     Task<GuildData?> GetGuildByNameAsync(string name, CancellationToken token = default);
     Task<GuildData?> GetGuildByIdAsync(uint id, CancellationToken token = default);
     Task<GuildData?> GetGuildForPlayerAsync(uint playerId, CancellationToken token = default);
+    /// <exception cref="NameInUseException">Another guild has this name, ignoring case (a create that raced this one)</exception>
     Task<GuildData> CreateGuildAsync(string name, uint leaderId, CancellationToken token = default);
     Task<uint> CreateNewsAsync(uint guildId, string message, uint playerId, CancellationToken token = default);
     Task<bool> HasPermissionAsync(uint playerId, GuildRankPermissions perm, CancellationToken token = default);

@@ -87,10 +87,31 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
         player.GetPoint(EPoint.EXPERIENCE).Should().Be(experience);
     }
 
-    private async Task<MonsterEntity> SpawnDogNextToAsync(HeadlessClient bot, IPlayerEntity player,
-        CancellationToken ct)
+    /// <summary>
+    /// S2-04: a hit on a dog 2000 units away (the reach is 300) does nothing, and the same bot hits a dog next to it
+    /// </summary>
+    [Fact]
+    public async Task AttackFromAfar_NoDamageAsync()
     {
-        var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("longe", "Longe", ct);
+        await using var _ = bot;
+        var player = server.Player("Longe");
+        var far = await SpawnDogNextToAsync(bot, player, ct, 2000);
+
+        await bot.SendAsync(new Attack { Vid = far.Vid }, ct);
+        await bot.SyncAsync(ct);
+
+        far.Health.Should().Be((int)far.Proto.Hp, "out of reach");
+        var near = await SpawnDogNextToAsync(bot, player, ct);
+        (await bot.AttackAsync(near.Vid, ct)).Damage.Should().BePositive();
+        far.Health.Should().Be((int)far.Proto.Hp);
+    }
+
+    private async Task<MonsterEntity> SpawnDogNextToAsync(HeadlessClient bot, IPlayerEntity player,
+        CancellationToken ct, int distance = 100)
+    {
+        var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + distance, player.PositionY);
         // it joins the map, and the attack handler can find it, on the next tick
         await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
         return dog;

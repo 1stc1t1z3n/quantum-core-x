@@ -28,6 +28,7 @@ public class AttackAllocationTests
         var mob = world.AnyMonster;
         mob.Health = long.MaxValue / 2; // never dies
         var attacker = world.Players[0];
+        CombatTickTests.NextTo(mob, attacker); // within reach (S2-04)
         attacker.Random = FixedRandom.Lowest;
         var handler = new AttackHandler(NullLogger<AttackHandler>.Instance, null!); // a monster: no PvP check
         var attack = new Attack { Vid = mob.Vid };
@@ -57,6 +58,7 @@ public class AttackAllocationTests
         var mob = world.AnyMonster;
         mob.Health = long.MaxValue / 2;
         var attacker = world.Players[0];
+        CombatTickTests.NextTo(mob, attacker); // within reach (S2-04)
         var handler = new AttackHandler(NullLogger<AttackHandler>.Instance, null!);
         var attack = new Attack { Vid = mob.Vid };
         int Hit()

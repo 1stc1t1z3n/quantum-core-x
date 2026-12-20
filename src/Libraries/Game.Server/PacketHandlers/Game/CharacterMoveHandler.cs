@@ -90,11 +90,11 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
 
                 // todo: cancel mining if actually mining
             }
-        }
 
-        if (ctx.Packet.MovementType == CharacterMovementType.WAIT)
-        {
+            // as the original (Move, then Stop): every type but MOVE puts the character where the client stands, so
+            // the hit after an ATTACK or COMBO is measured from there (S2-04), not from a walk still under way
             ctx.Connection.Player.Wait(ctx.Packet.PositionX, ctx.Packet.PositionY);
+            ctx.Connection.Player.Stop();
         }
 
         var movement = new CharacterMoveOut
