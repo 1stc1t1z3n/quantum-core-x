@@ -7,20 +7,24 @@ using QuantumCore.Game.Persistence.Extensions;
 
 namespace QuantumCore.Game.Persistence;
 
+/// <summary>
+/// Reads from the database after the write-behind queue has committed what was enqueued before (read your own
+/// writes); writes go through the queue, which also updates the <c>item:{id}</c> cache after the commit.
+/// </summary>
 public class ItemRepository : IItemRepository
 {
-    private readonly IRedisStore _cacheManager;
     private readonly GameDbContext _db;
+    private readonly WriteBehindQueue _writeBehind;
 
-    public ItemRepository(ICacheManager cacheManager, GameDbContext db)
+    public ItemRepository(GameDbContext db, WriteBehindQueue writeBehind)
     {
-        ArgumentNullException.ThrowIfNull(cacheManager);
-        _cacheManager = cacheManager.Server;
         _db = db;
+        _writeBehind = writeBehind;
     }
 
     public async Task<IEnumerable<Guid>> GetItemIdsForPlayerAsync(uint playerId, WindowType window)
     {
+        await _writeBehind.FlushAsync();
         return await _db.Items
             .Where(x => x.PlayerId == playerId && x.Window == (byte)window)
             .Select(x => x.Id)
@@ -29,6 +33,7 @@ public class ItemRepository : IItemRepository
 
     public async Task<ItemInstance?> GetItemAsync(Guid id)
     {
+        await _writeBehind.FlushAsync();
         return await _db.Items
             .Where(x => x.Id == id)
             .SelectInstance()
@@ -37,48 +42,20 @@ public class ItemRepository : IItemRepository
 
     public async Task DeletePlayerItemsAsync(uint playerId)
     {
+        await _writeBehind.FlushAsync(); // queued changes of these items would come after the delete
         await _db.Items.Where(x => x.PlayerId == playerId).ExecuteDeleteAsync();
     }
 
-    public async Task DeleteItemAsync(Guid id)
+    public Task DeleteItemAsync(Guid id)
     {
-        await _db.Items.Where(x => x.Id == id).ExecuteDeleteAsync();
+        _writeBehind.DeleteItem(id);
+        return Task.CompletedTask;
     }
 
-    public async Task SaveItemAsync(ItemInstance item)
+    /// <summary>Gives the item its <see cref="ItemInstance.Id"/> now if it has none; the row is written later</summary>
+    public Task SaveItemAsync(ItemInstance item)
     {
-        ArgumentNullException.ThrowIfNull(item);
-        if (item.Id != Guid.Empty)
-        {
-            await _db.Items.Where(x => x.Id == item.Id)
-                .ExecuteUpdateAsync(p => p
-                    .SetProperty(x => x.PlayerId, x => item.PlayerId)
-                    .SetProperty(x => x.Count, x => item.Count)
-                    .SetProperty(x => x.Window, x => (byte)item.Window)
-                    .SetProperty(x => x.Position, x => item.Position)
-                );
-        }
-        else
-        {
-            var dbItem = new Item
-            {
-                Id = Guid.NewGuid(),
-                PlayerId = item.PlayerId,
-                ItemId = item.ItemId,
-                Window = (byte)item.Window,
-                Position = item.Position,
-                Count = item.Count,
-                CreatedAt = DateTime.UtcNow,
-                UpdatedAt = DateTime.UtcNow,
-            };
-#pragma warning disable VSTHRD103 // use async overload - no because efcore
-            _db.Items.Add(dbItem);
-#pragma warning restore VSTHRD103
-            await _db.SaveChangesAsync();
-            item.Id = dbItem.Id;
-        }
-
-        var key = $"item:{item.Id}";
-        await _cacheManager.SetAsync(key, item);
+        _writeBehind.SaveItem(item);
+        return Task.CompletedTask;
     }
 }

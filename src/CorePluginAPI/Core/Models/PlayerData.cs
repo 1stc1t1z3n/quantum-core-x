@@ -38,4 +38,7 @@ public sealed class PlayerData
     public byte Slot { get; set; }
     public uint AvailableSkillPoints { get; set; }
     public uint? GuildId { get; set; }
+
+    /// <summary>Copy for a snapshot (all members are values or immutable)</summary>
+    public PlayerData Clone() => (PlayerData)MemberwiseClone();
 }

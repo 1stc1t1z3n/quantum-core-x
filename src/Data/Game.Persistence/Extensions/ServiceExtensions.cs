@@ -31,6 +31,9 @@ public static class ServiceExtensions
         services.AddScoped<IDbPlayerSkillsRepository, DbPlayerSkillsRepository>();
         services.AddScoped<ICommandPermissionRepository, CommandPermissionRepository>();
         services.AddScoped<IItemRepository, ItemRepository>();
+        // Hosted so the host drains it on shutdown; registered before the servers, so it stops after them
+        services.AddSingleton<WriteBehindQueue>();
+        services.AddHostedService(provider => provider.GetRequiredService<WriteBehindQueue>());
 
         return services;
     }

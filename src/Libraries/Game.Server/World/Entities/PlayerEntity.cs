@@ -149,6 +149,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
+
+    // ponytail: fixed interval, move to GameOptions if servers need to tune it
+    private static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(60);
+    private ServerTimestamp? _lastSnapshot;
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
+    private readonly WriteBehindQueue? _writeBehind;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
     private readonly IItemManager _itemManager;
     private readonly IJobManager _jobManager;
@@ -181,6 +187,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _logger = logger;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
+        _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -613,6 +620,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         base.Update(ctx);
 
+        _lastSnapshot ??= ctx.Timestamp;
+        if (ctx.ElapsedSince(_lastSnapshot.Value) >= SnapshotInterval)
+        {
+            _lastSnapshot = ctx.Timestamp;
+            SavePlayerSnapshot();
+        }
+
         var hpOrSpChanged = false;
 
         var maxHp = GetPoint(EPoint.MAX_HP);
@@ -1021,6 +1035,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// Queues a copy of the player row (no I/O, safe in the tick). Also right after gold leaves or enters the
+    /// player, so the queue (FIFO) commits the dropper's loss before the picker's gain: no dupe after a crash.
+    /// </summary>
+    private void SavePlayerSnapshot()
+    {
+        Player.PositionX = PositionX;
+        Player.PositionY = PositionY;
+        _writeBehind?.SavePlayer(Player);
+    }
+
     protected override void OnNewNearbyEntity(IEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
@@ -1081,6 +1106,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (item.ItemId == 1)
         {
             SetPoint(EPoint.GOLD, (uint)Math.Min(uint.MaxValue, (ulong)GetPoint(EPoint.GOLD) + groundItem.Amount));
+            SavePlayerSnapshot();
             this.SendPoints();
             Map.DespawnEntity(groundItem);
 
@@ -1124,6 +1150,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
+        SavePlayerSnapshot();
         this.SendPoints();
 
         var item = _itemManager.CreateItem(proto); // count will be overwritten as it's gold

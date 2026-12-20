@@ -9,14 +9,17 @@ namespace QuantumCore.Game.Persistence;
 public class DbPlayerRepository : IDbPlayerRepository
 {
     private readonly GameDbContext _db;
+    private readonly WriteBehindQueue _writeBehind;
 
-    public DbPlayerRepository(GameDbContext db)
+    public DbPlayerRepository(GameDbContext db, WriteBehindQueue writeBehind)
     {
         _db = db;
+        _writeBehind = writeBehind;
     }
 
     public async Task<PlayerData[]> GetPlayersAsync(Guid accountId)
     {
+        await _writeBehind.FlushAsync();
         var playersWithUnpopulatedSlot = await _db.Players
             .AsNoTracking()
             .Where(x => x.AccountId == accountId)
@@ -72,6 +75,8 @@ public class DbPlayerRepository : IDbPlayerRepository
 
     public async Task DeletePlayerAsync(PlayerData player)
     {
+        ArgumentNullException.ThrowIfNull(player);
+        await _writeBehind.FlushAsync(); // a queued item insert after the delete would break the foreign key
         await _db.Players.Where(x => x.Id == player.Id).ExecuteDeleteAsync();
     }
 
@@ -82,12 +87,15 @@ public class DbPlayerRepository : IDbPlayerRepository
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.Empire, empire));
     }
 
+    /// <summary>Through the write-behind queue; returns when it is committed (used when the player leaves)</summary>
     public async Task SetPlayerAsync(PlayerData data)
     {
-        ArgumentNullException.ThrowIfNull(data);
-        var entity = await _db.Players.FirstOrDefaultAsync(x => x.Id == data.Id);
-        if (entity is null) return;
+        _writeBehind.SavePlayer(data);
+        await _writeBehind.FlushAsync();
+    }
 
+    internal static void CopyTo(PlayerData data, Player entity)
+    {
         entity.Empire = data.Empire;
         entity.PlayerClass = (byte)data.PlayerClass;
         entity.SkillGroup = (byte)data.SkillGroup;
@@ -110,8 +118,6 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.GivenStatusPoints = data.GivenStatusPoints;
         entity.AvailableStatusPoints = data.AvailableStatusPoints;
         entity.AvailableSkillPoints = data.AvailableSkillPoints;
-
-        await _db.SaveChangesAsync();
     }
 
     public async Task<PlayerData?> GetPlayerAsync(uint playerId)
@@ -119,6 +125,7 @@ public class DbPlayerRepository : IDbPlayerRepository
         // TODO: optimize/refactor this part while maintaining Slot field correctness
         // (needed to avoid overwriting `players:..` cache keys when Slot is assigned default zero value for all players)
         // Note that currently this method is not used in production code
+        await _writeBehind.FlushAsync();
         var accountId = await _db.Players
             .AsNoTracking()
             .Where(x => x.Id == playerId)

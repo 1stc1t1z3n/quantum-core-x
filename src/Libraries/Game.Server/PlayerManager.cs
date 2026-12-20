@@ -70,8 +70,9 @@ public class PlayerManager : IPlayerManager
 
     public async Task SetPlayerAsync(PlayerData data)
     {
-        await _cachePlayerRepository.SetPlayerAsync(data);
+        // Database first: if it fails or the process dies, the cache is not ahead of it
         await _dbPlayerRepository.SetPlayerAsync(data);
+        await _cachePlayerRepository.SetPlayerAsync(data);
     }
 
     public async Task<PlayerData[]> GetPlayersAsync(Guid accountId)

@@ -94,7 +94,11 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         return item;
     }
 
-    private Task<Item[]> RowsAsync() => _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync();
+    private async Task<Item[]> RowsAsync()
+    {
+        await _services.GetRequiredService<WriteBehindQueue>().FlushAsync(); // writes are write-behind
+        return await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync();
+    }
 
     [Fact]
     public async Task DropWholeStack_KeepsOtherStacksOfSameItem()
