@@ -1876,10 +1876,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (count == item.Count)
         {
-            // Like ItemDestroyHandler: out of the inventory now, then the database and the cache
+            // Like ItemDestroyHandler: out of the inventory now, then the database and the cache. Refused (dead
+            // letter): the row is still there, so the item goes back to its slot, in memory too
+            var position = item.Position;
             RemoveItem(item);
-            this.SendRemoveItem(item.Window, (ushort)item.Position);
-            await item.DestroyAsync(_cacheManager, _itemRepository);
+            this.SendRemoveItem(item.Window, (ushort)position);
+            try
+            {
+                await item.DestroyAsync(_cacheManager, _itemRepository);
+            }
+            catch (DeadLetterException)
+            {
+                UndoMoves((item, position, position));
+                throw;
+            }
         }
         else
         {

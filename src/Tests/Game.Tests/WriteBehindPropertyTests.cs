@@ -52,6 +52,8 @@ namespace Game.Tests;
 /// <item>After a crash or a dead letter the database is the memory as it was after some earlier operation, not
 /// before the last flush (a prefix: 0 dupes, at most the tail lost); after a dead letter the ground also is as it
 /// was then.</item>
+/// <item>An operation the database refuses (dead letter) leaves memory as it was before it, checked at once, before
+/// any relogin reads the database (bonuses, sockets, gold, slots and the ground).</item>
 /// </list>
 /// A failure prints the CsCheck seed and the smallest sequence found. Replay with <c>CsCheck_Seed=...</c>; run the
 /// long mode (30 minutes, at the PC) with <c>QC_PROPERTY_LONG=1</c>.
@@ -170,20 +172,39 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (12, GameOp),
         (1, Gen.Int[1, 6].Select(x => (Op)new DatabaseFails(x))));
 
+    // What undoes itself in memory when the database refuses it (stones and bonus items, the gold drop, a whole take),
+    // around short failures, from a bag with a single, a stone and both bonus items: the mix above refuses a stone
+    // or a bonus item about once in 200 samples
+    private static readonly Op[] Bag = [new Buy(0), new Buy(2), new Buy(3), new Buy(4), new Flush()];
+
+    private static Gen<Op> RefusedInMemory => Gen.Frequency<Op>(
+        (3, Gen.Const<Op>(new Buy(0))),
+        (3, Gen.Byte[2, 4].Select(x => (Op)new Buy(x))),
+        (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Socket(s, t))),
+        (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (i, t) => (Op)new Bonus(i, t))),
+        (3, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
+        (1, Gen.Const<Op>(new Flush())),
+        (3, Gen.Int[1, 3].Select(x => (Op)new DatabaseFails(x))));
+
     private static IEnumerable<ItemInstance> Worn(PlayerEntity player) =>
         player.Inventory.EquipmentWindow.Weapon is { } weapon ? [weapon] : [];
 
     private static string Print(Op[] ops) => string.Join(" ", ops.Select(x => x.ToString()));
 
-    private static Task CheckAsync(Gen<Op> op, Func<Op[], Task> run) => op.Array[1, LongRun ? 100 : 25].SampleAsync(run,
-        writeLine: TestContext.Current.TestOutputHelper!.WriteLine,
-        iter: LongRun ? 1_000_000 : 200, time: LongRun ? 1_800 : -1, threads: 1, print: Print);
+    private static Task CheckAsync(Gen<Op> op, Func<Op[], Task> run, int length = 25, long iter = 200) =>
+        op.Array[1, LongRun ? 100 : length].SampleAsync(run, writeLine: TestContext.Current.TestOutputHelper!.WriteLine,
+            iter: LongRun ? 1_000_000 : iter, time: LongRun ? 1_800 : -1, threads: 1, print: Print);
 
     [Fact]
     public Task WithCrashes_NoLossNoDupe() => CheckAsync(GameOp, RunAsync);
 
     [Fact]
     public Task WithCrashesAndDatabaseFailures_NoLossNoDupe() => CheckAsync(WithDatabaseFailures, RunAsync);
+
+    [Fact]
+    public Task RefusedOperations_MemoryAsBefore() => CheckAsync(RefusedInMemory,
+        ops => RunAsync([.. Bag, .. ops]), length: 12, iter: 80);
 
     // Found by the test above (seed 3ESc2SP-Q0g1, shrunk): the buy is refused (dead letter), and the gold drop
     // queued behind it put the gold on the ground anyway; the player came back with the old gold: a dupe.
@@ -249,6 +270,12 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     public Task TakePartAfterADeadLetter_LoginReadsTheDatabase() =>
         RunAsync([new Buy(1), new Flush(), new DatabaseFails(3), new Buy(0), new Flush(), new Take(0, 2)]);
 
+    // Found by the memory check above (a refused operation leaves memory as it was): a quest taking a whole item
+    // the database refuses to delete took it out of the bag anyway; the row was still there
+    [Fact]
+    public Task TakeWholeRefused_ItemBack_MemoryIsTheDatabase() =>
+        RunAsync([new Buy(0), new Flush(), new DatabaseFails(1), new Take(0, 1)], memoryIsTheDatabase: true);
+
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
     /// <param name="memoryIsTheDatabase">also check, when a failure ends, that memory before the relogin is what
@@ -293,6 +320,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             }
 
             var before = State.Of(session, world.Map);
+            var refused = false;
             try
             {
                 session = await ApplyAsync(world, session, op, failing > 0);
@@ -300,11 +328,19 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             catch (DeadLetterException) when (failing > 0)
             {
                 // the change was refused (dead letter): the handler failed, the session is disconnected
+                refused = true;
             }
 
             world.Tick(0); // the map adds and removes entities in its update
             var after = State.Of(session, world.Map);
             history.Add(after);
+            if (refused)
+            {
+                // memory, before any relogin: a refused operation undid itself (bonuses, sockets, gold, slots, ground)
+                (after.Saved, after.Ground).Should().Be((before.Saved, before.Ground),
+                    "{0} was refused, so memory is as it was before it", op);
+            }
+
             if (failing > 0)
             {
                 if (--failing == 0)
