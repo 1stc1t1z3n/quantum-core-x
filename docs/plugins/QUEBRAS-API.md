@@ -21,7 +21,7 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
 diferença.
 
-- **#PRNUM: velocidades como no original.** A velocidade de movimento base de um jogador passa de 150 para
+- **#187: velocidades como no original.** A velocidade de movimento base de um jogador passa de 150 para
   100, como o `POINT_MOV_SPEED` do original: o client anda a 100/100 e não a 150/100. Os bónus de
   `MOV_SPEED`/`ATTACK_SPEED` somam-se em pontos (+10 dá 110) em vez de serem uma percentagem da base.
   - A constante `PlayerConstants.DEFAULT_MOVEMENT_SPEED` passa a 100. Um plugin compilado contra a versão antiga
