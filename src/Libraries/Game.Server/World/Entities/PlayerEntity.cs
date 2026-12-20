@@ -205,6 +205,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly TimeSpan _snapshotInterval;
     private readonly double _refusedAttackScore;
     private readonly int _attackAbuseMargin;
+    private readonly double _fastAttackScore; // 0: only logged (Game:Battle:FastAttacksToKick = 0)
+    private int _fastAttacks;
+    private readonly int _speedHackBonus;
+    private readonly ComboSpeeds? _comboSpeeds;
+
+    // S2-04, the original's m_kAttackLog: the last target hit and when (ms of the server clock)
+    private uint _attackLogVid;
+    private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
@@ -284,6 +292,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var battle = _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Battle;
         _refusedAttackScore = MovementValidator.DisconnectScore / (battle?.RefusedAttacksToKick ?? 10);
         _attackAbuseMargin = battle?.AttackAbuseMargin ?? 500;
+        var fastToKick = battle?.FastAttacksToKick ?? 50;
+        _fastAttackScore = fastToKick > 0 ? MovementValidator.DisconnectScore / fastToKick : 0;
+        _speedHackBonus = 3 * (battle?.SpeedHackLimitBonus ?? 80);
+        _comboSpeeds = _scope.ServiceProvider.GetService<ComboSpeeds>();
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -939,6 +951,64 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// S2-04: the shortest time between two hits on the same target, in ms, as the original's GET_ATTACK_SPEED: the
+    /// fastest combo step of the race and the weapon worn (<see cref="ComboSpeeds"/>; 1000 bare-handed) × 100 /
+    /// (3 × <see cref="BattleOptions.SpeedHackLimitBonus"/> (240) + the attack speed), halved with a dagger: the 240
+    /// leaves legit combos a wide margin. No horses yet, so never the original's +50 when riding.
+    /// </summary>
+    internal int AttackInterval()
+    {
+        var weapon = Inventory.EquipmentWindow.Weapon;
+        var proto = weapon is null ? null : _itemManager.GetItem(weapon.ItemId);
+        var combo = proto is not null && proto.IsType(EItemType.WEAPON)
+            ? _comboSpeeds?.Fastest(Player.PlayerClass, (EWeaponType)proto.Subtype) ?? ComboSpeeds.Unloaded
+            : 1000;
+        var interval = combo * 100 / (_speedHackBonus + AttackSpeed);
+        return proto?.Subtype == (byte)EWeaponType.DAGGER ? interval / 2 : interval;
+    }
+
+    /// <summary>
+    /// S2-04, the original's IS_SPEED_HACK: true (the hit is refused) if this player hits the same target again, or a
+    /// target it was the last to hit, sooner than <see cref="AttackInterval"/>. A refused hit counts on the movement's
+    /// abuse counter (<see cref="BattleOptions.FastAttacksToKick"/>). No allocation: this runs on every hit (rule 5).
+    /// </summary>
+    internal bool IsSpeedHack(IEntity victim)
+    {
+        var target = (Entity)victim;
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        var limit = AttackInterval();
+        var fast = _attackLogVid == target.Vid && now - _attackLogMs < limit;
+        _attackLogVid = target.Vid;
+        _attackLogMs = now;
+        // the original's second check, skipped when the first refused: it also catches two targets in turns
+        fast = fast || target.AttackedByPid == Player.Id && now - target.AttackedAtMs < limit;
+        target.AttackedByPid = Player.Id;
+        target.AttackedAtMs = now;
+        if (!fast) return false;
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Attack of {Name} on {Vid} refused: faster than {Limit} ms", Name, target.Vid, limit);
+        }
+
+        if (_fastAttackScore == 0)
+        {
+            // as the original's European locales: the speed hack log, no kick
+            if (++_fastAttacks % 50 == 0)
+            {
+                _logger.LogWarning("{Name} sent {Count} attacks too fast", Name, _fastAttacks);
+            }
+        }
+        else if (_movement.AddAbuse(now, _fastAttackScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: attacks too fast too often", Name);
+            CloseConnection();
+        }
+
+        return true;
     }
 
     /// <summary>

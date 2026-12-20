@@ -19,6 +19,7 @@ using QuantumCore.Game.Quest;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.Shops;
 using QuantumCore.Game.PacketHandlers.Game;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Extensions;
 
@@ -38,6 +39,9 @@ public static class ServiceExtensions
                 "Game:Battle:MobDamageRate and Game:Battle:ElementApplyCap cannot be negative")
             .Validate(o => o.Battle.RefusedAttacksToKick > 0, "Game:Battle:RefusedAttacksToKick must be above 0")
             .Validate(o => o.Battle.AttackAbuseMargin >= 0, "Game:Battle:AttackAbuseMargin cannot be negative")
+            .Validate(o => o.Battle.FastAttacksToKick >= 0, "Game:Battle:FastAttacksToKick cannot be negative")
+            .Validate(o => o.Battle.SpeedHackLimitBonus is > 0 and <= 10_000_000,
+                "Game:Battle:SpeedHackLimitBonus must be between 1 and 10000000")
             .ValidateOnStart();
         services.AddSingleton<BattleSettings>();
         return services;
@@ -80,6 +84,7 @@ public static class ServiceExtensions
         services.AddLoadable<IMonsterManager, MonsterManager>();
         services.AddLoadable<IExperienceManager, ExperienceManager>();
         services.AddLoadable<ItemAttributeTables, ItemAttributeTables>();
+        services.AddLoadable<ComboSpeeds, ComboSpeeds>();
         services.AddLoadable<IQuestManager, QuestManager>();
         services.AddLoadable<IDropProvider, DropProvider>();
         services.AddLoadable<INpcShopProvider, TsvShopProvider>();
