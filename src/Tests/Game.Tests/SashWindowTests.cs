@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 using QuantumCore.API;
@@ -10,7 +11,10 @@ using QuantumCore.API.Packets.Sash;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Tests;
 using Xunit;
+
+#pragma warning disable xUnit1026 // the provider of a theory is read by InitializeAsync (TestDatabases.CurrentProvider)
 
 namespace Game.Tests;
 
@@ -397,5 +401,140 @@ public partial class ItemDropPersistenceTests
         }
 
         _player.GetPoint(EPoint.GOLD).Should().Be(1_000_007u, "1 000 000 − 100 000 + 7 + 100 000");
+    }
+
+    // F2-24: the cleaning scroll, a detachment with VALUE0 7 (the original's SASH_CLEAN_ATTR_VALUE0; 85009)
+    private const uint CLEAN_SCROLL = 85009, BOW = 2000;
+
+    /// <summary>A grade 4 sash at 17 % that absorbed the plate, with two bonuses; and a cleaning scroll</summary>
+    private async Task<(ItemInstance Scroll, ItemInstance Sash)> GiveScrollAndAbsorbedSashAsync()
+    {
+        SashProtos();
+        _itemManager.GetItem(CLEAN_SCROLL).Returns(new ItemData
+        {
+            Id = CLEAN_SCROLL, Size = 1, Type = (byte)EItemType.USE, Subtype = 14, Values = [7, 0, 0, 0, 0, 0],
+        });
+        _itemManager.GetItem(BOW).Returns(new ItemData
+        {
+            Id = BOW, Size = 1, Type = (byte)EItemType.WEAPON, Subtype = 2, WearFlags = (uint)EWearFlags.WEAPON,
+        });
+        var sash = await GiveAsync(SASH, 17, new ItemAttribute((byte)EApplyType.MAX_HP, 500),
+            new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 5));
+        sash.Sockets[Sash.ABSORBED_SOCKET] = (int)PLATE;
+        Queue.SaveItem(sash);
+        var scroll = await GiveAsync(CLEAN_SCROLL);
+        await Queue.FlushAsync();
+        return (scroll, sash);
+    }
+
+    private async Task SashUnchangedAsync(ItemInstance scroll, ItemInstance sash)
+    {
+        sash.Sockets[..2].Should().Equal(17, (int)PLATE);
+        sash.Attributes[0].Should().Be(new ItemAttribute((byte)EApplyType.MAX_HP, 500));
+        _player.Inventory.Items.Should().Contain(scroll);
+        var row = await RowAsync(sash);
+        (row.Socket0, row.Socket1, row.AttrType0, row.AttrValue0).Should()
+            .Be((17, (int)PLATE, (byte)EApplyType.MAX_HP, (short)500));
+        (await RowExistsAsync(scroll)).Should().BeTrue("the scroll is not used up");
+    }
+
+    [Theory] // on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task CleanScroll_SashForgetsTheItemAndTheBonuses_KeepsGradeAndAbsorption(DatabaseProvider provider)
+    {
+        var (scroll, sash) = await GiveScrollAndAbsorbedSashAsync();
+
+        await UseOnAsync(scroll, sash);
+
+        (sash.ItemId, sash.Sockets[0], sash.Sockets[Sash.ABSORBED_SOCKET]).Should().Be((SASH, 17, 0));
+        sash.Attributes.Should().OnlyContain(x => x.Type == 0 && x.Value == 0);
+        _player.Inventory.Items.Should().NotContain(scroll);
+        var row = await RowAsync(sash);
+        (row.ItemId, row.Socket0, row.Socket1, row.AttrType0, row.AttrType1).Should().Be((SASH, 17, 0, (byte)0, (byte)0));
+        (await RowExistsAsync(scroll)).Should().BeFalse();
+
+        // and it can absorb again
+        OpenSashWindow(combination: false);
+        await SashAsync(SashAction.Add, sash, 0);
+        _player.SashWindow.Holds(sash).Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Refused, nothing used up: a sash that absorbed nothing, an item that is not a sash (the original cleaned a bow,
+    /// subtype 2 as the sash's), a worn sash or one in the sash window
+    /// </summary>
+    [Theory]
+    [InlineData("nothing absorbed")]
+    [InlineData("bow")]
+    [InlineData("worn")]
+    [InlineData("in the window")]
+    public async Task CleanScroll_Refused_NothingUsedUp(string why)
+    {
+        var (scroll, sash) = await GiveScrollAndAbsorbedSashAsync();
+        var target = sash;
+        switch (why)
+        {
+            case "nothing absorbed":
+                target = await GiveAsync(SASH, 17, new ItemAttribute((byte)EApplyType.MAX_HP, 500));
+                break;
+            case "bow":
+                target = await GiveAsync(BOW, 0, new ItemAttribute((byte)EApplyType.MAX_HP, 500));
+                target.Sockets[Sash.ABSORBED_SOCKET] = (int)PLATE;
+                break;
+            case "worn":
+                await UseAsync(sash);
+                _player.Inventory.EquipmentWindow.Sash.Should().BeSameAs(sash);
+                break;
+            case "in the window":
+                OpenSashWindow(combination: true);
+                await SashAsync(SashAction.Add, sash, 0);
+                _player.SashWindow.Holds(sash).Should().BeTrue();
+                break;
+        }
+
+        var attributes = (ItemAttribute[])target.Attributes.Clone();
+        var sockets = (int[])target.Sockets.Clone();
+
+        await UseOnAsync(scroll, target);
+
+        (target.Sockets, target.Attributes).Should().BeEquivalentTo((sockets, attributes));
+        scroll.Count.Should().Be(1);
+        _player.Inventory.Items.Should().Contain(scroll);
+        (await RowExistsAsync(scroll)).Should().BeTrue();
+    }
+
+    /// <summary>The database refuses the unit (the sash's update or the scroll's delete): both stay as they were</summary>
+    [Theory]
+    [InlineData(FAIL_UPDATE)]
+    [InlineData(FAIL_DELETE)]
+    public async Task CleanScroll_DeadLetter_ScrollAndSashAsTheyWere(string trigger)
+    {
+        ArgumentNullException.ThrowIfNull(trigger);
+        var (scroll, sash) = await GiveScrollAndAbsorbedSashAsync();
+        await FailOnAsync(trigger);
+
+        await FluentActions.Awaiting(() => UseOnAsync(scroll, sash)).Should().ThrowAsync<DeadLetterException>();
+
+        await StopFailingAsync();
+        await SashUnchangedAsync(scroll, sash);
+    }
+
+    /// <summary>
+    /// The process stops before the unit is committed (shutdown timeout): the use is refused, memory and database keep
+    /// the scroll and the sash as they were; never the scroll gone with the sash still full, nor the other way round
+    /// </summary>
+    [Fact]
+    public async Task CleanScroll_KilledBeforeTheCommit_ScrollAndSashAsTheyWere()
+    {
+        var (scroll, sash) = await GiveScrollAndAbsorbedSashAsync();
+
+        await StopWhileTheCommitIsAwaitedAsync(FAIL_UPDATE, () => UseOnAsync(scroll, sash));
+
+        await StopFailingAsync();
+        sash.Sockets[..2].Should().Equal(17, (int)PLATE);
+        _player.Inventory.Items.Should().Contain(scroll);
+        var row = await _db.Items.AsNoTracking().SingleAsync(x => x.Id == sash.Id, TestContext.Current.CancellationToken); // the queue is gone: read directly
+        (row.Socket1, row.AttrType0).Should().Be(((int)PLATE, (byte)EApplyType.MAX_HP));
+        (await _db.Items.AsNoTracking().AnyAsync(x => x.Id == scroll.Id, TestContext.Current.CancellationToken)).Should().BeTrue();
     }
 }

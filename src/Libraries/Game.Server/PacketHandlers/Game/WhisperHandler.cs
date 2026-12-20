@@ -2,22 +2,25 @@
 using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
 public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
 {
     private readonly ILogger<WhisperHandler> _logger;
+    private readonly IItemManager _itemManager;
 
-    public WhisperHandler(ILogger<WhisperHandler> logger)
+    public WhisperHandler(ILogger<WhisperHandler> logger, IItemManager itemManager)
     {
         _logger = logger;
+        _itemManager = itemManager;
     }
 
-    public Task ExecuteAsync(GamePacketContext<WhisperIncoming> ctx, CancellationToken token = default)
+    public async Task ExecuteAsync(GamePacketContext<WhisperIncoming> ctx, CancellationToken token = default)
     {
         var sender = ctx.Connection.Player;
-        if (sender is null) return Task.CompletedTask;
+        if (sender is null) return;
         var message = PlayerText.Clean(ctx.Packet.Message);
 
         // case-insensitive, as the original's FindPC
@@ -32,10 +35,20 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
                 Message = ""
             });
             _logger.LogDebug("Player tried to send a message to {Target}, but it does not exist", ctx.Packet.NameTo);
-            return Task.CompletedTask;
+            return;
         }
 
-        if (message.Length == 0) return Task.CompletedTask; // as the original (buflen > 0): nothing to whisper
+        // The original's ProcessTextTag: refused as a whisper error from the target's name
+        if (sender is PlayerEntity entity && !await ChatTags.PayAsync(entity, message))
+        {
+            sender.Connection.Send(new WhisperOutcoming
+            {
+                Type = WhisperType.ERROR, NameFrom = ctx.Packet.NameTo, Message = ChatTags.Needed(_itemManager)
+            });
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(message)) return; // as the original (buflen > 0): nothing to whisper
 
         target.Connection.Send(new WhisperOutcoming
         {
@@ -44,7 +57,5 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
             Message = message
         });
         _logger.LogDebug("Player sent a message to {Target}", ctx.Packet.NameTo);
-
-        return Task.CompletedTask;
     }
 }
