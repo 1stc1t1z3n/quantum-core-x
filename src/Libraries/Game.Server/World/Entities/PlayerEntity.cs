@@ -160,6 +160,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly IQuestManager _questManager;
     private readonly ICacheManager _cacheManager;
     private readonly IWorld _world;
+    private readonly EventSystem _events;
     private readonly ILogger<PlayerEntity> _logger;
     private readonly IServiceScope _scope;
     private readonly IItemRepository _itemRepository;
@@ -169,7 +170,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IJobManager jobManager,
         IExperienceManager experienceManager, IAnimationManager animationManager,
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider, EventSystem events)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
         : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
@@ -182,6 +183,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _questManager = questManager;
         _cacheManager = cacheManager;
         _world = world;
+        _events = events;
         _logger = logger;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
@@ -1442,7 +1444,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var existing = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
         if (existing is not null)
         {
-            if (existing.ExpiryEventId >= 0) EventSystem.CancelEvent(existing.ExpiryEventId);
+            if (existing.ExpiryEventId >= 0) _events.CancelEvent(existing.ExpiryEventId);
             _activeAffects.Remove(existing);
             if (!isPassive) Connection.Send(new AffectRemove { Type = type, ApplyOn = (byte)applyOn });
         }
@@ -1457,7 +1459,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             // An affect with an SP cost drains it every second and ends when the SP runs out or the time is up
             var secondsLeft = duration > 0 ? duration : int.MaxValue;
-            affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
+            affect.ExpiryEventId = _events.EnqueueEvent(() =>
             {
                 if (Mana >= spCost)
                 {
@@ -1472,7 +1474,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
         else if (duration > 0)
         {
-            affect.ExpiryEventId = EventSystem.EnqueueEvent(() =>
+            affect.ExpiryEventId = _events.EnqueueEvent(() =>
             {
                 RemoveAffect(affect);
                 return TimeSpan.Zero;
@@ -1526,7 +1528,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         if (!_activeAffects.Remove(affect)) return;
 
-        if (affect.ExpiryEventId >= 0) EventSystem.CancelEvent(affect.ExpiryEventId);
+        if (affect.ExpiryEventId >= 0) _events.CancelEvent(affect.ExpiryEventId);
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
@@ -1540,7 +1542,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         foreach (var affect in _activeAffects)
         {
-            if (affect.ExpiryEventId >= 0) EventSystem.CancelEvent(affect.ExpiryEventId);
+            if (affect.ExpiryEventId >= 0) _events.CancelEvent(affect.ExpiryEventId);
         }
 
         _activeAffects.Clear();

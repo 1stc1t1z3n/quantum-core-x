@@ -29,6 +29,7 @@ public class MapTests
     private readonly Map _map;
     private readonly IWorld _world;
     private readonly GameServer _gameServer;
+    private readonly EventSystem _events;
 
     public MapTests()
     {
@@ -116,9 +117,11 @@ public class MapTests
             .Services
             .AddOptions<HostingOptions>().Services
             .AddQuantumCoreTestLogger()
+            .AddSingleton<EventSystem>()
             .BuildServiceProvider();
         _clock = provider.GetRequiredService<ServerClock>();
         _gameServer = ActivatorUtilities.CreateInstance<GameServer>(provider);
+        _events = provider.GetRequiredService<EventSystem>();
         var monsterManager = provider.GetRequiredService<IMonsterManager>();
         var animationManager = provider.GetRequiredService<IAnimationManager>();
         var cacheManager = provider.GetRequiredService<ICacheManager>();
@@ -151,7 +154,7 @@ public class MapTests
         await _world.LoadAsync(TestContext.Current.CancellationToken);
         await _world.InitAsync();
         var ctx = Tick();
-        EventSystem.Update(ctx);
+        _events.Update(ctx);
         _world.Update(ctx); // spawn entities
 
         _map.Entities.Should().HaveCount(1);
@@ -177,7 +180,7 @@ public class MapTests
         await _world.LoadAsync(TestContext.Current.CancellationToken);
         await _world.InitAsync();
         var ctx = Tick();
-        EventSystem.Update(ctx);
+        _events.Update(ctx);
         _world.Update(ctx); // spawn entities
 
         _map.Entities.Should().HaveCount(3);
@@ -202,7 +205,7 @@ public class MapTests
         await _world.LoadAsync(TestContext.Current.CancellationToken);
         await _world.InitAsync();
         var ctx = Tick();
-        EventSystem.Update(ctx);
+        _events.Update(ctx);
         _world.Update(ctx); // spawn entities
 
         _map.Entities.Should().HaveCount(3);

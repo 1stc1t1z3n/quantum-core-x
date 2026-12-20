@@ -17,6 +17,7 @@ public class GameConnection : Connection, IGameConnection
 {
     private readonly IWorld _world;
     private readonly ICacheManager _cacheManager;
+    private readonly EventSystem _events;
     public IServerBase Server { get; }
     public Guid? AccountId { get; set; }
     public string Username { get; set; } = "";
@@ -30,12 +31,13 @@ public class GameConnection : Connection, IGameConnection
         IWorld world,
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketReader packetReader,
-        ICacheManager cacheManager)
+        ICacheManager cacheManager, EventSystem events)
         : base(logger, packetReader)
     {
         _world = world;
         Server = server;
         _cacheManager = cacheManager;
+        _events = events;
         Init(client);
     }
 
@@ -44,7 +46,7 @@ public class GameConnection : Connection, IGameConnection
         Server.CallConnectionListener(this);
         var pingInterval = TimeSpan.FromSeconds(NetworkingConstants.PingIntervalInSeconds);
         var ping = new Ping();
-        EventSystem.EnqueueEvent(() =>
+        _events.EnqueueEvent(() =>
         {
             Send(ping);
             return pingInterval;
