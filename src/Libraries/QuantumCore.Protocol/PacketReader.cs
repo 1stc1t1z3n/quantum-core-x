@@ -26,6 +26,12 @@ public class PacketReader : IPacketReader
 
     public bool TryGetHeader(object packet, out byte header)
     {
+        if (packet is SkippedPacket skipped)
+        {
+            header = skipped.Header;
+            return true;
+        }
+
         if (packet is IPacketSerializable serializable && _packetManager.TryGetPacketInfo(serializable, out var info))
         {
             header = info.Header;
@@ -106,8 +112,13 @@ public class PacketReader : IPacketReader
                         break;
                     }
 
-                    _logger.LogDebug("Skipped packet 0x{Header:X2} of the original protocol ({Size} bytes)",
-                        header, skippedSize);
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        _logger.LogDebug("Skipped packet 0x{Header:X2} of the original protocol ({Size} bytes)",
+                            header, skippedSize);
+                    }
+
+                    yield return SkippedPacket.For(header); // counted in the packet limits, not handled
                     continue;
                 }
 

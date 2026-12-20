@@ -3,6 +3,7 @@ using QuantumCore;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
+using QuantumCore.Networking;
 using Xunit;
 
 namespace E2E;
@@ -138,6 +139,35 @@ public sealed class PacketLimitTests(PacketLimitServer fixture) : IClassFixture<
             "the server closed the flooding connection", ct);
         var wait = () => bot.WaitForAsync<Ping>(_ => false, HeadlessClient.DefaultTimeout, ct);
         await wait.Should().ThrowAsync<IOException>();
+    }
+
+    [Fact]
+    public async Task SkippedPackets_OverTheCloseLimit_CloseTheConnectionAsync()
+    {
+        // SEC-04 skips the original's packets we do not define by size: they still count in the limits, or a
+        // client could send them without end (before S1-49 the first one closed the connection)
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await _server.EnterGameAsync("saltar", "Saltar", ct);
+        await using var _ = bot;
+        const byte close = 0xD9; // private shop search close: 2 bytes
+        var burst = new byte[2000 * OriginalClientPackets.Sizes[close]];
+        for (var i = 0; i < burst.Length; i += OriginalClientPackets.Sizes[close]) burst[i] = close;
+
+        for (var i = 0; i < 50; i++) // the first burst is over the limit: the rest are written until the close
+        {
+            try
+            {
+                await bot.SendRawAsync(burst, ct);
+            }
+            catch (IOException)
+            {
+                break;
+            }
+        }
+
+        var wait = () => bot.WaitForAsync<Ping>(_ => false, HeadlessClient.DefaultTimeout, ct);
+        await wait.Should().ThrowAsync<IOException>();
+        _server.Logs.Should().Contain(l => l.Contains("over 1000 packets a second"));
     }
 
     private async Task<MonsterEntity> SpawnDogAsync(HeadlessClient bot, PlayerEntity player, CancellationToken ct)

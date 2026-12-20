@@ -222,7 +222,10 @@ public class NetworkingTests
         var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
             .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        results.Should().ContainSingle().Which.Should().BeEquivalentTo(attack);
+        // the marker, for the packet limits of the connection, then the next packet
+        results.Should().HaveCount(2);
+        results[0].Should().BeSameAs(SkippedPacket.For(header));
+        results[1].Should().BeEquivalentTo(attack);
         stream.Position.Should().Be(bytes.Length);
     }
 
@@ -257,6 +260,13 @@ public class NetworkingTests
         var defined = ProtocolPackets.Game(EDirection.INCOMING)
             .Select(t => (byte)t.GetProperty(nameof(IPacketSerializable.Header))!.GetValue(null)!);
         OriginalClientPackets.Sizes.Keys.Should().NotIntersectWith(defined);
+    }
+
+    [Fact]
+    public void SkippedPacket_HasItsHeaderForTheLimits()
+    {
+        GetReader().TryGetHeader(SkippedPacket.For(0x41), out var header).Should().BeTrue();
+        header.Should().Be(0x41);
     }
 
     [Fact]

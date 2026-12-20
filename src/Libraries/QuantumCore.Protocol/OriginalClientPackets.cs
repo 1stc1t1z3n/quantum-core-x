@@ -39,7 +39,7 @@ public static class OriginalClientPackets
         [0x74] = 51, // login5 openid
         [0xCA] = 11, // passpod answer
         [0xCD] = 47, // dragon soul refine (no sequence)
-        [0xD8] = 69, // private shop search
+        [0xD8] = 65, // private shop search
         [0xD9] = 2, // private shop search close
         [0xDA] = 7, // private shop search buy item
         [0xFB] = 261, // key agreement (no sequence)
