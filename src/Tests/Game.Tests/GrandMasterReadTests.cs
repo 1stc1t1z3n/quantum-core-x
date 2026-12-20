@@ -1,4 +1,4 @@
-using AwesomeAssertions;
+﻿using AwesomeAssertions;
 using NSubstitute;
 using Core.Persistence;
 using QuantumCore.API.Core.Models;
@@ -32,7 +32,7 @@ public sealed partial class WriteBehindPropertyTests
         var world = _world!;
         await world.ResetAsync();
         var player = await world.LoginAsync();
-        await world.Shop.BuyAsync(player, 10, 1);
+        await world.Shop.BuyAsync(player, 11, 1);
         await world.Queue.FlushAsync();
         player.Skills.SetLevel(TRAINED, level);
         Trained(player).GrandMasterReads = readsBefore;

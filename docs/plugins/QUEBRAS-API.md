@@ -57,6 +57,17 @@ diferença.
 - **Plugins:** quem implementa o `IPartyManager` acrescenta o `ExpireInvite` e o `out` do `TryAddPendingInvite`;
   quem o chama passa o `out`.
 
+## #185 (S2-04): arco e alcance das skills
+
+- O `IPlayerSkills.UseActiveSkill` ganhou o parâmetro opcional `IEntity? target = null`, o alvo da skill. Com
+  ele, uma skill com `TargetRange` é recusada (sem custo) quando o alvo está a `TargetRange + 50` ou mais, como no
+  original. O código-fonte compila sem mudanças, mas um plugin compilado tem de ser recompilado.
+- O `IEquipment` ganhou o `Arrow` (slot 9, `EquipmentSlot.ARROW`).
+- **Muda o comportamento:** o `GetWearSlot` devolve o `EquipmentSlot.ARROW` para um item com o wear flag `ARROW`.
+  Antes as flechas não se podiam vestir.
+- Há um pacote novo, `AddProjectilePacket` (0x45, `HEADER_GC_ADD_FLY_TARGETING`).
+- **Plugins:** quem implementa o `IEquipment` acrescenta o `Arrow`.
+
 ## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
 
 Os pacotes, o serializer e os tipos que os pacotes levam passaram para um assembly novo, `QuantumCore.Protocol`

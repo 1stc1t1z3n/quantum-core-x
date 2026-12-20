@@ -11,6 +11,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
@@ -538,7 +539,7 @@ public class PlayerSkills : IPlayerSkills
         _player.AddAffect((uint)affectFlag, applyOn, value, 0, -1, 0, isPassive: true);
     }
 
-    public bool UseActiveSkill(ESkill skillId)
+    public bool UseActiveSkill(ESkill skillId, IEntity? target = null)
     {
         var proto = _skillManager.GetSkill(skillId);
         if (proto is null || proto.Type == ESkillCategoryType.PASSIVE_SKILLS) return false;
@@ -552,6 +553,11 @@ public class PlayerSkills : IPlayerSkills
         if ((proto.Flags & ESkillFlags.TOGGLE) != 0 && _player.RemoveAffects((uint)skillId)) return true;
 
         if (_cooldownExpiry.TryGetValue(skillId, out var expiry) && DateTimeOffset.UtcNow < expiry)
+            return false;
+
+        // S2-04, the original's ComputeSkill: a target too far refuses the skill, here before it is paid for
+        if (target is not null && target != _player && (proto.Flags & ESkillFlags.SELF_ONLY) == 0 &&
+            !_player.AcceptSkillTarget(proto, target))
             return false;
 
         var vars = BuildVariables(SkillFormula.ClassSkillK(level, proto.MaxLevel));
@@ -748,13 +754,15 @@ public class PlayerSkills : IPlayerSkills
 
     /// <summary>The read itself, once <see cref="CanLearnSkillByBook"/> passed: the experience, the roll and the level</summary>
     /// <param name="now">unix seconds; the time <see cref="AffectsUsedUpByRead"/> was given, so both agree</param>
-    internal bool ReadSkillBook(ESkill skillId, Skill skill, long? now = null)
+    /// <param name="useUpAffects">false: the book affects it reads stay on, and the caller takes off
+    /// <see cref="AffectsUsedUpByRead"/> once the book's use is committed (the read runs in its write unit)</param>
+    internal bool ReadSkillBook(ESkill skillId, Skill skill, long? now = null, bool useUpAffects = true)
     {
-        // the book is used up by now (committed): only then do the affects go, as in the original's LearnSkillByBook.
+        // the book is used up with the read: only then do the affects go, as in the original's LearnSkillByBook.
         // Still waiting without the affect (gone since the check): no read, the wait stays the server's.
         if ((now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) < skill.NextReadTime)
         {
-            if (!_player.RemoveAffects(AFFECT_SKILL_NO_BOOK_DELAY)) return false;
+            if (!UseUp(AFFECT_SKILL_NO_BOOK_DELAY)) return false;
             _player.SendChatInfo("The scroll lets you read the book without waiting.");
         }
 
@@ -765,7 +773,7 @@ public class PlayerSkills : IPlayerSkills
 
         // 35 %, as the original's number(1, 100) > 65 (LearnSkillByBook); with AFFECT_SKILL_BOOK_BONUS, used up
         // by this read, over 0: it always succeeds
-        var failBelow = _player.RemoveAffects(AFFECT_SKILL_BOOK_BONUS) ? 0 : 65;
+        var failBelow = UseUp(AFFECT_SKILL_BOOK_BONUS) ? 0 : 65;
         var readSuccess = _player.Random.Next(1, 101) > failBelow;
 
         if (readSuccess)
@@ -794,6 +802,8 @@ public class PlayerSkills : IPlayerSkills
         }
 
         return true;
+
+        bool UseUp(uint affect) => useUpAffects ? _player.RemoveAffects(affect) : _player.HasAffect(affect);
     }
 
     // The original's grand master tables (constants.cpp; not its Korean ones), by grade: G1 is 0, G10 is 9. Reads
