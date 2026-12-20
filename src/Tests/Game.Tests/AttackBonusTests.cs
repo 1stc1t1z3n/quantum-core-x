@@ -1,6 +1,7 @@
 ﻿using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
@@ -10,6 +11,8 @@ using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
+using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
 
@@ -145,6 +148,66 @@ public class AttackBonusTests
         Fighter.Monster(race).CalculateAttackBonus(victim, 1000).Should().Be(970);
     }
 
+    // F2-20: the original's GetMobDamageRate (the mob_dam event flag) multiplies a monster's hit on a player first,
+    // before the bonuses; each step truncated
+    [Theory]
+    [InlineData(ERaceFlags.ANIMAL, 150, 1000, 1500)] // 1000 × 150 / 100
+    [InlineData(ERaceFlags.ANIMAL, 50, 1000, 500)]
+    [InlineData(ERaceFlags.ANIMAL, 33, 999, 329)] // 999 × 33 / 100 = 329.67 → 329
+    [InlineData(ERaceFlags.ANIMAL, 0, 1000, 0)]
+    // 1000 × 150 / 100 = 1500; then the fire resistance: 1500 − 1500 × 30 × 50 / 10000 = 1500 − 225 = 1275
+    [InlineData(ERaceFlags.ATTACK_FIRE, 150, 1000, 1275)]
+    public void MonsterAgainstPlayer_EventRateFirst(ERaceFlags race, int rate, int attack, int expected)
+    {
+        var victim = Fighter.Player(EPlayerClass.WARRIOR);
+        victim[EPoint.RESIST_FIRE] = 50;
+        var monster = Fighter.Monster(race);
+        monster.MobDamageRate = rate;
+
+        monster.CalculateAttackBonus(victim, attack).Should().Be(expected);
+    }
+
+    [Fact]
+    public void EventRate_OnlyAMonsterHittingAPlayer()
+    {
+        var monster = Fighter.Monster(0);
+        monster.MobDamageRate = 200;
+        var player = Fighter.Player(EPlayerClass.WARRIOR);
+        player.MobDamageRate = 200; // never asked: a player is not a monster
+
+        monster.CalculateAttackBonus(Fighter.Monster(0), 1000).Should().Be(1000, "a monster on a monster");
+        player.CalculateAttackBonus(Fighter.Monster(0), 1000).Should().Be(1000, "a player on a monster");
+        player.CalculateAttackBonus(Fighter.Player(EPlayerClass.SURA), 1000).Should().Be(1000, "PvP");
+    }
+
+    [Fact]
+    public void MonsterEntity_ReadsTheConfiguredRate_OnEveryHit()
+    {
+        var game = new GameOptions();
+        var options = Substitute.For<IOptionsMonitor<GameOptions>>();
+        options.CurrentValue.Returns(game);
+        var mob = Mob(new ServiceCollection().AddSingleton(options));
+
+        mob.GetMobDamageRate().Should().Be(100, "the default, as the original");
+        game.Battle.MobDamageRate = 150; // an event changes the configuration
+        mob.GetMobDamageRate().Should().Be(150);
+        // 1000 × 150 / 100 = 1500
+        mob.CalculateAttackBonus(Fighter.Player(EPlayerClass.WARRIOR), 1000).Should().Be(1500);
+
+        Mob(new ServiceCollection()).GetMobDamageRate().Should().Be(100, "without the options");
+    }
+
+    private static MonsterEntity Mob(IServiceCollection extra)
+    {
+        var monsters = Substitute.For<IMonsterManager>();
+        monsters.GetMonster(101).Returns(new MonsterData { Id = 101, Hp = 100, Resists = new byte[11] });
+        var services = extra.AddLogging().AddSingleton(monsters).AddSingleton(Substitute.For<IDropProvider>())
+            .AddSingleton(Substitute.For<IAnimationManager>()).AddSingleton(Substitute.For<IWorld>())
+            .BuildServiceProvider();
+        return new MonsterEntity(monsters, Substitute.For<IDropProvider>(), Substitute.For<IAnimationManager>(),
+            services, Substitute.For<IMap>(), NullLogger.Instance, 101, 0, 0);
+    }
+
     [Fact]
     public void MonsterAgainstMonster_NoResistance()
     {
@@ -210,6 +273,8 @@ public class AttackBonusTests
         private EPlayerClass? _job;
         private bool _stone, _boss;
 
+        public int MobDamageRate { get; set; } = 100;
+
         public static Fighter Player(EPlayerClass job) => new(1) { _job = job };
 
         public static Fighter Monster(ERaceFlags race, bool stone = false, bool boss = false) =>
@@ -225,6 +290,7 @@ public class AttackBonusTests
         public override EPlayerClass? Job => _job;
         public override bool IsStone => _stone;
         public override bool IsBoss => _boss;
+        public override int GetMobDamageRate() => MobDamageRate;
         public override EEntityType Type => _job is null ? EEntityType.MONSTER : EEntityType.PLAYER;
         public override byte HealthPercentage => 100;
         public override EBattleType GetBattleType() => EBattleType.MELEE;

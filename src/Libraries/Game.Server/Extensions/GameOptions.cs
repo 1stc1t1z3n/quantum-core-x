@@ -23,11 +23,30 @@ public class GameOptions
 
     public GuildOptions Guild { get; set; } = new GuildOptions();
 
+    public BattleOptions Battle { get; set; } = new BattleOptions();
+
     /// <summary>
     /// Seconds between the snapshots of an online player (position, gold, level...) put in the write-behind
     /// queue (ADR-003). A crash loses at most this much of the player row; gold changes are saved at once.
     /// </summary>
     public int PlayerSnapshotSeconds { get; set; } = 30;
+}
+
+public class BattleOptions
+{
+    /// <summary>
+    /// Percent of a monster's hit on a player, before the element resistance (the original's <c>mob_dam</c> event
+    /// flag, GetMobDamageRate in CalcAttBonus: 100 unless an event changes it). Read on every hit, so a change to the
+    /// configuration applies at once.
+    /// </summary>
+    public int MobDamageRate { get; set; } = 100;
+
+    /// <summary>
+    /// Highest element apply (the attack bonus against an element, applies 94 to 99, and the six element resistances) an item proto may
+    /// have; above it the start logs a warning for the proto (docs/design/sistemas-do-client.md, section 1, risks).
+    /// The original's protos go up to 10 and the dragon stones give 10.
+    /// </summary>
+    public int ElementApplyCap { get; set; } = 20;
 }
 
 public class GuildOptions
