@@ -56,9 +56,9 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             return;
         }
 
-        if (player is PlayerEntity timed && timed.IsExpired(item))
+        if (player is PlayerEntity timed && timed.IsHeld(item))
         {
-            return; // F2-05: it is being destroyed
+            return; // expired (F2-05) or in the sash window (F2-04)
         }
 
         if (ctx.Packet.Window == WindowType.INVENTORY && ctx.Packet.Position >= player.Inventory.Size)
