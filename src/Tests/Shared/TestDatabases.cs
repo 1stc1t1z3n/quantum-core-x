@@ -45,9 +45,9 @@ public sealed class TestDatabases : IAsyncDisposable
             server = provider switch
             {
                 // root and the postgres superuser: each test creates its own database
-                DatabaseProvider.MYSQL => (_mysql ??= await StartAsync(new MySqlBuilder(MYSQL_IMAGE)
+                DatabaseProvider.MYSQL => (_mysql ??= await StartAsync(() => new MySqlBuilder(MYSQL_IMAGE)
                     .WithUsername("root").WithPassword("metin2").OnLoopbackOnly().Build())).GetConnectionString(),
-                DatabaseProvider.POSTGRESQL => (_postgres ??= await StartAsync(new PostgreSqlBuilder(POSTGRES_IMAGE)
+                DatabaseProvider.POSTGRESQL => (_postgres ??= await StartAsync(() => new PostgreSqlBuilder(POSTGRES_IMAGE)
                     .WithUsername("postgres").WithPassword("metin2").OnLoopbackOnly().Build())).GetConnectionString(),
                 _ => throw new ArgumentOutOfRangeException(nameof(provider), provider, null),
             };
@@ -62,16 +62,19 @@ public sealed class TestDatabases : IAsyncDisposable
         return builder.ConnectionString;
     }
 
-    private static async Task<T> StartAsync<T>(T container) where T : IContainer
+    /// <param name="build">The builder's Build(): without a Docker endpoint it is Build() that throws (Validate)</param>
+    private static async Task<T> StartAsync<T>(Func<T> build) where T : class, IContainer
     {
+        T? container = null;
         try
         {
+            container = build();
             await container.StartAsync(TestContext.Current.CancellationToken);
             return container;
         }
         catch (DockerUnavailableException e)
         {
-            await container.DisposeAsync();
+            if (container is not null) await container.DisposeAsync();
             Assert.Skip($"Docker is not available, so this provider is not tested here: {e.Message}");
             throw; // unreachable: Assert.Skip throws
         }
