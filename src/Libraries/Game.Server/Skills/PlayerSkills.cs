@@ -542,6 +542,7 @@ public class PlayerSkills : IPlayerSkills
     {
         var proto = _skillManager.GetSkill(skillId);
         if (proto is null || proto.Type == ESkillCategoryType.PASSIVE_SKILLS) return false;
+        if (_player.CannotUseSkills) return false; // dead, stunned or polymorphed (S1-25)
         if (!CanUse(skillId) || !_skills.TryGetValue(skillId, out var skill)) return false;
 
         var level = (int)GetSkillLevel(skillId);

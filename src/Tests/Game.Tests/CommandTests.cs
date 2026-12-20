@@ -1603,6 +1603,66 @@ public class CommandTests : IAsyncLifetime
         player.ClearAffects();
     }
 
+    // S1-25: what the original's ClearAffect at death takes off and what it keeps
+    [Theory]
+    [InlineData(94u, false)] // a skill buff (the type is the skill)
+    [InlineData(200u, false)] // speed potion
+    [InlineData(209u, false)] // poison
+    [InlineData(210u, false)] // stun
+    [InlineData(220u, false)] // polymorph
+    [InlineData(1000u, false)] // a quest affect
+    [InlineData(215u, true)] // revive invisibility (never saved)
+    [InlineData(222u, true)] // war flag (never saved)
+    [InlineData(223u, true)] // chat block
+    [InlineData(500u, true)] // premium
+    [InlineData(512u, true)] // skill book bonus
+    [InlineData(534u, true)] // auto HP potion
+    [InlineData(599u, true)]
+    public void Die_ClearsTheAffectsTheOriginalClears(uint type, bool kept)
+    {
+        var player = (PlayerEntity)_player;
+        player.AddAffect(type, EApplyType.MOV_SPEED, 10, 0, 600, 0);
+        player.AddAffect(7, EApplyType.ATTACK_SPEED, 5, 0, -1, 0, isPassive: true); // a passive skill
+
+        player.Die();
+
+        player.HasAffect(type).Should().Be(kept);
+        player.GetAffectBonus(EApplyType.MOV_SPEED).Should().Be(kept ? 10 : 0);
+        player.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(5, "passive skills are points in the original");
+    }
+
+    [Fact]
+    public void UseActiveSkill_DeadFailsWithoutCost()
+    {
+        PrepareBerserk();
+        _player.Mana = 500;
+        _player.Die();
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+        _player.Mana.Should().Be(500);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(PlayerEntity.AFFECT_STUN, 0u)]
+    [InlineData(PlayerEntity.AFFECT_POLYMORPH, 0u)]
+    [InlineData(300u, (uint)EAffectFlags.STUN)] // any affect with the stun flag
+    public void UseActiveSkill_StunnedOrPolymorphedFailsWithoutCost(uint type, uint flag)
+    {
+        PrepareBerserk();
+        _player.Mana = 500;
+        var player = (PlayerEntity)_player;
+        player.AddAffect(type, EApplyType.NONE, 0, flag, 10, 0, evenIfZero: true);
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeFalse();
+        _player.Mana.Should().Be(500);
+        AttackSpeedBonus.Should().Be(0);
+
+        // the state, not something else, refused it: once it ends the skill goes
+        player.RemoveAffect(type, EApplyType.NONE);
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+    }
+
     [Fact]
     public void UseActiveSkill_WithoutEnoughSp_FailsWithoutCooldown()
     {
