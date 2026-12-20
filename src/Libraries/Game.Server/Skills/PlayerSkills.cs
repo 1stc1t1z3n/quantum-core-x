@@ -730,12 +730,29 @@ public class PlayerSkills : IPlayerSkills
         return true;
     }
 
+    /// <summary>The book affects <see cref="ReadSkillBook"/> uses up at <paramref name="now"/> (unix seconds)</summary>
+    internal uint[] AffectsUsedUpByRead(Skill skill, long now)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        var waiting = now < skill.NextReadTime;
+        if (waiting && !_player.HasAffect(AFFECT_SKILL_NO_BOOK_DELAY)) return []; // no read
+        var bonus = _player.HasAffect(AFFECT_SKILL_BOOK_BONUS);
+        return (waiting, bonus) switch
+        {
+            (true, true) => [AFFECT_SKILL_NO_BOOK_DELAY, AFFECT_SKILL_BOOK_BONUS],
+            (true, false) => [AFFECT_SKILL_NO_BOOK_DELAY],
+            (false, true) => [AFFECT_SKILL_BOOK_BONUS],
+            _ => [],
+        };
+    }
+
     /// <summary>The read itself, once <see cref="CanLearnSkillByBook"/> passed: the experience, the roll and the level</summary>
-    internal bool ReadSkillBook(ESkill skillId, Skill skill)
+    /// <param name="now">unix seconds; the time <see cref="AffectsUsedUpByRead"/> was given, so both agree</param>
+    internal bool ReadSkillBook(ESkill skillId, Skill skill, long? now = null)
     {
         // the book is used up by now (committed): only then do the affects go, as in the original's LearnSkillByBook.
         // Still waiting without the affect (gone since the check): no read, the wait stays the server's.
-        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() < skill.NextReadTime)
+        if ((now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) < skill.NextReadTime)
         {
             if (!_player.RemoveAffects(AFFECT_SKILL_NO_BOOK_DELAY)) return false;
             _player.SendChatInfo("The scroll lets you read the book without waiting.");
