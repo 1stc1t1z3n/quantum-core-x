@@ -738,8 +738,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             {
                 // upsert by player and skill, as DbPlayerSkillsRepository.SavePlayerSkillAsync
                 var skillPlayers = skills.Keys.Select(x => x.Item1).Distinct().ToList();
-                var rows = (await db.PlayerSkills.Where(x => skillPlayers.Contains(x.PlayerId)).ToListAsync(token))
-                    .ToDictionary(x => (x.PlayerId, (ESkill)x.SkillId));
+                // no unique index on (player, skill): a repeated row keeps the first, as SavePlayerSkillAsync does
+                var rows = new Dictionary<(uint, ESkill), PlayerSkill>();
+                foreach (var row in await db.PlayerSkills.Where(x => skillPlayers.Contains(x.PlayerId)).ToListAsync(token))
+                {
+                    rows.TryAdd((row.PlayerId, (ESkill)row.SkillId), row);
+                }
+
                 var now = DateTime.UtcNow;
                 foreach (var (key, skill) in skills)
                 {

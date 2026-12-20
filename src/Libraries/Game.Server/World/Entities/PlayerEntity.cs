@@ -548,7 +548,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <param name="affects">the affects as they will be once the item did its work (an affect added or used up),
     /// written in the same unit: a crash never keeps the item's use without its affect, nor the other way</param>
     /// <param name="effect">what the item does to the player (a skill read, a stat reset), in memory: run inside the
-    /// unit, and the player row goes in it too, so the database gets the use and its effect together or neither</param>
+    /// unit, and the player row goes in it too, so the database gets the use and its effect together or neither. It
+    /// must not throw: the unit's Dispose would still queue what is in it while the counts are put back</param>
     /// <param name="undo">puts back what <paramref name="effect"/> changed, when the unit is refused</param>
     internal Task UseOneAsync(ItemInstance used, AffectData[]? affects = null, Action? effect = null,
         Action? undo = null) => UseAsync([(used, 1)], affects, effect, undo);
@@ -1953,6 +1954,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
             // the skill rows queued by item uses (SaveSkill) first: written after this save, they would overwrite it
             if (_writeBehind is not null) await _writeBehind.FlushAsync();
+            // the flush can end with a unit of this player refused (a book read): memory may still have it, the
+            // skills are written directly (not filtered by the dead letter), and the next login reads the database
+            if (_deadLettered) return;
             await Skills.PersistAsync();
             // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
             // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)

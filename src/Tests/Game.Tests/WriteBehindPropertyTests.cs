@@ -582,13 +582,33 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         next.Dispose();
     }
 
-    // The stat reset item (70014) and its /stat- in one unit: a crash right after the use keeps both; refused by the
-    // database, the item stays and no reset is given. The count was saved only with the next player save, so the crash
-    // kept the item used up and lost the reset
+    // The stat reset item (70014) and its /stat- in one unit: a crash right after the use keeps both. The count was
+    // saved only with the next player save, so the crash kept the item used up and lost the reset
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task StatResetItem_UsedUpWithItsReset_OrRefusedAndNothing(bool refused)
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task StatResetItem_ThenCrash_TheResetIsKeptWithTheItem(DatabaseProvider provider)
+    {
+        _provider.Should().Be(provider);
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 10, 1);
+        await world.Queue.FlushAsync();
+        var item = player.Inventory.Items.Single(x => x.ItemId == STAT_RESET);
+
+        await world.UseAsync(player, item);
+
+        player.Inventory.Items.Should().NotContain(item);
+        player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1u);
+        var next = await CrashAndLoginAsync(player);
+        (await _world!.DatabaseStateAsync()).Should().NotContain($"{STAT_RESET}x");
+        next.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1u);
+        next.Dispose();
+    }
+
+    // Refused by the database, the stat reset item stays and no reset is given (the undo of its effect)
+    [Fact]
+    public async Task StatResetItemRefused_TheItemStays_NoReset()
     {
         var world = _world!;
         await world.ResetAsync();
@@ -596,25 +616,76 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         await world.Shop.BuyAsync(player, 10, 1);
         await world.Queue.FlushAsync();
         var item = player.Inventory.Items.Single(x => x.ItemId == STAT_RESET);
-        if (refused) await world.FailItemsAsync(true);
+        await world.FailItemsAsync(true);
 
-        var use = () => world.UseAsync(player, item);
+        await FluentActions.Awaiting(() => world.UseAsync(player, item)).Should().ThrowAsync<DeadLetterException>();
 
-        if (refused) await use.Should().ThrowAsync<DeadLetterException>();
-        else await use();
-        player.Inventory.Items.Contains(item).Should().Be(refused);
-        player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(refused ? 0u : 1u);
+        player.Inventory.Items.Should().Contain(item);
+        player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(0u);
         await world.FailItemsAsync(false);
-        if (refused)
+        (await world.DatabaseStateAsync()).Should().Contain($"{STAT_RESET}x1@");
+        player.Dispose();
+    }
+
+    // Review of #181: the player has its skill's row twice (no unique index on player and skill; the logout save
+    // takes the first). The book's skill row in the unit took them as a dictionary, threw, and every read was a
+    // dead letter
+    [Fact]
+    public async Task SkillBook_TheSkillRowTwice_TheReadIsWritten()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        await using (var scope = world.Services.CreateAsyncScope())
         {
-            player.Dispose();
-            return;
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            for (var i = 0; i < 2; i++)
+            {
+                db.PlayerSkills.Add(new QuantumCore.Game.Persistence.Entities.PlayerSkill
+                {
+                    Id = Guid.NewGuid(), PlayerId = PID, SkillId = (uint)ESkill.LEADERSHIP, ReadsRequired = 0,
+                    MasterType = ESkillMasterType.NORMAL, Level = 0, NextReadTime = 0, CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow,
+                });
+            }
+
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
         }
 
-        var next = await CrashAndLoginAsync(player);
-        (await _world!.DatabaseStateAsync()).Should().NotContain($"{STAT_RESET}x");
-        next.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1u);
-        next.Dispose();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        var deadLettered = world.Queue.DeadLettered;
+
+        await world.UseAsync(player, player.Inventory.Items.Single(x => x.ItemId == BOOK));
+
+        world.Queue.DeadLettered.Should().Be(deadLettered);
+        (await world.DatabaseStateAsync()).Should().Contain($"{BOOK}x4@");
+        player.Dispose();
+    }
+
+    // Review of #181: the logout save while the book's unit is being refused. Its flush waits for that unit; the
+    // skills, written directly (not filtered by the dead letter), saved the refused read from memory
+    [Fact]
+    public async Task SkillBookRefused_DuringTheLogoutSave_TheReadIsNotSaved()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        await world.FailItemsAsync(true);
+
+        var use = world.UseAsync(player, player.Inventory.Items.Single(x => x.ItemId == BOOK)); // in its commit
+        await player.OnDespawnAsync();
+        await FluentActions.Awaiting(() => use).Should().ThrowAsync<DeadLetterException>();
+
+        await world.FailItemsAsync(false);
+        await world.Queue.FlushAsync();
+        await using var scope = world.Services.CreateAsyncScope();
+        (await scope.ServiceProvider.GetRequiredService<GameDbContext>().PlayerSkills
+            .AnyAsync(x => x.PlayerId == PID && x.NextReadTime > 0, TestContext.Current.CancellationToken))
+            .Should().BeFalse("the read was refused");
+        player.Dispose();
     }
 
     /// <summary>The process dies with the player in game (no logout save), and it logs in again from the database</summary>
