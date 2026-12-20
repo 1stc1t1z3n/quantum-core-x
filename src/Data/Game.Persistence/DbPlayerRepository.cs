@@ -73,6 +73,7 @@ public class DbPlayerRepository : IDbPlayerRepository
             AvailableSkillPoints = player.AvailableSkillPoints,
             RandomHp = player.RandomHp,
             RandomSp = player.RandomSp,
+            Alignment = player.Alignment,
             Empire = player.Empire,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
@@ -149,6 +150,7 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.AvailableSkillPoints = data.AvailableSkillPoints;
         entity.RandomHp = data.RandomHp;
         entity.RandomSp = data.RandomSp;
+        entity.Alignment = data.Alignment;
     }
 
     public async Task<PlayerData?> GetPlayerAsync(uint playerId)

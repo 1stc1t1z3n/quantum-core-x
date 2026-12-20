@@ -31,6 +31,15 @@ public interface IPlayerEntity : IEntity
     void Respawn(bool town);
     void Teleport(int x, int y);
     void AddPoint(EPoint point, int value);
+
+    /// <summary>Alignment (rank) in internal units, −200000 to 200000; the client shows a tenth of it</summary>
+    int Alignment { get; }
+
+    /// <summary>
+    /// Adds to the alignment (internal units), within −200000 and 200000, like the original's UpdateAlignment: the
+    /// player and those near him get a character update when the shown tenth changes.
+    /// </summary>
+    void AddAlignment(int amount);
     void SetPoint(EPoint point, uint value);
     Task DropItemAsync(ItemInstance item, byte count);
     Task PickupAsync(IGroundItem groundItem);

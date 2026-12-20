@@ -731,6 +731,52 @@ public class CommandTests : IAsyncLifetime
         world.GetPlayer(_player.Name).Should().BeNull();
     }
 
+    /// <summary>The time played raises the alignment at the save: 5 a minute, 60 when it is negative</summary>
+    [Theory]
+    [InlineData(0, 10)]
+    [InlineData(-1000, -880)]
+    public async Task Logout_RaisesTheAlignmentByTheMinutesPlayed(int start, int expected)
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        _player.AddAlignment(start - _player.Alignment);
+        _player.Player.PlayTime = 30_000; // half a minute already: two whole minutes are reached
+        _timeProvider.Advance(TimeSpan.FromSeconds(90));
+
+        await _commandManager.HandleAsync(_connection, "/logout");
+
+        _player.Alignment.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("-15000", -15000)]
+    [InlineData("250000", 200000)] // within the limits
+    [InlineData("-999999", -200000)]
+    public async Task SetCommand_Align_SetsTheInternalValue(string value, int expected)
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // on the map: the command finds its target there
+
+        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" align {value}");
+
+        _player.Alignment.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task SetCommand_Gold_RefusesANegativeValue()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick());
+        _player.SetPoint(EPoint.GOLD, 100);
+
+        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" gold -5");
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+        ((MockedGameConnection)_connection).SentMessages.Should().Contain(m => m.Message == "Value not valid");
+    }
+
     [Fact]
     public async Task PhaseSelectCommandAsync()
     {

@@ -1790,6 +1790,21 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
             .Should().Be(1004);
     }
 
+    /// <summary>The alignment (rank) is saved with the player, negative values too</summary>
+    [Fact]
+    public async Task Alignment_IsSavedOnLogout()
+    {
+        _player.AddAlignment(-123456 - _player.Alignment);
+
+        await _player.OnDespawnAsync(); // the logout save
+        await Queue.FlushAsync();
+
+        var players = _scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
+        var account = (await _db.Players.AsNoTracking().SingleAsync(x => x.Id == PLAYER_ID,
+            TestContext.Current.CancellationToken)).AccountId;
+        (await players.GetPlayersAsync(account)).Single(x => x.Id == PLAYER_ID).Alignment.Should().Be(-123456);
+    }
+
     [Fact]
     public async Task EquipSash_Written_LookAndBonus()
     {

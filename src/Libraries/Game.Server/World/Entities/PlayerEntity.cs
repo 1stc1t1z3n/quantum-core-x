@@ -649,10 +649,45 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var dealt = base.Damage(attacker, damageType, damage);
         if (!wasDead && Dead && attacker is IPlayerEntity killer)
         {
-            _pvp.Died(this, killer);
+            PunishMurder(killer, duel: _pvp.Died(this, killer));
         }
 
         return dealt;
+    }
+
+    /// <summary>
+    /// The original's CHARACTER::Dead for a player killed by a player: killing one of the same empire outside a
+    /// duel, who has no negative alignment, costs 20000, unless the roll spares it (32 %, or 19 % for a killer
+    /// with a negative alignment). In a party, the members near the killer (him included) share it.
+    /// </summary>
+    // ponytail: no guild war, arena, three-way war nor killer mode yet; each of them makes a death no murder
+    internal void PunishMurder(IPlayerEntity killer, bool duel)
+    {
+        if (!AlignmentRules.IsMurder(killer.Empire == Empire, duel, Alignment)) return;
+        if (AlignmentRules.Spared(RollInclusive(1, 100), killer.Alignment))
+        {
+            killer.SendChatInfo("Luck was with you: your rank did not fall.");
+            return;
+        }
+
+        var near = new List<IPlayerEntity>();
+        foreach (var member in killer.Party?.Members ?? [])
+        {
+            var online = _world.GetPlayerByPid(member.Id);
+            if (online is null || online.Map != killer.Map) continue;
+            if (MathUtils.DistanceApprox(online.PositionX - killer.PositionX, online.PositionY - killer.PositionY)
+                >= AlignmentRules.PartyRange) continue;
+            near.Add(online);
+        }
+
+        if (near.Count == 0)
+        {
+            killer.AddAlignment(AlignmentRules.MurderPenalty);
+            return;
+        }
+
+        var share = AlignmentRules.PartyShare(near.Count);
+        foreach (var member in near) member.AddAlignment(share);
     }
 
     public async Task ReloadPermissionsAsync()
@@ -1548,6 +1583,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return item.Values[5];
     }
 
+    public int Alignment => Player.Alignment;
+
+    public void AddAlignment(int amount)
+    {
+        var before = Player.Alignment;
+        Player.Alignment = AlignmentRules.Clamp((long)before + amount);
+        if (before / 10 != Player.Alignment / 10)
+        {
+            this.SendCharacterUpdate();
+        }
+    }
+
     public override void AddPoint(EPoint point, int value)
     {
         if (value == 0)
@@ -2299,7 +2346,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             var totalSessionTime = currentElapsed - startSessionElapsed;
             if (totalSessionTime <= TimeSpan.Zero) return;
 
+            var minutesBefore = Player.PlayTime / 60000;
             AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
+            // the original adds the whole minutes at each save; whole minutes of the total keep the remainder too
+            // ponytail: counted at the warp and the logout, not every few minutes; the same total, shown later
+            AddAlignment(AlignmentRules.PlayTime((int)(Player.PlayTime / 60000 - minutesBefore), Alignment,
+                HasUniqueItemEquipped(AlignmentRules.FasterByTimeItem), this.PositionIsAttr(EMapAttributes.NON_PVP)));
             // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what
             // came after
             await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);

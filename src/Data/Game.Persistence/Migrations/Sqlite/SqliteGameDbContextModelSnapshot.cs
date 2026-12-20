@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220120000_AddPlayerAffects";
+    public override string LastMigrationId => "20261220150000_AddPlayerAlignment";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -394,6 +394,9 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("AccountId")
                     .HasColumnType("TEXT");
 
+                b.Property<int>("Alignment")
+                    .HasColumnType("INTEGER");
+
                 b.Property<uint>("AvailableSkillPoints")
                     .HasColumnType("INTEGER");
 
@@ -501,6 +504,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     {
                         Id = 1u,
                         AccountId = new Guid("e34fd5ab-fb3b-428e-935b-7db5bd08a3e5"),
+                        Alignment = 0,
                         AvailableSkillPoints = 99u,
                         AvailableStatusPoints = 0u,
                         BodyPart = 0u,
