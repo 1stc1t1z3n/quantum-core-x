@@ -82,6 +82,7 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 | `qa-performance` | Testes de carga, benchmarks, profiling, metas de desempenho |
 | `devops-sre` | CI, Docker/Aspire, observabilidade, deploy, backups |
 | `code-reviewer` | Revisão de PRs contra estas regras (só leitura) |
+| `tech-scout` | Investiga tecnologias para o servidor e o client e recomenda (só investiga; relatórios em `docs/research/`) |
 
 O `tech-lead` coordena: recebe o pedido, consulta o `producer`/`game-designer` quando é
 funcionalidade, distribui pelos engenheiros, e no fim passa pelo `code-reviewer` e pelo

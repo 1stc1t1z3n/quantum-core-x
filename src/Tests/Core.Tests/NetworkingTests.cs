@@ -1,9 +1,11 @@
-﻿using AwesomeAssertions;
+﻿using System.Buffers;
+using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Skills;
@@ -102,23 +104,95 @@ public class NetworkingTests
         results[0].Should().BeEquivalentTo(obj);
     }
 
-    [Fact]
-    public async Task BufferToSmallAsync()
+    [Theory]
+    [InlineData(60_000)] // above NetworkingConstants.BufferSize (4096)
+    [InlineData(0)] // below the fixed part of the packet
+    public async Task DynamicSizeOutsideTheBuffer_EndsTheReadWithoutReadingThePayloadAsync(int declaredSize)
     {
-        var obj = new ChatIncoming
-        {
-            MessageType = ChatMessageType.NORMAL,
-            Message = new string(Enumerable.Range(0, 5000).Select(_ => 'i').ToArray())
-        };
-        var size = obj.GetSize();
-        var bytes = new byte[size];
-        obj.Serialize(bytes);
+        // SEC-05. ChatIncoming: header 0x03, ushort Size (whole packet), byte MessageType, message, sequence
+        var bytes = new byte[64];
+        bytes[0] = 0x03;
+        BitConverter.TryWriteBytes(bytes.AsSpan(1), (ushort)declaredSize).Should().BeTrue();
 
         using var stream = new MemoryStream(bytes);
+        var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            GetReader(4).EnumerateAsync(stream, TestContext.Current.CancellationToken)
-                .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken).AsTask());
+        // the read ends (and with it the connection) right after the size: no buffer grows with the declared size
+        results.Should().BeEmpty();
+        stream.Position.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task UnknownHeader_EndsTheReadAsync()
+    {
+        // Without a size there is no next header to find, so the connection ends (SEC-03 / original UNKNOWN HEADER)
+        var attack = new Attack { Unknown = [0, 0], Vid = 1_000_000, SkillMotion = (ESkill)53 };
+        var bytes = new byte[1 + attack.GetSize()];
+        bytes[0] = 0xEE;
+        attack.Serialize(bytes, 1);
+
+        using var stream = new MemoryStream(bytes);
+        var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        results.Should().BeEmpty();
+        stream.Position.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReadString_StopsAtItsSizeAsync()
+    {
+        // The pooled buffer still holds an earlier packet past this string's size (other connections too):
+        // a string without a terminator must not run into it
+        var buffer = new byte[64];
+        Array.Fill(buffer, (byte)'x');
+        buffer[^1] = 0;
+        using var stream = new MemoryStream("abc"u8.ToArray());
+
+        var value = await stream.ReadStringFromStreamAsync(buffer, 3);
+
+        value.Should().Be("abc");
+    }
+
+    [Fact]
+    public async Task DebugLog_HexHoldsOnlyThisPacketAsync()
+    {
+        // The reader's buffer is pooled: what an earlier packet (another connection's login) left in it must not
+        // reach the Debug log through the untouched gaps of fixed-size fields
+        var stale = ArrayPool<byte>.Shared.Rent(4096);
+        Array.Fill(stale, (byte)'P');
+        ArrayPool<byte>.Shared.Return(stale); // the next Rent on this thread gets it back
+
+        var log = new DebugLogger<PacketReader>();
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().Build())
+            .AddSingleton<ILogger<PacketReader>>(log)
+            .AddKeyedSingleton<IPacketManager>(HostingOptions.MODE_GAME, (_, _) =>
+                new PacketManager(NullLogger<PacketManager>.Instance, [typeof(WhisperIncoming)]))
+            .AddKeyedSingleton<IPacketReader, PacketReader>(HostingOptions.MODE_GAME)
+            .BuildServiceProvider();
+        var reader = services.GetRequiredKeyedService<IPacketReader>(HostingOptions.MODE_GAME);
+        var whisper = new WhisperIncoming { NameTo = "Bob", Message = "hi" };
+        var bytes = new byte[whisper.GetSize()];
+        whisper.Serialize(bytes);
+
+        using var stream = new MemoryStream(bytes);
+        await reader.EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        log.Messages.Should().Contain(m => m.Contains("WhisperIncoming"));
+        log.Messages.Should().NotContain(m => m.Contains("5050")); // 'P' 'P'
+    }
+
+    private sealed class DebugLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     [Fact]

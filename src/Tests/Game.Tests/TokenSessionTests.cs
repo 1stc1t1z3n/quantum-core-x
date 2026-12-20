@@ -13,6 +13,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.Cache;
 using QuantumCore.Caching;
 using QuantumCore.Caching.InMemory;
+using QuantumCore.Core.Event;
 using QuantumCore.Game;
 using QuantumCore.Game.PacketHandlers;
 using QuantumCore.Networking;
@@ -40,6 +41,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
     private readonly ListLogger<GameConnection> _connectionLog = new();
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly List<IDisposable> _disposables = [];
+    private readonly EventSystem _events = new();
     private readonly TokenLoginHandler _handler;
 
     public TokenSessionTests()
@@ -237,7 +239,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         var accepted = await accept;
         ((IPEndPoint)accepted.Client.RemoteEndPoint!).Address.IsIPv4MappedToIPv6.Should().BeTrue();
         var connection = new TestGameConnection(Substitute.For<IServerBase>(), accepted, _connectionLog,
-            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache);
+            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache, new EventSystem());
         _disposables.Add(connection);
 
         connection.RemoteIpAddress.Should().Be(IPAddress.Loopback);
@@ -287,6 +289,34 @@ public sealed class TokenSessionTests : IAsyncLifetime
         await _shared.ExpireAsync(AccountTokenKey, ExpiresIn.ThirtySeconds);
     }
 
+    [Fact]
+    public async Task S1_34_OpenedAndClosedConnections_LeaveNoPendingEventsAsync()
+    {
+        // The ping scheduled when the handshake finishes was never cancelled: every closed connection kept a
+        // 5 s event alive forever, queueing pings on a dead connection
+        var before = _events.Count;
+        for (var i = 0; i < 5; i++)
+        {
+            var connection = await NewConnectionAsync();
+            connection.FinishHandshake();
+            connection.Close(false);
+        }
+
+        _events.Count.Should().Be(before);
+    }
+
+    [Fact]
+    public async Task S1_34_HandshakeFinishingAfterClose_SchedulesNoPingAsync()
+    {
+        // the connection can close on another thread just as the handshake finishes
+        var before = _events.Count;
+        var connection = await NewConnectionAsync();
+        connection.Close(false);
+        connection.FinishHandshake();
+
+        _events.Count.Should().Be(before);
+    }
+
     private async Task<bool> LoginAsync(TestGameConnection connection, uint key)
     {
         await _handler.ExecuteAsync(new GamePacketContext<TokenLogin>
@@ -303,7 +333,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         var accept = _listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
         await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, TestContext.Current.CancellationToken);
         var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
-            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache);
+            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache, _events);
         _disposables.Add(connection);
         return connection;
     }
@@ -332,10 +362,12 @@ public sealed class TokenSessionTests : IAsyncLifetime
         ILogger<GameConnection> logger,
         IWorld world,
         IPacketReader packetReader,
-        ICacheManager cacheManager)
-        : GameConnection(server, client, logger, world, packetReader, cacheManager)
+        ICacheManager cacheManager,
+        EventSystem events)
+        : GameConnection(server, client, logger, world, packetReader, cacheManager, events)
     {
         public Task EndAsync(bool expected) => OnCloseAsync(expected);
+        public void FinishHandshake() => OnHandshakeFinished();
     }
 }
 

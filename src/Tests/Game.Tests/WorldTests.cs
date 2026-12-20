@@ -1,4 +1,5 @@
-using System.Net;
+﻿using System.Net;
+using AwesomeAssertions;
 using Core.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Core.Event;
 
 namespace Game.Tests;
 
@@ -124,6 +126,7 @@ public class WorldTests : IAsyncLifetime
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .AddSingleton(Substitute.For<IFileProvider>())
+            .AddSingleton<EventSystem>()
             .BuildServiceProvider();
         _clock = _services.GetRequiredService<ServerClock>();
         var server = _services.GetRequiredService<IServerBase>();
@@ -169,6 +172,44 @@ public class WorldTests : IAsyncLifetime
     {
         _playerEntity.Update(Tick(1));
         Assert.True(true);
+    }
+
+    [Fact]
+    public async Task SpawnEntity_ConcurrentEnterGame_KeepsEveryPlayerWithAUniqueVidAsync()
+    {
+        // S1-53: EnterGameHandler runs on each connection's thread, so two logins at once wrote World._players (a
+        // plain Dictionary) together and GenerateVid's ++_vid could hand out the same VID twice
+        const int perThread = 1000;
+        var ct = TestContext.Current.CancellationToken;
+        await _world.LoadAsync(ct); // this World isn't the DI singleton, so no ILoadable placed test_map on the grid
+        var conn = Substitute.For<IGameConnection>();
+        conn.BoundIpAddress.Returns(IPAddress.Loopback);
+        conn.Server.Returns(_gameServer);
+        using var start = new Barrier(2);
+
+        var players = await Task.WhenAll(Enumerable.Range(0, 2).Select(t => Task.Run(() =>
+        {
+            var spawned = new List<PlayerEntity>(perThread);
+            start.SignalAndWait(ct);
+            for (var i = 0; i < perThread; i++)
+            {
+                var data = new PlayerData
+                {
+                    Name = $"P{t}_{i}", PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 1, PositionY = 1
+                };
+                var player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, _world, data, conn);
+                _world.SpawnEntity(player); // what EnterGameHandler does after the vid is taken in the constructor
+                spawned.Add(player);
+            }
+
+            return spawned;
+        }, ct)));
+
+        var all = players.SelectMany(x => x).ToList();
+        all.Select(x => x.Vid).Should().OnlyHaveUniqueItems();
+        _world.GetPlayers().Should().HaveCount(2 * perThread, "no login is lost");
+        foreach (var player in all) _world.GetPlayer(player.Name).Should().BeSameAs(player);
+        foreach (var player in all) player.Dispose();
     }
 
     private TickContext Tick(double elapsedMilliseconds)

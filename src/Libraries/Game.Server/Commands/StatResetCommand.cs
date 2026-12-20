@@ -30,6 +30,7 @@ public class StatResetCommand : ICommandHandler
         context.Player.Player.AvailableStatusPoints = 0;
         context.Player.Player.GivenStatusPoints = 0;
         context.Player.RecalculateStatusPoints();
+        context.Player.RecalculateMaxHpSp(); // HT and IQ changed, like AddPoint(HT/IQ) does
         context.Player.SendPoints();
 
         return Task.CompletedTask;

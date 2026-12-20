@@ -35,6 +35,8 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private long _outOfPhaseLastLog;
     private long _noHandlerCount;
     private long _noHandlerLastLog;
+    private long _handlerErrorCount;
+    private long _handlerErrorLastLog;
 
     public ServerClock Clock { get; }
     public ushort Port { get; }
@@ -83,17 +85,6 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         ArgumentNullException.ThrowIfNull(connection);
         Connections.Remove(connection.Id, out _);
-    }
-
-    public async override Task StartAsync(CancellationToken token)
-    {
-        await base.StartAsync(token);
-
-        Listener.Start();
-        Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
-
-        _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
-            _serverMode);
     }
 
 #pragma warning disable VSTHRD100 // do not use async void - how to use async Task with tcp accept tcp client?
@@ -184,8 +175,14 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Failed to execute packet handler");
-            connection.Close();
+            // The packet was read whole, so the stream is still in sync: drop this request and keep the
+            // connection (SEC-07). A handler that must end the connection closes it itself.
+            var count = Interlocked.Increment(ref _handlerErrorCount);
+            if (ShouldLog(ref _handlerErrorLastLog))
+            {
+                _logger.LogError(e, "Handler {HandlerType} failed on connection {ConnectionId} ({Count} since start)",
+                    details.PacketHandlerType.Name, connection.Id, count);
+            }
         }
     }
 
@@ -252,10 +249,17 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         foreach (var listener in _connectionListeners) listener(connection);
     }
 
+    /// <summary>
+    /// Opens the port. Each server calls it once from ExecuteAsync, when it is ready for connections (the game
+    /// server only after the world is loaded).
+    /// </summary>
     protected void StartListening()
     {
         Listener.Start();
         Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
+
+        _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
+            _serverMode);
     }
 
     public async override Task StopAsync(CancellationToken cancellationToken)

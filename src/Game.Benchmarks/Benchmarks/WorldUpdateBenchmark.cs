@@ -23,6 +23,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Core.Event;
 
 namespace Game.Benchmarks.Benchmarks;
 
@@ -116,6 +117,7 @@ public class WorldUpdateBenchmark : IDisposable
                 return mock;
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
+            .AddSingleton<EventSystem>()
             .BuildServiceProvider();
         _clock = services.GetRequiredService<ServerClock>();
         _world = ActivatorUtilities.CreateInstance<World>(services);

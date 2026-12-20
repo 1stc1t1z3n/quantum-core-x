@@ -94,9 +94,8 @@ For more information see [Client](client.md)
 Once you see
 
 ```
-Start listening for connections on 127.0.0.1:13001 (game) 
-Start listening for connections on 127.0.0.1:11002 (auth) 
-Start listening for connections... 
+Start listening for connections on 127.0.0.1:11002 (auth)
+Start listening for connections on 127.0.0.1:13001 (game)
 ```
 
 you can connect to the game & auth server. The migrations create a default account in every environment:

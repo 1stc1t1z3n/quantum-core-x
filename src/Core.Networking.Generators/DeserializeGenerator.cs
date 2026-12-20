@@ -394,6 +394,8 @@ internal class DeserializeGenerator
         }
         else
         {
+            // ponytail: the element count comes from the client with no upper bound; no incoming packet has a
+            // dynamic array of non-byte elements today. Cap it (like the byte path, CheckSize) when one does.
             sb.AppendLine(
                 $"new {arr.ElementType.GetFullName()}[{GetVariableNameForExpression(field.SizeFieldName!)}];");
             sb.AppendLine($"{indent}for (var i = 0; i < {GetVariableNameForExpression(field.SizeFieldName!)}; i++)");

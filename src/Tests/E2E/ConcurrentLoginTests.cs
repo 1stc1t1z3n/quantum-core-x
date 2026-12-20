@@ -14,15 +14,12 @@ public sealed class ConcurrentLoginTests(TestServer server) : IClassFixture<Test
 
     /// <summary>
     /// Players that log in at the same moment must all get in. Regression for S1-22 (the packet type cache of
-    /// <c>PacketManager</c>, filled from the connection threads, got corrupted and every later packet failed)
-    /// and S1-23 (every player load wrote quest NPC events into the static, unlocked <c>GameEventManager</c>).
-    /// Still fails (2 of 3 runs) on a third shared dictionary: <c>InMemoryRedisStore</c>, the cache of
-    /// <c>Single</c>, is a plain <c>Dictionary</c> written from the connection threads. Concurrent
-    /// <c>Empire</c>/<c>CreateCharacter</c> lose the temporary empire ("No empire has been selected before") or
-    /// corrupt it ("Operations that change non-concurrent collections must have exclusive access" in
-    /// <c>SetAsync</c>), and the connection is closed.
+    /// <c>PacketManager</c>, filled from the connection threads, got corrupted and every later packet failed),
+    /// S1-23 (every player load wrote quest NPC events into the static, unlocked <c>GameEventManager</c>)
+    /// and S1-45 (<c>InMemoryRedisStore</c>, the cache of <c>Single</c>, was a plain <c>Dictionary</c> written from
+    /// the connection threads: "No empire has been selected before" or a corrupted collection in <c>SetAsync</c>).
     /// </summary>
-    [Fact(Skip = "Known failure: InMemoryRedisStore is not thread-safe (see the S1-04 PR)")]
+    [Fact]
     public async Task ManyBots_SelectCharacterAtTheSameTime_AllEnterTheWorldAsync()
     {
         var ct = TestContext.Current.CancellationToken;
