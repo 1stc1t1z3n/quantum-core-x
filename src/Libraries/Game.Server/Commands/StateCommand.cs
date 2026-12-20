@@ -38,8 +38,8 @@ public class StateCommand : ICommandHandler
         sb.Clear();
 
         context.Player.SendChatInfo($"LEV {p.Player.Level}");
-        context.Player.SendChatInfo($"HP {p.Health}/{p.Player.MaxHp}");
-        context.Player.SendChatInfo($"SP {p.Mana}/{p.Player.MaxSp}");
+        context.Player.SendChatInfo($"HP {p.Health}/{p.GetPoint(EPoint.MAX_HP)}");
+        context.Player.SendChatInfo($"SP {p.Mana}/{p.GetPoint(EPoint.MAX_SP)}");
         context.Player.SendChatInfo($"ATT {context.Player.GetPoint(EPoint.ATTACK_GRADE)} " +
                                     $"MAGIC_ATT {context.Player.GetPoint(EPoint.MAGIC_ATTACK_GRADE)} " +
                                     $"SPD {context.Player.GetPoint(EPoint.ATTACK_SPEED)} " +

@@ -1175,6 +1175,81 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         ClientShouldSee(WeaponSlot, WEAPON_A);
     }
 
+    /// <summary>
+    /// F2-02: the bonuses follow the equipment window (OnSlotChanged), so the undo of a refused write undoes them too
+    /// </summary>
+    [Fact]
+    public async Task Equip_RefusedByTheDatabase_NoBonusLeft()
+    {
+        var weapon = await GiveBonusWeaponAsync();
+        var bare = BonusPoints();
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(weapon)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeNull();
+        BonusPoints().Should().Be(bare);
+    }
+
+    /// <summary>F2-02: a refused unequip leaves the weapon worn, and its bonuses with it</summary>
+    [Fact]
+    public async Task Unequip_RefusedByTheDatabase_BonusesKept()
+    {
+        var weapon = await GiveBonusWeaponAsync();
+        var bare = BonusPoints();
+        await UseAsync(weapon);
+        var worn = (10u, bare.MaxHp + 500);
+        BonusPoints().Should().Be(worn);
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(weapon)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(weapon);
+        BonusPoints().Should().Be(worn);
+    }
+
+    /// <summary>
+    /// F2-02 review: the load puts the equipment on without OnSlotChanged; the bonuses of what is worn count from
+    /// the login, with no slot change, and the player enters with the max HP and SP that include them
+    /// </summary>
+    [Fact]
+    public async Task Login_WornItemBonuses_CountWithoutASlotChange()
+    {
+        var weapon = new ItemInstance { ItemId = WEAPON_A, Count = 1 };
+        weapon.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        weapon.Attributes[1] = new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 10);
+        weapon.Attributes[2] = new ItemAttribute((byte)EApplyType.MOV_SPEED, 10);
+        weapon.Attributes[3] = new ItemAttribute((byte)EApplyType.ATTACK_SPEED, 20);
+        (await _player.Inventory.PlaceItemAsync(weapon)).Should().BeTrue();
+        await UseAsync(weapon);
+        await Queue.FlushAsync();
+        await _player.OnDespawnAsync();
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.LoadAsync();
+
+        again.Inventory.EquipmentWindow.Weapon.Should().NotBeNull().And.Match<ItemInstance>(x => x.Id == weapon.Id);
+        again.GetPoint(EPoint.MAX_HP).Should().Be(again.Player.MaxHp + 500);
+        again.GetPoint(EPoint.CRITICAL_PERCENTAGE).Should().Be(10);
+        again.GetPoint(EPoint.MOVE_SPEED).Should().Be(165, "150 × 1.1");
+        again.GetPoint(EPoint.ATTACK_SPEED).Should().Be(120, "100 × 1.2");
+        again.Health.Should().Be(again.GetPoint(EPoint.MAX_HP));
+        again.Mana.Should().Be(again.GetPoint(EPoint.MAX_SP));
+    }
+
+    private async Task<ItemInstance> GiveBonusWeaponAsync()
+    {
+        var weapon = await GiveAsync(WEAPON_A);
+        weapon.Attributes[0] = new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 10);
+        weapon.Attributes[1] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        return weapon;
+    }
+
+    private (uint Critical, uint MaxHp) BonusPoints() =>
+        (_player.GetPoint(EPoint.CRITICAL_PERCENTAGE), _player.GetPoint(EPoint.MAX_HP));
+
     private static ItemInstance WithBonuses(ItemInstance item)
     {
         item.Sockets = [28030, -1, 0x01020304];

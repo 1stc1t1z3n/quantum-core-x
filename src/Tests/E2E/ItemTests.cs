@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
@@ -96,6 +97,38 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
             packet.Sockets.Should().Equal(sockets);
             packet.Bonuses.Select(b => new ItemAttribute(b.BonusId, b.Value)).Should().Equal(bonuses);
         }
+    }
+
+    /// <summary>
+    /// F2-02: wearing a sword with +500 HP and 10 % critical among its bonuses raises the points the client gets
+    /// (CharacterPoints); taking it off puts them back.
+    /// </summary>
+    [Fact]
+    public async Task WearItemWithBonuses_ClientSeesThePoints_TakeItOff_BackAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("armeiro", "Armeiro", ct);
+        await using var _ = bot;
+        var player = server.Player("Armeiro");
+        var maxHp = player.GetPoint(EPoint.MAX_HP);
+        player.GetPoint(EPoint.CRITICAL_PERCENTAGE).Should().Be(0);
+        await server.GiveItemAsync(player, TestServer.Sword, i =>
+        {
+            i.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+            i.Attributes[1] = new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 10);
+        });
+        var slot = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword, HeadlessClient.DefaultTimeout,
+            ct);
+
+        await bot.SendAsync(new ItemUse { Window = slot.Window, Position = slot.Position }, ct);
+        await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.MAX_HP] == maxHp + 500 &&
+            p.Points[(int)EPoint.CRITICAL_PERCENTAGE] == 10, HeadlessClient.DefaultTimeout, ct);
+        var worn = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword && i.Position != slot.Position,
+            HeadlessClient.DefaultTimeout, ct);
+
+        await bot.SendAsync(new ItemUse { Window = worn.Window, Position = worn.Position }, ct);
+        await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.MAX_HP] == maxHp &&
+            p.Points[(int)EPoint.CRITICAL_PERCENTAGE] == 0, HeadlessClient.DefaultTimeout, ct);
     }
 
     /// <summary>

@@ -599,8 +599,7 @@ public class PlayerSkills : IPlayerSkills
 
         if (cooldown > 0)
         {
-            // ponytail: cast speed only counts affects; add item bonuses once equipment applies go through points
-            var castSpeed = 100 + _player.GetAffectBonus(EApplyType.CAST_SPEED);
+            var castSpeed = 100 + _player.GetBonus(EApplyType.CAST_SPEED);
             _cooldownExpiry[skillId] =
                 DateTimeOffset.UtcNow.AddMilliseconds(CooldownForCastSpeed(cooldown * 1000, castSpeed));
         }
