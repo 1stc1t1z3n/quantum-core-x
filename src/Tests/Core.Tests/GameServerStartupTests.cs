@@ -8,6 +8,7 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.World;
+using QuantumCore.Core.Event;
 using QuantumCore.Game;
 using QuantumCore.Networking;
 using Xunit;
@@ -31,6 +32,7 @@ public class GameServerStartupTests
             .AddSingleton(Substitute.For<ICommandManager>())
             .AddSingleton(world)
             .AddSingleton(new ServerClock(TimeProvider.System))
+            .AddSingleton<EventSystem>()
             .AddOptions<HostingOptions>(HostingOptions.MODE_GAME)
             .Configure(options =>
             {
