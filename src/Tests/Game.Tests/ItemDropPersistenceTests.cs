@@ -2504,6 +2504,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         public ValueTask<string> FlushAllAsync() => inner.FlushAllAsync();
         public ValueTask DelAllAsync(string pattern) => inner.DelAllAsync(pattern);
         public ValueTask<long> IncrAsync(string key) => inner.IncrAsync(key);
+        public ValueTask<long> IncrAsync(string key, TimeSpan expiry) => inner.IncrAsync(key, expiry);
         public ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry) =>
             inner.ExpireIfEqualsAsync(key, value, expiry);
         public ValueTask<long> DelIfEqualsAsync(string key, object value) => inner.DelIfEqualsAsync(key, value);
