@@ -1,9 +1,11 @@
-﻿using AwesomeAssertions;
+﻿using System.Buffers;
+using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Skills;
@@ -151,6 +153,46 @@ public class NetworkingTests
         var value = await stream.ReadStringFromStreamAsync(buffer, 3);
 
         value.Should().Be("abc");
+    }
+
+    [Fact]
+    public async Task DebugLog_HexHoldsOnlyThisPacketAsync()
+    {
+        // The reader's buffer is pooled: what an earlier packet (another connection's login) left in it must not
+        // reach the Debug log through the untouched gaps of fixed-size fields
+        var stale = ArrayPool<byte>.Shared.Rent(4096);
+        Array.Fill(stale, (byte)'P');
+        ArrayPool<byte>.Shared.Return(stale); // the next Rent on this thread gets it back
+
+        var log = new DebugLogger<PacketReader>();
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().Build())
+            .AddSingleton<ILogger<PacketReader>>(log)
+            .AddKeyedSingleton<IPacketManager>(HostingOptions.MODE_GAME, (_, _) =>
+                new PacketManager(NullLogger<PacketManager>.Instance, [typeof(WhisperIncoming)]))
+            .AddKeyedSingleton<IPacketReader, PacketReader>(HostingOptions.MODE_GAME)
+            .BuildServiceProvider();
+        var reader = services.GetRequiredKeyedService<IPacketReader>(HostingOptions.MODE_GAME);
+        var whisper = new WhisperIncoming { NameTo = "Bob", Message = "hi" };
+        var bytes = new byte[whisper.GetSize()];
+        whisper.Serialize(bytes);
+
+        using var stream = new MemoryStream(bytes);
+        await reader.EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        log.Messages.Should().Contain(m => m.Contains("WhisperIncoming"));
+        log.Messages.Should().NotContain(m => m.Contains("5050")); // 'P' 'P'
+    }
+
+    private sealed class DebugLogger<T> : ILogger<T>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     [Fact]

@@ -90,6 +90,9 @@ public class PacketReader : IPacketReader
                 }
                 else if (_logger.IsEnabled(LogLevel.Debug))
                 {
+                    // Serialize leaves the gaps of fixed-size fields untouched, and the pooled buffer can hold an
+                    // earlier packet of another connection (a password): clear it first, as Connection does
+                    Array.Clear(buffer, 0, packet.GetSize());
                     packet.Serialize(buffer);
                     var bytes = string.Join("", buffer[..packet.GetSize()].Select(x => x.ToString("X2")));
                     _logger.LogDebug(" IN: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
