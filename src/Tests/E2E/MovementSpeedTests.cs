@@ -23,23 +23,39 @@ public sealed class MovementSpeedTests(TestServer server) : IClassFixture<TestSe
     private const int Steps = 60;
 
     [Fact]
-    public async Task BootsWithMovementSpeed_RunAtTheOriginalsSpeed_AndAreNotTakenForASpeedHackAsync()
+    public Task BootsWithMovementSpeed_RunAtTheOriginalsSpeed_AndAreNotTakenForASpeedHackAsync() =>
+        RunAsync("botas", "Botas", potion: false, 150);
+
+    /// <summary>The boots and a Purple Potion (+40, an affect): 100 + 50 + 40 = 190, still under the limit of 200</summary>
+    [Fact]
+    public Task BootsAndPotion_RunAtTheOriginalsSpeed_AndAreNotTakenForASpeedHackAsync() =>
+        RunAsync("pocao", "Pocao", potion: true, 190);
+
+    private async Task RunAsync(string account, string name, bool potion, byte expected)
     {
         var ct = TestContext.Current.CancellationToken;
-        var (bot, _) = await server.EnterGameAsync("botas", "Botas", ct);
+        var (bot, _) = await server.EnterGameAsync(account, name, ct);
         await using var _ = bot;
-        var player = (PlayerEntity)server.Player("Botas");
+        var player = (PlayerEntity)server.Player(name);
         player.MovementSpeed.Should().Be(100, "the original's base");
 
         await server.GiveItemAsync(player, TestServer.Boots,
             b => b.Attributes[0] = new ItemAttribute((byte)EApplyType.MOV_SPEED, 50));
         var boots = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Boots, HeadlessClient.DefaultTimeout, ct);
         await bot.SendAsync(new ItemUse { Window = boots.Window, Position = boots.Position }, ct);
+        if (potion)
+        {
+            await bot.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.MoveSpeed == 150,
+                HeadlessClient.DefaultTimeout, ct);
+            await server.GiveItemAsync(player, TestServer.SpeedPotion);
+            var drink = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.SpeedPotion,
+                HeadlessClient.DefaultTimeout, ct);
+            await bot.SendAsync(new ItemUse { Window = drink.Window, Position = drink.Position }, ct);
+        }
 
-        var update = await bot.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.MoveSpeed != 100,
+        var update = await bot.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.MoveSpeed == expected,
             HeadlessClient.DefaultTimeout, ct);
-        update.MoveSpeed.Should().Be(150, "100 + 50, as the original sends it");
-        player.GetPoint(EPoint.MOVE_SPEED).Should().Be(150);
+        player.GetPoint(EPoint.MOVE_SPEED).Should().Be(expected, "100 and the bonuses as points, as the original");
 
         // 18 s of running at the speed the client was sent (no animation data here: the server's fallback): long
         // enough that the check's burst (3 s) cannot cover a check at 100 (1.5 × 18 s > 3 s + 1.25 × 18 s)
@@ -56,7 +72,7 @@ public sealed class MovementSpeedTests(TestServer server) : IClassFixture<TestSe
         }
 
         var last = x + (int)(Steps * perStep);
-        await TestServer.WaitUntilAsync(() => Task.FromResult(player.PositionX == last), "the server ran Botas", ct);
-        server.Logs.Should().NotContain(l => l.Contains("Movement of Botas") && l.Contains("refused"));
+        await TestServer.WaitUntilAsync(() => Task.FromResult(player.PositionX == last), $"the server ran {name}", ct);
+        server.Logs.Should().NotContain(l => l.Contains($"Movement of {name}") && l.Contains("refused"));
     }
 }

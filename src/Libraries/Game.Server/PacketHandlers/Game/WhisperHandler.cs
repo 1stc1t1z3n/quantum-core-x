@@ -21,11 +21,14 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
     {
         var sender = ctx.Connection.Player;
         if (sender is null) return;
-        if (sender is PlayerEntity flooding && !flooding.AllowChat()) return; // S2-10: with the chat lines
+        var counted = sender as PlayerEntity;
+        if (counted?.AllowWhisper() == false) return; // the original's PMCounter, its own and not the chat lines'
         var message = PlayerText.Clean(ctx.Packet.Message);
 
         // case-insensitive, as the original's FindPC
         var target = sender.Map!.World.GetPlayer(ctx.Packet.NameTo);
+        if (target == sender) return; // as the original: nothing, and it does not count
+        counted?.Whispered(); // even to a name that is not online, as there
 
         if (target is null)
         {

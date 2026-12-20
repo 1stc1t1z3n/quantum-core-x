@@ -220,12 +220,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
 
-    // S2-10: the connection's thread only (its packets run one after the other)
+    // S2-10: on the tick only (since #160 the chat and whisper handlers run there, one packet after the other)
     private readonly ChatOptions _chat;
     private readonly double _droppedChatScore;
     private double _chatWindowStartMs = double.NegativeInfinity;
     private int _chatInWindow;
     private double _lastShoutMs = double.NegativeInfinity;
+    private double _lastWhisperMs = double.NegativeInfinity;
+    private int _whispersInBurst;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
     private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
@@ -824,6 +826,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         else action();
     }
 
+    private bool _closedForDroppedPackets;
+
+    /// <summary>
+    /// S2-35: a packet of this player was dropped over the packet limits (on its read loop): worth
+    /// <paramref name="points"/> on the abuse counter, which is the tick's. Allocates, but only for a dropped packet.
+    /// </summary>
+    internal void AddDroppedPacketAbuse(double points) => RunOnTheTick(() =>
+    {
+        // the drops queued before the close still come: one close, one log
+        if (_closedForDroppedPackets) return;
+        if (_movement.AddAbuse(Connection.Server.Clock.Elapsed.TotalMilliseconds, points))
+        {
+            _closedForDroppedPackets = true;
+            _logger.LogWarning("Closing the connection of {Name}: packets over the limit too often", Name);
+            CloseConnection();
+        }
+    });
+
     /// <summary>
     /// The rest of the connection's packets (items, chat and the commands, the entry into the game): on the tick
     /// (S1-60 step 3), see <see cref="SimulationThread.RunAsync"/>
@@ -853,6 +873,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Connection.Close();
         }
     }
+
+    /// <summary>Another client's sync (knockback) also moves the start of this client's movement check</summary>
+    internal override void Sync(int x, int y) => Place(x, y);
+
+    /// <summary>S2-08: refused syncs forgiven so far (the original's m_iSyncHackCount, never reset). Tick only.</summary>
+    internal int SyncHackCount { get; set; }
+
+    /// <summary>
+    /// S2-08: the time of this player's hits (<see cref="Entity.RecordHit"/>), from the injected TimeProvider and not
+    /// the connection's server clock, which test doubles of the connection do not have
+    /// </summary>
+    internal TimeSpan HitClock => _time.GetElapsedTime(0);
 
     private void Place(int x, int y)
     {
@@ -941,7 +973,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// S2-10: false when this chat line or whisper reaches <see cref="ChatOptions.FloodLinesPerWindow"/>: dropped,
+    /// S2-10: false when this chat line reaches <see cref="ChatOptions.FloodLinesPerWindow"/>: dropped,
     /// and with <see cref="ChatFloodAction.Disconnect"/> the connection closes (the original's CHAT_HACK), with
     /// <see cref="ChatFloodAction.Drop"/> it counts on the movement's abuse counter. No allocation while it passes.
     /// </summary>
@@ -1002,6 +1034,48 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>S2-10: a shout went out; the next waits for <see cref="ChatOptions.ShoutCooldownSeconds"/></summary>
     internal void Shouted() => _lastShoutMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+
+    /// <summary>
+    /// The original's PMCounter, before anything else of a whisper: false when <see cref="ChatOptions.WhispersPerBurst"/>
+    /// went out in this burst (see <see cref="Whispered"/>). Dropped, and <see cref="ChatOptions.WhisperFloodAction"/>
+    /// closes the connection at once, as there, or counts it as abuse. No allocation while it passes.
+    /// </summary>
+    internal bool AllowWhisper()
+    {
+        if (_chat.WhispersPerBurst <= 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _lastWhisperMs >= _chat.WhisperBurstSeconds * 1000.0) _whispersInBurst = 0;
+        if (_whispersInBurst < _chat.WhispersPerBurst) return true;
+
+        if (_chat.WhisperFloodAction == ChatFloodAction.Disconnect)
+        {
+            if (_whispersInBurst++ == _chat.WhispersPerBurst) // the whispers already queued behind it close nothing more
+            {
+                _logger.LogWarning("Closing the connection of {Name}: whisper flood, {Whispers} in a burst", Name,
+                    _chat.WhispersPerBurst + 1);
+                CloseConnection();
+            }
+
+            return false;
+        }
+
+        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Dropped a whisper of {Name}", Name);
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: whisper flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>A whisper to another player went out: it counts on the burst, which goes on for 1 more gap</summary>
+    internal void Whispered()
+    {
+        _whispersInBurst++;
+        _lastWhisperMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+    }
 
     /// <summary>The original's reach of a player's normal hit (battle_melee_attack), the same for every weapon</summary>
     internal const int MELEE_REACH = 300;
@@ -2789,12 +2863,34 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpCost = spCost
         });
 
-        // Recalculate defence if the affect modifies it
-        if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        AffectChanged(applyOn);
         if (!isPassive) SaveAffects();
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The original's ComputeAffect: the points the affect changes again, on add, end (expiry, SP out, death) and
+    /// removal. A new speed goes to this player and the ones around (UpdatePacket), so they see it run faster and the
+    /// movement check measures with it
+    /// </summary>
+    private void AffectChanged(EApplyType applyOn)
+    {
+        switch (applyOn)
+        {
+            case EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE:
+                CalculateDefence();
+                break;
+            case EApplyType.MOV_SPEED or EApplyType.ATTACK_SPEED:
+                var (movement, attack) = (MovementSpeed, AttackSpeed);
+                CalculateMovement();
+                CalculateAttackSpeed();
+                if (movement == MovementSpeed && attack == AttackSpeed) break;
+                this.SendCharacterUpdate();
+                this.SendPoints();
+                break;
+        }
+    }
 
     /// <summary>
     /// The saved affects back, once in the game: the original also waits for the game phase (LoadAffect), the
@@ -2917,7 +3013,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (affect.ExpiryEventId >= 0) _events.CancelEvent(affect.ExpiryEventId);
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
-        if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        AffectChanged(affect.ApplyOn);
         if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
     }
 
