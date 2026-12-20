@@ -44,7 +44,11 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    // one entry per job (JobManager expects 4)
                     { "job:0:Ht", "4" },
+                    { "job:1:Ht", "4" },
+                    { "job:2:Ht", "4" },
+                    { "job:3:Ht", "4" },
                     { "game:empire:0:x", "0" },
                     { "game:empire:0:y", "0" },
                     { "game:empire:1:x", "10" },
@@ -120,6 +124,22 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             .And.Contain(accountKey)
             .And.Contain($"temp:empire-selection:{accountId}");
         (await _cacheManager.Server.GetAsync<PlayerData>(playerKey)).Should().BeEquivalentTo(player);
+    }
+
+    [Fact]
+    public async Task RandomHpAndSpAreSavedAsync()
+    {
+        var accountId = Guid.NewGuid();
+        await _cachePlayer.SetTempEmpireAsync(accountId, EEmpire.CHUNJO);
+        var player = await _playerManager.CreateAsync(accountId, "Testificate", 0, 1);
+        player.RandomHp = 123;
+        player.RandomSp = 45;
+
+        await _dbPlayerRepository.SetPlayerAsync(player);
+
+        var dbPlayer = await _dbPlayerRepository.GetPlayerAsync(player.Id);
+        dbPlayer!.RandomHp.Should().Be(123);
+        dbPlayer.RandomSp.Should().Be(45);
     }
 
     [Fact]

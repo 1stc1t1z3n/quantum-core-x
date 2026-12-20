@@ -29,10 +29,12 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private readonly string _serverMode;
     protected IServiceScope Scope { get; }
 
-    // Packet type -> bit per EPhase in which its handler runs (PacketPhaseAttribute), built once at startup
-    private readonly FrozenDictionary<Type, ulong> _acceptedPhases;
+    // Packet type -> bit per EPhase in which its handler runs / is ignored (PacketPhaseAttribute), built at startup
+    private readonly FrozenDictionary<Type, (ulong Accepted, ulong Ignored)> _phases;
     private long _outOfPhaseCount;
     private long _outOfPhaseLastLog;
+    private long _noHandlerCount;
+    private long _noHandlerLastLog;
 
     public ServerClock Clock { get; }
     public ushort Port { get; }
@@ -61,32 +63,26 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             ? advertisedIp
             : IpAddress;
         Listener = new TcpListener(IpAddress, Port);
-        _acceptedPhases = packetManager.Packets
+        _phases = packetManager.Packets
             .Where(x => x.PacketHandlerType is not null)
-            .ToFrozenDictionary(x => x.PacketType, x => PhaseMask(x.PacketHandlerType!));
+            .ToFrozenDictionary(x => x.PacketType, GetPhases);
     }
 
-    private static ulong PhaseMask(Type handlerType)
+    private static (ulong Accepted, ulong Ignored) GetPhases(PacketInfo info)
     {
-        var phases = handlerType.GetCustomAttribute<PacketPhaseAttribute>()?.Phases ?? [EPhase.GAME];
-        return phases.Aggregate(0UL, (mask, phase) => mask | (1UL << (int)phase));
+        // A plugin that replaces e.g. TokenLoginHandler without [PacketPhase] keeps the phases of the replaced one
+        var attribute = info.PacketHandlerType!.GetCustomAttribute<PacketPhaseAttribute>() ??
+                        info.ReplacedHandlerTypes.Select(x => x.GetCustomAttribute<PacketPhaseAttribute>())
+                            .LastOrDefault(x => x is not null);
+        return (Mask(attribute?.Phases ?? [EPhase.GAME]), Mask(attribute?.IgnoredIn ?? []));
+
+        static ulong Mask(EPhase[] phases) => phases.Aggregate(0UL, (mask, phase) => mask | (1UL << (int)phase));
     }
 
     public void RemoveConnection(IConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
         Connections.Remove(connection.Id, out _);
-    }
-
-    public async override Task StartAsync(CancellationToken token)
-    {
-        await base.StartAsync(token);
-
-        Listener.Start();
-        Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
-
-        _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
-            _serverMode);
     }
 
 #pragma warning disable VSTHRD100 // do not use async void - how to use async Task with tcp accept tcp client?
@@ -131,13 +127,25 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         ArgumentNullException.ThrowIfNull(packet);
         if (!PacketManager.TryGetPacketInfo(packet, out var details) || details.PacketHandlerType is null)
         {
-            _logger.LogWarning("Could not find a handler for packet {PacketType}", packet.GetType());
+            var count = Interlocked.Increment(ref _noHandlerCount);
+            if (ShouldLog(ref _noHandlerLastLog))
+            {
+                _logger.LogWarning("Could not find a handler for packet {PacketType} ({Count} since start)",
+                    packet.GetType().Name, count);
+            }
+
             return;
         }
 
-        if ((_acceptedPhases.GetValueOrDefault(details.PacketType) & (1UL << (int)connection.Phase)) == 0)
+        var phaseBit = 1UL << (int)connection.Phase;
+        var phases = _phases.GetValueOrDefault(details.PacketType);
+        if ((phases.Accepted & phaseBit) == 0)
         {
-            RejectOutOfPhase(connection, details.PacketType);
+            if ((phases.Ignored & phaseBit) == 0)
+            {
+                RejectOutOfPhase(connection, details.PacketType);
+            }
+
             return;
         }
 
@@ -179,9 +187,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         var phase = connection.Phase;
         var count = Interlocked.Increment(ref _outOfPhaseCount);
-        var now = Environment.TickCount64;
-        var last = Interlocked.Read(ref _outOfPhaseLastLog);
-        if (now - last >= 1000 && Interlocked.CompareExchange(ref _outOfPhaseLastLog, now, last) == last)
+        if (ShouldLog(ref _outOfPhaseLastLog))
         {
             _logger.LogWarning(
                 "Packet {PacketType} out of phase {Phase} on connection {ConnectionId} ({Count} since start)",
@@ -192,6 +198,14 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         {
             connection.Close();
         }
+    }
+
+    /// <summary>At most once a second per kind of warning, from any connection</summary>
+    private static bool ShouldLog(ref long lastLog)
+    {
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref lastLog);
+        return now - last >= 1000 && Interlocked.CompareExchange(ref lastLog, now, last) == last;
     }
 
     private static object GetGameContextPacket(IConnection connection, object packet, Type packetType)
@@ -227,10 +241,17 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         foreach (var listener in _connectionListeners) listener(connection);
     }
 
+    /// <summary>
+    /// Opens the port. Each server calls it once from ExecuteAsync, when it is ready for connections (the game
+    /// server only after the world is loaded).
+    /// </summary>
     protected void StartListening()
     {
         Listener.Start();
         Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
+
+        _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
+            _serverMode);
     }
 
     public async override Task StopAsync(CancellationToken cancellationToken)

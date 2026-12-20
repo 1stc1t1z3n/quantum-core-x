@@ -15,24 +15,33 @@ public class JobManager : IJobManager
 
         var jobs = configuration.GetSection("job").Get<Job[]>();
 
-        if (jobs is not null)
-        {
-            _jobs.AddRange(jobs);
-        }
-        else
+        if (jobs is null || jobs.Length == 0)
         {
             logger.LogWarning("No jobs found. This may cause issues later on");
+            return;
         }
+
+        // One entry per job without gender, indexed by EPlayerClass
+        var jobCount = Enum.GetValues<EPlayerClass>().Length;
+        if (jobs.Length != jobCount)
+        {
+            throw new InvalidOperationException(
+                $"Configuration section 'job' has {jobs.Length} entries, expected {jobCount} " +
+                "(warrior, ninja, sura, shaman; both genders share one entry)");
+        }
+
+        _jobs.AddRange(jobs);
     }
 
     public Job Get(EPlayerClassGendered playerClass)
     {
-        if ((int)playerClass > _jobs.Count)
+        var job = (int)playerClass.GetClass();
+        if (job >= _jobs.Count)
         {
             throw new ArgumentOutOfRangeException(nameof(playerClass),
-                $"Player class with identifier {playerClass} (index) was not found");
+                $"No job configured for player class {playerClass}");
         }
 
-        return _jobs[(int)playerClass];
+        return _jobs[job];
     }
 }

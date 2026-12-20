@@ -37,6 +37,8 @@ public class Player
     [DefaultValue(0)] public required uint GivenStatusPoints { get; set; }
     [DefaultValue(0)] public required uint AvailableStatusPoints { get; set; }
     [DefaultValue(0)] public required uint AvailableSkillPoints { get; set; }
+    [DefaultValue(0)] public uint RandomHp { get; set; }
+    [DefaultValue(0)] public uint RandomSp { get; set; }
 
 
     public uint? GuildId { get; set; }
@@ -111,7 +113,10 @@ public class Player
                 HairPart = 0,
                 GivenStatusPoints = 0,
                 AvailableStatusPoints = 0,
-                AvailableSkillPoints = 99
+                AvailableSkillPoints = 99,
+                // level 99 with the average per-level draw (40 HP, 20 SP) for the 98 level-ups
+                RandomHp = 98 * 40,
+                RandomSp = 98 * 20
             }
         ]);
     }

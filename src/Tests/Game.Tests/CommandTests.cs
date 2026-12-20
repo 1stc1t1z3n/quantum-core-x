@@ -128,7 +128,9 @@ public class CommandTests : IAsyncLifetime
             .RuleFor(x => x.SkillGroup, _ => ESkillGroup.BRANCH_A)
             .RuleFor(x => x.PlayerClass, _ => EPlayerClassGendered.WARRIOR_MALE)
             .Ignore(x => x.Health)
-            .Ignore(x => x.Mana);
+            .Ignore(x => x.Mana)
+            .RuleFor(x => x.RandomHp, _ => 0u) // level 1: no level-up draws yet
+            .RuleFor(x => x.RandomSp, _ => 0u);
         var monsterManagerMock = Substitute.For<IMonsterManager, ILoadable>();
         monsterManagerMock.GetMonster(Arg.Any<uint>()).Returns(callerInfo =>
             new AutoFaker<MonsterData>()
@@ -435,6 +437,9 @@ public class CommandTests : IAsyncLifetime
         var groundItem = Substitute.For<IGroundItem>();
         groundItem.Item.Returns(new ItemInstance { ItemId = 1 });
         groundItem.Amount.Returns(2_500_000_000u);
+        groundItem.TryClaim().Returns(true);
+        groundItem.PositionX.Returns(_player.PositionX);
+        groundItem.PositionY.Returns(_player.PositionY);
 
         await _player.PickupAsync(groundItem);
 
@@ -458,6 +463,25 @@ public class CommandTests : IAsyncLifetime
 
         Assert.Equal((int)(_player.Map.Position.X + 11 * 100), _player.PositionX);
         Assert.Equal((int)(_player.Map.Position.Y + 27 * 100), _player.PositionY);
+    }
+
+    [Fact]
+    public async Task GotoCommand_MovementCheckStartsAtTheNewPositionAsync()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // spawn entities
+        var player = (PlayerEntity)_player;
+        player.Move((int)(Map.MAP_UNIT * 10), (int)(Map.MAP_UNIT * 26));
+        var (oldX, oldY) = (player.PositionX, player.PositionY);
+
+        await _commandManager.HandleAsync(_connection, "/goto 11 27");
+
+        // S1-05: the client reports positions around the new place; the old one is now too far
+        var (x, y) = (player.PositionX, player.PositionY);
+        player.AcceptClientPosition(x + 100, y).Should().BeTrue();
+        player.AcceptClientPosition(oldX, oldY).Should().BeFalse();
+        player.PositionX.Should().Be(x + 100);
     }
 
     [Fact]
@@ -599,8 +623,9 @@ public class CommandTests : IAsyncLifetime
         var world = await PrepareWorldAsync();
         world.SpawnEntity(_player);
 
-        _player.Health.Should().Be(676L);
-        _player.Mana.Should().Be(264L);
+        // level 1 warrior, HT 1, IQ 1: 600 + 40 HP, 200 + 20 SP (no level draws yet)
+        _player.Health.Should().Be(640L);
+        _player.Mana.Should().Be(220L);
         _player.PositionX.Should().Be(256000);
         _player.PositionY.Should().Be(665600);
         _player.Die();
@@ -621,8 +646,9 @@ public class CommandTests : IAsyncLifetime
         world.Update(Tick(0.1));
         _player.Map.Should().NotBeNull();
 
-        _player.Health.Should().Be(676L);
-        _player.Mana.Should().Be(264L);
+        // level 1 warrior, HT 1, IQ 1: 600 + 40 HP, 200 + 20 SP (no level draws yet)
+        _player.Health.Should().Be(640L);
+        _player.Mana.Should().Be(220L);
         _player.PositionX.Should().Be(256000);
         _player.PositionY.Should().Be(665600);
         _player.Die();
@@ -964,6 +990,47 @@ public class CommandTests : IAsyncLifetime
             .NotContain(x => x.Message.StartsWith("Failed to execute command"));
     }
 
+    // First skill of group A per job (warrior, ninja, sura, shaman)
+    private static readonly ESkill[] FirstSkillOfJob =
+        [ESkill.THREE_WAY_CUT, ESkill.AMBUSH, ESkill.FINGER_STRIKE, ESkill.FLYING_TALISMAN];
+
+    [Theory]
+    [InlineData(EPlayerClassGendered.WARRIOR_MALE)]
+    [InlineData(EPlayerClassGendered.NINJA_FEMALE)]
+    [InlineData(EPlayerClassGendered.SURA_MALE)]
+    [InlineData(EPlayerClassGendered.SHAMAN_FEMALE)]
+    [InlineData(EPlayerClassGendered.WARRIOR_FEMALE)]
+    [InlineData(EPlayerClassGendered.NINJA_MALE)]
+    [InlineData(EPlayerClassGendered.SURA_FEMALE)]
+    [InlineData(EPlayerClassGendered.SHAMAN_MALE)]
+    public async Task SkillUpCommand_EveryGenderedClassUsesAndRaisesOnlyItsOwnSkillsAsync(
+        EPlayerClassGendered playerClass)
+    {
+        var job = (int)playerClass % 4; // 0..3 male/female, 4..7 the other gender, same job order
+        var own = FirstSkillOfJob[job];
+        var other = FirstSkillOfJob[(job + 1) % 4];
+        foreach (var (skillId, skillJob) in new[] { (own, job), (other, (job + 1) % 4) })
+        {
+            _skillManager.GetSkill(skillId).Returns(new SkillData
+            {
+                Id = skillId, Type = (ESkillCategoryType)(skillJob + 1), Flags = ESkillFlags.ATTACK
+            });
+        }
+
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = playerClass;
+        _player.Skills.SetSkillGroup(ESkillGroup.BRANCH_A);
+
+        _player.Skills.CanUse(own).Should().BeTrue();
+        _player.Skills.CanUse(other).Should().BeFalse();
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)own}");
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)other}");
+
+        _player.Skills[own]!.Level.Should().Be(ESkillLevel.NORMAL01);
+        (_player.Skills[other]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(ESkillLevel.UNLEARNED);
+    }
+
     [Fact]
     public async Task SkillUpCommand_MasterSkillAsync()
     {
@@ -1193,6 +1260,68 @@ public class CommandTests : IAsyncLifetime
     public void CooldownShrinksWithCastSpeed(int milliseconds, int castSpeed, int expected)
     {
         PlayerSkills.CooldownForCastSpeed(milliseconds, castSpeed).Should().Be(expected);
+    }
+
+    // The player is a warrior with the default jobs, the original JobInitialPoints:
+    // 600 HP + 40 per HT + 36..44 per level, 200 SP + 20 per IQ + 18..22 per level
+
+    /// <summary>Fixed draws (then the top of the range); returns the ranges that were drawn.</summary>
+    private List<(int Min, int Max)> UseFixedDraws(params int[] draws)
+    {
+        var ranges = new List<(int Min, int Max)>();
+        var queue = new Queue<int>(draws);
+        ((PlayerEntity)_player).RollInclusive = (min, max) =>
+        {
+            ranges.Add((min, max));
+            return queue.Count > 0 ? queue.Dequeue() : max;
+        };
+        return ranges;
+    }
+
+    [Fact]
+    public void LevelUp_DrawsHpAndSpOnceAndKeepsThem()
+    {
+        var ranges = UseFixedDraws(37, 21);
+
+        _player.AddPoint(EPoint.EXPERIENCE, 1000);
+
+        _player.Player.Level.Should().Be(2);
+        ranges.Should().Equal((36, 44), (18, 22));
+        _player.Player.RandomHp.Should().Be(37);
+        _player.Player.RandomSp.Should().Be(21);
+        // start + draws + HT 1 * 40 (IQ 1 * 20); the level-up refills both
+        _player.Player.MaxHp.Should().Be(600 + 37 + 40);
+        _player.Player.MaxSp.Should().Be(200 + 21 + 20);
+        _player.Health.Should().Be(677);
+        _player.Mana.Should().Be(241);
+    }
+
+    [Fact]
+    public void RecalculatingMaxHpAndSp_NeverDrawsAgain()
+    {
+        var ranges = UseFixedDraws(37, 21);
+        _player.AddPoint(EPoint.EXPERIENCE, 1000);
+
+        _player.AddPoint(EPoint.HT, 1);
+        _player.AddPoint(EPoint.IQ, 1);
+
+        ranges.Should().HaveCount(2);
+        _player.Player.MaxHp.Should().Be(600 + 37 + 2 * 40);
+        _player.Player.MaxSp.Should().Be(200 + 21 + 2 * 20);
+    }
+
+    [Fact]
+    public void SettingTheLevel_DrawsOnceForTheLevelsAboveOne()
+    {
+        UseFixedDraws();
+
+        _player.SetPoint(EPoint.LEVEL, 10);
+
+        // like the original's point reset: (level - 1) * one draw (here the top of the range)
+        _player.Player.RandomHp.Should().Be(9 * 44);
+        _player.Player.RandomSp.Should().Be(9 * 22);
+        _player.Player.MaxHp.Should().Be(600 + 9 * 44 + 40);
+        _player.Player.MaxSp.Should().Be(200 + 9 * 22 + 20);
     }
 
     private TickContext Tick(double elapsedMilliseconds = 0)

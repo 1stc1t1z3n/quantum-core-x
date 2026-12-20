@@ -155,23 +155,46 @@ public abstract class Entity : IEntity
         else
         {
             var animationSpeed = -animation.AccumulationY / animation.MotionDuration;
-            var i = 100 - MovementSpeed;
-            if (i > 0)
-            {
-                i = 100 + i;
-            }
-            else if (i < 0)
-            {
-                i = 10000 / (100 - i);
-            }
-            else
-            {
-                i = 100;
-            }
+            var i = MovementDurationPercent(MovementSpeed);
 
             var duration = (int)((distance / animationSpeed) * 1000) * i / 100;
             MovementDuration = (uint)duration;
         }
+    }
+
+    /// <summary>
+    /// Run speed at the current <see cref="MovementSpeed"/>, in map units per ms, the same speed
+    /// <see cref="Goto(int,int,ServerTimestamp)"/> moves with; null without animation data (S1-05)
+    /// </summary>
+    internal double? GetRunSpeedPerMs()
+    {
+        var animation =
+            _animationManager.GetAnimation(EntityClass, AnimationType.RUN, AnimationSubType.GENERAL);
+        if (animation is null || animation.MotionDuration <= 0) return null;
+
+        var animationSpeed = -animation.AccumulationY / animation.MotionDuration;
+        return RunSpeedPerMs(animationSpeed, MovementSpeed);
+    }
+
+    /// <summary>Speed in map units per ms for a run animation speed (map units per s) and a movement speed</summary>
+    internal static double RunSpeedPerMs(double animationSpeed, byte movementSpeed) =>
+        animationSpeed / 1000 * 100 / MovementDurationPercent(movementSpeed);
+
+    /// <summary>Movement duration in percent of the animation's for a movement speed (100 is the animation's)</summary>
+    private static int MovementDurationPercent(byte movementSpeed)
+    {
+        var i = 100 - movementSpeed;
+        if (i > 0)
+        {
+            return 100 + i;
+        }
+
+        if (i < 0)
+        {
+            return 10000 / (100 - i);
+        }
+
+        return 100;
     }
 
     public virtual void Wait(int x, int y)
@@ -198,6 +221,12 @@ public abstract class Entity : IEntity
     public void Attack(IEntity victim)
     {
         ArgumentNullException.ThrowIfNull(victim);
+        // as the original battle_is_attackable: the dead neither attack nor get attacked
+        if (Dead || victim.Dead)
+        {
+            return;
+        }
+
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
             return;
@@ -364,6 +393,12 @@ public abstract class Entity : IEntity
     public virtual int Damage(IEntity attacker, EDamageType damageType, int damage)
     {
         ArgumentNullException.ThrowIfNull(attacker);
+        // the death (drops, XP) runs once: a corpse takes no more damage until it is despawned or respawns
+        if (Dead)
+        {
+            return -1;
+        }
+
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
             SendDebugDamage(attacker,

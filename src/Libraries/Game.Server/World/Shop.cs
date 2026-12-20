@@ -4,6 +4,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets.Shop;
 using QuantumCore.Core.Utils;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Packets.General;
 using QuantumCore.Game.World.Entities;
 using ShopItem = QuantumCore.API.Core.Models.ShopItem;
@@ -16,12 +17,24 @@ public class Shop : IShop
     //       and we also have to make sure to only execute one buy at a time
     //       to prevent an item from getting sold multiple times
 
+    private const int SHOP_MAX_DISTANCE = 1000; // same as the original (shop.h)
+    private const int SHOP_TRADE_MAX_DISTANCE = 2000; // same as the original (CShopManager::Buy/Sell)
+
     public uint Vid { get; set; }
     public string Name { get; set; } = "";
 
     public IReadOnlyList<ShopItem> Items => _items;
 
-    public List<IPlayerEntity> Visitors { get; } = new();
+    // Locked: Open/Close run on the connection threads, despawn on the tick (ADR-001 not done yet).
+    private readonly HashSet<IPlayerEntity> _visitors = [];
+
+    public IReadOnlyCollection<IPlayerEntity> Visitors
+    {
+        get
+        {
+            lock (_visitors) return [.. _visitors];
+        }
+    }
 
     private Grid<ShopItem> _grid = new(5, 8);
     private readonly List<ShopItem> _items = new();
@@ -64,8 +77,20 @@ public class Shop : IShop
             return;
         }
 
+        var npc = p.Map?.GetEntity(npcVid);
+        if (npc is null || p.DistanceTo(npc) >= SHOP_MAX_DISTANCE)
+        {
+            return;
+        }
+
+        if (p.Shop != this)
+        {
+            p.Shop?.Close(p); // opening another shop leaves the previous one
+        }
+
         p.Shop = this;
-        Visitors.Add(p);
+        p.ShopKeeper = npc;
+        lock (_visitors) _visitors.Add(p);
 
         var shopStart = new ShopOpen { Vid = npcVid };
         foreach (var item in _items)
@@ -95,9 +120,13 @@ public class Shop : IShop
         p.Connection.Send(shopStart);
     }
 
+    // The shop stays open until ShopClose/respawn, so buy and sell check the NPC again (also another map).
+    private static bool IsNearShopKeeper(PlayerEntity p) =>
+        p.ShopKeeper is { } npc && npc.Map == p.Map && p.DistanceTo(npc) <= SHOP_TRADE_MAX_DISTANCE;
+
     public async Task BuyAsync(IPlayerEntity player, byte position, byte count)
     {
-        if (player is not PlayerEntity p)
+        if (player is not PlayerEntity p || !IsNearShopKeeper(p))
         {
             return;
         }
@@ -135,6 +164,7 @@ public class Shop : IShop
         if (!await p.Inventory.PlaceItemAsync(playerItem))
         {
             p.Connection.Send(new ShopNoSpaceLeft());
+            return; // no item, no charge
         }
 
         p.AddPoint(EPoint.GOLD, -(int)item.Price);
@@ -145,7 +175,7 @@ public class Shop : IShop
 
     public async Task SellAsync(IPlayerEntity player, byte position)
     {
-        if (player is not PlayerEntity p)
+        if (player is not PlayerEntity p || !IsNearShopKeeper(p))
         {
             return;
         }
@@ -177,7 +207,8 @@ public class Shop : IShop
         }
 
         p.Shop = null;
-        Visitors.Remove(p);
+        p.ShopKeeper = null;
+        lock (_visitors) _visitors.Remove(p);
 
         // todo send close if flag specified
     }

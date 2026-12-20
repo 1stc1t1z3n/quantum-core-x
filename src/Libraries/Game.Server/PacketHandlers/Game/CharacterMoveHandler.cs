@@ -1,6 +1,7 @@
 ﻿using EnumsNET;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Packets;
@@ -9,6 +10,8 @@ using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
+// The original reads and ignores moves in the login phase: the client can still send some right after a warp
+[PacketPhase(EPhase.GAME, IgnoredIn = new[] { EPhase.LOGIN })]
 public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
 {
     private readonly ILogger<CharacterMoveHandler> _logger;
@@ -34,6 +37,13 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
         {
             _logger.LogCritical("Cannot move player that does not exist. This is a programmatic failure");
             ctx.Connection.Close();
+            return Task.CompletedTask;
+        }
+
+        // S1-05: every movement type reports the client's position; a refused one is neither used nor sent on
+        if (ctx.Connection.Player is PlayerEntity mover &&
+            !mover.AcceptClientPosition(ctx.Packet.PositionX, ctx.Packet.PositionY))
+        {
             return Task.CompletedTask;
         }
 

@@ -10,6 +10,12 @@ namespace QuantumCore.Auth.Persistence.Entities;
 [Table("accounts")]
 public class Account
 {
+    /// <summary>The account admin/admin that the migrations seed in every environment (owner of the character Admin, PID 1)</summary>
+    public static readonly Guid SeedAccountId = Guid.Parse("E34FD5AB-FB3B-428E-935B-7DB5BD08A3E5");
+
+    /// <summary>Seeded bcrypt hash of the public password "admin"</summary>
+    internal const string SeedPasswordHash = "$2y$10$5e9nP50E64iy8vaSMwrRWO7vCfnA7.p5XpIDHC3hPdi6BCtTF7rBS";
+
     public Guid Id { get; init; }
     [StringLength(30)] public required string Username { get; init; } = "";
     [StringLength(60)] public required string Password { get; set; } = "";
@@ -43,9 +49,9 @@ public class Account
         builder.HasData([
             new Account
             {
-                Id = Guid.Parse("E34FD5AB-FB3B-428E-935B-7DB5BD08A3E5"),
+                Id = SeedAccountId,
                 Username = "admin",
-                Password = "$2y$10$5e9nP50E64iy8vaSMwrRWO7vCfnA7.p5XpIDHC3hPdi6BCtTF7rBS", // admin
+                Password = SeedPasswordHash,
                 Email = "admin@test.com",
                 Status = 1,
                 CreatedAt = default,

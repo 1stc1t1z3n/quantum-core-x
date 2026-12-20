@@ -17,6 +17,7 @@ using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Event;
+using QuantumCore.Core.Utils;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.Extensions;
@@ -39,6 +40,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public IInventory Inventory { get; private set; }
     public IList<Guid> Groups { get; private set; }
     public IShop? Shop { get; set; }
+
+    /// <summary>NPC the open <see cref="Shop"/> was opened at; buy and sell are checked against it.</summary>
+    internal IEntity? ShopKeeper { get; set; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }
     public IQuest? CurrentQuest { get; set; }
@@ -147,6 +151,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
     private const int MANA_REGEN_INTERVAL = 3 * 1000;
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
+    private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
@@ -160,6 +165,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly ILogger<PlayerEntity> _logger;
     private readonly IServiceScope _scope;
     private readonly IItemRepository _itemRepository;
+    private readonly MovementValidator _movement;
+
+    /// <summary>
+    /// Run animation speed (map units per s) for the movement check when the server has no animation data
+    /// (S1-05). Generous on purpose: without data the real speed is unknown.
+    /// </summary>
+    internal const double FALLBACK_RUN_ANIMATION_SPEED = 600;
     private bool _isDisposed;
 
     public PlayerEntity(PlayerData player, IGameConnection connection, IItemManager itemManager,
@@ -191,6 +203,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Empire = player.Empire;
         PositionX = player.PositionX;
         PositionY = player.PositionY;
+        _movement = new MovementValidator(PositionX, PositionY);
         QuickSlotBar = ActivatorUtilities.CreateInstance<QuickSlotBar>(_scope.ServiceProvider, this);
         Skills = ActivatorUtilities.CreateInstance<PlayerSkills>(_scope.ServiceProvider, this);
 
@@ -201,34 +214,40 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Groups = new List<Guid>();
     }
 
-    private static uint GetMaxSp(IJobManager jobManager, EPlayerClassGendered playerClass, byte level, uint point)
-    {
-        var info = jobManager.Get(playerClass);
-        if (info is null)
-        {
-            return 0;
-        }
+    /// <summary>Random integer between min and max, both inclusive. Tests replace it to make draws fixed.</summary>
+    internal Func<int, int, int> RollInclusive { get; set; } = (min, max) => CoreRandom.GenerateInt32(min, max + 1);
 
-        return info.StartSp + info.SpPerIq * point + info.SpPerLevel * level;
+    /// <summary>
+    /// Max HP/SP as the original: start value + the per-level draws kept on the character + HT (IQ) times the
+    /// job's HP per HT (SP per IQ). Nothing is drawn here, so recalculating never changes the result.
+    /// </summary>
+    private void RecalculateMaxHpSp()
+    {
+        var job = _jobManager.Get(Player.PlayerClass);
+        if (job is null) return;
+
+        Player.MaxHp = job.StartHp + Player.RandomHp + job.HpPerHt * Player.Ht;
+        Player.MaxSp = job.StartSp + Player.RandomSp + job.SpPerIq * Player.Iq;
+
+        if (Health > Player.MaxHp) Health = Player.MaxHp;
+        if (Mana > Player.MaxSp) Mana = Player.MaxSp;
     }
 
-    private static uint GetMaxHp(IJobManager jobManager, EPlayerClassGendered playerClass, byte level, uint point)
+    /// <summary>One per-level HP/SP draw from the job's range.</summary>
+    private (uint Hp, uint Sp) RollLevelGain()
     {
-        var info = jobManager.Get(playerClass);
-        if (info is null)
-        {
-            return 0;
-        }
+        var job = _jobManager.Get(Player.PlayerClass);
+        if (job is null) return (0, 0);
 
-        return info.StartHp + info.HpPerHt * point + info.HpPerLevel * level;
+        return ((uint)RollInclusive((int)job.HpPerLevelMin, (int)job.HpPerLevelMax),
+            (uint)RollInclusive((int)job.SpPerLevelMin, (int)job.SpPerLevelMax));
     }
 
     public async Task LoadAsync()
     {
         await Inventory.LoadAsync();
         await QuickSlotBar.LoadAsync();
-        Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
-        Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
+        RecalculateMaxHpSp();
         Health = (int)GetPoint(EPoint.MAX_HP); // todo: cache hp of player
         Mana = (int)GetPoint(EPoint.MAX_SP);
         await LoadPermGroupsAsync();
@@ -343,6 +362,73 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Reset movement info
         Stop();
+        _movement.Reset(x, y);
+    }
+
+    /// <summary>
+    /// S1-05: checks a position the client reports in <c>CharacterMove</c> (speed, step length, walls and map
+    /// limits). False if it was refused: then the character is put back where it was, or the connection is
+    /// closed after repeated corrections, and the packet must not be used nor sent to the players around.
+    /// </summary>
+    internal bool AcceptClientPosition(int x, int y)
+    {
+        var speed = GetRunSpeedPerMs() ?? RunSpeedPerMs(FALLBACK_RUN_ANIMATION_SPEED, MovementSpeed);
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        var verdict = _movement.Check(x, y, now, speed, Map as IMovementTerrain);
+        switch (verdict)
+        {
+            case MovementVerdict.Accepted:
+                return true;
+            case MovementVerdict.Ignored:
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug("Dropped movement of {Name} to ({X}, {Y}) sent before its correction", Name, x,
+                        y);
+                }
+
+                return false;
+            case MovementVerdict.Corrected:
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(
+                        "Movement of {Name} to ({X}, {Y}) refused ({Violation}: {Distance:0} of {Allowed:0} units), " +
+                        "put back at ({AnchorX}, {AnchorY})", Name, x, y, _movement.LastViolation,
+                        _movement.LastDistance, _movement.LastAllowed, _movement.AnchorX, _movement.AnchorY);
+                }
+
+                PutBack(_movement.AnchorX, _movement.AnchorY);
+                return false;
+            default:
+                _logger.LogWarning("Closing the connection of {Name}: movement refused too often ({Violation})", Name,
+                    _movement.LastViolation);
+                Connection.Close();
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Puts the character back at a position and shows it again there to itself and to the players around, like
+    /// the original's <c>Show</c> (a client ignores move packets about its own character)
+    /// </summary>
+    private void PutBack(int x, int y)
+    {
+        Stop();
+        PositionX = x;
+        PositionY = y;
+
+        var remove = new RemoveCharacter { Vid = Vid };
+        Connection.Send(remove);
+        ShowEntity(Connection);
+        foreach (var entity in NearbyEntities)
+        {
+            if (entity is PlayerEntity player)
+            {
+                player.Connection.Send(remove);
+                ShowEntity(player.Connection);
+            }
+
+            entity.ShowEntity(Connection);
+        }
     }
 
     private void CalculateDefence()
@@ -570,6 +656,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         Player.Level = (byte)(Player.Level + level);
 
+        // Each level-up draws its HP/SP gain once and keeps it; the level-up also refills HP and SP
+        for (var i = 0; i < level; i++)
+        {
+            var (hp, sp) = RollLevelGain();
+            Player.RandomHp += hp;
+            Player.RandomSp += sp;
+        }
+
+        RecalculateMaxHpSp();
+        Health = Player.MaxHp;
+        Mana = Player.MaxSp;
+
         if (Player.Level >= PlayerSkills.MINIMUM_LEVEL && (byte)Player.SkillGroup == 0)
         {
             this.SendChatInfo("You can now choose your skill path! Open the Skill window (K) and pick Group 1 or Group 2.");
@@ -757,9 +855,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 break;
             case EPoint.HT:
                 Player.Ht += (byte)value;
+                RecalculateMaxHpSp();
                 break;
             case EPoint.IQ:
                 Player.Iq += (byte)value;
+                RecalculateMaxHpSp();
                 break;
             case EPoint.HP:
                 if (value <= 0)
@@ -852,18 +952,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     RecalculateStatusPoints();
                 }
 
-                Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
-                Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
-
-                if (Health > Player.MaxHp)
-                {
-                    Health = (int)Player.MaxHp;
-                }
-
-                if (Mana > Player.MaxSp)
-                {
-                    Mana = (int)Player.MaxSp;
-                }
+                // Setting the level (GM) redraws the gain like the original's point reset:
+                // one draw times the levels above 1
+                var (hp, sp) = RollLevelGain();
+                Player.RandomHp = (uint)(Player.Level - 1) * hp;
+                Player.RandomSp = (uint)(Player.Level - 1) * sp;
+                RecalculateMaxHpSp();
 
                 this.SendCharacterUpdate();
                 break;
@@ -1043,6 +1137,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        if (count == 0)
+        {
+            count = item.Count; // like the original: 0 drops the whole stack, never a 0-count item
+        }
+
         if (item.Count == count)
         {
             RemoveItem(item);
@@ -1079,6 +1178,25 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ArgumentNullException.ThrowIfNull(groundItem);
         if (Map is null) return;
 
+        if (this.DistanceTo(groundItem) > PICKUP_MAX_DISTANCE)
+        {
+            return;
+        }
+
+        // Ownership applies to gold too.
+        if (!string.IsNullOrEmpty(groundItem.OwnerName) && !string.Equals(groundItem.OwnerName, Name))
+        {
+            this.SendChatInfo("This item is not yours");
+            return;
+        }
+
+        // The map only removes the item on the next tick: claim it now so a repeated (or parallel) pickup
+        // can't credit it twice.
+        if (!groundItem.TryClaim())
+        {
+            return;
+        }
+
         var item = groundItem.Item;
         if (item.ItemId == 1)
         {
@@ -1089,14 +1207,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        if (groundItem.OwnerName is not null && !string.Equals(groundItem.OwnerName, Name))
-        {
-            this.SendChatInfo("This item is not yours");
-            return;
-        }
-
+        // If PlaceItemAsync throws, the claim stays on purpose: releasing it could let the item be taken twice.
         if (!await Inventory.PlaceItemAsync(item)) // TODO
         {
+            groundItem.ReleaseClaim();
             this.SendChatInfo("No inventory space left");
             return;
         }
@@ -1134,12 +1248,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// Stops the affect timers; every despawn (logout, quit, kick, phase select, warp, lost connection) ends
+    /// Stops the affect timers and leaves the open shop; every despawn (logout, quit, kick, phase select, warp, lost connection) ends
     /// here through the map. To persist the player use <see cref="OnDespawnAsync"/>
     /// </summary>
     public override void OnDespawn()
     {
         ClearAffects();
+        Shop?.Close(this); // logout, lost connection and map change (warp) all end here
     }
 
     public async Task OnDespawnAsync()
