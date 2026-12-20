@@ -39,6 +39,8 @@ public static class QueryExtensions
             GivenStatusPoints = x.GivenStatusPoints,
             AvailableStatusPoints = x.AvailableStatusPoints,
             AvailableSkillPoints = x.AvailableSkillPoints,
+            RandomHp = x.RandomHp,
+            RandomSp = x.RandomSp,
             Empire = x.Empire,
             GuildId = x.GuildId
         });

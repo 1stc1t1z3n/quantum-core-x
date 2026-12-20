@@ -17,6 +17,7 @@ using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Event;
+using QuantumCore.Core.Utils;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.Extensions;
@@ -199,34 +200,40 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Groups = new List<Guid>();
     }
 
-    private static uint GetMaxSp(IJobManager jobManager, EPlayerClassGendered playerClass, byte level, uint point)
-    {
-        var info = jobManager.Get(playerClass);
-        if (info is null)
-        {
-            return 0;
-        }
+    /// <summary>Random integer between min and max, both inclusive. Tests replace it to make draws fixed.</summary>
+    internal Func<int, int, int> RollInclusive { get; set; } = (min, max) => CoreRandom.GenerateInt32(min, max + 1);
 
-        return info.StartSp + info.SpPerIq * point + info.SpPerLevel * level;
+    /// <summary>
+    /// Max HP/SP as the original: start value + the per-level draws kept on the character + HT (IQ) times the
+    /// job's HP per HT (SP per IQ). Nothing is drawn here, so recalculating never changes the result.
+    /// </summary>
+    private void RecalculateMaxHpSp()
+    {
+        var job = _jobManager.Get(Player.PlayerClass);
+        if (job is null) return;
+
+        Player.MaxHp = job.StartHp + Player.RandomHp + job.HpPerHt * Player.Ht;
+        Player.MaxSp = job.StartSp + Player.RandomSp + job.SpPerIq * Player.Iq;
+
+        if (Health > Player.MaxHp) Health = Player.MaxHp;
+        if (Mana > Player.MaxSp) Mana = Player.MaxSp;
     }
 
-    private static uint GetMaxHp(IJobManager jobManager, EPlayerClassGendered playerClass, byte level, uint point)
+    /// <summary>One per-level HP/SP draw from the job's range.</summary>
+    private (uint Hp, uint Sp) RollLevelGain()
     {
-        var info = jobManager.Get(playerClass);
-        if (info is null)
-        {
-            return 0;
-        }
+        var job = _jobManager.Get(Player.PlayerClass);
+        if (job is null) return (0, 0);
 
-        return info.StartHp + info.HpPerHt * point + info.HpPerLevel * level;
+        return ((uint)RollInclusive((int)job.HpPerLevelMin, (int)job.HpPerLevelMax),
+            (uint)RollInclusive((int)job.SpPerLevelMin, (int)job.SpPerLevelMax));
     }
 
     public async Task LoadAsync()
     {
         await Inventory.LoadAsync();
         await QuickSlotBar.LoadAsync();
-        Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
-        Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
+        RecalculateMaxHpSp();
         Health = (int)GetPoint(EPoint.MAX_HP); // todo: cache hp of player
         Mana = (int)GetPoint(EPoint.MAX_SP);
         await LoadPermGroupsAsync();
@@ -568,6 +575,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         Player.Level = (byte)(Player.Level + level);
 
+        // Each level-up draws its HP/SP gain once and keeps it; the level-up also refills HP and SP
+        for (var i = 0; i < level; i++)
+        {
+            var (hp, sp) = RollLevelGain();
+            Player.RandomHp += hp;
+            Player.RandomSp += sp;
+        }
+
+        RecalculateMaxHpSp();
+        Health = Player.MaxHp;
+        Mana = Player.MaxSp;
+
         if (Player.Level >= PlayerSkills.MINIMUM_LEVEL && (byte)Player.SkillGroup == 0)
         {
             this.SendChatInfo("You can now choose your skill path! Open the Skill window (K) and pick Group 1 or Group 2.");
@@ -755,9 +774,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 break;
             case EPoint.HT:
                 Player.Ht += (byte)value;
+                RecalculateMaxHpSp();
                 break;
             case EPoint.IQ:
                 Player.Iq += (byte)value;
+                RecalculateMaxHpSp();
                 break;
             case EPoint.HP:
                 if (value <= 0)
@@ -850,18 +871,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     RecalculateStatusPoints();
                 }
 
-                Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
-                Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
-
-                if (Health > Player.MaxHp)
-                {
-                    Health = (int)Player.MaxHp;
-                }
-
-                if (Mana > Player.MaxSp)
-                {
-                    Mana = (int)Player.MaxSp;
-                }
+                // Setting the level (GM) redraws the gain like the original's point reset:
+                // one draw times the levels above 1
+                var (hp, sp) = RollLevelGain();
+                Player.RandomHp = (uint)(Player.Level - 1) * hp;
+                Player.RandomSp = (uint)(Player.Level - 1) * sp;
+                RecalculateMaxHpSp();
 
                 this.SendCharacterUpdate();
                 break;
