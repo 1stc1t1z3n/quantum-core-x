@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
@@ -143,5 +144,65 @@ public class CombatTickTests
         allocated.Should().Be(0);
         listed.Should().Be(2, "a player is listed once per round, not once per packet");
         player.Inbox.IsEmpty.Should().BeTrue();
+    }
+
+    [Fact]
+    public void AnAttackOnATargetThatDiedOrLeftInTheSameTick_DoesNothingAndThrowsNothing()
+    {
+        using var world = new TickWorld(mobs: 1, players: 3);
+        var mob = world.AnyMonster;
+        NextTo(mob, world.Players[0]); // within reach of all three (S2-04): they stand together
+        var attack = new Attack { Vid = mob.Vid };
+        foreach (var p in world.Players) p.Random = FixedRandom.Lowest;
+        var before = world.LoggedErrors;
+
+        // two hits in one tick, and the first one kills
+        mob.Health = 1;
+        world.Players[0].QueueForTheTick(new PlayerInbox.Item(attack, 0, 0)).Should().BeTrue();
+        world.Players[1].QueueForTheTick(new PlayerInbox.Item(attack, 0, 0)).Should().BeTrue();
+        world.Tick(0);
+        mob.Dead.Should().BeTrue();
+        var afterTheKill = mob.Health;
+
+        // the dead monster leaves the map; a hit queued for it meanwhile finds nothing
+        world.Players[2].QueueForTheTick(new PlayerInbox.Item(attack, 0, 0)).Should().BeTrue();
+        for (var i = 0; i < 100 && world.Players[2].Map!.GetEntity(mob.Vid) is not null; i++) world.Tick(100);
+        world.Players[2].Map!.GetEntity(mob.Vid).Should().BeNull("removed");
+        world.Tick(0);
+
+        mob.Health.Should().Be(afterTheKill, "a dead or gone target takes no more damage");
+        (world.LoggedErrors - before).Should().Be(0, "nothing threw: {0}", string.Join(" | ", world.FirstErrors));
+    }
+
+    [Fact]
+    public void TheTick_RecordsHowMuchWaitedForIt()
+    {
+        using var world = new TickWorld(mobs: 1, players: 7);
+        var simulation = world.Get<SimulationThread>();
+        var largest = new int[2]; // TickPlayersQueued, TickWorkPosted: the largest seen, by any world of the process
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            var index = instrument.Name switch { "TickPlayersQueued" => 0, "TickWorkPosted" => 1, _ => -1 };
+            if (instrument.Meter.Name == "QuantumCore:Game" && index >= 0) l.EnableMeasurementEvents(instrument, index);
+        };
+        // no allocation here: it also runs on the threads of the allocation tests
+        listener.SetMeasurementEventCallback<int>((_, value, _, index) =>
+        {
+            ref var slot = ref largest[(int)index!];
+            int seen;
+            while (value > (seen = Volatile.Read(ref slot)) && Interlocked.CompareExchange(ref slot, value, seen) != seen)
+            {
+            }
+        });
+        listener.Start();
+
+        var gone = new Attack { Vid = uint.MaxValue };
+        foreach (var p in world.Players) p.QueueForTheTick(new PlayerInbox.Item(gone, 0, 0)).Should().BeTrue();
+        for (var i = 0; i < 3; i++) simulation.Posted.Enqueue(() => { });
+        world.Tick(0);
+
+        largest[0].Should().BeGreaterThanOrEqualTo(7, "seven players had packets for the tick");
+        largest[1].Should().BeGreaterThanOrEqualTo(3, "three pieces of work were posted");
     }
 }

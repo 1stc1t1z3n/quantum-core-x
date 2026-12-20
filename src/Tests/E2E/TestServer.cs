@@ -352,7 +352,8 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>
     /// Spawns a monster like the GM command <c>/mob</c> (SpawnCommand), at an exact position. It joins the map
-    /// on the next tick; nearby players then get its <see cref="SpawnCharacter"/>.
+    /// on the next tick; nearby players then get its <see cref="SpawnCharacter"/>. Handed to the tick (S1-60), as
+    /// the command does now: off it, the spawn fails the debug check.
     /// </summary>
     public MonsterEntity SpawnMonster(uint monsterId, int x, int y)
     {
@@ -360,7 +361,11 @@ public sealed class TestServer : IAsyncLifetime
         var monster = new MonsterEntity(Services.GetRequiredService<IMonsterManager>(),
             Services.GetRequiredService<IDropProvider>(), Services.GetRequiredService<IAnimationManager>(),
             Services, map, Services.GetRequiredService<ILogger<TestServer>>(), monsterId, x, y);
-        World.SpawnEntity(monster);
+        _ = Services.GetRequiredService<SimulationThread>().RunAsync(() =>
+        {
+            World.SpawnEntity(monster);
+            return Task.CompletedTask;
+        });
         return monster;
     }
 
