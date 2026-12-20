@@ -21,6 +21,15 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
 diferença.
 
+- **#187: velocidades como no original.** A velocidade de movimento base de um jogador passa de 150 para
+  100, como o `POINT_MOV_SPEED` do original: o client anda a 100/100 e não a 150/100. Os bónus de
+  `MOV_SPEED`/`ATTACK_SPEED` somam-se em pontos (+10 dá 110) em vez de serem uma percentagem da base.
+  - A constante `PlayerConstants.DEFAULT_MOVEMENT_SPEED` passa a 100. Um plugin compilado contra a versão antiga
+    continua a ver 150 (é uma `const`, copiada para o plugin) até ser recompilado.
+- **#176: `GetPoint` das velocidades sem limite.** O `IPlayerEntity.GetPoint(EPoint.ATTACK_SPEED)` e o
+  `GetPoint(EPoint.MOVE_SPEED)` devolvem a soma inteira, como o `GetPoint` do original. O valor limitado (170 de
+  ataque, 200 de movimento) e enviado ao client está no `AttackSpeed`/`MovementSpeed`. Um plugin que lia o
+  `GetPoint` como a velocidade efetiva passa a usar essas propriedades.
 - **#157: nomes únicos na BD, ignorando maiúsculas.**
   - Há um tipo novo, `QuantumCore.API.NameInUseException`.
   - O `IGuildManager.CreateGuildAsync` lança-o quando outra guild tem o mesmo nome sem contar maiúsculas (uma

@@ -150,12 +150,13 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
     /// <summary>
     /// S2-05 (open-mt2 #257): speeds past the original's GetLimitPoint (170 attack, 200 movement for a player) are sent
     /// limited, never wrapped around the byte of the packet; GetPoint keeps the whole sum, as the original's point.
-    /// Sword 10 % + 150 % attack speed: 100 → 260; armour 10 % + 100 % movement: 150 → 315. A negative sum is 0.
+    /// The bonuses add as points to 100 (ComputePoints): sword +10 and +150 attack speed: 260; armour +10 and +150
+    /// movement: 260. A negative sum is 0.
     /// </summary>
     [Theory]
-    [InlineData(150, 100, 170, 200, 260u, 315u)]
-    [InlineData(-300, -300, 0, 0, 0u, 0u)] // 100 × (1 - 2.9) and 150 × (1 - 2.9): below 0
-    [InlineData(40, 10, 150, 180, 150u, 180u)] // under the limits: as they are
+    [InlineData(150, 150, 170, 200, 260u, 260u)]
+    [InlineData(-300, -300, 0, 0, 0u, 0u)] // 110 − 300: below 0
+    [InlineData(40, 10, 150, 120, 150u, 120u)] // under the limits: as they are
     public void SpeedsPastTheLimit_SentLimitedAndPointKeepsTheSum(short attack, short movement, byte sentAttack,
         byte sentMovement, uint attackPoint, uint movementPoint)
     {
@@ -177,7 +178,8 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
     /// <item>MAX_HP = real + min(3500, real × 10 / 100) + 500 = 1000 + 100 + 500 = 1600</item>
     /// <item>DEF_GRADE = level + ⌊0.8 × HT⌋ + armour value1 + 2 × value5 + DEF_GRADE_BONUS = 10 + 8 + 40 + 4 + 20
     /// = 82 (18 without the armour)</item>
-    /// <item>speeds: the sword's 10 % attack speed is 100 → 110; the armour's 10 % movement speed is 150 → 165</item>
+    /// <item>speeds: 100 and the bonuses as points (ComputePoints): the sword's +10 attack speed is 110; the armour's
+    /// +10 movement speed is 110</item>
     /// </list>
     /// </summary>
     [Fact]
@@ -195,7 +197,7 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
         this[EPoint.CRITICAL_PERCENTAGE].Should().Be(10);
         this[EPoint.RESIST_SWORD].Should().Be(15);
         this[EPoint.ATTACK_SPEED].Should().Be(110);
-        this[EPoint.MOVE_SPEED].Should().Be(165);
+        this[EPoint.MOVE_SPEED].Should().Be(110);
         (this[EPoint.MIN_WEAPON_DAMAGE], this[EPoint.MAX_WEAPON_DAMAGE]).Should().Be((15u, 25u));
     }
 
