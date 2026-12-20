@@ -23,4 +23,11 @@ public class HostingOptions
     /// apart); one more is closed on accept (S1-84). 5 lets a family or a CGNAT play and stops big multi-account
     /// farms; 0: no limit</summary>
     public int MaxConnectionsPerIp { get; set; } = 5;
+
+    /// <summary>Auth server (S2-26): a client that sends a version below this one cannot log in ("1.2.0"); null: no
+    /// minimum</summary>
+    public Version? MinClientVersion { get; set; }
+
+    /// <summary>Auth server (S2-26): an original client, which sends no version, can log in</summary>
+    public bool AllowLegacyClient { get; set; } = true;
 }

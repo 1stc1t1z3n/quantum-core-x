@@ -38,6 +38,15 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## S2-26: versão mínima do client
+
+- **`IAuthConnection`** ganhou a propriedade `Version? ClientVersion { get; set; }`: a versão que um client nosso
+  manda antes do login, ou null para o client original. Um plugin que implemente `IAuthConnection` tem de a
+  acrescentar.
+- Sem quebra, mas muda comportamento: o `AuthConnection` recusa o `LoginRequest` de uma versão abaixo de
+  `Hosting:MinClientVersion` antes de qualquer handler, incluindo o handler de um plugin que substitua o
+  `LoginRequestHandler`.
+
 ## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
 
 Os pacotes, o serializer e os tipos que os pacotes levam passaram para um assembly novo, `QuantumCore.Protocol`
