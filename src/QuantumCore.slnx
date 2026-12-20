@@ -14,6 +14,8 @@
     </Folder>
     <Folder Name="/Libraries/">
         <Project Path="Libraries/Auth.Server/Auth.Server.csproj" />
+        <Project Path="Libraries/QuantumCore.Protocol/QuantumCore.Protocol.csproj" />
+        <Project Path="Libraries/QuantumCore.Protocol.Generators/QuantumCore.Protocol.Generators.csproj" />
         <Project Path="Libraries/Game.Commands/Game.Commands.csproj" />
         <Project Path="Libraries/Game.Server/Game.Server.csproj" />
     </Folder>
@@ -32,8 +34,6 @@
         <Project Path="Tools/QuantumCore.HeadlessClient/QuantumCore.HeadlessClient.csproj" />
         <Project Path="Tools/QuantumCore.LoadTest/QuantumCore.LoadTest.csproj" />
     </Folder>
-    <Project Path="Core.Networking.Generators/Core.Networking.Generators.csproj" />
-    <Project Path="Core.Networking/Core.Networking.csproj" />
     <Project Path="Core/Core.csproj" />
     <Project Path="CorePluginAPI/CorePluginAPI.csproj" />
     <Project Path="Game.Benchmarks/Game.Benchmarks.csproj" />
