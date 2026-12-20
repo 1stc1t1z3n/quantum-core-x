@@ -4,11 +4,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Extensions;
 
@@ -149,9 +151,60 @@ public class GuildTests
         (await gm.GetGuildNewsAsync(guild.Id, ct)).Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task RemoveMember_StartsWithdrawPenalty_PersistedUntilDelayPassesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var services = await SetupServicesAsync(time);
+        var gm = services.GetRequiredService<IGuildManager>();
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
+
+        await gm.RemoveMemberAsync(1, ct);
+
+        // a new scope reads it back from the database, like after a relogin
+        using (var scope = services.CreateScope())
+        {
+            var fresh = ActivatorUtilities.CreateInstance<GuildManager>(scope.ServiceProvider);
+            (await fresh.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(1, 0));
+        }
+
+        time.Advance(TimeSpan.FromDays(1) - TimeSpan.FromSeconds(1));
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(1, 0));
+        time.Advance(TimeSpan.FromSeconds(2));
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
+    }
+
+    [Fact]
+    public async Task RemoveGuild_StartsWithdrawAndOwnerDisbandPenalty_ConfigurableDaysAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var services = await SetupServicesAsync(time, o => o.Guild.DisbandDelayDays = 7);
+        var gm = services.GetRequiredService<IGuildManager>();
+        var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
+
+        await gm.RemoveGuildAsync(guild.Id, ct);
+
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(1, 7));
+        time.Advance(TimeSpan.FromDays(2));
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 7));
+        time.Advance(TimeSpan.FromDays(5));
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
+    }
+
     private static async Task<IGuildManager> SetupGuildAsync()
     {
+        var services = await SetupServicesAsync(new FakeTimeProvider());
+        return services.GetRequiredService<IGuildManager>();
+    }
+
+    private static async Task<ServiceProvider> SetupServicesAsync(TimeProvider time,
+        Action<GameOptions>? configure = null)
+    {
         var serviceCollection = new ServiceCollection();
+        serviceCollection.AddSingleton(time);
+        serviceCollection.Configure<GameOptions>(o => configure?.Invoke(o));
         serviceCollection.AddOptions<DatabaseOptions>(HostingOptions.MODE_GAME).Configure(x =>
         {
             x.Provider = DatabaseProvider.SQLITE;
@@ -178,6 +231,6 @@ public class GuildTests
         await db.Database.EnsureDeletedAsync();
         await db.Database.MigrateAsync(); // contains admin user
         await gm.CreateGuildAsync("Testificate", 1);
-        return gm;
+        return services;
     }
 }

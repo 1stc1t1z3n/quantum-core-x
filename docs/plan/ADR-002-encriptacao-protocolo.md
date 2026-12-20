@@ -23,6 +23,18 @@ Achado do S0-04 (PR #7): o nosso servidor **não encripta nada**.
   não envia), e o `Warp` reemite-o com o IP da mesma ligação: um `TokenLogin` de outro IP é recusado
   antes de a chave ser consumida. Quem estiver atrás do mesmo NAT que a vítima continua a poder usar
   uma chave capturada dentro dos 30 s do login ou de um warp; isso só a opção B fecha.
+  Casos em que o IP do client muda legitimamente e o `TokenLogin` é recusado (o jogador volta a fazer
+  login pela auth):
+  - **NAT hairpin entre cores:** se a auth ou um core forem alcançados por um endereço público e outro
+    core pela rede local (o mesmo router com e sem hairpin), o servidor vê o IP público numa ligação e o
+    privado na outra. Os cores e a auth devem ser anunciados todos pelo mesmo caminho (`AdvertisedIpAddress`).
+  - **CGNAT sem pooling "paired":** o operador pode dar um IP público diferente a cada ligação TCP do
+    mesmo client (auth, jogo, warp). A RFC 6888 recomenda o pooling "paired" (o mesmo IP externo para o
+    mesmo IP interno), mas nem todos os operadores o fazem.
+  - **IPv6 temporário (RFC 8981) em sessões longas:** o sistema troca o endereço de origem periodicamente;
+    um warp depois da troca chega de outro IP. Com o listener só em IPv4 (o caso de hoje) não acontece.
+  Se estes casos aparecerem em produção, a alternativa é comparar só o prefixo (/24 em IPv4, /64 em IPv6),
+  que se decide com dados de quantos `TokenLogin` são recusados por IP.
 - Os logs também expõem segredos, hoje, independentemente da cifra (regra 8): os logs de debug
   `IN:`/`OUT:` (`PacketReader.cs`, cerca das linhas 94-100, e `Connection.cs`, cerca das 172-177)
   serializam o pacote inteiro em JSON, com a password do `LoginRequest` e os tokens do `TokenLogin`
@@ -55,6 +67,10 @@ aqui só se descreve, regra 9):
    leitura do source, o binário do Ulthar v2 deve funcionar com o nosso servidor tal como está.
    Isto corrige a suposição do PR #7 ("o client espera a troca de chaves"): falta confirmar com o
    binário real no S0-02.
+   Nota para o S0-02: o CG 0xFC (`TIME_SYNC`, que o original aceita em todas as fases depois do
+   handshake) não está registado no nosso servidor, por isso hoje um 0xFC é header desconhecido e a
+   ligação fecha. A captura deve dizer se o binário do Ulthar v2 o manda; se sim, regista-se com
+   `[PacketPhase]` em todas as fases, como o handshake.
 6. O byte de sequência vem de uma tabela fixa de 32 768 bytes embutida no client e no servidor
    originais, e é ligado pelo root Python (`net.SetPacketSequenceMode`). O servidor original fecha
    a ligação se o byte não bater com a posição esperada da tabela.

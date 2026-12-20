@@ -44,6 +44,13 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
 
         if (ctx.Packet.WantsToJoin)
         {
+            var penalty = await _guildManager.GetJoinPenaltyAsync(invitee.Player.Id, token);
+            if (penalty.GetInviteRefusal() is { } refusal)
+            {
+                invitee.SendChatInfo(refusal);
+                return;
+            }
+
             var status = guild.CanJoinGuild(invitee);
 
             switch (status)
