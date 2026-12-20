@@ -383,6 +383,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private async Task WarpAsync(Warp packet)
     {
         await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
+        // in the snapshot below: the destination core reads it from the database
+        await CalculatePlayedTimeAsync();
         // The destination core reads this player from the database as soon as the client reconnects: commit
         // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
         // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
@@ -1582,6 +1584,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (totalSessionTime <= TimeSpan.Zero) return;
 
         AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
+        // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what came after
+        await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
     }
 
     public ItemInstance? GetItem(WindowType window, ushort position)

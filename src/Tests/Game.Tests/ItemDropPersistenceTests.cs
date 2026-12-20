@@ -93,6 +93,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
             .BuildServiceProvider();
         _world.GenerateVid().Returns(_ => ++_vid);
         _clock = new ServerClock(_time);
+        _connection.Server.Clock.Returns(_clock); // the warp counts the play time
         _events = _services.GetRequiredService<EventSystem>();
 
         _scope = _services.CreateAsyncScope();

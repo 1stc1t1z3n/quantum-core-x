@@ -276,9 +276,11 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         }).ToArray();
         try
         {
-            await Task.WhenAll(closing).WaitAsync(cancellationToken);
+            // a save stuck on a dead database must not hold the shutdown for the whole host timeout
+            await Task.WhenAll(closing).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (Exception e) when (e is TimeoutException ||
+                                  (e is OperationCanceledException && cancellationToken.IsCancellationRequested))
         {
             _logger.LogWarning("Stopped before {Count} connections finished closing (their players may not be saved)",
                 closing.Count(x => !x.IsCompleted));

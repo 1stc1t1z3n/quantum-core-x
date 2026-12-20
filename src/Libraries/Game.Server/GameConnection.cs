@@ -63,12 +63,13 @@ public class GameConnection : Connection, IGameConnection
 
     /// <summary>
     /// In the game a player still in the world: quit, logout, kick and warp took it out and saved it already (with
-    /// the played time; saving again counted that time twice). Loading and character select: always.
+    /// the played time; saving again counted that time twice). Loading: always. Character select: never, the player
+    /// is the one /phase_select took out of the world and saved.
     /// </summary>
     private bool NeedsLogoutSave(IPlayerEntity player) => Phase switch
     {
         EPhase.GAME => ReferenceEquals(_world.GetPlayer(player.Name), player),
-        EPhase.LOADING or EPhase.SELECT => true,
+        EPhase.LOADING => true,
         _ => false
     };
 
@@ -95,11 +96,7 @@ public class GameConnection : Connection, IGameConnection
         {
             if (NeedsLogoutSave(Player))
             {
-                if (Phase is EPhase.GAME or EPhase.LOADING)
-                {
-                    await Player.CalculatePlayedTimeAsync();
-                }
-
+                // counts the play time too, if the player was in the world
                 await _world.DespawnPlayerAsync(Player);
             }
 
