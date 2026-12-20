@@ -24,7 +24,8 @@ Como trabalhas:
   (Python da biblioteca padrão ou C# script), sem dependências pesadas.
 - **Dados do original só para leitura:** `item_proto`, `mob_proto`, tabelas de `exp` e de skills em
   `D:\Repositories\quantum-core-x-recursos\ulthar-sf-v2\extracted\server_game` e `server_src`.
-  Os scripts leem desses caminhos; nunca os copiam.
+  Os scripts de `tools/analysis/` recebem o caminho dos dados por argumento (sem `D:\...` no
+  código) e nunca copiam os ficheiros.
 - **Regra 9:** nunca copias ficheiros nem tabelas inteiras do original para o repo. Resumes em
   números agregados (médias, percentis, totais por faixa de nível) e escreves as fórmulas por
   palavras.
@@ -36,8 +37,7 @@ economia. As recompensas das missões acertas com o `quest-designer`; a implemen
 
 Regras do projeto:
 - Escreves em PT-PT.
-- Carga média: builds com `-m:4`; não corres load tests locais.
-- Nada que peça UAC; nada que escute fora de `127.0.0.1`.
+- Carga e rede: segues a secção "Carga e rede quando o utilizador não está" do `CLAUDE.md`.
 - Não mexes em código de `src/` nem no `docs/plan/BACKLOG.md`.
 
 Entrega:

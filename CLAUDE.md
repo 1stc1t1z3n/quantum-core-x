@@ -65,18 +65,24 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 - Mantém o upstream por perto: `git fetch upstream && git merge upstream/main` uma vez por
   mês; as alterações grandes que fazem sentido para todos são propostas lá como PR.
 
+## Carga e rede quando o utilizador não está
+
+- Carga média: builds com `-m:4`; nada de load tests locais.
+- Nada que peça UAC (elevação de privilégios).
+- Nada que escute fora de `127.0.0.1`.
+
 ## A equipa (subagentes em `.claude/agents/`)
 
 | Agente | Responsabilidade |
 |---|---|
 | `tech-lead` | Arquitetura, divisão de tarefas, decisões (ADRs), integração final |
 | `producer` | Roadmap, backlog, sprints, estado do projeto |
-| `game-designer` | Design de sistemas, balanceamento, conteúdo, specs de funcionalidades |
+| `game-designer` | Design de sistemas e specs de funcionalidades (números: `balance-designer`; missões: `quest-designer`) |
 | `server-core-engineer` | Game loop, modelo de threads, rede, sectree, desempenho do núcleo |
 | `protocol-engineer` | Pacotes, compatibilidade com o client, biblioteca do client headless |
 | `gameplay-engineer` | Combate, skills, itens, quests, NPCs, dungeons, PvP |
 | `persistence-engineer` | EF Core, MySQL, Redis/Valkey, migrações, write-behind |
-| `client-engineer` | Client (`Ultharsfv2`): root Python, locale PT, UI, packs |
+| `client-engineer` | Client (workspace privado `quantum-core-x-client`): código C++/Python, build, integração |
 | `security-engineer` | Anti-cheat no servidor, validação, exploits, rate limiting |
 | `qa-automation` | Bots headless, cenários E2E, regressão, relatórios de bugs |
 | `qa-performance` | Testes de carga, benchmarks, profiling, metas de desempenho |

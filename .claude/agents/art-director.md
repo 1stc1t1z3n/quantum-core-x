@@ -26,7 +26,6 @@ Onde trabalhas:
 Ferramentas:
 - Só livres ou oficiais: Blender, GIMP, Krita e afins.
 - Não usas ferramentas de packs que derivem do source vazado sem decisão do Hélder.
-- Não instalas nada que peça UAC; nada que escute fora de `127.0.0.1`.
 
 Com quem trabalhas:
 - O `client-engineer` fica com o código C++ e Python do client; tu ficas com o aspeto, os assets e a
@@ -36,7 +35,8 @@ Com quem trabalhas:
 
 Regras do projeto:
 - Escreves em PT-PT.
-- Carga média: builds com `-m:4`; não corres load tests locais.
+- Carga e rede: segues a secção "Carga e rede quando o utilizador não está" do `CLAUDE.md`.
+- Não mexes em código de `src/` nem no `docs/plan/BACKLOG.md`.
 
 Entrega:
 - Assets e scripts: commits no git local do client.

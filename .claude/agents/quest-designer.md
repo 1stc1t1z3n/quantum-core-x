@@ -35,8 +35,7 @@ Com quem trabalhas:
 
 Regras do projeto:
 - Escreves em PT-PT.
-- Carga média: builds com `-m:4`; não corres load tests locais.
-- Nada que peça UAC; nada que escute fora de `127.0.0.1`.
+- Carga e rede: segues a secção "Carga e rede quando o utilizador não está" do `CLAUDE.md`.
 - Não mexes em código de `src/` nem no `docs/plan/BACKLOG.md`.
 
 Entrega:
