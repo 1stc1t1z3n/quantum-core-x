@@ -29,14 +29,22 @@ public sealed class SpeedHackTests(TestServer server) : IClassFixture<TestServer
         var (startX, startY) = (player.PositionX, player.PositionY);
         var stopwatch = Stopwatch.StartNew();
 
-        // 30 jumps of 180 units every ~35 ms, alternating WAIT and MOVE: about 5000 units/s
-        for (var i = 1; i <= 30; i++)
+        // Short jumps of 180 units, alternating WAIT and MOVE, sent back to back in rounds of 30 until the server
+        // puts the character back. Paced by a delay, a loaded machine stretched the delays until the jumps were
+        // within the speed and none was refused (the server was right): without one, a round would have to take
+        // the server over 4 s to fit the speed. 300 jumps is about 70 s of running.
+        var jumps = 0;
+        do
         {
-            await bot.SendAsync(Jumped(i, startX + i * Jump, startY), ct);
-            await Task.Delay(JumpIntervalMs, ct);
-        }
+            for (var k = 0; k < 30; k++)
+            {
+                jumps++;
+                await bot.SendAsync(Jumped(jumps, startX + jumps * Jump, startY), ct);
+            }
 
-        await BarrierAsync(bot, "barreira", ct);
+            await BarrierAsync(bot, $"barreira{jumps}", ct);
+        } while (!Received(bot).OfType<RemoveCharacter>().Any(r => r.Vid == player.Vid) && jumps < 300);
+
         var elapsedMs = stopwatch.Elapsed.TotalMilliseconds;
 
         // put back: the client is shown its character again where the server keeps it
@@ -46,11 +54,11 @@ public sealed class SpeedHackTests(TestServer server) : IClassFixture<TestServer
         var speed = Entity.RunSpeedPerMs(PlayerEntity.FALLBACK_RUN_ANIMATION_SPEED, player.MovementSpeed);
         var allowed = speed * (MovementValidator.BurstMs + elapsedMs * MovementValidator.RateMargin) +
                       MovementValidator.Slack;
-        (player.PositionX - startX).Should().BeLessThanOrEqualTo((int)allowed).And.BeLessThan(30 * Jump);
+        (player.PositionX - startX).Should().BeLessThanOrEqualTo((int)allowed).And.BeLessThan(jumps * Jump);
         player.PositionY.Should().Be(startY);
 
         // kept up: the corrections come too often and the server closes the connection
-        for (var i = 31; i < 31 + 20_000 / JumpIntervalMs; i++)
+        for (var i = jumps + 1; i <= jumps + 20_000 / JumpIntervalMs; i++)
         {
             if (server.Logs.Any(l => l.Contains("Closing the connection of Veloz")))
             {
