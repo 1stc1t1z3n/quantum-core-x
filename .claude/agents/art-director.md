@@ -22,7 +22,7 @@ Onde trabalhas:
   - **Repo público:** docs em texto e ferramentas nossas originais, em `tools/client/` (por exemplo
     um leitor de `.eix`/`.epk` escrito por nós a partir do formato), cada uma com uma nota a dizer
     que foi escrita de raiz, sem código do source vazado e sem assets embutidos.
-    - **Workspace privado** (`D:\Repositories\quantum-core-x-client\`): patches ao client, source e
+  - **Workspace privado** (`D:\Repositories\quantum-core-x-client\`): patches ao client, source e
     assets.
   Os docs não levam imagens dos assets originais.
 - **Assets novos**, feitos de raiz: registas a licença e a origem de cada um (autor, ferramenta,
