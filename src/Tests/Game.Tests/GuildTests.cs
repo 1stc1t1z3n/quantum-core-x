@@ -9,9 +9,11 @@ using NSubstitute;
 using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
+using QuantumCore.API.Game.Types;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
 using QuantumCore.Tests;
 
@@ -197,6 +199,47 @@ public class GuildTests(TestDatabases databases)
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 7));
         time.Advance(TimeSpan.FromDays(5));
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
+    }
+
+    // S2-07 (review of #167): two accepts for the last slot at once; one gets in, the guild stays at its maximum
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AddMember_TwoAtOnceForTheLastSlot_OnlyOneGetsInAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow),
+            database: (provider, await databases.CreateAsync(provider)));
+        var db = services.GetRequiredService<GameDbContext>();
+        var guildId = (await services.GetRequiredService<IGuildManager>().GetGuildForPlayerAsync(1, ct))!.Id;
+        await db.Guilds.Where(x => x.Id == guildId)
+            .ExecuteUpdateAsync(x => x.SetProperty(g => g.MaxMemberCount, (ushort)2), ct); // Admin + one slot
+        foreach (var id in new uint[] { 2, 3 })
+        {
+            db.Players.Add(new Player
+            {
+                Id = id, AccountId = Guid.NewGuid(), Name = $"Vaga{id}", Empire = EEmpire.SHINSOO,
+                CreatedAt = default, UpdatedAt = default, PlayerClass = 0, SkillGroup = 0, PlayTime = 0, Level = 1,
+                Experience = 0, Gold = 0, St = 0, Ht = 0, Dx = 0, Iq = 0, PositionX = 0, PositionY = 0, Health = 1,
+                Mana = 1, Stamina = 0, BodyPart = 0, HairPart = 0, GivenStatusPoints = 0, AvailableStatusPoints = 0,
+                AvailableSkillPoints = 0
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        // each accept in its own scope (its own context and connection), as two packets of two players
+        using var scopeA = services.CreateScope();
+        using var scopeB = services.CreateScope();
+        var a = ActivatorUtilities.CreateInstance<GuildManager>(scopeA.ServiceProvider);
+        var b = ActivatorUtilities.CreateInstance<GuildManager>(scopeB.ServiceProvider);
+        var joined = await Task.WhenAll(
+            Task.Run(() => a.AddMemberAsync(guildId, 2, GuildConstants.DEFAULT_JOIN_RANK, ct), ct),
+            Task.Run(() => b.AddMemberAsync(guildId, 3, GuildConstants.DEFAULT_JOIN_RANK, ct), ct));
+
+        joined.Count(x => x).Should().Be(1);
+        using var check = services.CreateScope();
+        (await check.ServiceProvider.GetRequiredService<GameDbContext>().GuildMembers
+            .CountAsync(x => x.GuildId == guildId, ct)).Should().Be(2, "a full guild stays full");
     }
 
     // S1-40: a failure between removing and starting the penalty must leave nothing half done.

@@ -76,6 +76,19 @@ bytes de cada pacote também não.
   pacotes de cada servidor vêm agora do `ProtocolPackets` e não do scan dos assemblies; o
   `GetPacketAssemblies()` fica só para os handlers.
 
+## #167 (S2-07): convites de guilda com prazo
+
+- `IGuildManager.TrackInvite` passa a devolver `bool`: `false` quando a guild já tem um convite vivo para o
+  jogador (nada muda).
+- `IGuildManager.ClearInvite(inviteeId)` passa a `ClearInvite(inviteeId, guildId)`: há um convite por guild e por
+  jogador, como no original.
+- `IGuildManager.AddMemberAsync` passa a devolver `Task<bool>`: `false` quando a guild está cheia (contado na mesma
+  transação da escrita, com a linha da guild bloqueada) ou já não existe; nada muda nesse caso.
+- **Muda o comportamento:** o `GetPendingInvite` deixa de encontrar um convite com mais de
+  `GuildConstants.INVITE_TIMEOUT` (10 s, constante nova).
+- **Plugins:** quem implementa o `IGuildManager` ajusta os três métodos; quem chama o `ClearInvite` passa a guild;
+  quem chama o `AddMemberAsync` trata o `false` (guild cheia).
+
 ## #137 (F2-04): sash no slot 21
 
 - O `IEquipment` ganhou o `Sash` (slot 21, `EquipmentSlot.COSTUME_SASH`).
