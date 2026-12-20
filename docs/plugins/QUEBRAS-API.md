@@ -38,7 +38,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## S2-07: convites de guilda com prazo
+## #167 (S2-07): convites de guilda com prazo
 
 - `IGuildManager.TrackInvite` passa a devolver `bool`: `false` quando a guild já tem um convite vivo para o
   jogador (nada muda).
