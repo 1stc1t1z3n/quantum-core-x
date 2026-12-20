@@ -289,24 +289,24 @@ public abstract class Entity : IEntity
         var maxDamage = GetMaxDamage();
 
         var damage = Random.Next(minDamage, maxDamage + 1) * 2;
-        SendDebugDamage(victim, $"{this}->{victim} Base Attack value: {damage}");
+        if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} Base Attack value: {damage}");
         var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
         attack = (int)Math.Floor(attack * attackRating);
         attack += (int)GetPoint(EPoint.LEVEL) * 2 + GetBonusDamage() * 2;
         attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
         attack = CalculateAttackBonus(victim, attack);
-        SendDebugDamage(victim, $"{this}->{victim} With bonus and level {attack}");
+        if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} With bonus and level {attack}");
 
         var defence = (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + victim.GetPoint(EPoint.DEFENCE_BONUS)) /
                             100);
-        SendDebugDamage(victim, $"{this}->{victim} Base defence: {defence}");
+        if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} Base defence: {defence}");
         if (this is MonsterEntity thisMonster)
         {
             attack = (int)Math.Floor(attack * thisMonster.Proto.DamageMultiply);
         }
 
         damage = Math.Max(0, attack - defence);
-        SendDebugDamage(victim, $"{this}->{victim} Melee damage: {damage}");
+        if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} Melee damage: {damage}");
         if (damage < 3)
         {
             damage = Random.Next(1, 6);
@@ -441,9 +441,10 @@ public abstract class Entity : IEntity
         if (target?.MonsterRace is { } race)
         {
             EPoint? element = null;
+            // bitwise, not HasFlag: unoptimized (Debug, tier-0 JIT) HasFlag boxes both enums, ~800 B a hit
             foreach (var (flag, bonus, _) in Elements)
             {
-                if (!race.HasFlag(flag)) continue;
+                if ((race & flag) != flag) continue;
                 element = bonus;
                 value += value * GetPoint(bonus) / 100;
                 break;
@@ -451,7 +452,7 @@ public abstract class Entity : IEntity
 
             foreach (var (flag, bonus) in Races)
             {
-                if (!race.HasFlag(flag)) continue;
+                if ((race & flag) != flag) continue;
                 if (bonus != element)
                 {
                     value += value * GetPoint(bonus) / 100;
@@ -497,7 +498,7 @@ public abstract class Entity : IEntity
         {
             foreach (var (flag, _, resist) in Elements)
             {
-                if (!attackerRace.HasFlag(flag)) continue;
+                if ((attackerRace & flag) != flag) continue;
                 value -= value * 30 * victim.GetPoint(resist) / 10000;
                 break;
             }
@@ -533,14 +534,21 @@ public abstract class Entity : IEntity
         return (int)(baseExp * percentage);
     }
 
+    /// <summary>
+    /// A player in this fight asked for the damage trace (<c>/debug_damage</c>). Checked before the trace's text is
+    /// built: it was built, and sent as chat to both players, on every hit (rule 5).
+    /// </summary>
+    private bool TracesDamage(IEntity other) =>
+        this is PlayerEntity { DebugDamage: true } || other is PlayerEntity { DebugDamage: true };
+
     private void SendDebugDamage(IEntity other, string text)
     {
-        if (this is PlayerEntity thisPlayer)
+        if (this is PlayerEntity { DebugDamage: true } thisPlayer)
         {
             thisPlayer.SendChatInfo(text);
         }
 
-        if (other is PlayerEntity otherPlayer)
+        if (other is PlayerEntity { DebugDamage: true } otherPlayer)
         {
             otherPlayer.SendChatInfo(text);
         }
@@ -557,7 +565,7 @@ public abstract class Entity : IEntity
 
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
-            SendDebugDamage(attacker,
+            if (TracesDamage(attacker)) SendDebugDamage(attacker,
                 $"{attacker}->{this} Ignoring damage inside NoPvP zone -> {damage} (should never happen)");
             return -1;
         }
@@ -571,7 +579,7 @@ public abstract class Entity : IEntity
         // todo handle berserk, fear, blessing skill
         // todo handle reflect melee
 
-        SendDebugDamage(attacker, $"{attacker}->{this} Base Damage: {damage}");
+        if (TracesDamage(attacker)) SendDebugDamage(attacker, $"{attacker}->{this} Base Damage: {damage}");
 
         var isCritical = false;
         var isPenetrate = false;
@@ -587,7 +595,7 @@ public abstract class Entity : IEntity
                 isCritical = true;
                 damage *= 2;
                 // todo send SE_CRITICAL effect to clients
-                SendDebugDamage(attacker,
+                if (TracesDamage(attacker)) SendDebugDamage(attacker,
                     $"{attacker}->{this} Critical hit -> {damage} (effective% was {criticalPercentage})");
             }
         }
@@ -602,7 +610,7 @@ public abstract class Entity : IEntity
             {
                 isPenetrate = true;
                 damage += (int)(GetPoint(EPoint.DEFENCE_GRADE) * (100 + GetPoint(EPoint.DEFENCE_BONUS)) / 100);
-                SendDebugDamage(attacker,
+                if (TracesDamage(attacker)) SendDebugDamage(attacker,
                     $"{attacker}->{this} Penetrate hit -> {damage} (percentage was {penetratePercentage})");
             }
         }

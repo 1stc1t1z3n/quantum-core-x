@@ -129,12 +129,7 @@ internal sealed class TickWorld : IDisposable
                 );
                 return mock;
             }, ServiceLifetime.Singleton))
-            .Replace(new ServiceDescriptor(typeof(IJobManager), _ =>
-            {
-                var mock = Substitute.For<IJobManager>();
-                mock.Get(EPlayerClassGendered.NINJA_FEMALE).Returns(new Job());
-                return mock;
-            }, ServiceLifetime.Singleton))
+            .Replace(ServiceDescriptor.Singleton<IJobManager>(new FakeJobManager())) // read on every hit
             .Replace(new ServiceDescriptor(typeof(IMonsterManager), _ =>
             {
                 var mock = Substitute.For<IMonsterManager>();
@@ -233,6 +228,13 @@ internal sealed class TickWorld : IDisposable
 
 // Hand-written fakes for what the tick touches. NSubstitute records every call it receives (an object per call),
 // which the memory diagnoser then counted as the server's allocations.
+
+/// <summary>One job for every player</summary>
+internal sealed class FakeJobManager : IJobManager
+{
+    private readonly Job _job = new();
+    public Job? Get(EPlayerClassGendered playerClass) => _job;
+}
 
 /// <summary>Only the clock is used by the tick (the maps read it on every mob move).</summary>
 internal sealed class FakeServer(ServerClock clock) : IServerBase

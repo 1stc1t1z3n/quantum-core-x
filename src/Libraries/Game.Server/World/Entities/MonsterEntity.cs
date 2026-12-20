@@ -239,9 +239,17 @@ public class MonsterEntity : Entity
                 return 0;
         }
 
-        _logger.LogWarning("Point {Point} is not implemented on monster", point);
+        // once per point: a hit reads DODGE, RESIST_CRITICAL and others of its victim, and this logged every time
+        if ((uint)point < (uint)_unimplementedLogged.Length && !_unimplementedLogged[(int)point])
+        {
+            _unimplementedLogged[(int)point] = true;
+            _logger.LogWarning("Point {Point} is not implemented on monster (logged once)", point);
+        }
+
         return 0;
     }
+
+    private static readonly bool[] _unimplementedLogged = new bool[256];
 
     public override void Die()
     {
