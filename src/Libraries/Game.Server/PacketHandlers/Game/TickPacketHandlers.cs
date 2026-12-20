@@ -16,11 +16,13 @@ internal sealed class TickPacketHandlers(
     ILogger<AttackHandler> attackLogger,
     ILogger<UseSkillHandler> skillLogger,
     ILogger<TargetChangeHandler> targetLogger,
+    ILogger<SyncPositionHandler> syncLogger,
     PvpManager pvp)
 {
     /// <summary>The packet goes to the tick instead of its handler</summary>
     public static bool RunsOnTheTick(IPacketSerializable packet) =>
-        packet is CharacterMove or Attack or PlayerUseSkill or TargetChange or FlyTargeting or AddFlyTargeting or Shoot;
+        packet is CharacterMove or Attack or PlayerUseSkill or TargetChange or SyncPosition or FlyTargeting or
+            AddFlyTargeting or Shoot;
 
     /// <summary>Tick only. A placement (no packet) is the caller's.</summary>
     public void Apply(IGameConnection connection, IPacketSerializable packet)
@@ -47,6 +49,9 @@ internal sealed class TickPacketHandlers(
                 break;
             case Shoot shoot:
                 ShootHandler.Apply(connection, shoot, pvp);
+                break;
+            case SyncPosition sync:
+                SyncPositionHandler.Apply(connection, sync, syncLogger, pvp);
                 break;
         }
     }
