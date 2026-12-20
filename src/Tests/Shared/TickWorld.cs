@@ -266,7 +266,10 @@ internal sealed class FakeConnection(IServerBase server) : IGameConnection
     /// <summary>When set, the type of every packet sent (allocates: not for the allocation tests)</summary>
     public List<Type>? Log { get; set; }
 
-    public void Close(bool expected = true) { }
+    /// <summary>The server closed this connection (the abuse counters)</summary>
+    public bool Closed { get; private set; }
+
+    public void Close(bool expected = true) => Closed = true;
 
     public void Send<T>(T packet) where T : IPacketSerializable
     {

@@ -48,6 +48,13 @@ public class BattleOptions
     /// The original's protos go up to 10 and the dragon stones give 10.
     /// </summary>
     public int ElementApplyCap { get; set; } = 20;
+
+    /// <summary>
+    /// S2-04: refused attacks (a target out of reach) that close the connection, on the movement's abuse counter: each
+    /// is worth 1/this of what closes it, and the counter loses a correction's worth every 10 s. The original only
+    /// drops such a hit, so a client that sends a few of them (a target that ran off) never gets near this.
+    /// </summary>
+    public int RefusedAttacksToKick { get; set; } = 10;
 }
 
 public class GuildOptions

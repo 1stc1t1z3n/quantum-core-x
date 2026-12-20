@@ -3,6 +3,7 @@ using QuantumCore.API;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -35,8 +36,16 @@ public class AttackHandler : IGamePacketHandler<Attack>
             return;
         }
 
+        // only the attacker's own map: a target on another map (or one already despawned) is not found
         var entity = attacker.Map?.GetEntity(ctx.Packet.Vid);
-        if (entity is null)
+        if (entity is null || entity == attacker)
+        {
+            return;
+        }
+
+        // S2-04, in the original's order (battle_is_attackable, then the distance): a dead target is not an abuse,
+        // and both stay out of the attack broadcast
+        if (entity.Dead || (attacker is PlayerEntity hitter && !hitter.AcceptAttackTarget(entity)))
         {
             return;
         }

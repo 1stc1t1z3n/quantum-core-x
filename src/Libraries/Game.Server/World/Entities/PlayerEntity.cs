@@ -201,6 +201,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private ServerTimestamp? _lastManaRegenTime;
 
     private readonly TimeSpan _snapshotInterval;
+    private readonly double _refusedAttackScore;
     private ServerTimestamp? _lastSnapshot;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
@@ -272,6 +273,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
         _snapshotInterval = TimeSpan.FromSeconds(Math.Max(1,
             _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.PlayerSnapshotSeconds ?? 30));
+        _refusedAttackScore = MovementValidator.DisconnectScore /
+                              (_scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Battle
+                                  .RefusedAttacksToKick ?? 10);
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -851,6 +855,48 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 CloseConnection();
                 return false;
         }
+    }
+
+    /// <summary>The original's reach of a player's normal hit (battle_melee_attack), the same for every weapon</summary>
+    internal const int MELEE_REACH = 300;
+
+    /// <summary>
+    /// S2-04: the reach of this player's normal hit on <paramref name="victim"/>, as the original's battle_melee_attack:
+    /// <see cref="MELEE_REACH"/>, or 115 % of the attack range of a melee monster when that is longer (a monster
+    /// that hits from further away can be hit back from there)
+    /// </summary>
+    internal static int MeleeReach(IEntity victim) =>
+        victim is MonsterEntity monster && monster.GetBattleType() == EBattleType.MELEE
+            ? Math.Max(MELEE_REACH, (int)(monster.Proto.AttackRange * 1.15f))
+            : MELEE_REACH;
+
+    /// <summary>
+    /// S2-04: false if <paramref name="victim"/> is out of reach of a normal hit from where the server has this
+    /// player now (the moves before the attack already ran on the tick). A refused hit does nothing and counts on the
+    /// movement's abuse counter (<see cref="BattleOptions.RefusedAttacksToKick"/>). Squared distances, no
+    /// allocation: this runs on every hit (rule 5).
+    /// </summary>
+    internal bool AcceptAttackTarget(IEntity victim)
+    {
+        // as the original's DISTANCE_APPROX, the limit is inclusive; exact distance, not its 4 % approximation
+        long dx = victim.PositionX - PositionX;
+        long dy = victim.PositionY - PositionY;
+        long reach = MeleeReach(victim);
+        if (dx * dx + dy * dy <= reach * reach) return true;
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Attack of {Name} on {Vid} refused: {Distance:0} units away, reach {Reach}", Name,
+                victim.Vid, Math.Sqrt(dx * dx + dy * dy), reach);
+        }
+
+        if (_movement.AddAbuse(Connection.Server.Clock.Elapsed.TotalMilliseconds, _refusedAttackScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: attacks out of reach too often", Name);
+            CloseConnection();
+        }
+
+        return false;
     }
 
     /// <summary>

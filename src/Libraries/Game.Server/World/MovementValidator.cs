@@ -180,9 +180,21 @@ internal sealed class MovementValidator
         }
 
         _correctedAtMs = nowMs;
-        _score = Math.Max(0, _score - (nowMs - _scoreAtMs) / ScoreDecayMs) + 1;
+        return AddScore(nowMs, 1) ? MovementVerdict.Disconnect : MovementVerdict.Corrected;
+    }
+
+    /// <summary>
+    /// S2-04: another abuse (a refused attack) on the same counter as the corrections, worth
+    /// <paramref name="points"/> of the <see cref="DisconnectScore"/>. Not counted in the <see cref="GraceMs"/> after a
+    /// correction: what the client sent from where it was before it got the correction. True: close the connection.
+    /// </summary>
+    public bool AddAbuse(double nowMs, double points) => nowMs - _correctedAtMs >= GraceMs && AddScore(nowMs, points);
+
+    private bool AddScore(double nowMs, double points)
+    {
+        _score = Math.Max(0, _score - (nowMs - _scoreAtMs) / ScoreDecayMs) + points;
         _scoreAtMs = nowMs;
-        return _score >= DisconnectScore ? MovementVerdict.Disconnect : MovementVerdict.Corrected;
+        return _score >= DisconnectScore;
     }
 
     /// <summary>
