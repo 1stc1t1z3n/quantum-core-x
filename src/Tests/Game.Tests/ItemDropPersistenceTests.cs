@@ -14,6 +14,7 @@ using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
@@ -645,6 +646,51 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         again.SetPoint(EPoint.GOLD, 300);
         (await DbGoldAsync()).Should().Be(300);
+    }
+
+    private async Task<Guid[]> CachedListAsync()
+    {
+        var cache = _services.GetRequiredService<ICacheManager>();
+        var repository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
+        var items = new List<Guid>();
+        await foreach (var item in repository.GetItemsAsync(cache, PLAYER_ID, WindowType.INVENTORY))
+        {
+            items.Add(item.Id);
+        }
+
+        return [.. items];
+    }
+
+    // The list used to be written at "items:1:INVENTORY" (the enum name) while it is read at "items:1:1": an item
+    // that arrived after the list was built was missing from it.
+    [Fact]
+    public async Task ItemPlacedAfterTheListWasBuilt_IsInTheCachedList()
+    {
+        var first = await GiveStackAsync(1);
+        (await CachedListAsync()).Should().Equal(first.Id);
+
+        var second = await GiveStackAsync(2);
+
+        (await CachedListAsync()).Should().BeEquivalentTo([first.Id, second.Id]);
+    }
+
+    // The sale is one write unit: the delete is only committed at the end. Editing the list before that would
+    // leave it without an item the database kept, so the list is dropped and read again from the database.
+    [Fact]
+    public async Task ShopSell_RefusedByTheDatabase_ItemStaysInTheCachedList()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
+        var item = await GiveStackAsync(1);
+        var kept = await GiveStackAsync(2); // an empty list counts as missing: the other item keeps it there
+        (await CachedListAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
+        var (shop, _) = OpenShopAtNpc();
+        await FailOnAsync(FAIL_DELETE);
+
+        await shop.SellAsync(_player, (byte)item.Position);
+        await Queue.FlushAsync(); // the unit is written when the sale ends
+
+        Queue.DeadLettered.Should().Be(1);
+        (await CachedListAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
     }
 
     [Fact]

@@ -2,9 +2,12 @@
 using BenchmarkDotNet.Attributes;
 using Core.Persistence.Extensions;
 using Game.Caching.Extensions;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -20,6 +23,7 @@ using QuantumCore.Caching.Extensions;
 using QuantumCore.Extensions;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
@@ -28,7 +32,7 @@ using QuantumCore.Core.Event;
 namespace Game.Benchmarks.Benchmarks;
 
 [MemoryDiagnoser]
-[MediumRunJob]
+// no job attribute: the command line picks it (--job short), otherwise BenchmarkDotNet's default job
 #pragma warning disable CA1063 // implement IDisposable correctly - not requried here
 public class WorldUpdateBenchmark : IDisposable
 {
@@ -41,12 +45,17 @@ public class WorldUpdateBenchmark : IDisposable
     private ServerClock _clock = null!;
     private GameServer _server = null!;
     private static readonly string[] returnThis = ["maps:test_map"];
+    private readonly string _dbFile = Path.Combine(Path.GetTempPath(), $"qc-bench-{Guid.NewGuid():N}.db");
 
     [GlobalSetup]
     public void GlobalSetup()
     {
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>())
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // the players' periodic save goes through the write-behind queue, off the tick
+                { "Database:Provider", "sqlite" }, { "Database:ConnectionString", $"Data Source={_dbFile}" },
+            })
             .Build();
         var services = new ServiceCollection()
             .AddLogging()
@@ -94,8 +103,10 @@ public class WorldUpdateBenchmark : IDisposable
                                     Chance = 100,
                                     Type = ESpawnPointType.MONSTER,
                                     Monster = 42,
-                                    X = 1,
-                                    Y = 1,
+                                    // spawn units (x100): 495..505 after the random offset, far from the (0,0) edge: a random move there
+                                    // would go negative and throw in Coordinates (checked uint), timing the exception path
+                                    X = 500,
+                                    Y = 500,
                                     RangeX = 0,
                                     RangeY = 0
                                 }
@@ -118,20 +129,36 @@ public class WorldUpdateBenchmark : IDisposable
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .AddSingleton<EventSystem>()
+            .AddSingleton<IFileProvider>(new NullFileProvider()) // no game data: ItemManager & co. find no files
+            .AddSingleton(Substitute.For<IHostEnvironment>())
+            .AddSingleton(provider =>
+            {
+                var server = Substitute.For<IServerBase>(); // the maps take their clock from it
+                server.Clock.Returns(provider.GetRequiredService<ServerClock>());
+                return server;
+            })
             .BuildServiceProvider();
+        using (var scope = services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<GameDbContext>().Database.EnsureCreated();
+        }
+
         _clock = services.GetRequiredService<ServerClock>();
         _world = ActivatorUtilities.CreateInstance<World>(services);
         _server = ActivatorUtilities
             .CreateInstance<GameServer>(services); // for setting the singleton GameServer.Instance
 #pragma warning disable VSTHRD002 // await
         _world.LoadAsync().Wait();
+        _world.InitAsync().Wait(); // spawns the monsters; without it the mob counts measured an empty map
 #pragma warning restore VSTHRD002
 
         foreach (var i in Enumerable.Range(0, _playerAmount))
         {
             var player = new PlayerData
             {
-                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 1, PositionY = 1
+                // among the mobs (49500..50500), so their moves reach the players' connections (the broadcast)
+                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 50000,
+                PositionY = 50000
             };
             var conn = Substitute.For<IGameConnection>();
             conn.BoundIpAddress.Returns(IPAddress.Loopback);
@@ -143,10 +170,16 @@ public class WorldUpdateBenchmark : IDisposable
 
         foreach (var e in _world.GetMapAt(0, 0)!.Entities)
         {
-            e.Goto(0, 0, Tick(0).Timestamp);
+            e.Goto(50000, 50000, Tick(0).Timestamp); // the centre of the crowd, not (0,0): see the spawn point
         }
 
         _world.Update(Tick(0.2)); // spawn entities
+        var spawned = _world.GetMapAt(0, 0)!.Entities.Count;
+        if (spawned != _mobAmount + _playerAmount)
+        {
+            // a setup that spawns nothing still runs and reports a fast, meaningless tick
+            throw new InvalidOperationException($"{spawned} entities on the map, expected {_mobAmount + _playerAmount}");
+        }
     }
 
     [Benchmark]
@@ -163,5 +196,10 @@ public class WorldUpdateBenchmark : IDisposable
         return new TickContext(_clock, delta, now);
     }
 
-    public void Dispose() => _server.Dispose();
+    public void Dispose()
+    {
+        _server.Dispose();
+        SqliteConnection.ClearAllPools();
+        File.Delete(_dbFile);
+    }
 }

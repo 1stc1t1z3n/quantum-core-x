@@ -21,3 +21,6 @@ docs/docs/Commands/*.md
 src/Executables/**/data
 src/.idea/**/*
 !src/.idea/.idea.QuantumCore/.idea/icon.png
+
+# BenchmarkDotNet output (the reference results live in docs/perf/)
+BenchmarkDotNet.Artifacts/
