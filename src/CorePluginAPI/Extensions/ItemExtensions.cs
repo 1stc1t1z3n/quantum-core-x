@@ -293,6 +293,7 @@ public static class ItemExtensions
             uint pos, IItemRepository itemRepository)
         {
             ArgumentNullException.ThrowIfNull(cacheManager);
+            ArgumentNullException.ThrowIfNull(itemRepository);
             var previousOwner = item.PlayerId;
             var previousWindow = item.Window;
             var previousPosition = item.Position;
@@ -302,7 +303,6 @@ public static class ItemExtensions
             item.PlayerId = owner;
             item.Window = window;
             item.Position = pos;
-            ArgumentNullException.ThrowIfNull(itemRepository);
             try
             {
                 await itemRepository.SaveItemToDatabaseAsync(item);
