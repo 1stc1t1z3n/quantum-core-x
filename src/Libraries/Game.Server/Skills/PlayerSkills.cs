@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using EnumsNET;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -672,8 +673,16 @@ public class PlayerSkills : IPlayerSkills
         return false;
     }
 
-    public bool LearnSkillByBook(ESkill skillId)
+    public bool LearnSkillByBook(ESkill skillId) =>
+        CanLearnSkillByBook(skillId, out var skill) && ReadSkillBook(skillId, skill);
+
+    /// <summary>
+    /// The checks of <see cref="LearnSkillByBook"/>, with their messages, before anything changes: the original uses
+    /// the book up only when they pass (the read itself may still fail).
+    /// </summary>
+    internal bool CanLearnSkillByBook(ESkill skillId, [NotNullWhen(true)] out Skill? skill)
     {
+        skill = null;
         var proto = _skillManager.GetSkill(skillId);
         if (proto is null)
         {
@@ -692,7 +701,7 @@ public class PlayerSkills : IPlayerSkills
             return false;
         }
 
-        var skill = _skills.TryGetValue(skillId, out var playerSkill) ? playerSkill : null;
+        skill = _skills.TryGetValue(skillId, out var playerSkill) ? playerSkill : null;
         if (skill is null)
         {
             _logger.LogWarning("Skill not found: {SkillId}", skillId);
@@ -717,6 +726,12 @@ public class PlayerSkills : IPlayerSkills
             return false;
         }
 
+        return true;
+    }
+
+    /// <summary>The read itself, once <see cref="CanLearnSkillByBook"/> passed: the experience, the roll and the level</summary>
+    internal bool ReadSkillBook(ESkill skillId, Skill skill)
+    {
         _player.AddPoint(EPoint.EXPERIENCE, -_skillsOptions.SkillBookNeededExperience);
 
         var previousLevel = skill.Level;
