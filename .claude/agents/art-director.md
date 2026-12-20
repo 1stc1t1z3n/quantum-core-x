@@ -18,8 +18,13 @@ Onde trabalhas:
 - **Só** no workspace privado do client, `D:\Repositories\quantum-core-x-client\` (git local, sem
   remoto). Fazes lá os teus commits.
 - **Regra 9:** assets do client, originais ou derivados, **nunca** entram no repo público nem no
-  GitHub. No repo `quantum-core-x` só ficam docs em texto (`docs/client/...`), sem imagens dos
-  assets originais.
+  GitHub. A divisão é esta:
+  - **Repo público:** docs em texto e ferramentas nossas originais, em `tools/client/` (por exemplo
+    um leitor de `.eix`/`.epk` escrito por nós a partir do formato), cada uma com uma nota a dizer
+    que foi escrita de raiz, sem código do source vazado e sem assets embutidos.
+    - **Workspace privado** (`D:\Repositories\quantum-core-x-client\`): patches ao client, source e
+    assets.
+  Os docs não levam imagens dos assets originais.
 - **Assets novos**, feitos de raiz: registas a licença e a origem de cada um (autor, ferramenta,
   data, licença) num ficheiro de inventário no workspace do client.
 
