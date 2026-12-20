@@ -498,6 +498,40 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CommandTeleportHere_WithTheTickRunning_WarpsOnTheTickAsync()
+    {
+        var world = await PrepareWorldAsync();
+        using var player2 = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, _playerDataFaker.Generate());
+        world.SpawnEntity(_player);
+        world.SpawnEntity(player2);
+        world.Update(Tick()); // spawn entities
+        player2.Move((int)(11 * Map.MAP_UNIT), (int)(27 * Map.MAP_UNIT));
+        var simulation = _services.GetRequiredService<SimulationThread>();
+        var tick = new Thread(simulation.Enter); // S1-60: a tick runs on another thread
+        tick.Start();
+        tick.Join();
+        try
+        {
+            await _commandManager.HandleAsync(_connection, $"/tphere \"{player2.Name}\"");
+
+            player2.PositionX.Should().Be((int)(11 * Map.MAP_UNIT), "the GM's thread does not move another player");
+            var update = new Thread(() =>
+            {
+                simulation.Enter(); // the tick's own thread runs it
+                world.Update(Tick());
+            });
+            update.Start();
+            update.Join();
+            player2.PositionX.Should().Be((int)(10 * Map.MAP_UNIT));
+            player2.PositionY.Should().Be((int)(26 * Map.MAP_UNIT));
+        }
+        finally
+        {
+            simulation.Exit();
+        }
+    }
+
+    [Fact]
     public async Task GotoCommand_WithTheTickRunning_PlacesThePlayerOnTheTickAsync()
     {
         var world = await PrepareWorldAsync();

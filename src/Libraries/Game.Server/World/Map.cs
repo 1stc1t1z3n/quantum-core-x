@@ -541,6 +541,13 @@ public class Map : IMap, IMovementTerrain
 
     public IEntity? GetEntity(uint vid)
     {
-        return _entities.Find(e => e.Vid == vid);
+        // a loop, not Find: its lambda captured vid, a closure and a delegate on every attack (rule 5)
+        // ponytail: a linear scan per attack; a dictionary by vid if the maps grow crowded
+        foreach (var entity in _entities)
+        {
+            if (entity.Vid == vid) return entity;
+        }
+
+        return null;
     }
 }

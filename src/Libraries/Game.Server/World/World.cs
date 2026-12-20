@@ -29,7 +29,7 @@ public class World : IWorld
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _playersLock = new();
     private readonly SimulationThread? _simulation;
-    private ILogger? _moveLogger;
+    private TickPacketHandlers? _handlers;
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
 
@@ -220,9 +220,21 @@ public class World : IWorld
         for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
 #pragma warning restore CA2000
         {
-            _moveLogger ??= _serviceProvider.GetService<ILogger<CharacterMoveHandler>>() ??
-                            (ILogger)NullLogger.Instance;
-            player.DrainInbox(_moveLogger);
+            _handlers ??= _serviceProvider.GetRequiredService<TickPacketHandlers>();
+            player.DrainInbox(_handlers);
+        }
+
+        var posted = _simulation.Posted;
+        for (var n = posted.Count; n > 0 && posted.TryDequeue(out var action); n--)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Work posted to the tick failed");
+            }
         }
     }
 

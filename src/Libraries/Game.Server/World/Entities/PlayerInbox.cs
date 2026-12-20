@@ -1,4 +1,5 @@
 using QuantumCore.API.Packets;
+using QuantumCore.Networking;
 
 namespace QuantumCore.Game.World.Entities;
 
@@ -30,8 +31,9 @@ internal sealed class PlayerInbox
     private int _waiting;
     private int _scheduled; // in SimulationThread.Pending
 
-    /// <param name="Move">A move packet, or null for a placement at X, Y (a same-map <c>Move</c>)</param>
-    internal readonly record struct Item(CharacterMove? Move, int X, int Y);
+    /// <param name="Packet">A packet for the tick (TickPacketHandlers), or null for a placement at X, Y (a same-map
+    /// <c>Move</c>)</param>
+    internal readonly record struct Item(IPacketSerializable? Packet, int X, int Y);
 
     public bool IsEmpty => Volatile.Read(ref _head) == Volatile.Read(ref _tail);
 

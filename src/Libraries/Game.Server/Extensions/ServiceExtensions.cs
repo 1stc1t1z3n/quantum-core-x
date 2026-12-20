@@ -18,6 +18,7 @@ using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Quest;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.Shops;
+using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game.Extensions;
 
@@ -67,6 +68,7 @@ public static class ServiceExtensions
         services.AddSingleton<PvpManager>();
         services.AddSingleton<EventSystem>();
         services.AddSingleton<SimulationThread>();
+        services.AddSingleton<TickPacketHandlers>();
         // the game's dice (drops, damage, mob AI, spawns): crypto backed, thread safe and allocation free, as the
         // static CoreRandom calls it replaces; tests register a seeded Random before this (S1-81)
         services.TryAddSingleton<Random>(SecureRandom.Instance);
