@@ -17,6 +17,7 @@ using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
+using QuantumCore.Auth;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
@@ -145,14 +146,16 @@ public sealed class TestServer : IAsyncLifetime
             var (authPort, gamePort) = FreePorts();
             Auth = new IPEndPoint(IPAddress.Loopback, authPort);
             Game = new IPEndPoint(IPAddress.Loopback, gamePort);
+            _logs.NewAttempt();
             _host = BuildHost(authPort, gamePort);
             await SingleHost.MigrateAsync(_host.Services, cts.Token);
             try
             {
-                // auth binds its port inside StartAsync; the game port only opens in GameServer.ExecuteAsync,
-                // after the world is loaded, so a taken game port shows up while waiting for it
+                // both servers bind their port in ExecuteAsync, which since .NET 10 runs after StartAsync returns
+                // (the game's only after the world is loaded): a taken port shows up while waiting for each to listen
                 await _host.StartAsync(cts.Token);
-                await WaitForGameListeningAsync(cts.Token);
+                await WaitForListeningAsync(auth: true, cts.Token);
+                await WaitForListeningAsync(auth: false, cts.Token);
                 break;
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 3)
@@ -192,18 +195,23 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
-    /// <summary>Until the game server logs that it listens; if ExecuteAsync fails first, rethrows why</summary>
-    private async Task WaitForGameListeningAsync(CancellationToken cancellationToken)
+    /// <summary>Until the auth (or the game) server logs that it listens; if its ExecuteAsync fails first, rethrows why.
+    /// The auth's failed bind went unseen before (CI of #176): its tests then logged into another test class's
+    /// server, which had taken the port, and got WRONGPWD</summary>
+    private async Task WaitForListeningAsync(bool auth, CancellationToken cancellationToken)
     {
-        var gameServer = (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
-        var listening = _logs.WaitForGameListeningAsync(cancellationToken);
-        var first = await Task.WhenAny(listening, gameServer.ExecuteTask ?? listening);
+        var server = auth
+            ? _host!.Services.GetServices<IHostedService>().OfType<AuthServer>().Single()
+            : (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
+        var listening = _logs.WaitForListeningAsync(auth, cancellationToken);
+        var first = await Task.WhenAny(listening, server.ExecuteTask ?? listening);
         if (first != listening)
         {
 #pragma warning disable VSTHRD003 // the task belongs to the host started above
             await first;
 #pragma warning restore VSTHRD003
-            throw new InvalidOperationException("The game server stopped before listening");
+            // the auth's ExecuteAsync ends once it listens (its log can win the race); the game's runs until stopped
+            if (!auth) throw new InvalidOperationException("The game server stopped before listening");
         }
 
         await listening;
@@ -519,13 +527,22 @@ public sealed class TestServer : IAsyncLifetime
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _messages = new();
-        private readonly TaskCompletionSource _gameListening =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource _authListening = NewSignal();
+        private TaskCompletionSource _gameListening = NewSignal();
 
         public IReadOnlyCollection<string> Messages => _messages;
 
-        public Task WaitForGameListeningAsync(CancellationToken cancellationToken) =>
-            _gameListening.Task.WaitAsync(cancellationToken);
+        public Task WaitForListeningAsync(bool auth, CancellationToken cancellationToken) =>
+            (auth ? _authListening : _gameListening).Task.WaitAsync(cancellationToken);
+
+        /// <summary>A start attempt: what the failed one before it logged does not count</summary>
+        public void NewAttempt()
+        {
+            _authListening = NewSignal();
+            _gameListening = NewSignal();
+        }
+
+        private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
 
@@ -545,11 +562,9 @@ public sealed class TestServer : IAsyncLifetime
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
-                if (category == typeof(GameServer).FullName &&
-                    message.StartsWith("Start listening for connections", StringComparison.Ordinal))
-                {
-                    provider._gameListening.TrySetResult();
-                }
+                if (!message.StartsWith("Start listening for connections", StringComparison.Ordinal)) return;
+                if (category == typeof(GameServer).FullName) provider._gameListening.TrySetResult();
+                else if (category == typeof(AuthServer).FullName) provider._authListening.TrySetResult();
             }
         }
     }
