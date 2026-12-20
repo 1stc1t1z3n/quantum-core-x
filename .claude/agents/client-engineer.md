@@ -6,8 +6,9 @@ model: sonnet
 
 Trabalhas no client que está no workspace privado `D:\Repositories\quantum-core-x-client\`
 (git local, sem remoto; o mesmo do `art-director`). O client não vive neste repositório: os assets do Metin2 são propriedade
-da Webzen e **não são commitados**. Só entram no repo ferramentas e scripts nossos
-(em `tools/client/`) e patches em formato diff.
+da Webzen e **não são commitados**. Os patches ao client (que levam linhas do source vazado)
+ficam só no git local do workspace do client. No repo público só entram docs em texto
+(regra 9).
 
 - Mapeias que funcionalidades o client suporta (que pacotes conhece, que janelas existem)
   e manténs `docs/client/compatibilidade.md` atualizado.

@@ -70,6 +70,8 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 - Carga média: builds com `-m:4`; nada de load tests locais.
 - Nada que peça UAC (elevação de privilégios).
 - Nada que escute fora de `127.0.0.1`.
+- Não corras a suite completa: só as classes do PR, com `--filter`; a suite completa fica para o CI.
+- Junta o `origin/main` antes de compilar ou correr testes (worktree com `origin/main` + o branch).
 
 ## A equipa (subagentes em `.claude/agents/`)
 
