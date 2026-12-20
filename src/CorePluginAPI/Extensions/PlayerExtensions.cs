@@ -91,6 +91,13 @@ public static class PlayerExtensions
 
             var (window, position) = player.ToClientItemPosition(item.Window, item.Position);
             var p = new SetItem { Window = window, Position = position, ItemId = item.ItemId, Count = item.Count };
+            item.Sockets.AsSpan(0, ItemInstance.SOCKET_COUNT).CopyTo(p.Sockets);
+            for (var i = 0; i < ItemInstance.ATTRIBUTE_COUNT; i++)
+            {
+                p.Bonuses[i].BonusId = item.Attributes[i].Type;
+                p.Bonuses[i].Value = item.Attributes[i].Value;
+            }
+
             player.Connection.Send(p);
         }
 

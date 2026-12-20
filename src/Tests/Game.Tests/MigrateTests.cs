@@ -1,5 +1,7 @@
 ﻿using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -52,6 +54,37 @@ public class MigrateTests
         var fileName = $"{Guid.NewGuid()}.testdb";
         await ExecuteMigrateAsync(DatabaseProvider.SQLITE, $"Data Source={fileName};");
         Assert.True(true);
+    }
+
+    /// <summary>
+    /// F2-01: adding the socket and bonus columns keeps the items there were (with no bonuses), and going back
+    /// down and up again keeps them too.
+    /// </summary>
+    [Fact]
+    public async Task SqliteItemSocketsAndBonuses_UpAndDown_KeepsTheItemsAsync()
+    {
+        const string before = "20261220000316_AddPlayerRandomHpSp";
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = BuildServices(DatabaseProvider.SQLITE, $"Data Source={Guid.NewGuid()}.testdb;");
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(before, ct);
+        var id = Guid.NewGuid();
+        var text = id.ToString().ToUpperInvariant(); // how EF keeps a Guid in SQLite
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT INTO Items (Id, PlayerId, ItemId, Window, Position, Count) VALUES ({text}, 1, 10, 1, 3, 1)", ct);
+
+        await migrator.MigrateAsync(null, ct);
+        var item = await db.Items.AsNoTracking().Where(x => x.Id == id).SelectInstance().SingleAsync(ct);
+        Assert.Equal((10u, 3u, (byte)1), (item.ItemId, item.Position, item.Count));
+        Assert.Equal([0, 0, 0], item.Sockets);
+        Assert.All(item.Attributes, x => Assert.Equal(default, x));
+        await db.Items.Where(x => x.Id == id).ExecuteUpdateAsync(x => x.SetProperty(i => i.AttrType0, (byte)1), ct);
+
+        await migrator.MigrateAsync(before, ct);
+        await migrator.MigrateAsync(null, ct);
+        Assert.Equal(10u, await db.Items.Where(x => x.Id == id).Select(x => x.ItemId).SingleAsync(ct));
     }
 
     [Theory]

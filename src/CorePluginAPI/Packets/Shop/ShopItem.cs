@@ -16,7 +16,7 @@ public class ShopItem
 
     [Field(4)] public byte Position { get; set; }
 
-    [Field(5, ArrayLength = 3)] public uint[] Sockets { get; set; } = new uint[3];
+    [Field(5, ArrayLength = 3)] public int[] Sockets { get; set; } = new int[3];
 
     [Field(6, ArrayLength = 7)] public ItemBonus[] Bonuses { get; set; } = new ItemBonus[7];
 }

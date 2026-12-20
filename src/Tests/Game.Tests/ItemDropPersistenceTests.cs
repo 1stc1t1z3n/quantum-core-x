@@ -24,6 +24,7 @@ using QuantumCore.API.Packets.Shop;
 using QuantumCore.Caching;
 using QuantumCore.Caching.InMemory;
 using QuantumCore.Extensions;
+using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
@@ -802,6 +803,79 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await drop.Should().ThrowAsync<Exception>();
         item.Count.Should().Be(5);
         (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
+    }
+
+    private static ItemInstance WithBonuses(ItemInstance item)
+    {
+        item.Sockets = [28030, -1, 0x01020304];
+        item.Attributes =
+        [
+            new ItemAttribute(1, 500), new ItemAttribute(53, -10), default, default, default, default,
+            new ItemAttribute(0xFF, short.MinValue)
+        ];
+        return item;
+    }
+
+    /// <summary>
+    /// F2-01: sockets and bonuses survive the database (write-behind, then a read from the rows) and reach the
+    /// client in the <see cref="SetItem"/>; the cache gets them too, also through JSON (Redis).
+    /// </summary>
+    [Fact]
+    public async Task ItemWithBonuses_SavedLoadedAndSent_KeepsSocketsAndBonuses()
+    {
+        var item = WithBonuses(await GiveStackAsync(1));
+        var repository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
+        await repository.SaveItemAsync(item);
+
+        var row = (await RowsAsync()).Should().ContainSingle().Which;
+        (row.Socket0, row.Socket1, row.Socket2).Should().Be((28030, -1, 0x01020304));
+        (row.AttrType1, row.AttrValue1, row.AttrType6, row.AttrValue6).Should().Be(((byte)53, (short)-10, (byte)0xFF, short.MinValue));
+
+        var loaded = await repository.GetItemAsync(item.Id);
+        loaded.Should().NotBeNull();
+        loaded.Sockets.Should().Equal(item.Sockets);
+        loaded.Attributes.Should().Equal(item.Attributes);
+
+        var cached = await _serverCache.GetAsync<ItemInstance>("item:" + item.Id);
+        cached.Sockets.Should().Equal(item.Sockets);
+        cached.Attributes.Should().Equal(item.Attributes);
+        var json = System.Text.Json.JsonSerializer.Deserialize<ItemInstance>(
+            System.Text.Json.JsonSerializer.Serialize(loaded))!;
+        json.Attributes.Should().Equal(item.Attributes);
+
+        SetItem? sent = null;
+        _connection.When(x => x.Send(Arg.Any<SetItem>())).Do(call => sent = call.Arg<SetItem>());
+        _player.SendItem(loaded);
+        sent.Should().NotBeNull();
+        var bytes = new QuantumCore.Networking.DefaultPacketSerializer().Serialize(sent);
+        bytes.Should().HaveCount(51); // TPacketGCItemSet2
+        bytes[18..30].Should().Equal(0x7E, 0x6D, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x04, 0x03, 0x02, 0x01);
+        bytes[30..51].Should().Equal(1, 0xF4, 0x01, 53, 0xF6, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0x00, 0x80);
+    }
+
+    /// <summary>The queue keeps what the item was when saved, not what it became later (the arrays are copied)</summary>
+    [Fact]
+    public async Task ItemWithBonuses_ChangedAfterTheSave_TheQueuedSaveKeepsTheOldBonuses()
+    {
+        var item = WithBonuses(await GiveStackAsync(1));
+        Queue.SaveItem(item);
+        item.Sockets[0] = 99;
+        item.Attributes[0] = new ItemAttribute(2, 2);
+
+        var row = (await RowsAsync()).Should().ContainSingle().Which;
+        row.Socket0.Should().Be(28030);
+        (row.AttrType0, row.AttrValue0).Should().Be(((byte)1, (short)500));
+    }
+
+    /// <summary>A malformed item is refused on the caller, never in a batch where it would poison the others</summary>
+    [Fact]
+    public async Task ItemWithTooFewSockets_RefusedOnSave()
+    {
+        var item = await GiveStackAsync(1);
+        item.Sockets = new int[2];
+
+        FluentActions.Invoking(() => Queue.SaveItem(item)).Should().Throw<ArgumentException>();
+        Queue.DeadLettered.Should().Be(0);
     }
 
     /// <summary>The in-memory store, but <see cref="SetAsync"/> throws for the keys <see cref="FailSet"/> picks.</summary>

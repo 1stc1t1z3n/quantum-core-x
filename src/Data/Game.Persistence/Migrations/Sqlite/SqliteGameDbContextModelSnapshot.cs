@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220000316_AddPlayerRandomHpSp";
+    public override string LastMigrationId => "20261220024721_AddItemSocketsAndAttributes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -233,6 +233,48 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT");
 
+                b.Property<byte>("AttrType0")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("AttrType1")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("AttrType2")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("AttrType3")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("AttrType4")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("AttrType5")
+                    .HasColumnType("INTEGER");
+
+                b.Property<byte>("AttrType6")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue0")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue1")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue2")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue3")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue4")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue5")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("AttrValue6")
+                    .HasColumnType("INTEGER");
+
                 b.Property<byte>("Count")
                     .HasColumnType("INTEGER");
 
@@ -248,6 +290,15 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<uint>("Position")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Socket0")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Socket1")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Socket2")
                     .HasColumnType("INTEGER");
 
                 b.Property<DateTime>("UpdatedAt")

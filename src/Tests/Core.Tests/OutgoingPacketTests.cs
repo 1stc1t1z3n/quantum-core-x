@@ -1,10 +1,11 @@
-using System.Text;
+﻿using System.Text;
 using AutoBogus;
 using AwesomeAssertions;
 using Bogus;
 using Core.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
 using QuantumCore.API.Packets.QuickBar;
@@ -249,7 +250,7 @@ public class OutgoingPacketTests
     {
         var itemBonusFaker = new AutoFaker<ItemBonus>();
         var obj = new AutoFaker<SetItem>()
-            .RuleFor(x => x.Sockets, faker => [faker.Random.UInt(), faker.Random.UInt(), faker.Random.UInt()])
+            .RuleFor(x => x.Sockets, faker => [faker.Random.Int(), faker.Random.Int(), faker.Random.Int()])
             .RuleFor(x => x.Bonuses,
                 _ =>
                 [
@@ -275,6 +276,40 @@ public class OutgoingPacketTests
                     return new[] { bonus.BonusId }.Concat(BitConverter.GetBytes(bonus.Value));
                 }))
         );
+    }
+
+    /// <summary>
+    /// TPacketGCItemSet2 (51 bytes): the sockets are <c>long</c> (i32) from offset 18 and the bonuses
+    /// {BYTE bType; short sValue} from offset 30, signed as in the client.
+    /// </summary>
+    [Fact]
+    public void SetItem_WithSocketsAndBonuses_AtTheClientOffsets()
+    {
+        var obj = new SetItem
+        {
+            Window = WindowType.INVENTORY, Position = 7, ItemId = 10, Count = 1,
+            Sockets = [28030, -1, 0x01020304],
+            Bonuses =
+            [
+                new ItemBonus { BonusId = 1, Value = 500 }, new ItemBonus { BonusId = 53, Value = -10 },
+                new ItemBonus { BonusId = 7, Value = 0x0A0B }, new ItemBonus(), new ItemBonus(), new ItemBonus(),
+                new ItemBonus { BonusId = 0xFF, Value = short.MinValue }
+            ]
+        };
+
+        var bytes = _serializer.Serialize(obj);
+
+        bytes.Should().HaveCount(51);
+        bytes[..18].Should().Equal(0x15, (byte)WindowType.INVENTORY, 7, 0, 10, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        bytes[18..30].Should().Equal(0x7E, 0x6D, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0x04, 0x03, 0x02, 0x01);
+        bytes[30..51].Should().Equal(
+            1, 0xF4, 0x01,
+            53, 0xF6, 0xFF,
+            7, 0x0B, 0x0A,
+            0, 0, 0,
+            0, 0, 0,
+            0, 0, 0,
+            0xFF, 0x00, 0x80);
     }
 
     [Fact]
@@ -403,7 +438,7 @@ public class OutgoingPacketTests
     {
         var itemBonusFaker = new AutoFaker<ItemBonus>();
         var shopItemFaker = new AutoFaker<ShopItem>()
-            .RuleFor(x => x.Sockets, faker => [faker.Random.UInt(), faker.Random.UInt(), faker.Random.UInt()])
+            .RuleFor(x => x.Sockets, faker => [faker.Random.Int(), faker.Random.Int(), faker.Random.Int()])
             .RuleFor(x => x.Bonuses,
                 _ =>
                 [
