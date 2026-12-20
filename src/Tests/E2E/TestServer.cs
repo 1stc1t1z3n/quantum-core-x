@@ -60,7 +60,7 @@ public sealed class TestServer : IAsyncLifetime
     public const uint PenetrationStone = 28030;
 
     /// <summary>A body armour and a body costume (F2-05) that the <c>item_proto</c> seed does not have</summary>
-    public const uint Armour = 11010, BodyCostume = 41001;
+    public const uint Armour = 11010, BodyCostume = 41001, TimedCostume = 41002;
 
     /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
     public const uint AddBonus = 71085;
@@ -249,9 +249,18 @@ public sealed class TestServer : IAsyncLifetime
             Id = BodyCostume, Name = "Costume", Size = 2, Type = (byte)EItemType.COSTUME, Values = [0, 0, 0, 40031, 0, 0],
         };
 
+        // REAL_TIME, a day: socket 0 gets its end when the tick first sees it (F2-05)
+        private static readonly ItemData TimedCostumeProto = new()
+        {
+            Id = TimedCostume, Name = "Timed Costume", Size = 2, Type = (byte)EItemType.COSTUME,
+            Values = [0, 0, 0, 40031, 0, 0],
+            Limits = [new ItemLimitData { Type = (byte)ELimitType.REAL_TIME, Value = 86400 }],
+        };
+
         public ItemData? GetItem(uint id) => id switch
         {
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
+            TimedCostume => TimedCostumeProto,
             _ => items.GetItem(id),
         };
 

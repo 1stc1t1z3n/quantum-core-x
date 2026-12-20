@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -197,6 +198,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private readonly TimeSpan _snapshotInterval;
     private ServerTimestamp? _lastSnapshot;
+
+    // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
+    private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
+    private static readonly EquipmentSlot[] WornSlots = Enum.GetValues<EquipmentSlot>();
+    private const int DEFAULT_ITEM_DURATION = 60 * 60 * 24 * 7; // a limit without a value: 7 days, as the original
+    private ServerTimestamp? _lastExpiryCheck;
+    private readonly List<ItemInstance> _expiring = []; // tick only: deletes in flight, never started twice
+    private readonly ConcurrentQueue<ItemInstance> _expired = new(); // deleted in the database, out of memory next tick
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
     private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
@@ -338,6 +347,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             }
         }
 
+        AddCostumeAttrBonus(_equipmentBonus[(byte)EApplyType.COSTUME_ATTR_BONUS]);
+
         // APPLY_SKILL packs a skill vnum and a value (not a sum), and APPLY_NONE is nothing: neither is a bonus here
         _equipmentBonus[(byte)EApplyType.NONE] = 0;
         _equipmentBonus[(byte)EApplyType.SKILL] = 0;
@@ -351,6 +362,29 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var equipment = Inventory.EquipmentWindow;
         Player.BodyPart = (equipment.Costume ?? equipment.Body)?.ItemId ?? 0;
         Player.HairPart = equipment.Hair is { } hair ? (uint)(_itemManager.GetItem(hair.ItemId)?.Values.ElementAtOrDefault(3) ?? 0) : 0;
+    }
+
+    /// <summary>
+    /// APPLY_COSTUME_ATTR_BONUS (84) as the original (CBuffOnAttributes): per bonus type, the sum of that type over
+    /// the worn costumes' bonuses, and <paramref name="percent"/> % of it on top (rounded down per type)
+    /// </summary>
+    private void AddCostumeAttrBonus(int percent)
+    {
+        if (percent == 0) return;
+        var equipment = Inventory.EquipmentWindow;
+        Span<int> sums = stackalloc int[_equipmentBonus.Length];
+        foreach (var costume in (ReadOnlySpan<ItemInstance?>)[equipment.Costume, equipment.Hair, equipment.CostumeWeapon])
+        {
+            foreach (var bonus in costume?.Attributes ?? [])
+            {
+                sums[bonus.Type] += bonus.Value;
+            }
+        }
+
+        for (var type = 0; type < sums.Length; type++)
+        {
+            _equipmentBonus[type] += sums[type] * percent / 100;
+        }
     }
 
     private void AddApplies(ItemData? proto)
@@ -967,6 +1001,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SavePlayerSnapshot();
         }
 
+        RemoveExpired();
+        if (ctx.ElapsedSince(_lastExpiryCheck) >= ExpiryCheckInterval)
+        {
+            _lastExpiryCheck = ctx.Timestamp;
+            CheckExpiry();
+        }
+
         var hpOrSpChanged = false;
 
         var maxHp = GetPoint(EPoint.MAX_HP);
@@ -1015,6 +1056,102 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (hpOrSpChanged)
         {
             this.SendPoints();
+        }
+    }
+
+    /// <summary>The last expiry delete started (<see cref="CheckExpiry"/>); tests wait on it</summary>
+    internal Task ExpiryInFlight { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// Items with a duration in their proto limits, as the original (item.cpp, char_item.cpp). REAL_TIME: socket 0 is
+    /// the end (unix seconds), from when the item is first seen here if it has none. REAL_TIME_START_FIRST_USE: the
+    /// clock starts when it is first worn (socket 1, the uses), socket 0 holding the duration until then. An item past
+    /// its end is deleted in the database first, then taken out of memory (<see cref="RemoveExpired"/>).
+    /// No allocation and no I/O here: only the write-behind queue is given work.
+    /// </summary>
+    private void CheckExpiry()
+    {
+        if (_deadLettered) return; // see PersistAsync
+        var now = _time.GetUtcNow().ToUnixTimeSeconds();
+        if (Inventory is Inventory bag)
+        {
+            var items = bag.ItemList;
+            for (var i = 0; i < items.Count; i++) CheckExpiry(items[i], now, false);
+        }
+
+        foreach (var slot in WornSlots)
+        {
+            if (Inventory.EquipmentWindow.GetItem(slot) is { } item) CheckExpiry(item, now, true);
+        }
+    }
+
+    private void CheckExpiry(ItemInstance item, long now, bool worn)
+    {
+        var proto = _itemManager.GetItem(item.ItemId);
+        if (proto is null) return;
+        foreach (var limit in proto.Limits)
+        {
+            var type = (ELimitType)limit.Type;
+            if (type is not (ELimitType.REAL_TIME or ELimitType.REAL_TIME_START_FIRST_USE)) continue;
+
+            var sockets = item.Sockets;
+            var started = type == ELimitType.REAL_TIME ? sockets[0] != 0 : sockets[1] != 0;
+            if (!started)
+            {
+                if (type == ELimitType.REAL_TIME_START_FIRST_USE && !worn) return;
+                var duration = type == ELimitType.REAL_TIME_START_FIRST_USE && sockets[0] != 0 ? sockets[0] :
+                    limit.Value != 0 ? (long)limit.Value : DEFAULT_ITEM_DURATION;
+                sockets[0] = (int)Math.Min(int.MaxValue, now + duration);
+                if (type == ELimitType.REAL_TIME_START_FIRST_USE) sockets[1] = 1;
+                _writeBehind?.SaveItem(item);
+                this.SendItem(item);
+            }
+            else if (now > sockets[0] && !_expiring.Contains(item))
+            {
+                _expiring.Add(item);
+                ExpiryInFlight = ExpireAsync(item);
+            }
+
+            return;
+        }
+    }
+
+    // Off the tick after the first await: only the database and the cache, memory is the tick's (RemoveExpired)
+    private async Task ExpireAsync(ItemInstance item)
+    {
+        try
+        {
+            await _itemRepository.DeleteItemAsync(item).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            // refused (dead letter: the player is disconnected and gets it back on login, where it expires again);
+            // it stays in _expiring, so this session does not try again
+            _logger.LogError(e, "Could not delete the expired item {ItemId}", item.Id);
+            return;
+        }
+
+        _expired.Enqueue(item);
+        try
+        {
+            await item.DestroyAsync(_cacheManager).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "Could not remove the expired item {ItemId} from the cache", item.Id);
+        }
+    }
+
+    /// <summary>Tick: the items whose rows are gone leave the inventory or the body (the look is sent again)</summary>
+    private void RemoveExpired()
+    {
+        while (_expired.TryDequeue(out var item))
+        {
+            _expiring.Remove(item);
+            // only where it still is: a slot's new item is not touched
+            if (!ReferenceEquals(GetItem(item.Window, (ushort)item.Position), item)) continue;
+            RemoveItem(item);
+            this.SendRemoveItem(item.Window, (ushort)item.Position);
         }
     }
 

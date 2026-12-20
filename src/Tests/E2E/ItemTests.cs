@@ -233,6 +233,40 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         player.Inventory.EquipmentWindow.Costume.Should().BeNull();
     }
 
+    /// <summary>
+    /// F2-05: a worn costume with a duration (REAL_TIME) shows in /costume and gets its end; once past it the server
+    /// takes the costume away by itself: the player sees the slot empty, the other one the armour again
+    /// </summary>
+    [Fact]
+    public async Task TimedCostume_ExpiresAndTheNeighbourSeesTheArmourAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("efemero", "Efemero", ct);
+        await using var _ = bot;
+        var (viewer, _) = await server.EnterGameAsync("testemunha", "Testemunha", ct);
+        await using var __ = viewer;
+        var player = server.Player("Efemero");
+        await viewer.WaitForAsync<SpawnCharacter>(s => s.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
+        await WearAsync(bot, player, TestServer.Armour, ct);
+        var worn = await WearAsync(bot, player, TestServer.TimedCostume, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.TimedCostume,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<SetItem>(i => i.Position == worn.Position && i.Sockets[0] != 0,
+            HeadlessClient.DefaultTimeout, ct); // its end, sent once set
+        await bot.ChatAsync("/costume", ct);
+        await bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("BODY: Timed Costume"),
+            HeadlessClient.DefaultTimeout, ct);
+
+        // ponytail: the end moved to the past instead of a day's wait; the tick reads it within a second
+        player.Inventory.EquipmentWindow.Costume!.Sockets[0] = 1;
+
+        await bot.WaitForAsync<SetItem>(i => i.Position == worn.Position && i.ItemId == 0,
+            HeadlessClient.DefaultTimeout, ct);
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.Armour,
+            HeadlessClient.DefaultTimeout, ct);
+        player.Inventory.EquipmentWindow.Costume.Should().BeNull();
+    }
+
     /// <summary>Gives the item and wears it (ItemUse); returns where the client sees it worn</summary>
     private async Task<SetItem> WearAsync(HeadlessClient bot, IPlayerEntity player, uint vnum, CancellationToken ct)
     {

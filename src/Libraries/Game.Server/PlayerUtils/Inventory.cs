@@ -158,6 +158,9 @@ public class Inventory : IInventory
 
     public IEquipment EquipmentWindow { get; private set; }
 
+    /// <summary>The bag's items without the wrapper <see cref="Items"/> makes (read in the tick)</summary>
+    internal IReadOnlyList<ItemInstance> ItemList => _items;
+
 
     public long Size
     {

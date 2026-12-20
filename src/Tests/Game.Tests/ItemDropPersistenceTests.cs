@@ -59,6 +59,7 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
     private const uint ADD_FIFTH = 70024, GREEN_ADD = 71152; // USE_ADD_ATTRIBUTE2; the add item up to level 40
     private const uint WEAPON_50 = 299; // a weapon for level 50
     private const uint BODY_COSTUME = 41001, SWORD_COSTUME = 42100; // F2-05
+    private const uint TIMED_COSTUME = 41002, FIRST_USE_COSTUME = 41003; // F2-05: REAL_TIME 60 s, REAL_TIME_START_FIRST_USE 60 s
 
     private ServiceProvider _services = null!;
     private AsyncServiceScope _scope;
@@ -105,6 +106,20 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
                 Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.COSTUME,
                 Subtype = (byte)(call.Arg<uint>() == BODY_COSTUME ? 0 : 3), Values = [0, 0, 0, 0, 0, 0],
                 Applies = [new ItemApplyData { Type = (byte)EApplyType.MAX_HP, Value = 100 }],
+            },
+            TIMED_COSTUME or FIRST_USE_COSTUME => new ItemData
+            {
+                Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.COSTUME, Values = [0, 0, 0, 0, 0, 0],
+                Limits =
+                [
+                    new ItemLimitData
+                    {
+                        Type = (byte)(call.Arg<uint>() == TIMED_COSTUME
+                            ? ELimitType.REAL_TIME
+                            : ELimitType.REAL_TIME_START_FIRST_USE),
+                        Value = 60,
+                    },
+                ],
             },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -1469,6 +1484,107 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
         _player.GetPoint(EPoint.MAX_HP).Should().Be(maxHp);
         _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<CharacterUpdate>().Last().Parts[0]
             .Should().Be(0, "the last look sent is without the costume");
+    }
+
+    private long UnixNow => _time.GetUtcNow().ToUnixTimeSeconds();
+
+#pragma warning disable VSTHRD003 // the delete the tick of this test started
+    private Task ExpiryAsync() => _player.ExpiryInFlight;
+#pragma warning restore VSTHRD003
+
+    private Map Spawned()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        map.SpawnEntity(_player);
+        Tick(map, TimeSpan.Zero);
+        return map;
+    }
+
+    /// <summary>
+    /// F2-05: a REAL_TIME costume gets its end (socket 0) the first time the tick sees it. Past the end the tick
+    /// deletes the row, and only once it is gone takes the costume off: the client and the others get the body back.
+    /// </summary>
+    [Fact]
+    public async Task TimedCostume_Expires_RowFirstThenMemory()
+    {
+        var map = Spawned();
+        var costume = await GiveAsync(TIMED_COSTUME);
+        await UseAsync(costume);
+        var slot = costume.Position;
+        var end = (int)UnixNow + 60;
+
+        Tick(map, TimeSpan.FromSeconds(1)); // the check runs once a second
+        costume.Sockets[0].Should().Be(end + 1);
+        (await RowAsync(costume)).Socket0.Should().Be(end + 1, "the end is saved");
+        Tick(map, TimeSpan.FromSeconds(60));
+        _player.Inventory.EquipmentWindow.Costume.Should().BeSameAs(costume, "its last second");
+
+        Tick(map, TimeSpan.FromSeconds(1));
+        await ExpiryAsync();
+        (await RowsAsync()).Should().NotContain(x => x.Id == costume.Id);
+        _player.Inventory.EquipmentWindow.Costume.Should().BeSameAs(costume, "memory follows in the tick");
+
+        Tick(map, TimeSpan.Zero);
+        _player.Inventory.EquipmentWindow.Costume.Should().BeNull();
+        ClientShouldSee(slot, 0);
+        _player.Parts()[0].Should().Be(0);
+        _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<CharacterUpdate>().Last().Parts[0]
+            .Should().Be(0, "the look is sent again without it");
+    }
+
+    /// <summary>F2-05: the database refuses the delete of an expired costume: it stays on, in memory as in the database</summary>
+    [Fact]
+    public async Task TimedCostume_DatabaseRefusesTheDelete_StaysOn()
+    {
+        var map = Spawned();
+        var costume = await GiveAsync(TIMED_COSTUME);
+        await UseAsync(costume);
+        var slot = costume.Position;
+        Tick(map, TimeSpan.FromSeconds(1));
+        await Queue.FlushAsync();
+        await FailOnAsync(FAIL_DELETE);
+
+        Tick(map, TimeSpan.FromSeconds(61));
+        await ExpiryAsync();
+        Tick(map, TimeSpan.FromSeconds(1));
+
+        _player.Inventory.EquipmentWindow.Costume.Should().BeSameAs(costume);
+        (await RowAsync(costume)).Position.Should().Be(slot);
+        ClientShouldSee(slot, TIMED_COSTUME);
+        Queue.DeadLettered.Should().Be(1, "tried once, not again every second");
+        _connection.Received().Close();
+    }
+
+    /// <summary>
+    /// F2-05: a REAL_TIME_START_FIRST_USE costume keeps its time in the bag; the clock starts when it is first worn
+    /// (socket 1) and then runs worn or not, as the original
+    /// </summary>
+    [Fact]
+    public async Task FirstUseCostume_ClockStartsWhenFirstWorn()
+    {
+        var map = Spawned();
+        var costume = await GiveAsync(FIRST_USE_COSTUME);
+        Tick(map, TimeSpan.FromSeconds(1000));
+        costume.Sockets.Should().Equal(0, 0, 0);
+
+        await UseAsync(costume);
+        var end = (int)UnixNow + 1 + 60;
+        Tick(map, TimeSpan.FromSeconds(1));
+        costume.Sockets.Should().Equal(end, 1, 0);
+        var row = await RowAsync(costume);
+        (row.Socket0, row.Socket1).Should().Be((end, 1));
+
+        await UseAsync(costume); // off again: the clock keeps running
+        var slot = costume.Position;
+        slot.Should().BeLessThan((uint)_player.Inventory.Size);
+        Tick(map, TimeSpan.FromSeconds(61));
+        await ExpiryAsync();
+        Tick(map, TimeSpan.Zero);
+
+        _player.Inventory.Items.Should().NotContain(costume);
+        (await RowsAsync()).Should().NotContain(x => x.Id == costume.Id);
+        ClientShouldSee(slot, 0);
     }
 
     /// <summary>

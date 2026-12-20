@@ -2,6 +2,7 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game;
+using QuantumCore.API.Game.Types.Items;
 
 namespace QuantumCore.Game.Commands;
 
@@ -11,19 +12,10 @@ public class ClearInventoryCommand : ICommandHandler
 {
     public async Task ExecuteAsync(CommandContext ctx)
     {
+        // every worn slot, not a hand-made list (it had left the shield out)
         var items = ctx.Player.Inventory.Items
-            .Append(ctx.Player.Inventory.EquipmentWindow.Body)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Bracelet)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Costume)
-            .Append(ctx.Player.Inventory.EquipmentWindow.CostumeWeapon)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Earrings)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Hair)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Head)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Necklace)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Shoes)
-            .Append(ctx.Player.Inventory.EquipmentWindow.Weapon)
-            .Where(x => x is not null)
-            .Cast<ItemInstance>()
+            .Concat(Enum.GetValues<EquipmentSlot>().Select(ctx.Player.Inventory.EquipmentWindow.GetItem))
+            .OfType<ItemInstance>()
             .ToArray();
         foreach (var item in items)
         {
