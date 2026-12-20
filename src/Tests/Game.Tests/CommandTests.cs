@@ -564,22 +564,43 @@ public class CommandTests : IAsyncLifetime
         world.SpawnEntity(_player);
         world.Update(Tick()); // spawn entities
         var simulation = _services.GetRequiredService<SimulationThread>();
-        var tickThread = Environment.CurrentManagedThreadId;
-        simulation.Enter(); // this thread runs the tick
+        // the tick on a thread of its own, as in production (GameServer.RunTicks). The test's own thread comes from
+        // the pool, and the Close queued there could then run on that same thread: the ids matched (CI of #140)
+        using var closeSeen = new ManualResetEventSlim();
+        var tickThread = 0;
+        var tick = new Thread(() =>
+        {
+            tickThread = Environment.CurrentManagedThreadId;
+            simulation.Enter();
+            try
+            {
+                // S1-60: Close runs the start of OnCloseAsync (Redis, despawn) where it is called: never the tick
+                CharacterMoveHandler.Apply(_connection, new CharacterMove { MovementType = (CharacterMovementType)5 },
+                    NullLogger.Instance);
+            }
+            finally
+            {
+                simulation.Exit();
+            }
+
+            closeSeen.Wait(TimeSpan.FromSeconds(10)); // alive meanwhile: no other thread can be given its id
+        }) { IsBackground = true };
+        tick.Start();
+
+        int closedOn;
         try
         {
-            // S1-60: Close runs the start of OnCloseAsync (Redis, despawn) where it is called: never the tick
-            CharacterMoveHandler.Apply(_connection, new CharacterMove { MovementType = (CharacterMovementType)5 },
-                NullLogger.Instance);
+            closedOn = await ((MockedGameConnection)_connection).Closed.Task.WaitAsync(TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken);
         }
         finally
         {
-            simulation.Exit();
+            // also when the Close never came: the thread must leave its Wait before the event is disposed
+            closeSeen.Set();
+            tick.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
         }
 
-        var closedOn = await ((MockedGameConnection)_connection).Closed.Task.WaitAsync(TimeSpan.FromSeconds(5),
-            TestContext.Current.CancellationToken);
-        closedOn.Should().NotBe(tickThread);
+        closedOn.Should().NotBe(tickThread, "the tick hands the Close to the thread pool");
     }
 
     [Fact]
