@@ -4,6 +4,7 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.Core.Utils;
+using QuantumCore.Game.Persistence;
 using Serilog;
 
 namespace QuantumCore.Game.PlayerUtils;
@@ -248,15 +249,22 @@ public class Inventory : IInventory
             if (position != -1)
             {
                 var slot = (uint)(position + i * _width * _height);
+                var refused = false;
                 try
                 {
                     await item.SetAsync(_cacheManager, Owner, Window, slot, _itemRepository);
                 }
+                catch (DeadLetterException)
+                {
+                    refused = true;
+                    throw;
+                }
                 finally
                 {
                     // SetAsync puts the item back when the database write fails: then free the slot again.
-                    // If only a cache step after the write threw, the item is stored, so it stays.
-                    if (IsStoredAt(item, slot))
+                    // If only a cache step after the write threw, the item is stored, so it stays. A refusal
+                    // decides alone: put back, the item can look stored here (dropped from this very slot).
+                    if (!refused && IsStoredAt(item, slot))
                         _items.Add(item);
                     else
                         page.RemoveItem(position);
@@ -297,14 +305,20 @@ public class Inventory : IInventory
 
         if (_pages[page].Place(item, position - page * pageSize))
         {
+            var refused = false;
             try
             {
                 await item.SetAsync(_cacheManager, Owner, Window, position, _itemRepository);
             }
+            catch (DeadLetterException)
+            {
+                refused = true;
+                throw;
+            }
             finally
             {
                 // like above: the slot follows the database write
-                if (IsStoredAt(item, position))
+                if (!refused && IsStoredAt(item, position))
                     _items.Add(item);
                 else
                     _pages[page].RemoveItem(position - page * pageSize);

@@ -165,6 +165,13 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     public Task GoldPickupBehindARefusedBuy_GoldStaysOnTheGround() =>
         RunAsync([new DropGold(5), new DatabaseFails(3), new Buy(0), new Pickup(0)]);
 
+    // Found by the test above (seed apfxEmKlNji4): the refused pickup put the item back in the slot it was
+    // dropped from, the inventory took that for a stored item and the claim was released: in the inventory and
+    // on the ground at once
+    [Fact]
+    public Task PickupRefused_BackToTheSlotItWasDroppedFrom_OnlyOnTheGround() =>
+        RunAsync([new Buy(0), new Drop(0, 0), new DatabaseFails(2), new Pickup(0), new Enchant(0, 156)]);
+
     // F2-01: an item with bonuses, changed and dropped while the database refuses, is dead-lettered like any
     // other: it comes back with the bonuses it had in the database, and nothing of it stays on the ground
     [Fact]

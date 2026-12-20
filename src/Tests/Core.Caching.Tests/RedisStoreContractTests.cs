@@ -34,6 +34,29 @@ public abstract class RedisStoreContractTests : IAsyncLifetime
         (await Store.GetAsync<EEmpire?>("missing")).Should().BeNull();
     }
 
+    /// <summary>
+    /// The store keeps a copy, as Redis: an item changed after it was cached (in the inventory, not saved yet)
+    /// does not change the cached one, which login may read.
+    /// </summary>
+    [Fact]
+    public async Task SetAsync_KeepsACopy_LaterChangesToTheObjectAreNotCachedAsync()
+    {
+        var item = new ItemInstance { Id = Guid.NewGuid(), ItemId = 27001, Count = 1 };
+        item.Sockets[0] = 1;
+        item.Attributes[0] = new ItemAttribute(1, 50);
+        await Store.SetAsync("item", item);
+
+        item.Count = 2;
+        item.Sockets[0] = 9;
+        item.Attributes[0] = new ItemAttribute(7, 9);
+
+        var cached = await Store.GetAsync<ItemInstance>("item");
+        cached.Should().NotBeSameAs(item);
+        cached.Count.Should().Be(1);
+        cached.Sockets.Should().Equal(1, 0, 0);
+        cached.Attributes[0].Should().Be(new ItemAttribute(1, 50));
+    }
+
     [Fact]
     public async Task List_PushRangeRemoveAsync()
     {
