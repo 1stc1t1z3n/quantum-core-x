@@ -10,6 +10,7 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Quest;
 using QuantumCore.Game.Skills;
 using QuantumCore.Game.World.Entities;
 
@@ -255,10 +256,12 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                 undo: () => resetter.AddPoint(EPoint.STAT_RESET_COUNT, -1));
             resetter.SendPoints();
         }
-        else if (itemProto.Id == _skillsOptions.SoulStoneId)
+        else if (itemProto.Id == _skillsOptions.SoulStoneId && player is PlayerEntity reader &&
+                 reader.GetQuestInstance<GrandMasterQuest>() is { } training)
         {
-            // The original uses it up in its quest, after the grand master read (LearnGrandMasterSkill), which is not
-            // here yet: nothing happens, and nothing is lost (it used to vanish until the next login)
+            // The original's quest on 50513.use: a dialog, then the grand master read, which uses one stone up.
+            // Not awaited: the dialog waits for answers this packet loop has to read (GameEventManager)
+            GameEventManager.RunWithoutWaiting(training.UseSoulStoneAsync(item), _logger);
         }
     }
 }

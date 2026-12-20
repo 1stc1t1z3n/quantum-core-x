@@ -38,6 +38,7 @@ public static class QueryExtensions
             BodyPart = x.BodyPart,
             HairPart = x.HairPart,
             SashPart = x.SashPart,
+            GrandMasterNextReadTime = x.GrandMasterNextReadTime,
             GivenStatusPoints = x.GivenStatusPoints,
             AvailableStatusPoints = x.AvailableStatusPoints,
             AvailableSkillPoints = x.AvailableSkillPoints,
@@ -70,7 +71,8 @@ public static class QueryExtensions
             MasterType = x.MasterType,
             Level = (ESkillLevel)x.Level,
             NextReadTime = x.NextReadTime,
-            ReadsRequired = x.ReadsRequired
+            ReadsRequired = x.ReadsRequired,
+            GrandMasterReads = x.GrandMasterReads,
         });
     }
 

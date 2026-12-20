@@ -806,6 +806,62 @@ public class PlayerSkills : IPlayerSkills
         bool UseUp(uint affect) => useUpAffects ? _player.RemoveAffects(affect) : _player.HasAffect(affect);
     }
 
+    // The original's grand master tables (constants.cpp; not its Korean ones), by grade: G1 is 0, G10 is 9. Reads
+    // count every soul stone read of the skill (never reset); each read succeeds one time in BookCount, never
+    // below MinReads and always above MaxReads
+    internal static readonly int[] GrandMasterBookCount = [3, 3, 5, 5, 7, 7, 10, 10, 10, 20];
+    internal static readonly int[] GrandMasterMinReads = [1, 1, 1, 2, 2, 3, 3, 4, 5, 6];
+    internal static readonly int[] GrandMasterMaxReads = [5, 7, 9, 11, 13, 15, 20, 25, 30, 35];
+
+    /// <summary>
+    /// The skills a soul stone can train (the original quest's BuildGrandMasterSkillList): this group's active
+    /// skills from G1 to G10. None without a skill group.
+    /// </summary>
+    internal List<ESkill> GrandMasterSkills()
+    {
+        var skills = new List<ESkill>();
+        if (!HasSkillGroup) return skills;
+        for (var i = 0; i < SKILL_COUNT; i++)
+        {
+            var skillId = SkillList[JobIndex, (byte)_player.Player.SkillGroup - 1, i];
+            if (GetSkillLevel(skillId) is >= ESkillLevel.GRAND_MASTER_G1 and < SKILL_MAX_LEVEL) skills.Add(skillId);
+        }
+
+        return skills;
+    }
+
+    /// <summary>
+    /// A soul stone read (the original's LearnGrandMasterSkill), in the stone's write unit: one more read counted;
+    /// AFFECT_SKILL_BOOK_BONUS, if on, halves the book count (rounded up), and the caller takes it off once the
+    /// stone's use is committed (as ReadSkillBook with useUpAffects false); the roll
+    /// is number(1, count) == 2, false below the grade's minimum reads and true above its maximum; a success is
+    /// one grade (G10 goes to P). The skill's own wait is set as the original does (8 to 12 hours).
+    /// </summary>
+    /// <returns>The grade went up. False also for a skill that is not at grand master (nothing changes).</returns>
+    internal bool ReadGrandMaster(ESkill skillId, long now)
+    {
+        var proto = _skillManager.GetSkill(skillId);
+        if (proto is null || proto.Type == 0 || !IsLearnableSkill(skillId) ||
+            !_skills.TryGetValue(skillId, out var skill) || skill.MasterType != ESkillMasterType.GRAND_MASTER)
+        {
+            return false;
+        }
+
+        var grade = Math.Min(9, (int)(skill.Level - ESkillLevel.GRAND_MASTER_G1));
+        var reads = ++skill.GrandMasterReads;
+        var count = GrandMasterBookCount[grade];
+        if (_player.HasAffect(AFFECT_SKILL_BOOK_BONUS)) count = (count + 1) / 2;
+
+        var success = _player.Random.Next(1, count + 1) == 2;
+        if (reads < GrandMasterMinReads[grade]) success = false;
+        if (reads > GrandMasterMaxReads[grade]) success = true;
+
+        var level = skill.Level;
+        if (success) SkillUp(skillId, ESkillLevelMethod.QUEST);
+        skill.NextReadTime = (int)now + _player.Random.Next(28800, 43201);
+        return skill.Level != level;
+    }
+
     /// <summary>The original's affect types (affect.h), given by USE_AFFECT items (71094 and 71001)</summary>
     internal const uint AFFECT_SKILL_BOOK_BONUS = 512, AFFECT_SKILL_NO_BOOK_DELAY = 513;
 
@@ -854,7 +910,7 @@ public class PlayerSkills : IPlayerSkills
     /// <summary>The job without gender (0..3): what <see cref="SkillList"/> and skill types are indexed by.</summary>
     private int JobIndex => (int)_player.Player.PlayerClass.GetClass();
 
-    private bool HasSkillGroup => _player.Player.SkillGroup is ESkillGroup.BRANCH_A or ESkillGroup.BRANCH_B;
+    internal bool HasSkillGroup => _player.Player.SkillGroup is ESkillGroup.BRANCH_A or ESkillGroup.BRANCH_B;
 
     private void AssignDefaultActiveSkills()
     {
