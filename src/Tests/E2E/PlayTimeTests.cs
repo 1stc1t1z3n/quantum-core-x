@@ -1,10 +1,12 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API;
+using QuantumCore.API.Packets;
 using QuantumCore.Core.Networking;
 using QuantumCore.Game;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Persistence;
+using QuantumCore.HeadlessClient;
 using Xunit;
 
 namespace E2E;
@@ -41,8 +43,10 @@ public sealed class PlayTimeTests(TestServer server) : IClassFixture<TestServer>
                 await bot.ChatAsync("/" + way, ct);
                 break;
             case "warp":
-                // Teleport waits for the warp (Warp blocks); the client then leaves for the destination
+                // the warp runs on the tick (S1-60), Teleport only posts it: the client leaves for the destination
+                // once it gets the Warp. A close before that counts once as well (Game.Tests.PlayTimeCountTests).
                 await Task.Run(() => player.Teleport(TestServer.StartX + 500, TestServer.StartY), ct);
+                await bot.WaitForAsync<Warp>(null, HeadlessClient.DefaultTimeout, ct);
                 await bot.DisposeAsync();
                 break;
             case "kick":
