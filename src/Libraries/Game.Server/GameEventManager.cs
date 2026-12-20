@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.World;
 using QuantumCore.Game.Quest;
@@ -23,8 +24,8 @@ public static class GameEventManager
     {
         public string Name { get; set; }
         public uint NpcId { get; set; }
-        public Func<IPlayerEntity, ItemInstance, Task> Callback { get; set; }
-        public Func<IPlayerEntity, ItemInstance, bool>? Condition { get; set; }
+        public Func<IPlayerEntity, ItemInstance, byte, Task> Callback { get; set; }
+        public Func<IPlayerEntity, ItemInstance, byte, bool>? Condition { get; set; }
     }
 
     // ponytail: the shared registry (shops) is still static, so several hosts in one process (E2E) pile their
@@ -85,7 +86,8 @@ public static class GameEventManager
         await events[0].Callback(player, entityVid);
     }
 
-    public static async Task OnNpcGiveAsync(uint npcId, IPlayerEntity player, ItemInstance item)
+    /// <param name="count">How many of the stack the player gave (CG 83; 1 up to the stack's count)</param>
+    public static async Task OnNpcGiveAsync(uint npcId, IPlayerEntity player, ItemInstance item, byte count)
     {
         ArgumentNullException.ThrowIfNull(player);
         var events = new List<NpcGiveEvent>();
@@ -102,7 +104,7 @@ public static class GameEventManager
             }
         }
 
-        events.RemoveAll(e => e.Condition is not null && !e.Condition(player, item));
+        events.RemoveAll(e => e.Condition is not null && !e.Condition(player, item, count));
         if (events.Count > 1)
         {
             // todo make sure interface IPlayerEntity is enough
@@ -116,7 +118,7 @@ public static class GameEventManager
                 internalQuest.EndQuest();
             }
 
-            await events[selected].Callback(player, item);
+            await events[selected].Callback(player, item, count);
 
             return;
         }
@@ -126,7 +128,27 @@ public static class GameEventManager
             return;
         }
 
-        await events[0].Callback(player, item);
+        await events[0].Callback(player, item, count);
+    }
+
+    /// <summary>
+    /// Runs an NPC event started by a packet handler without holding the connection's packet loop: the event runs
+    /// there until it waits for the player (a [NEXT] page or a choice), and the rest runs when the answer comes in,
+    /// inside QuestAnswerHandler on the same loop (the quest keeps the waiting state, per player). Awaiting the
+    /// whole event in the handler would wait for an answer that this loop itself has to read (a deadlock).
+    /// </summary>
+    // ponytail: an event that awaits real I/O resumes on the thread pool, beside the connection's next packets;
+    // ADR-001 step 1 (handlers in the tick) runs these continuations in the tick instead
+    internal static void RunWithoutWaiting(Task npcEvent, ILogger logger)
+    {
+        if (npcEvent.IsCompletedSuccessfully || npcEvent.IsCanceled)
+        {
+            return;
+        }
+
+        _ = npcEvent.ContinueWith(t => logger.LogError(t.Exception, "NPC event failed"), CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     /// <summary>Process-wide event for every player (e.g. a shop). Per-player events belong on a quest.</summary>
@@ -138,8 +160,8 @@ public static class GameEventManager
     }
 
     /// <summary>Process-wide event for every player. Per-player events belong on a quest.</summary>
-    public static void RegisterNpcGiveEvent(string name, uint npcId, Func<IPlayerEntity, ItemInstance, Task> callback,
-        Func<IPlayerEntity, ItemInstance, bool>? condition = null)
+    public static void RegisterNpcGiveEvent(string name, uint npcId,
+        Func<IPlayerEntity, ItemInstance, byte, Task> callback, Func<IPlayerEntity, ItemInstance, byte, bool>? condition = null)
     {
         var e = new NpcGiveEvent { Name = name, NpcId = npcId, Callback = callback, Condition = condition };
         NpcGiveEvents.AddOrUpdate(npcId, _ => [e], (_, old) => [..old, e]);

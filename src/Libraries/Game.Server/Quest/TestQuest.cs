@@ -20,7 +20,7 @@ public class TestQuest : Quest
     public override void Init()
     {
         RegisterNpcClickEvent("Test Quest", 20354, (player, _) => TestAsync(player));
-        RegisterNpcGiveEvent("Test Quest", 20016, async (player, item) => { await TestGiveAsync(player, item); });
+        RegisterNpcGiveEvent("Test Quest", 20016, async (player, item, _) => { await TestGiveAsync(player, item); });
     }
 
     private async Task TestAsync(IPlayerEntity player)
@@ -28,7 +28,7 @@ public class TestQuest : Quest
         Text("Hello World from QuantumCore!");
         Text("This is using the current work in progress");
         Text("Quest API.");
-        Next();
+        await NextAsync();
 
         Text("This is the second page showing how to easily");
         Text("using await to wait for user response");

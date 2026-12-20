@@ -6,8 +6,10 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
 using QuantumCore.Game;
+using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Quest;
 
 namespace Game.Tests;
@@ -117,9 +119,11 @@ public class QuestEventTests
         var quests = Quests();
         var player = Player(1);
         quests.InitializePlayer(player);
-        var dialog = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99); // TestQuest offers 2 options
+        var dialog = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99); // a [NEXT] page, then 2 options
+        player.CurrentQuest!.Answer(0).Should().BeFalse("no choice is waiting yet, only the [NEXT] page");
+        player.CurrentQuest.Answer(254).Should().BeTrue();
 
-        player.CurrentQuest!.Answer(2).Should().BeFalse("only options 0 and 1 were offered");
+        player.CurrentQuest.Answer(2).Should().BeFalse("only options 0 and 1 were offered");
         player.CurrentQuest.Answer(250).Should().BeFalse();
         dialog.IsCompleted.Should().BeFalse();
 
@@ -164,5 +168,27 @@ public class QuestEventTests
         menu.Answer(1).Should().BeTrue();
         await click;
         ran.Should().Equal("b");
+    }
+
+    [Fact]
+    public void ClickNpcHandler_ReturnsWhileTheDialogWaitsForTheAnswer()
+    {
+        var quests = Quests();
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        var npc = Substitute.For<IEntity>();
+        npc.Vid.Returns(99u);
+        npc.EntityClass.Returns(ClickNpc);
+        player.Map!.GetEntity(99).Returns(npc);
+        var connection = Substitute.For<IGameConnection>();
+        connection.Player.Returns(player);
+
+        var handled = new ClickNpcHandler(NullLogger<ClickNpcHandler>.Instance)
+            .ExecuteAsync(new GamePacketContext<ClickNpc>(new ClickNpc { Vid = 99 }, connection),
+                TestContext.Current.CancellationToken);
+
+        // the connection reads its packets one after the other: the answer only arrives after this returns
+        handled.IsCompleted.Should().BeTrue();
+        player.CurrentQuest!.Answer(254).Should().BeTrue();
     }
 }
