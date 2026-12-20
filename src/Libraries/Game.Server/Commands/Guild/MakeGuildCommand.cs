@@ -7,7 +7,6 @@ using QuantumCore.Game.Extensions;
 namespace QuantumCore.Game.Commands.Guild;
 
 [Command("makeguild", "Create guild")]
-[CommandNoPermission]
 public class GuildCreateCommand : ICommandHandler<GuildCreateCommandOptions>
 {
     private readonly IGuildManager _guildManager;
@@ -22,6 +21,21 @@ public class GuildCreateCommand : ICommandHandler<GuildCreateCommandOptions>
         if (context.Arguments.Name is null or { Length: <= 0 or > 12 })
         {
             context.Player.SendChatInfo("Guild name must not be null, empty or longer than 12");
+            return;
+        }
+
+        var penalty = await _guildManager.GetJoinPenaltyAsync(context.Player.Player.Id);
+        if (penalty.DisbandDays > 0)
+        {
+            context.Player.SendChatInfo(
+                $"[Guild] After disbanding a guild, you cannot create a new one for {penalty.DisbandDays} days.");
+            return;
+        }
+
+        if (penalty.WithdrawDays > 0)
+        {
+            context.Player.SendChatInfo(
+                $"[Guild] After leaving a guild, you cannot create a new one for {penalty.WithdrawDays} days.");
             return;
         }
 

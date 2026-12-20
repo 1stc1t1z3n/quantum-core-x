@@ -20,6 +20,21 @@ public class GameOptions
     public SkillsOptions Skills { get; set; } = new SkillsOptions();
 
     public DropOptions Drops { get; set; } = new DropOptions();
+
+    public GuildOptions Guild { get; set; } = new GuildOptions();
+}
+
+public class GuildOptions
+{
+    /// <summary>
+    /// Days a player cannot join or create a guild after leaving one (original guild_withdraw_delay)
+    /// </summary>
+    public int WithdrawDelayDays { get; set; } = 1;
+
+    /// <summary>
+    /// Days a player cannot join or create a guild after disbanding one (original guild_disband_delay)
+    /// </summary>
+    public int DisbandDelayDays { get; set; } = 1;
 }
 
 public class DropOptions

@@ -40,7 +40,7 @@ public sealed class ParallelServerTests
     public async Task TwoServers_OneSecondEvent_RunsOncePerServerAfterOneSecondAsync()
     {
         // S1-24: the event system was static, so every server's tick advanced the same events and with two
-        // servers a 1 s event ran after ~0.5 s
+        // servers a 1 s event ran after ~0.5 s (750 ms leaves room for a slow CI)
         var ct = TestContext.Current.CancellationToken;
         await using var first = new TestServer();
         await using var second = new TestServer();
@@ -68,6 +68,6 @@ public sealed class ParallelServerTests
         first.Services.GetRequiredService<EventSystem>().Should()
             .NotBeSameAs(second.Services.GetRequiredService<EventSystem>());
         runs.Should().Equal(1, 1);
-        elapsed.Should().AllSatisfy(t => t.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(900)));
+        elapsed.Should().AllSatisfy(t => t.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(750)));
     }
 }

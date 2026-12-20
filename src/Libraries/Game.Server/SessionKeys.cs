@@ -21,7 +21,10 @@ public static class SessionKeys
         }
 
         var key = $"token:{connection.SessionKey}";
-        await cacheManager.Server.SetAsync(key, new Token { Username = connection.Username, AccountId = accountId });
+        await cacheManager.Server.SetAsync(key, new Token
+        {
+            Username = connection.Username, AccountId = accountId, Ip = connection.RemoteIpAddress.ToString()
+        });
         await cacheManager.Server.ExpireAsync(key, ExpiresIn.ThirtySeconds);
     }
 }
