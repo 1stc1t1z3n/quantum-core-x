@@ -9,7 +9,7 @@ namespace E2E;
 public sealed class TargetInfoTests(TestServer server) : IClassFixture<TestServer>
 {
     [Fact]
-    public async Task SelectedMonster_SendsItsDropsOnceEvery3SecondsAsync()
+    public async Task SelectedMonster_SendsItsDropsOncePerTargetEvery3SecondsAsync()
     {
         var ct = TestContext.Current.CancellationToken;
         var (bot, _) = await server.EnterGameAsync("olheiro", "Olheiro", ct);
@@ -22,10 +22,10 @@ public sealed class TargetInfoTests(TestServer server) : IClassFixture<TestServe
         var info = await bot.WaitForAsync<TargetInfo>(i => i.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
 
         info.Race.Should().Be(TestServer.WildDog);
-        info.ItemVnum.Should().Be(TestServer.Sword);
-        info.Count.Should().Be(TestServer.WildDogSwordCount);
+        info.ItemVnum.Should().Be(TestServer.WildDogListedItem);
+        info.Count.Should().Be(TestServer.WildDogListedItemCount);
 
-        // a second request right away gets no answer
+        // a second request for the same target right away gets no answer
         await bot.SendAsync(new TargetInfoLoad { Vid = dog.Vid }, ct);
         await bot.SyncAsync(ct);
         bot.PacketLog.Count(p => !p.Sent && p.Packet is TargetInfo).Should().Be(1);

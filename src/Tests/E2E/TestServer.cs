@@ -52,12 +52,14 @@ public sealed class TestServer : IAsyncLifetime
     public const uint Sword = 10;
 
     /// <summary>
-    /// <c>mob_drop_item.txt</c>: the dog's drop group (3 swords), with a chance so low that kills practically never
-    /// drop it; the target board (F2-15) lists it all the same
+    /// <c>mob_drop_item.txt</c>: the dog's drop group, 3 of an item that is not in the <c>item_proto</c> seed. A kill
+    /// skips items without a proto, so no test ever gets it on the ground; the target board (F2-15) lists it.
     /// </summary>
-    public const byte WildDogSwordCount = 3;
+    public const uint WildDogListedItem = 99_999;
 
-    private const string MobDropItems = "Group\tDog\n{\n\tMob\t101\n\tType\tdrop\n\t1\t10\t3\t0.0001\n}\n";
+    public const byte WildDogListedItemCount = 3;
+
+    private const string MobDropItems = "Group\tDog\n{\n\tMob\t101\n\tType\tdrop\n\t1\t99999\t3\t0.0001\n}\n";
 
     /// <summary>Needed XP per level in the <c>exp.csv</c> seed (level 1 needs 300)</summary>
     private const string ExperienceTable = "300\n800\n1500\n2500\n4300\n";

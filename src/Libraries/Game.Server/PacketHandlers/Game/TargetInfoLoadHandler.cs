@@ -14,14 +14,17 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 
 /// <summary>
 /// The target board's drop list. Unlike the original (which crashes on an unknown VID and has its limit
-/// commented out), only a monster or metin in the player's view gets an answer, at most once every 3 s.
+/// commented out), only a monster or metin in the player's view gets an answer: once per target every 3 s, and
+/// at most 5 targets per player in those 3 s, so the packet cannot sweep the map.
 /// </summary>
 public class TargetInfoLoadHandler : IGamePacketHandler<TargetInfoLoad>
 {
-    internal static readonly TimeSpan Cooldown = TimeSpan.FromSeconds(3);
+    internal static readonly TimeSpan Window = TimeSpan.FromSeconds(3);
+    internal const int MaxTargetsPerWindow = 5;
 
-    // Handlers are scoped, so the last answer per player lives here; it goes away with the player
-    private static readonly ConditionalWeakTable<IPlayerEntity, StrongBox<long>> LastAnswer = new();
+    // Handlers are scoped, so each player's answers of the last 3 s (oldest first) live here and go away with
+    // the player. A connection's packets are handled in order, so no lock.
+    private static readonly ConditionalWeakTable<IPlayerEntity, Queue<(uint Vid, long At)>> RecentAnswers = new();
 
     private readonly IDropProvider _dropProvider;
     private readonly IItemManager _itemManager;
@@ -53,13 +56,18 @@ public class TargetInfoLoadHandler : IGamePacketHandler<TargetInfoLoad>
         }
 
         var now = _time.GetTimestamp();
-        var last = LastAnswer.GetOrAdd(player, _ => new StrongBox<long>(long.MinValue));
-        if (last.Value != long.MinValue && _time.GetElapsedTime(last.Value, now) < Cooldown)
+        var recent = RecentAnswers.GetOrAdd(player, _ => new Queue<(uint, long)>());
+        while (recent.TryPeek(out var oldest) && _time.GetElapsedTime(oldest.At, now) >= Window)
+        {
+            recent.Dequeue();
+        }
+
+        if (recent.Count >= MaxTargetsPerWindow || recent.Any(x => x.Vid == monster.Vid))
         {
             return Task.CompletedTask;
         }
 
-        last.Value = now;
+        recent.Enqueue((monster.Vid, now));
 
         foreach (var (vnum, count) in GetPossibleDrops(player, monster))
         {

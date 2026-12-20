@@ -16,7 +16,10 @@ using QuantumCore.Game.World.Entities;
 
 namespace Game.Tests;
 
-/// <summary>F2-15: the drop list of the target board, only for visible monsters and metins, once every 3 s</summary>
+/// <summary>
+/// F2-15: the drop list of the target board, only for visible monsters and metins; once per target every 3 s and
+/// at most 5 targets per player in those 3 s
+/// </summary>
 public sealed class TargetInfoLoadHandlerTests : IAsyncDisposable
 {
     private const uint DOG = 101;
@@ -133,20 +136,48 @@ public sealed class TargetInfoLoadHandlerTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task SecondRequestBefore3Seconds_IsIgnored_EvenForAnotherMonsterAsync()
+    public async Task TwoDifferentTargets_BothAnswerAsync()
     {
         var mob = Spawn(EEntityType.MONSTER);
         var other = Spawn(EEntityType.MONSTER);
+
+        await RequestAsync(mob.Vid);
+        await RequestAsync(other.Vid);
+
+        Sent().Select(x => x.Vid).Should().Equal(mob.Vid, other.Vid);
+    }
+
+    [Fact]
+    public async Task SameTargetTwiceWithin3Seconds_AnswersOnce_ThenAgainAfterAsync()
+    {
+        var mob = Spawn(EEntityType.MONSTER);
         await RequestAsync(mob.Vid);
 
         _time.Advance(TimeSpan.FromSeconds(2.9));
         await RequestAsync(mob.Vid);
-        await RequestAsync(other.Vid);
         Sent().Should().HaveCount(1);
 
         _time.Advance(TimeSpan.FromSeconds(0.1));
-        await RequestAsync(other.Vid);
+        await RequestAsync(mob.Vid);
         Sent().Should().HaveCount(2);
-        Sent()[1].Vid.Should().Be(other.Vid);
+    }
+
+    [Fact]
+    public async Task SixthDifferentTargetWithin3Seconds_GetsNoAnswer_ThenAnswersAfterAsync()
+    {
+        var mobs = Enumerable.Range(0, 6).Select(_ => Spawn(EEntityType.MONSTER)).ToList();
+        foreach (var mob in mobs)
+        {
+            await RequestAsync(mob.Vid);
+            _time.Advance(TimeSpan.FromSeconds(0.1));
+        }
+
+        Sent().Select(x => x.Vid).Should().Equal(mobs.Take(5).Select(x => x.Vid));
+
+        // 3 s after the first answer its slot frees up
+        _time.Advance(TimeSpan.FromSeconds(2.5));
+        await RequestAsync(mobs[5].Vid);
+        Sent().Should().HaveCount(6);
+        Sent()[5].Vid.Should().Be(mobs[5].Vid);
     }
 }
