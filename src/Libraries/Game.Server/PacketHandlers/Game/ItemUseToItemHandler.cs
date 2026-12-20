@@ -12,14 +12,18 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 /// <summary>
 /// One item used on another (CHARACTER::UseItem with a target cell): metin stones on weapons and armour (UseItemEx
 /// ITEM_METIN) and the items that add or change bonuses (USE_ADD_ATTRIBUTE, USE_ADD_ATTRIBUTE2,
-/// USE_CHANGE_ATTRIBUTE, and 71051/71052 for the rare ones). Both items must be the player's own, in the inventory
-/// and not worn. A refused use keeps the item; a failed roll uses it up.
+/// USE_CHANGE_ATTRIBUTE, and 71051/71052 for the rare ones), and the sash cleaning scroll (F2-24). Both items must be
+/// the player's own, in the inventory and not worn, nor held (expired, or in the sash window). A refused use keeps the
+/// item; a failed roll uses it up.
 /// </summary>
 internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTables tables)
     : IGamePacketHandler<ItemUseToItem>
 {
     // EUseSubTypes
-    private const byte USE_SPECIAL = 10, USE_CHANGE_ATTRIBUTE = 18, USE_ADD_ATTRIBUTE = 19, USE_ADD_ATTRIBUTE2 = 22;
+    private const byte USE_SPECIAL = 10, USE_DETACHMENT = 14, USE_CHANGE_ATTRIBUTE = 18, USE_ADD_ATTRIBUTE = 19,
+        USE_ADD_ATTRIBUTE2 = 22;
+
+    private const int SASH_CLEAN = 7; // the original's SASH_CLEAN_ATTR_VALUE0: a detachment with VALUE0 7 (85009)
     private const uint ADD_RARE = 71051, CHANGE_RARE = 71052, CHANGE_76014 = 76014;
 
     // the green ones (the original hard-codes them): only weapons and body armour up to level 40
@@ -42,6 +46,13 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             itemManager.GetItem(target.ItemId) is not { } targetProto ||
             player.IsHeld(source) || player.IsHeld(target)) // expired (F2-05) or in the sash window (F2-04)
         {
+            return;
+        }
+
+        if (sourceProto.IsType(EItemType.USE) && sourceProto.Subtype == USE_DETACHMENT &&
+            sourceProto.Values.ElementAtOrDefault(0) == SASH_CLEAN)
+        {
+            await CleanSashAsync(player, source, target, targetProto);
             return;
         }
 
@@ -148,6 +159,33 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
 
         await player.UseOneOnAsync(item, target, target.Sockets, bonuses);
         player.SendChatInfo(message);
+    }
+
+    /// <summary>
+    /// The cleaning scroll (CHARACTER::CleanSashAttr): the sash forgets the absorbed item and its 7 bonuses, and keeps
+    /// its grade (the vnum) and its absorption %; one scroll is used up, in the same unit as the sash. Only a sash
+    /// (costume type and sash subtype: the original checks either, and cleaned a bow, subtype 2 too) that absorbed
+    /// something.
+    /// </summary>
+    private static async Task CleanSashAsync(PlayerEntity player, ItemInstance scroll, ItemInstance sash,
+        ItemData sashProto)
+    {
+        if (!Sash.IsSash(sashProto))
+        {
+            player.SendChatInfo("Este pergaminho só limpa faixas.");
+            return;
+        }
+
+        if (sash.Sockets[Sash.ABSORBED_SOCKET] <= 0)
+        {
+            player.SendChatInfo("Esta faixa não absorveu nenhum item.");
+            return;
+        }
+
+        var sockets = (int[])sash.Sockets.Clone();
+        sockets[Sash.ABSORBED_SOCKET] = 0;
+        await player.UseOneOnAsync(scroll, sash, sockets, new ItemAttribute[ItemInstance.ATTRIBUTE_COUNT]);
+        player.SendChatInfo("A faixa foi limpa: pode absorver outro item.");
     }
 
     private static bool UpToLevel40Target(ItemData proto) =>

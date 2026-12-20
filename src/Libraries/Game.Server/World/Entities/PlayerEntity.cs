@@ -515,21 +515,39 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     /// <param name="affects">the affects as they will be once the item did its work (an affect added or used up),
     /// written in the same unit: a crash never keeps the item's use without its affect, nor the other way</param>
-    internal async Task UseOneAsync(ItemInstance used, AffectData[]? affects = null)
+    internal Task UseOneAsync(ItemInstance used, AffectData[]? affects = null) => UseAsync([(used, 1)], affects);
+
+    /// <summary>
+    /// <see cref="UseOneAsync"/> for several uses of several stacks (prisms for chat links): every row in one write
+    /// unit, so the database gets all or nothing; a refusal puts every count back and throws
+    /// <see cref="DeadLetterException"/>. Client and cache follow only after the commit.
+    /// </summary>
+    /// <param name="affects">as in <see cref="UseOneAsync"/>: written in the same unit</param>
+    internal async Task UseAsync(IReadOnlyList<(ItemInstance Item, byte Uses)> uses, AffectData[]? affects = null)
     {
-        ArgumentNullException.ThrowIfNull(used);
-        var count = used.Count;
+        ArgumentNullException.ThrowIfNull(uses);
+        var counts = new byte[uses.Count];
+        for (var i = 0; i < uses.Count; i++)
+        {
+            ArgumentOutOfRangeException.ThrowIfZero(uses[i].Uses);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(uses[i].Uses, uses[i].Item.Count);
+            counts[i] = uses[i].Item.Count;
+        }
+
         try
         {
             using var unit = BeginWriteUnit();
-            if (count == 1)
+            foreach (var (item, use) in uses)
             {
-                await _itemRepository.DeleteItemAsync(used); // in the unit: queued, committed with it below
-            }
-            else
-            {
-                used.Count--;
-                await _itemRepository.SaveItemToDatabaseAsync(used);
+                if (item.Count == use)
+                {
+                    await _itemRepository.DeleteItemAsync(item); // in the unit: queued, committed with it below
+                }
+                else
+                {
+                    item.Count -= use;
+                    await _itemRepository.SaveItemToDatabaseAsync(item);
+                }
             }
 
             if (affects is not null) QueueAffects(affects);
@@ -537,19 +555,23 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
         catch
         {
-            used.Count = count;
+            for (var i = 0; i < uses.Count; i++) uses[i].Item.Count = counts[i];
             throw;
         }
 
-        if (count == 1)
+        for (var i = 0; i < uses.Count; i++)
         {
-            RemoveItem(used);
-            this.SendRemoveItem(used.Window, (ushort)used.Position);
-            await used.DestroyAsync(_cacheManager);
-        }
-        else
-        {
-            this.SendItem(used);
+            var used = uses[i].Item;
+            if (counts[i] == uses[i].Uses)
+            {
+                RemoveItem(used);
+                this.SendRemoveItem(used.Window, (ushort)used.Position);
+                await used.DestroyAsync(_cacheManager);
+            }
+            else
+            {
+                this.SendItem(used);
+            }
         }
     }
 
