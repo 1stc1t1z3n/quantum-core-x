@@ -18,4 +18,9 @@ public class HostingOptions
     /// <summary>A connection not logged in by then closes, even if it keeps sending (handshakes, Pongs). An auth
     /// connection never logs in: the client leaves it once it has the login key, and reconnects to log in again</summary>
     public TimeSpan LoginTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>Connections open at once from one IP address (IPv6: one /64), counted per server (auth and game
+    /// apart); one more is closed on accept (S1-84). 5 lets a family or a CGNAT play and stops big multi-account
+    /// farms; 0: no limit</summary>
+    public int MaxConnectionsPerIp { get; set; } = 5;
 }

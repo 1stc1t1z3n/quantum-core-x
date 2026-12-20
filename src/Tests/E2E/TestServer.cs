@@ -208,11 +208,13 @@ public sealed class TestServer : IAsyncLifetime
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts =>
         {
             opts.Port = gamePort;
+            opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
+            opts.MaxConnectionsPerIp = 0;
             Hosting(HostingOptions.MODE_AUTH, opts);
         });
         builder.Logging.AddProvider(_logs);
