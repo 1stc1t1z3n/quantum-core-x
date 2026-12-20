@@ -40,6 +40,12 @@ jobs:
         working-directory: src
         run: dotnet build --verbosity minimal -warnaserror QuantumCore.slnx
 
+      # Benchmarks run in Release (the solution build above is Debug): compile them like that so they cannot
+      # break unnoticed. Only compiled, never run here: CI timings are noise (docs/perf/ has the reference)
+      - name: Build benchmarks
+        working-directory: src
+        run: dotnet build --verbosity minimal -warnaserror -c Release Game.Benchmarks
+
       - name: Test
         working-directory: src
         run: dotnet test --no-build QuantumCore.slnx

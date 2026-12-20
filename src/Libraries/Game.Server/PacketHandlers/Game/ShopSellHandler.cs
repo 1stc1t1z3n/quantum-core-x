@@ -17,7 +17,7 @@ public class ShopSellHandler : IGamePacketHandler<ShopSell>
 
         if (player.Shop is not null)
         {
-            await player.Shop.SellAsync(player, ctx.Packet.Position);
+            await player.Shop.SellAsync(player, ctx.Packet.Position, ctx.Packet.Count);
         }
     }
 }

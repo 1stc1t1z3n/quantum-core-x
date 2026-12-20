@@ -120,6 +120,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         [EPoint.RESIST_ICE]               = EApplyType.RESIST_ICE,
         [EPoint.RESIST_EARTH]             = EApplyType.RESIST_EARTH,
         [EPoint.RESIST_DARK]              = EApplyType.RESIST_DARK,
+        [EPoint.GOLD_DOUBLE_BONUS]        = EApplyType.GOLD_DOUBLE_BONUS,
         [EPoint.ITEM_DROP_BONUS]          = EApplyType.ITEM_DROP_BONUS,
         [EPoint.MAGIC_ATTACK_BONUS]       = EApplyType.MAGIC_ATTACK_BONUS_PER,
         [EPoint.SKILL_DAMAGE_BONUS]       = EApplyType.SKILL_DAMAGE_BONUS,
@@ -1409,6 +1410,41 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// Takes <paramref name="count"/> (less than the stack) from a stack: the database first, so a refused write
+    /// throws with the stack as it was. Called inside a write unit (the sale), where the save does not wait for the
+    /// commit: the cache entry is removed, not written, so a refused unit (dead letter) cannot leave the smaller
+    /// stack in the cache for the next login while the database has the whole one.
+    /// </summary>
+    internal async Task TakeFromStackAsync(ItemInstance item, byte count)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        item.Count -= count;
+        try
+        {
+            await _itemRepository.SaveItemToDatabaseAsync(item);
+        }
+        catch
+        {
+            item.Count += count; // nothing was written: the stack stays as it was
+            throw;
+        }
+
+        this.SendItem(item);
+        await ForgetCachedItemAsync(item);
+    }
+
+    /// <summary>
+    /// Inside a write unit the save does not wait for the commit, and a refused or discarded unit (dead letter)
+    /// never touches the cache: so code in a unit removes the item's cache entry instead of writing it. A miss reads
+    /// the database; the queue caches the row after the commit.
+    /// </summary>
+    internal async Task ForgetCachedItemAsync(ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        await _cacheManager.Server.DelAsync("item:" + item.Id);
+    }
+
     public async Task PickupAsync(IGroundItem groundItem)
     {
         ArgumentNullException.ThrowIfNull(groundItem);
@@ -1565,13 +1601,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         await PersistAsync();
     }
 
-    public int GetMobItemRate()
-    {
-        // todo: implement server rates, and premium server rates
-        if (GetPremiumRemainSeconds(EPremiumType.ITEM) > 0)
-            return 100;
-        return 100_000_000;
-    }
+    /// <summary>
+    /// Item drop rate in percent (the original's mob_item_rate, base 100). Premium doubles the drop chance in
+    /// <see cref="QuantumCore.Game.Services.DropProvider.CalculateDropPercentages"/>, not here: the original's
+    /// premium rate is also 100 by default.
+    /// </summary>
+    public int GetMobItemRate() => 100; // todo: configurable server rate (BAL-01)
 
     public int GetPremiumRemainSeconds(EPremiumType type)
     {

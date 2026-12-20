@@ -1,5 +1,6 @@
 ﻿using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Items;
 
@@ -68,8 +69,7 @@ public class CachePlayerRepository : ICachePlayerRepository
             }
         }
 
-        key = $"items:{player.Id}:{(byte)WindowType.INVENTORY}";
-        await _cacheManager.DelAsync(key);
+        await _cacheManager.DelAsync(ItemExtensions.ItemListKey(player.Id, WindowType.INVENTORY));
     }
 
     public async Task<EEmpire?> GetTempEmpireAsync(Guid accountId)
