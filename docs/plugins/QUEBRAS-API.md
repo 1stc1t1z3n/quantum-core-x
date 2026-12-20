@@ -16,6 +16,16 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## S1-39: `CalculateAttackDamage` e `GetHitRate` removidos
+
+- O `IPlayerEntity` perdeu o `CalculateAttackDamage(uint)` e o `GetHitRate()`. Nenhum código os chamava, e as
+  fórmulas não eram as do original. O grau de ataque está no `GetPoint(EPoint.ATTACK_GRADE)`, calculado por job
+  como no original.
+- O `Job.AttackStatus` passa a vir configurado nos defaults: ST, DX, ST e IQ para guerreiro, ninja, sura e
+  xamã.
+- **Plugins:** quem chamava um destes métodos passa a usar o `GetPoint(EPoint.ATTACK_GRADE)`. Os mocks do
+  `IPlayerEntity` deixam de os configurar.
+
 ## #102 (`4e3ecc3d`): `IEntity.NearbyEntities` sem boxing
 
 - `IEntity.NearbyEntities` passou de `IReadOnlyCollection<IEntity>` a `NearbyEntityList`, um `readonly struct`
