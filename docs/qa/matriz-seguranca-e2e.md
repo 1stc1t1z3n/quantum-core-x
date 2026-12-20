@@ -530,7 +530,7 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 
 ### SEC-38 · Flood de chat, shout e comandos
 - **Bot batoteiro:** 30 mensagens normais em menos de 1 s; 5 shouts seguidos; 30 `/stat st` em menos
-  de 1 s (o efeito conta-se nos pontos de estado gastos); um shout abaixo do nível 15.
+  de 1 s (o efeito conta-se nos pontos de estado gastos); um shout abaixo do nível 15; 30 whispers seguidos.
 - **Esperado, como no original:**
   - à 10.ª linha em 5 s a ligação fecha (o CHAT_HACK do original), e só passam as 9 primeiras;
   - o modo alternativo `Game:Chat:FloodAction` = `Drop` só descarta o excesso, sem fechar, e um flood que continue
@@ -538,11 +538,15 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   - os comandos não contam, como no original: os 30 `/stat st` gastam todos um ponto (o flood de pacotes é o
     S2-35);
   - o shout tem cooldown de 15 s e só é possível a partir do nível 15, com a mensagem do original ("Precisas de
-    ser nível 15 para poderes usar o Chamar.").
-- **Bot normal:** conversa normal (até 9 linhas em 5 s) e um shout de vez em quando passam todos.
+    ser nível 15 para poderes usar o Chamar.");
+  - os whispers têm contador próprio, o PMCounter do original, e não contam com as linhas: numa rajada (cada um a
+    menos de 1 s do anterior) passam 4 e o 5.º fecha a ligação logo; os whispers a si próprio não contam, os
+    whispers a um nome que não está online contam. `Game:Chat:WhisperFloodAction` = `Drop` só os descarta.
+- **Bot normal:** conversa normal (até 9 linhas em 5 s), um shout de vez em quando e whispers com mais de 1 s
+  entre eles passam todos.
 - **Defesa:** P-F (S2-10). `PlayerEntity.AllowChat` e `CanShout`, chamados pelo
-  `src/Libraries/Game.Server/PacketHandlers/Game/ChatIncomingHandler.cs` e pelo `WhisperHandler` (os whispers
-  contam com as linhas; o original tem para eles outro contador).
+  `src/Libraries/Game.Server/PacketHandlers/Game/ChatIncomingHandler.cs`; `PlayerEntity.AllowWhisper` e
+  `Whispered`, pelo `WhisperHandler`.
 - **Bot:** bruto, estado. open-mt2: `chatFloodSecurity`. Testes: `Game.Tests/ChatFloodTests`, E2E
   `FloodLimitTests`.
 
