@@ -647,6 +647,7 @@ public class CommandTests : IAsyncLifetime
 
         var messages = (_connection as MockedGameConnection).SentMessages;
         messages.Should().HaveCountGreaterThan(1);
+        messages.Select(x => x.Message).Should().Contain(["- /stat_reset", "- /stat_reset_full", "- /stat-"]);
         messages[0].Should().BeEquivalentTo(
             new ChatOutcoming { Message = "The following commands are available", MessageType = ChatMessageType.INFO },
             cfg => cfg
@@ -2030,7 +2031,22 @@ public class CommandTests : IAsyncLifetime
         _player.Player.MaxSp.Should().Be(200 + 9 * 22 + 20);
     }
 
-    // S1-67: like the original's point reset (ResetPoint), /stat_reset fills HP and SP up to the new max
+    // like the original's do_stat_reset (GM): the /stat- resets become 12, the stats stay
+    [Fact]
+    public async Task StatReset_SetsTwelveResetsAsync()
+    {
+        _player.Player.StatResetCount = 3;
+        _player.Player.Ht = 10;
+        _player.Player.AvailableStatusPoints = 0;
+
+        await _commandManager.HandleAsync(_connection, "/stat_reset");
+
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(12);
+        _player.GetPoint(EPoint.HT).Should().Be(10);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // S1-67: like the original's point reset (ResetPoint), /stat_reset_full fills HP and SP up to the new max
     [Fact]
     public async Task StatReset_FillsHpAndSpAsync()
     {
@@ -2039,7 +2055,7 @@ public class CommandTests : IAsyncLifetime
         _player.Health = 1;
         _player.Mana = 1;
 
-        await _commandManager.HandleAsync(_connection, "/stat_reset");
+        await _commandManager.HandleAsync(_connection, "/stat_reset_full");
 
         _player.Health.Should().Be(_player.GetPoint(EPoint.MAX_HP));
         _player.Mana.Should().Be(_player.GetPoint(EPoint.MAX_SP));
@@ -2047,7 +2063,7 @@ public class CommandTests : IAsyncLifetime
         _player.Mana.Should().BeGreaterThan(1);
     }
 
-    // S1-55: /stat_reset puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
+    // S1-55: /stat_reset_full puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
     [Fact]
     public async Task StatReset_RecalculatesMaxHpAndSpAsync()
     {
@@ -2059,7 +2075,7 @@ public class CommandTests : IAsyncLifetime
         _player.Health = _player.Player.MaxHp;
         _player.Mana = _player.Player.MaxSp;
 
-        await _commandManager.HandleAsync(_connection, "/stat_reset");
+        await _commandManager.HandleAsync(_connection, "/stat_reset_full");
 
         ranges.Should().HaveCount(2, "the reset draws nothing");
         _player.Player.Ht.Should().Be(job.Ht);
