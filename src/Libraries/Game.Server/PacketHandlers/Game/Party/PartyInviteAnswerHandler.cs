@@ -25,7 +25,7 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
         var leader = world.GetPlayerById(ctx.Packet.LeaderVid);
         if (leader is null)
         {
-            invitee.SendChatInfo("<Party> The player who invited you could not be found.");
+            invitee.SendChatInfo("<Grupo> Não foi possível encontrar quem te convidou.");
             return Task.CompletedTask;
         }
 
@@ -34,14 +34,14 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
 
         if (ctx.Packet.Accept == 0)
         {
-            leader.SendChatInfo($"<Party> {invitee.Player.Name} declined the party invitation.");
+            leader.SendChatInfo(PartyRules.DeclinedMessage(invitee.Player.Name));
             return Task.CompletedTask;
         }
 
         var leaderParty = _partyManager.GetPartyByMemberId(leader.Player.Id);
         if (leaderParty is not null && leaderParty.LeaderId != leader.Player.Id)
         {
-            leader.SendChatInfo("<Party> You do not have permission to invite party members.");
+            leader.SendChatInfo("<Grupo> Só o líder pode convidar membros para o grupo.");
             return Task.CompletedTask;
         }
 
@@ -61,14 +61,14 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
             case PartyJoinError.None:
                 break;
             case PartyJoinError.LevelGap:
-                invitee.SendChatInfo("<Party> You can only invite players within -30 ~ +30 levels.");
+                invitee.SendChatInfo(PartyRules.LevelGapMessage);
                 return Task.CompletedTask;
             case PartyJoinError.PartyFull:
-                leader.SendChatInfo("<Party> You cannot invite any more party members.");
-                invitee.SendChatInfo("<Party> The party is full, you cannot join it.");
+                leader.SendChatInfo(PartyRules.FullMessage);
+                invitee.SendChatInfo("<Grupo> O grupo está cheio, não te podes juntar.");
                 return Task.CompletedTask;
             default:
-                invitee.SendChatInfo("<Party> You cannot accept the party invitation.");
+                invitee.SendChatInfo("<Grupo> Não podes aceitar o convite para o grupo.");
                 return Task.CompletedTask;
         }
 
@@ -78,8 +78,8 @@ public class PartyInviteAnswerHandler : IGamePacketHandler<PartyInviteAnswer>
         }
         else
         {
-            leader.SendChatInfo($"<Party> {invitee.Player.Name} joined the party.");
-            invitee.SendChatInfo($"<Party> You joined {leader.Player.Name}'s party.");
+            leader.SendChatInfo($"<Grupo> {invitee.Player.Name} entrou no grupo.");
+            invitee.SendChatInfo($"<Grupo> Entraste no grupo de {leader.Player.Name}.");
         }
 
         PartyRules.Link(party!, invitee, world);

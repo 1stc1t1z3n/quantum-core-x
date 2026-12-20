@@ -228,6 +228,26 @@ public class AttackReachTests
     }
 
     /// <summary>
+    /// S2-04: a skill's target past its TargetRange + 50 (the original's ComputeSkill) is refused; past that by the
+    /// margin (500) it counts as a hit out of reach
+    /// </summary>
+    [Theory]
+    [InlineData(349, true, false)]
+    [InlineData(849, false, false)]
+    [InlineData(850, false, true)]
+    public void SkillTargets_PastTheirRange(int dx, bool accepted, bool closes)
+    {
+        using var world = new TickWorld(mobs: 1, players: 1);
+        var (player, mob) = Fighters(world);
+        mob.PositionX = player.PositionX + dx;
+        var skill = new SkillData { Id = ESkill.THREE_WAY_CUT, TargetRange = 300 };
+
+        for (var i = 0; i < 10; i++) player.AcceptSkillTarget(skill, mob).Should().Be(accepted);
+
+        world.Connections[0].Closed.Should().Be(closes);
+    }
+
+    /// <summary>
     /// Refused hits count on the movement's abuse counter: Game:Battle:RefusedAttacksToKick (10) of them close the
     /// connection; a correction's worth decays every 10 s, so the same hits spread over time do not
     /// </summary>

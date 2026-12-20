@@ -8,10 +8,12 @@ using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Guild;
+using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
+using QuantumCore.Core.Event;
 using QuantumCore.Game;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Commands.Guild;
@@ -25,11 +27,24 @@ public class PartyGuildHandlerTests
     private readonly IWorld _world = Substitute.For<IWorld>();
     private readonly FakeTimeProvider _time = new();
     private readonly PartyManager _parties;
+    private readonly EventSystem _events = new();
+    private readonly ServerClock _clock;
 
     public PartyGuildHandlerTests()
     {
         _parties = new PartyManager(_time);
+        _clock = new ServerClock(_time);
     }
+
+    /// <summary>Time passes and the tick runs the timed events</summary>
+    private void Wait(TimeSpan time)
+    {
+        _time.Advance(time);
+        _events.Update(new TickContext(_clock, time, _clock.Now));
+    }
+
+    private static void Told(IPlayerEntity player, string message, int times = 1) =>
+        player.Connection.Received(times).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
 
     // Pid (database id) and Vid (entity id) deliberately differ: party code must look players up by Pid.
     private IPlayerEntity Player(uint pid, uint vid, EEmpire empire = EEmpire.SHINSOO, uint? guildId = null,
@@ -46,6 +61,7 @@ public class PartyGuildHandlerTests
         player.Map.Returns(map);
         player.Connection.Returns(Substitute.For<IGameConnection>());
         player.Connection.Player.Returns(player);
+        player.CurrentQuest.Returns((IQuest?)null); // not the auto-substitute: no quest running
         _world.GetPlayerByPid(pid).Returns(player);
         _world.GetPlayerById(vid).Returns(player);
         return player;
@@ -66,7 +82,7 @@ public class PartyGuildHandlerTests
     }
 
     private Task InviteAsync(IPlayerEntity from, IPlayerEntity to) =>
-        new PartyInviteHandler(_parties).ExecuteAsync(
+        new PartyInviteHandler(_parties, _events).ExecuteAsync(
             new GamePacketContext<PartyInviteRequest>(new PartyInviteRequest { Vid = to.Vid }, from.Connection),
             TestContext.Current.CancellationToken);
 
@@ -115,6 +131,7 @@ public class PartyGuildHandlerTests
 
         ShouldNotHaveBeenInvited(target);
         _parties.TakePendingInvite(2, 1).Should().BeFalse();
+        Told(leader, "<Grupo> Não podes formar um grupo com jogadores de outro reino.");
     }
 
     [Theory]
@@ -181,7 +198,7 @@ public class PartyGuildHandlerTests
         ShouldNotHaveBeenInvited(ninth);
 
         // An invite sent before the party filled up is refused on accept
-        _parties.TryAddPendingInvite(9, 1).Should().BeTrue();
+        _parties.TryAddPendingInvite(9, 1, out _).Should().BeTrue();
         await AnswerAsync(ninth, leader);
         _parties.GetPartyByMemberId(9).Should().BeNull();
         _parties.Join(1, "p1", 9, "p9", out _).Should().BeNull();
@@ -198,6 +215,75 @@ public class PartyGuildHandlerTests
         await AnswerAsync(invitee, leader);
 
         _parties.GetPartyByMemberId(2).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Invite_UnansweredFor10Seconds_LeaderIsToldItWasDeclinedAsync()
+    {
+        // The original's party_invite_event: PartyInviteDeny after 10 s
+        const string declined = "<Grupo> p2 recusou o convite para o grupo.";
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+
+        Wait(TimeSpan.FromSeconds(9));
+        Told(leader, declined, times: 0);
+        Wait(TimeSpan.FromSeconds(1));
+        Told(leader, declined);
+
+        await AnswerAsync(invitee, leader);
+        _parties.GetPartyByMemberId(2).Should().BeNull();
+        Wait(PartyManager.InviteTimeout);
+        Told(leader, declined);
+    }
+
+    [Fact]
+    public async Task Invite_Answered_TheTimerSaysNothingAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+        await AnswerAsync(invitee, leader);
+
+        Wait(PartyManager.InviteTimeout);
+
+        Told(leader, "<Grupo> p2 recusou o convite para o grupo.", times: 0);
+        Told(leader, "<Grupo> p2 entrou no grupo.", times: 0); // the party was created: no "joined" line, as the original
+        _parties.GetPartyByMemberId(2).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Invite_SentAgainAfterExpiry_TheOldTimerLeavesTheNewOneAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+        _time.Advance(PartyManager.InviteTimeout); // expired before its timer ran
+        await InviteAsync(leader, invitee);
+        invitee.Connection.Received(2).Send(Arg.Any<PartyInvite>());
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        _events.Update(new TickContext(_clock, PartyManager.InviteTimeout, _clock.Now)); // both timers run
+
+        Told(leader, "<Grupo> p2 recusou o convite para o grupo.", times: 0);
+        await AnswerAsync(invitee, leader);
+        _parties.GetPartyByMemberId(2).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task InviteAndDecline_OverAndOver_LeavesNoPileOfTimersAsync()
+    {
+        // The original cancels the timer on accept and deny; here a timer only handles its own invite
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        for (var i = 0; i < 30; i++)
+        {
+            await InviteAsync(leader, invitee);
+            Wait(TimeSpan.FromSeconds(5));
+            await AnswerAsync(invitee, leader, accept: false);
+        }
+
+        _events.Count.Should().BeLessThanOrEqualTo(1);
     }
 
     [Fact]
@@ -267,6 +353,7 @@ public class PartyGuildHandlerTests
             _parties.GetPartyByMemberId(p.Player.Id).Should().BeNull();
             p.Received().SetParty(null);
             p.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == p.Player.Id));
+            Told(p, "<Grupo> O grupo foi desfeito.");
         }
     }
 
@@ -285,6 +372,7 @@ public class PartyGuildHandlerTests
         b.Received().SetParty(null);
         leader.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == 3));
         leader.DidNotReceive().SetParty(null);
+        Told(b, "<Grupo> Saíste do grupo.");
     }
 
     [Fact]
@@ -367,7 +455,7 @@ public class PartyGuildHandlerTests
         var a = Player(pid: 2, vid: 12);
         var b = Player(pid: 3, vid: 13);
         var party = Party(leader, a, b);
-        _parties.TryAddPendingInvite(9, 3).Should().BeTrue();
+        _parties.TryAddPendingInvite(9, 3, out _).Should().BeTrue();
 
         // Disconnect: stays in the party as offline, the others see an unlink
         Offline(b);
@@ -509,9 +597,188 @@ public class PartyGuildHandlerTests
         player.Connection.DidNotReceive().Send(Arg.Any<GuildNewsPacket>());
     }
 
+    // S2-07: the original's guild invite (CGuild::Invite, InviteAccept): conditions in its order, 10 s to answer
+    private static GuildData Guild(int members, ushort max = 32) => new()
+    {
+        Id = 5, Name = "g", MaxMemberCount = max,
+        Members = [.. Enumerable.Range(100, members).Select(i => new GuildMemberData { Id = (uint)i })]
+    };
+
+    private (IGuildManager Manager, IPlayerEntity Inviter, IPlayerEntity Invitee) InviteSetup(GuildData guild,
+        uint? inviteeGuild = null)
+    {
+        var guildManager = Substitute.For<IGuildManager>();
+        guildManager.HasPermissionAsync(1, GuildRankPermissions.ADD_MEMBER, Arg.Any<CancellationToken>()).Returns(true);
+        guildManager.GetGuildByIdAsync(5, Arg.Any<CancellationToken>()).Returns(guild);
+        guildManager.TrackInvite(2, 5, 1).Returns(true);
+        var inviter = Player(pid: 1, vid: 11, guildId: 5);
+        var invitee = Player(pid: 2, vid: 12, guildId: inviteeGuild);
+        invitee.Empire.Returns(EEmpire.SHINSOO);
+        return (guildManager, inviter, invitee);
+    }
+
+    private static Task InviteAsync(IGuildManager guildManager, IPlayerEntity inviter) =>
+        new GuildInviteHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildInviteIncoming>(new GuildInviteIncoming { InvitedPlayerId = 12 },
+                inviter.Connection), TestContext.Current.CancellationToken);
+
+    private static Task AnswerAsync(IGuildManager guildManager, IPlayerEntity invitee, bool join = true) =>
+        new GuildInviteResponseHandler(guildManager).ExecuteAsync(
+            new GamePacketContext<GuildInviteResponse>(new GuildInviteResponse { GuildId = 5, WantsToJoin = join },
+                invitee.Connection), TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task GuildInvite_AllowedIsTrackedAndSentAsync()
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members: 3));
+
+        await InviteAsync(guildManager, inviter);
+
+        guildManager.Received(1).TrackInvite(2, 5, 1);
+        invitee.Connection.Received(1).Send(Arg.Is<GuildInviteOutgoing>(p => p.GuildId == 5 && p.GuildName == "g"));
+    }
+
+    [Fact]
+    public async Task GuildInvite_InviterInQuest_IsRefusedWithTheOriginalMessageAsync()
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members: 3));
+        inviter.CurrentQuest.Returns(Substitute.For<IQuest>());
+
+        await InviteAsync(guildManager, inviter);
+
+        inviter.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c =>
+            c.Message == "[Guild] O outro jogador não pode receber convites neste momento."));
+        guildManager.DidNotReceive().TrackInvite(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<uint>());
+        invitee.Connection.DidNotReceive().Send(Arg.Any<GuildInviteOutgoing>());
+    }
+
+    [Fact]
+    public async Task GuildInvite_InviteeInQuest_IsDroppedSilentlyAsync()
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members: 3));
+        invitee.CurrentQuest.Returns(Substitute.For<IQuest>());
+
+        await InviteAsync(guildManager, inviter);
+
+        inviter.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+        guildManager.DidNotReceive().TrackInvite(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<uint>());
+        invitee.Connection.DidNotReceive().Send(Arg.Any<GuildInviteOutgoing>());
+    }
+
+    [Theory]
+    [InlineData(32, null, "[Guild] A guild já tem o número máximo de membros.")]
+    [InlineData(3, 6u, "[Guild] O outro jogador já pertence a outra guild.")]
+    public async Task GuildInvite_FullOrInviteeInAGuild_IsRefusedAsync(int members, uint? inviteeGuild,
+        string message)
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members), inviteeGuild);
+
+        await InviteAsync(guildManager, inviter);
+
+        inviter.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
+        guildManager.DidNotReceive().TrackInvite(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<uint>());
+        invitee.Connection.DidNotReceive().Send(Arg.Any<GuildInviteOutgoing>());
+    }
+
+    [Fact]
+    public async Task GuildInvite_AlreadyPending_SendsNothingAgainAsync()
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members: 3));
+        guildManager.TrackInvite(2, 5, 1).Returns(false); // a live invite of this guild
+
+        await InviteAsync(guildManager, inviter);
+
+        invitee.Connection.DidNotReceive().Send(Arg.Any<GuildInviteOutgoing>());
+        inviter.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+    }
+
+    [Fact]
+    public async Task GuildInviteAccept_WithoutLiveInvite_IsIgnoredAsync()
+    {
+        var (guildManager, _, invitee) = InviteSetup(Guild(members: 3));
+        guildManager.GetPendingInvite(2, 5).Returns((false, 0u)); // never sent, answered or expired
+
+        await AnswerAsync(guildManager, invitee);
+
+        await guildManager.DidNotReceive().GetGuildByIdAsync(Arg.Any<uint>(), Arg.Any<CancellationToken>());
+        await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
+            Arg.Any<CancellationToken>());
+        invitee.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+    }
+
+    [Fact]
+    public async Task GuildInviteAccept_LastSlotTakenMeanwhile_IsRefusedAsFullAsync()
+    {
+        var (guildManager, _, invitee) = InviteSetup(Guild(members: 31));
+        guildManager.GetPendingInvite(2, 5).Returns((true, 1u));
+        guildManager.AddMemberAsync(5, 2, GuildConstants.DEFAULT_JOIN_RANK, Arg.Any<CancellationToken>())
+            .Returns(false); // the count with the write saw the guild full
+
+        await AnswerAsync(guildManager, invitee);
+
+        invitee.Connection.Received(1)
+            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] A guild já tem o número máximo de membros."));
+        invitee.Player.GuildId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GuildInviteAccept_GuildFullMeanwhile_IsRefusedAndTheInviteGoneAsync()
+    {
+        var (guildManager, _, invitee) = InviteSetup(Guild(members: 32));
+        guildManager.GetPendingInvite(2, 5).Returns((true, 1u));
+
+        await AnswerAsync(guildManager, invitee);
+
+        guildManager.Received(1).ClearInvite(2, 5);
+        invitee.Connection.Received(1)
+            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] A guild já tem o número máximo de membros."));
+        await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GuildInviteDecline_EndsTheInviteAndTellsNobodyAsync()
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members: 3));
+        guildManager.GetPendingInvite(2, 5).Returns((true, 1u));
+
+        await AnswerAsync(guildManager, invitee, join: false);
+
+        guildManager.Received(1).ClearInvite(2, 5);
+        inviter.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+        invitee.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+        await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public void GuildManager_InviteLivesTenSecondsOnePerGuild()
+    {
+        var time = new FakeTimeProvider();
+        var guilds = new GuildManager(null!, Substitute.For<IGuildExperienceManager>(), time,
+            Microsoft.Extensions.Options.Options.Create(new QuantumCore.Game.Extensions.GameOptions()));
+        const uint invitee = 9_000_001; // the invites are static: an id no other test uses
+
+        guilds.TrackInvite(invitee, 5, 1).Should().BeTrue();
+        guilds.TrackInvite(invitee, 5, 2).Should().BeFalse("the first invite of this guild is still live");
+        guilds.TrackInvite(invitee, 6, 3).Should().BeTrue("another guild may invite the same player");
+        guilds.GetPendingInvite(invitee, 5).Should().Be((true, 1u));
+
+        time.Advance(GuildConstants.INVITE_TIMEOUT - TimeSpan.FromMilliseconds(1));
+        guilds.GetPendingInvite(invitee, 5).Exists.Should().BeTrue();
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        guilds.GetPendingInvite(invitee, 5).Exists.Should().BeFalse("10 s without an answer");
+        guilds.TrackInvite(invitee, 5, 2).Should().BeTrue("an expired invite is replaced");
+        guilds.GetPendingInvite(invitee, 5).Should().Be((true, 2u));
+
+        guilds.ClearInvite(invitee, 5);
+        guilds.GetPendingInvite(invitee, 5).Exists.Should().BeFalse();
+        guilds.GetPendingInvite(invitee, 6).Exists.Should().BeFalse("guild 6 invited at the start: expired too");
+    }
+
     // S1-31: like the original, a player who left or disbanded a guild cannot join or create one for some days
-    private const string INVITE_WITHDRAW = "[Guild] This player can be invited again after 1 day(s).";
-    private const string INVITE_DISBAND = "[Guild] After the rearrangement you can invite members again after 1 days.";
+    private const string INVITE_WITHDRAW = "[Guild] Quem saiu de uma guild há menos de 1 dia(s) não pode ser convidado.";
+    private const string INVITE_DISBAND = "[Guild] Quem dissolveu uma guild há menos de 1 dia(s) não pode ser convidado.";
 
     [Theory]
     [InlineData(1, 0, INVITE_WITHDRAW)]
@@ -524,6 +791,7 @@ public class PartyGuildHandlerTests
             .Returns(true);
         guildManager.GetJoinPenaltyAsync(2, Arg.Any<CancellationToken>())
             .Returns(new GuildJoinPenalty(withdrawDays, disbandDays));
+        guildManager.GetGuildByIdAsync(5, Arg.Any<CancellationToken>()).Returns(Guild(members: 0));
         var inviter = Player(pid: 1, vid: 11, guildId: 5);
         Player(pid: 2, vid: 12).Empire.Returns(EEmpire.SHINSOO);
 
