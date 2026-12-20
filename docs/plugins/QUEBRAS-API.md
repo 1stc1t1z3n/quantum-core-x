@@ -38,7 +38,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## #PR (S2-04): arco e alcance das skills
+## #185 (S2-04): arco e alcance das skills
 
 - O `IPlayerSkills.UseActiveSkill` ganhou o parâmetro opcional `IEntity? target = null`, o alvo da skill. Com
   ele, uma skill com `TargetRange` é recusada (sem custo) quando o alvo está a `TargetRange + 50` ou mais, como no
