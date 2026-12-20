@@ -85,6 +85,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Purple Potion (L), USE_ABILITY_UP: movement speed +40 for 600 s, not in the seed either</summary>
     public const uint SpeedPotion = 27105;
 
+    /// <summary>The soul stone (S1-111), not in the seed either</summary>
+    public const uint SoulStone = 50513;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -95,6 +98,10 @@ public sealed class TestServer : IAsyncLifetime
     public const uint WildDogListedItem = 99_999;
 
     public const byte WildDogListedItemCount = 3;
+
+    // one warrior skill of group A (Three-Way Cut), for the soul stone: the columns ParserService reads
+    private const string SkillTable =
+        "1\tThreeWayCut\t1\t1\t40\t0\tNONE\t0\t0\t0\t0\t0\t0\t0\t\t\tNONE\t0\t0\t\t0\t0\tNORMAL\t1\t0\t0\t0\n";
 
     private const string MobDropItems = "Group\tDog\n{\n\tMob\t101\n\tType\tdrop\n\t1\t99999\t3\t0.0001\n}\n";
 
@@ -148,6 +155,7 @@ public sealed class TestServer : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "mob_drop_item.txt"), MobDropItems);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "item_attr.txt"), ItemAttr);
+        await File.WriteAllTextAsync(Path.Combine(_dataDir, "skilltable.txt"), SkillTable);
         foreach (var proto in new[] { "item_proto", "mob_proto" })
         {
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Seed", proto), Path.Combine(_dataDir, proto));
@@ -159,7 +167,6 @@ public sealed class TestServer : IAsyncLifetime
             var (authPort, gamePort) = FreePorts();
             Auth = new IPEndPoint(IPAddress.Loopback, authPort);
             Game = new IPEndPoint(IPAddress.Loopback, gamePort);
-            _logs.NewAttempt();
             _host = BuildHost(authPort, gamePort);
             await SingleHost.MigrateAsync(_host.Services, cts.Token);
             try
@@ -208,22 +215,22 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
-    /// <summary>Until the auth (or the game) server logs that it listens; if its ExecuteAsync fails first, rethrows why.
-    /// The auth's failed bind went unseen before (CI of #176): its tests then logged into another test class's
-    /// server, which had taken the port, and got WRONGPWD</summary>
+    /// <summary>Until the auth (or the game) server listens (IServerBase.Listening); if its ExecuteAsync fails first,
+    /// rethrows why. The auth's failed bind went unseen before (CI of #176): its tests then logged into another test
+    /// class's server, which had taken the port, and got WRONGPWD</summary>
     private async Task WaitForListeningAsync(bool auth, CancellationToken cancellationToken)
     {
         var server = auth
             ? _host!.Services.GetServices<IHostedService>().OfType<AuthServer>().Single()
             : (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
-        var listening = _logs.WaitForListeningAsync(auth, cancellationToken);
+        var listening = ((IServerBase)server).Listening.WaitAsync(cancellationToken);
         var first = await Task.WhenAny(listening, server.ExecuteTask ?? listening);
         if (first != listening)
         {
 #pragma warning disable VSTHRD003 // the task belongs to the host started above
             await first;
 #pragma warning restore VSTHRD003
-            // the auth's ExecuteAsync ends once it listens (its log can win the race); the game's runs until stopped
+            // the auth's ExecuteAsync ends once it listens; the game's runs until stopped
             if (!auth) throw new InvalidOperationException("The game server stopped before listening");
         }
 
@@ -362,9 +369,14 @@ public sealed class TestServer : IAsyncLifetime
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
         };
 
+        private static readonly ItemData SoulStoneProto = new()
+        {
+            Id = SoulStone, Name = "Soul Stone", Size = 1, Type = (byte)EItemType.USE,
+        };
+
         public ItemData? GetItem(uint id) => id switch
         {
-            Prism => PrismProto,
+            Prism => PrismProto, SoulStone => SoulStoneProto,
             Bow => BowProto, Arrows => ArrowsProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
@@ -616,22 +628,7 @@ public sealed class TestServer : IAsyncLifetime
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _messages = new();
-        private TaskCompletionSource _authListening = NewSignal();
-        private TaskCompletionSource _gameListening = NewSignal();
-
         public IReadOnlyCollection<string> Messages => _messages;
-
-        public Task WaitForListeningAsync(bool auth, CancellationToken cancellationToken) =>
-            (auth ? _authListening : _gameListening).Task.WaitAsync(cancellationToken);
-
-        /// <summary>A start attempt: what the failed one before it logged does not count</summary>
-        public void NewAttempt()
-        {
-            _authListening = NewSignal();
-            _gameListening = NewSignal();
-        }
-
-        private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
 
@@ -651,9 +648,6 @@ public sealed class TestServer : IAsyncLifetime
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
-                if (!message.StartsWith("Start listening for connections", StringComparison.Ordinal)) return;
-                if (category == typeof(GameServer).FullName) provider._gameListening.TrySetResult();
-                else if (category == typeof(AuthServer).FullName) provider._authListening.TrySetResult();
             }
         }
     }

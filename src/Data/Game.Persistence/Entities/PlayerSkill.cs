@@ -21,6 +21,7 @@ public class PlayerSkill
 
     [DefaultValue(0)] public required byte Level { get; set; }
     [DefaultValue(0)] public required int NextReadTime { get; set; }
+    [DefaultValue(0)] public uint GrandMasterReads { get; set; }
 
     internal static void Configure(EntityTypeBuilder<PlayerSkill> builder, DatabaseFacade database)
     {

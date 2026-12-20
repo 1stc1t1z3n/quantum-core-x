@@ -132,7 +132,8 @@ public static class PlayerExtensions
                 PositionY = player.PositionY,
                 Class = (ushort)player.Player.PlayerClass,
                 MoveSpeed = player.MovementSpeed,
-                AttackSpeed = player.AttackSpeed
+                AttackSpeed = player.AttackSpeed,
+                Affects = player.AffectFlags // who comes later sees the effects already on
             });
         }
 
@@ -179,6 +180,7 @@ public static class PlayerExtensions
                 Parts = player.Parts(),
                 MoveSpeed = player.MovementSpeed,
                 AttackSpeed = player.AttackSpeed,
+                Affects = player.AffectFlags,
                 GuildId = player.Player.GuildId ?? 0,
                 RankPoints = player.ShownAlignment(),
                 Level = player.Player.Level

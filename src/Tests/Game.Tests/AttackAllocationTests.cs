@@ -18,7 +18,7 @@ public class AttackAllocationTests
 
     // DamageInfo (32 B, to the attacker) and AttackBroadcast (48 B, one object for every player in view). The
     // connection queues the object and serializes it later, so neither can be reused. Before: 4 KB a hit (the damage
-    // trace, warnings logged on every hit, Enum.GetValues, HasFlag boxing, List.Find's closure, an unchecked log).
+    // trace, warnings logged on every hit, Enum.GetValues, Enum flag boxing, List.Find's closure, an unchecked log).
     private const int BYTES_PER_HIT = 80;
 
     [Fact]

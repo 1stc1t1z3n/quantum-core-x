@@ -46,6 +46,7 @@ public class DbPlayerSkillsRepository : IDbPlayerSkillsRepository
             existingSkill.NextReadTime = skill.NextReadTime;
             existingSkill.UpdatedAt = DateTime.UtcNow;
             existingSkill.ReadsRequired = skill.ReadsRequired;
+            existingSkill.GrandMasterReads = skill.GrandMasterReads;
             _db.PlayerSkills.Update(existingSkill);
             await _db.SaveChangesAsync();
             return;
@@ -60,6 +61,7 @@ public class DbPlayerSkillsRepository : IDbPlayerSkillsRepository
             Level = (byte)skill.Level,
             NextReadTime = skill.NextReadTime,
             ReadsRequired = skill.ReadsRequired,
+            GrandMasterReads = skill.GrandMasterReads,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
         };

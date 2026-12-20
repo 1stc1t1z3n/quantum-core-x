@@ -401,7 +401,7 @@ public class Map : IMap, IMovementTerrain
             var baseX = RandomizeWithinRange(spawnPoint.X, spawnPoint.RangeX);
             var baseY = RandomizeWithinRange(spawnPoint.Y, spawnPoint.RangeY);
 
-            if (!monster.Proto.AiFlag.HasFlag(EAiFlags.NO_MOVE))
+            if ((monster.Proto.AiFlag & EAiFlags.NO_MOVE) != EAiFlags.NO_MOVE)
             {
                 baseX = RandomizeWithinRange(baseX, SPAWN_BASE_OFFSET);
                 baseY = RandomizeWithinRange(baseY, SPAWN_BASE_OFFSET);
@@ -427,7 +427,7 @@ public class Map : IMap, IMovementTerrain
             return false;
         }
 
-        if (monster.Proto.AiFlag.HasFlag(EAiFlags.NO_MOVE))
+        if ((monster.Proto.AiFlag & EAiFlags.NO_MOVE) == EAiFlags.NO_MOVE)
         {
             var compassDirection = (int)spawnPoint.Direction - 1;
             if (compassDirection < 0 || compassDirection > (int)Enum.GetValues<ESpawnPointDirection>().Last())

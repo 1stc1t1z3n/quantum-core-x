@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using QuantumCore.API.Packets;
@@ -149,6 +150,27 @@ public sealed class PacketConnection : IAsyncDisposable
             {
                 _waiters.RemoveAll(x => x.Tcs == tcs);
             }
+        }
+    }
+
+    /// <summary>
+    /// Takes the first received packet of type <typeparamref name="T"/> that matches <paramref name="predicate"/>,
+    /// without waiting: false if there is none yet. For a bot that reads what came in between its own steps.
+    /// </summary>
+    public bool TryTake<T>(Func<T, bool>? predicate, [MaybeNullWhen(false)] out T packet)
+    {
+        lock (_inbox)
+        {
+            var index = _inbox.FindIndex(p => p is T t && (predicate?.Invoke(t) ?? true));
+            if (index < 0)
+            {
+                packet = default;
+                return false;
+            }
+
+            packet = (T)_inbox[index];
+            _inbox.RemoveAt(index);
+            return true;
         }
     }
 

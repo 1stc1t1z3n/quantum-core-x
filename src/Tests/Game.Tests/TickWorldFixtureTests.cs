@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types.Entities;
@@ -38,5 +39,20 @@ public class TickWorldFixtureTests
             string.Join(" | ", world.FirstErrors));
         mob.Health.Should().BeLessThan(long.MaxValue / 2, "the hits land");
         player.GetPoint(EPoint.HP).Should().BeLessThan(int.MaxValue, "the monster answers");
+    }
+
+    // S1-130 pin: an exception logged below Warning (Information) counts as an error too, as it already did; a
+    // message without one does not
+    [Fact]
+    public void AnExceptionLoggedBelowWarning_Counts()
+    {
+        using var world = new TickWorld(mobs: 0, players: 0);
+        var logger = world.Get<ILoggerFactory>().CreateLogger("S1-130");
+        var before = world.LoggedErrors;
+
+        logger.LogInformation(new InvalidOperationException("swallowed"), "Caught and logged");
+        logger.LogInformation("Just a message");
+
+        (world.LoggedErrors - before).Should().Be(1);
     }
 }
