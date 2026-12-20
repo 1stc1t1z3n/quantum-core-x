@@ -37,17 +37,15 @@ internal class TsvShopProvider : INpcShopProvider, ILoadable
     public async Task LoadAsync(CancellationToken token = default)
     {
         var shopsFile = _fileProvider.GetFileInfo("shops.tsv");
-
-        if (!shopsFile.Exists)
-        {
-            throw new FileNotFoundException($"{shopsFile.PhysicalPath} does not exist");
-        }
-
         var shopItemsFile = _fileProvider.GetFileInfo("shop_items.tsv");
 
-        if (!shopItemsFile.Exists)
+        // A server without shops is a valid setup (like JsonNpcShopProvider): a short warning, no stack trace.
+        if (!shopsFile.Exists || !shopItemsFile.Exists)
         {
-            throw new FileNotFoundException($"{shopItemsFile.PhysicalPath} does not exist");
+            _logger.LogWarning("{File} does not exist, shops not loaded",
+                shopsFile.Exists ? "shop_items.tsv" : "shops.tsv");
+            Shops = [];
+            return;
         }
 
         await using var shopsFs = shopsFile.CreateReadStream();
@@ -58,8 +56,6 @@ internal class TsvShopProvider : INpcShopProvider, ILoadable
             HasHeader = true,
             QuoteMode = QuoteMode.None,
         };
-        await Task.Delay(10_000, token);
-        _logger.LogInformation("Started reading tsv");
         var shops = await CsvSerializer.DeserializeAsync<TsvShop>(shopsFs, tsvOptions, cancellationToken: token);
         var shopItems =
             await CsvSerializer.DeserializeAsync<TsvShopItem>(shopItemsFs, tsvOptions, cancellationToken: token);
