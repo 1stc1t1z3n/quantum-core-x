@@ -36,7 +36,8 @@ public interface IPlayerEntity : IEntity
     void SetPoint(EPoint point, uint value);
     Task DropItemAsync(ItemInstance item, byte count);
     Task PickupAsync(IGroundItem groundItem);
-    void DropGold(uint amount);
+    /// <summary>Completes when the gold is on the ground (after the lower gold is saved); throws if it was refused</summary>
+    Task DropGoldAsync(uint amount);
     ItemInstance? GetItem(WindowType window, ushort position);
     bool IsSpaceAvailable(ItemInstance item, WindowType window, ushort position);
     bool IsEquippable(ItemInstance item);

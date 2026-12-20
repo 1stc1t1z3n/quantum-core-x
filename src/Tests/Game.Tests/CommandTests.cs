@@ -419,11 +419,11 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
-    public void DropGold_AboveIntMaxValue_RemovesGold()
+    public async Task DropGold_AboveIntMaxValue_RemovesGold()
     {
         _player.SetPoint(EPoint.GOLD, uint.MaxValue);
 
-        _player.DropGold(2_500_000_000u);
+        await _player.DropGoldAsync(2_500_000_000u);
 
         _player.GetPoint(EPoint.GOLD).Should().Be(1_794_967_295u);
     }

@@ -409,6 +409,19 @@ public class OriginalPacketSizeTests
         I32(bytes, 10).Should().Be(5000);
     }
 
+    // TPacketGCTargetInfo (__SEND_TARGET_INFO__): header, DWORD dwVID, DWORD race, DWORD dwVnum, BYTE count
+    [Fact]
+    public void TargetInfo_Is14()
+    {
+        var bytes = Serialize(new TargetInfo { Vid = 0xF0000006, Race = 101, ItemVnum = 0x01020304, Count = 200 }, 14,
+            header: 0x3A, sequence: false);
+
+        U32(bytes, 1).Should().Be(0xF0000006);
+        U32(bytes, 5).Should().Be(101);
+        U32(bytes, 9).Should().Be(0x01020304);
+        bytes[13].Should().Be(200);
+    }
+
     // TPacketCGGuild (GUILD_SUBHEADER_CG_ADD_MEMBER): header, BYTE subheader, DWORD vid
     [Fact]
     public void GuildInvite_Is6()

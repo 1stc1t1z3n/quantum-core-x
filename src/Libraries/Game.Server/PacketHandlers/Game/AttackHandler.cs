@@ -35,7 +35,8 @@ public class AttackHandler : IGamePacketHandler<Attack>
 
         if (entity is IPlayerEntity victim && !_pvp.CanAttack(attacker, victim))
         {
-            return Task.CompletedTask; // not a duel partner (nor another empire): the server decides, not the client
+            // PlayerEntity.Damage refuses the hit anyway; this only keeps a refused hit out of the attack broadcast
+            return Task.CompletedTask;
         }
 
         _logger.LogDebug("Attack from {Attacker} with type {SkillMotion} target {TargetId}", attacker.Name,
