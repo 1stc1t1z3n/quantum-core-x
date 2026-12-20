@@ -29,6 +29,7 @@ public abstract class Connection : BackgroundService, IConnection
     private int _closed;
     private readonly TimeSpan _idleTimeout;
     private readonly TimeSpan _loginTimeout;
+    private readonly PacketLimitOptions _packetLimits;
     private readonly TaskCompletionSource _closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public IPAddress BoundIpAddress { get; private set; } = IPAddress.Any;
@@ -46,6 +47,7 @@ public abstract class Connection : BackgroundService, IConnection
         _packetReader = packetReader;
         _idleTimeout = hosting.IdleTimeout;
         _loginTimeout = hosting.LoginTimeout;
+        _packetLimits = hosting.PacketLimits;
         Id = Guid.NewGuid();
     }
 
@@ -92,6 +94,7 @@ public abstract class Connection : BackgroundService, IConnection
             Timeout.InfiniteTimeSpan);
         using var login = time.CreateTimer(static c => ((Connection)c!).CloseNotLoggedIn(), this, _loginTimeout,
             Timeout.InfiniteTimeSpan);
+        var limiter = _packetLimits.Enabled ? new PacketRateLimiter(_packetLimits, time) : null;
         StartHandshake();
 
         try
@@ -99,6 +102,13 @@ public abstract class Connection : BackgroundService, IConnection
             await foreach (var packet in _packetReader.EnumerateAsync(_stream, stoppingToken))
             {
                 idle.Change(_idleTimeout, Timeout.InfiniteTimeSpan);
+                if (limiter is not null)
+                {
+                    var verdict = Limit(limiter, packet);
+                    if (verdict == PacketVerdict.Close) break; // closes after the loop
+                    if (verdict == PacketVerdict.Drop) continue;
+                }
+
                 // _logger.LogDebug(" IN: {Type} {Data}", packet.GetType(), JsonSerializer.Serialize(packet));
                 await OnReceiveAsync((IPacketSerializable) packet);
             }
@@ -120,6 +130,35 @@ public abstract class Connection : BackgroundService, IConnection
         }
 
         Close(false);
+    }
+
+    /// <summary>S2-35: the limits of the connection and of the header, before any handler</summary>
+    private PacketVerdict Limit(PacketRateLimiter limiter, object packet)
+    {
+        byte? header = _packetReader.TryGetHeader(packet, out var h) ? h : null;
+        var verdict = limiter.Check(header);
+        if (verdict == PacketVerdict.Close)
+        {
+            _logger.LogWarning("Closing connection {Id} from {RemoteIp}: over {Limit} packets a second", Id,
+                RemoteIpAddress, _packetLimits.CloseAtPerSecond);
+        }
+        else if (verdict == PacketVerdict.Drop)
+        {
+            if (limiter.DroppedInWindow == 1)
+            {
+                _logger.LogInformation("Dropping packets of connection {Id} from {RemoteIp}: over the limit (header 0x{Header:X2})",
+                    Id, RemoteIpAddress, h);
+            }
+
+            if (Volatile.Read(ref _closed) == 0) OnPacketDropped(header); // read on until the close ends the loop
+        }
+
+        return verdict;
+    }
+
+    /// <summary>S2-35: a packet over the limits was dropped (on the read loop, before any handler)</summary>
+    protected virtual void OnPacketDropped(byte? header)
+    {
     }
 
     /// <summary>

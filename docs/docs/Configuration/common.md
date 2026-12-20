@@ -27,6 +27,49 @@ Section: `Hosting`
 |`Hosting:IpAddress`|`string`|`0.0.0.0`|`false`|`127.0.0.1`|only IP addresses no host names|
 |`Hosting:Port`|`ushort`||`false`|`13001`|default value 13001 (game) and 11002 (auth)|
 |`Hosting:MaxConnectionsPerIp`|`int`|`5`|`false`|`5`, `0`|connections open at once from one IP address (IPv6: one /64); one more is closed on accept. Counted by the game and the auth server apart. `0`: no limit (tests, load tests: every bot is on 127.0.0.1). Loopback has no exception|
+|`Hosting:PacketLimits:Enabled`|`bool`|`true`|`false`|`false`|packet limits per connection (see below). `false`: none (the E2E tests)|
+|`Hosting:PacketLimits:PerSecond`|`int`|`300`|`false`|`300`, `0`|packets a second of one connection; more are dropped. `0`: no limit|
+|`Hosting:PacketLimits:CloseAtPerSecond`|`int`|`1000`|`false`|`1000`, `0`|packets a second of one connection, dropped ones included, above which it closes. `0`: never|
+|`Hosting:PacketLimits:PerHeaderPerSecond`|`int`|`30`|`false`|`30`, `0`|packets a second of one header, for a header not in `Headers`; more are dropped. `0`: no limit|
+|`Hosting:PacketLimits:Headers:<header>`|`int`|see below|`false`|`Headers:0x02 = 100`, `Headers:80 = 10`|limit a second of one header, in hex (`0x50`) or decimal (`80`); replaces the default of that header. `0`: no limit. A key that is not a byte stops the server at start|
+|`Hosting:PacketLimits:DroppedToKick`|`int`|`50`|`false`|`50`, `0`|in game, dropped packets that close the connection (see below). `0`: dropped packets do not count|
+
+### Packet limits
+
+Every connection, auth and game, counts the packets it receives in a fixed window of one second, before any
+handler:
+
+- **Dropped:** a packet over `PerSecond`, or over the limit of its header, is read and thrown away; the handler
+  never runs. Once a character is selected, each dropped packet also counts on the abuse counter of that player,
+  the one of the refused moves and attacks: `DroppedToKick` drops close the connection (the counter forgets
+  `DroppedToKick` / 50 drops a second: one a second by default). Before a character is selected, only the next
+  limit applies.
+- **Closed:** over `CloseAtPerSecond` packets in one second, dropped ones included, the connection closes at once.
+
+The first drop of each second is logged (`Dropping packets of connection ...`), and so is each close (`over N
+packets a second`, or `Closing the connection of <name>: packets over the limit too often`).
+
+The defaults leave a wide margin over a player fighting and walking (measured by the E2E `PacketLimitTests`:
+10 moves and 3 hits a second at most). Headers with their own default:
+
+|Header|Packet|Limit a second|
+|---|---|---|
+|`0x02`|Attack (one per target hit)|100|
+|`0x03`|Chat (it has a limit of its own too)|50|
+|`0x07`|CharacterMove|100|
+|`0x08`|SyncPosition (one per target pushed)|100|
+|`0x0B`|ItemUse|60|
+|`0x0D`|ItemMove|60|
+|`0x0F`|ItemPickup|100|
+|`0x33`|FlyTargeting|100|
+|`0x35`|AddFlyTargeting (one per target)|100|
+|`0x36`|Shoot|60|
+|`0x04`, `0x05`, `0x06`, `0x0A`|CreateCharacter, DeleteCharacter, SelectCharacter, EnterGame|10|
+|`0x50`|Guild (database work)|10|
+|`0x6D`, `0x6F`|TokenLogin, LoginRequest|10|
+
+Any other header: `PerHeaderPerSecond`. The window is fixed, so across the edge of two seconds up to twice a limit
+can pass.
 
 ## Serilog
 

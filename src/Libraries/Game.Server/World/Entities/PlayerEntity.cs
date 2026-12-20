@@ -807,6 +807,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         else action();
     }
 
+    private bool _closedForDroppedPackets;
+
+    /// <summary>
+    /// S2-35: a packet of this player was dropped over the packet limits (on its read loop): worth
+    /// <paramref name="points"/> on the abuse counter, which is the tick's. Allocates, but only for a dropped packet.
+    /// </summary>
+    internal void AddDroppedPacketAbuse(double points) => RunOnTheTick(() =>
+    {
+        // the drops queued before the close still come: one close, one log
+        if (_closedForDroppedPackets) return;
+        if (_movement.AddAbuse(Connection.Server.Clock.Elapsed.TotalMilliseconds, points))
+        {
+            _closedForDroppedPackets = true;
+            _logger.LogWarning("Closing the connection of {Name}: packets over the limit too often", Name);
+            CloseConnection();
+        }
+    });
+
     /// <summary>The player's connection only (one producer): false if its queue is full</summary>
     internal bool QueueForTheTick(in PlayerInbox.Item item)
     {

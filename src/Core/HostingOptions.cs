@@ -23,4 +23,7 @@ public class HostingOptions
     /// apart); one more is closed on accept (S1-84). 5 lets a family or a CGNAT play and stops big multi-account
     /// farms; 0: no limit</summary>
     public int MaxConnectionsPerIp { get; set; } = 5;
+
+    /// <summary>Packets a connection may send per second (S2-35)</summary>
+    public PacketLimitOptions PacketLimits { get; set; } = new();
 }
