@@ -60,6 +60,7 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
     private const uint WEAPON_50 = 299; // a weapon for level 50
     private const uint BODY_COSTUME = 41001, SWORD_COSTUME = 42100; // F2-05
     private const uint TIMED_COSTUME = 41002, FIRST_USE_COSTUME = 41003; // F2-05: REAL_TIME 60 s, REAL_TIME_START_FIRST_USE 60 s
+    private const uint SASH = 85004; // F2-04, grade 4
 
     private ServiceProvider _services = null!;
     private AsyncServiceScope _scope;
@@ -120,6 +121,11 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
                         Value = 60,
                     },
                 ],
+            },
+            SASH => new ItemData
+            {
+                Id = SASH, Size = 1, Type = (byte)EItemType.COSTUME, Subtype = (byte)EItemSubtype.COSTUME_SASH,
+                Values = [4, 0, 0, 0, 0, 0],
             },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -1647,6 +1653,49 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
         _player.Inventory.Items.Should().NotContain(costume);
         (await RowsAsync()).Should().NotContain(x => x.Id == costume.Id);
         ClientShouldSee(slot, 0);
+    }
+
+    /// <summary>
+    /// F2-04: a sash the database refuses to put on goes back to the inventory, and with it the look (the 5th part)
+    /// and its share of the bonuses; once the database takes it, both come
+    /// </summary>
+    [Fact]
+    public async Task EquipSash_RefusedByTheDatabase_LookAndBonusBack()
+    {
+        var sash = new ItemInstance { ItemId = SASH, Count = 1 };
+        sash.Sockets[0] = 19;
+        sash.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        (await _player.Inventory.PlaceItemAsync(sash)).Should().BeTrue();
+        var slot = sash.Position;
+        var maxHp = _player.GetPoint(EPoint.MAX_HP);
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(sash)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Inventory.EquipmentWindow.Sash.Should().BeNull();
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(sash);
+        (await RowAsync(sash)).Position.Should().Be(slot);
+        _player.Parts()[4].Should().Be(0);
+        _player.GetPoint(EPoint.MAX_HP).Should().Be(maxHp);
+        _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<CharacterUpdate>().Last().Parts[4]
+            .Should().Be(0, "the last look sent is without the sash");
+    }
+
+    [Fact]
+    public async Task EquipSash_Written_LookAndBonus()
+    {
+        var sash = new ItemInstance { ItemId = SASH, Count = 1 };
+        sash.Sockets[0] = 19;
+        sash.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        (await _player.Inventory.PlaceItemAsync(sash)).Should().BeTrue();
+        var maxHp = _player.GetPoint(EPoint.MAX_HP);
+
+        await UseAsync(sash);
+
+        _player.Inventory.EquipmentWindow.Sash.Should().BeSameAs(sash);
+        (await RowAsync(sash)).Position.Should().Be((uint)(_player.Inventory.Size + (long)EquipmentSlot.COSTUME_SASH));
+        _player.Parts()[4].Should().Be(1004);
+        _player.GetPoint(EPoint.MAX_HP).Should().Be(maxHp + 95);
     }
 
     /// <summary>

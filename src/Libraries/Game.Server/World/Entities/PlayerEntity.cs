@@ -332,6 +332,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             var item = Inventory.EquipmentWindow.GetItem(slot);
             if (item is null) continue;
             var proto = _itemManager.GetItem(item.ItemId);
+            if (Sash.IsSash(proto))
+            {
+                Sash.AddBonuses(_itemManager, item, proto!, _equipmentBonus); // its own applies and bonuses differ
+                continue;
+            }
+
             AddApplies(proto);
             if (MetinStones.TakesStones(proto))
             {

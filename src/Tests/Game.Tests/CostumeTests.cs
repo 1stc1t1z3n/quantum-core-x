@@ -30,6 +30,8 @@ public sealed class CostumeTests : IAsyncDisposable
     private const ushort SWORD = 10, DAGGER = 1000, ARROW = 8000, ROD = 27400, ARMOUR = 11010;
     private const ushort BODY = 41001, HAIR = 45001, SWORD_COSTUME = 42100, DAGGER_COSTUME = 42101;
     private const ushort CHARM_SWORD = 20; // a weapon with APPLY_COSTUME_ATTR_BONUS 50
+    private const uint SASH_1 = 85001, SASH_3 = 85003, SASH_4 = 85004; // grade in VALUE0 (F2-04)
+    private const ushort BLADE = 190, PLATE = 11290; // to absorb: a weapon and a body armour
 
     private readonly Dictionary<uint, ItemData> Protos = new()
     {
@@ -43,6 +45,26 @@ public sealed class CostumeTests : IAsyncDisposable
         [HAIR] = Proto(HAIR, EItemType.COSTUME, 1, 0, value3: 5001),
         [SWORD_COSTUME] = Proto(SWORD_COSTUME, EItemType.COSTUME, 3, 0, value3: 0, apply: (EApplyType.ATT_GRADE_BONUS, 7)),
         [DAGGER_COSTUME] = Proto(DAGGER_COSTUME, EItemType.COSTUME, 3, 0, value3: 1),
+        [SASH_1] = SashProto(SASH_1, 1),
+        [SASH_3] = SashProto(SASH_3, 3),
+        [SASH_4] = SashProto(SASH_4, 4),
+        // magic attack 10-14, attack 52-70, +15 of refinement; ST +12 and a negative max HP that does not pass
+        [BLADE] = new ItemData
+        {
+            Id = BLADE, Size = 1, Type = (byte)EItemType.WEAPON, WearFlags = (uint)EWearFlags.WEAPON,
+            Values = [0, 10, 14, 52, 70, 15],
+            Applies =
+            [
+                new ItemApplyData { Type = (byte)EApplyType.STR, Value = 12 },
+                new ItemApplyData { Type = (byte)EApplyType.MAX_HP, Value = unchecked((uint)-50) },
+            ],
+        },
+        // magic defence 8, defence 40, +6 of refinement (twice in the defence)
+        [PLATE] = new ItemData
+        {
+            Id = PLATE, Size = 1, Type = (byte)EItemType.ARMOR, Subtype = 0, WearFlags = (uint)EWearFlags.BODY,
+            Values = [8, 40, 0, 0, 0, 6],
+        },
     };
 
     private readonly ServiceProvider _services;
@@ -106,6 +128,25 @@ public sealed class CostumeTests : IAsyncDisposable
     }
 
     private bool CanWear(uint vnum) => _player.IsEquippable(Piece(vnum));
+
+    // the sash's own apply (max HP 1000) never counts: only what it absorbed
+    private static ItemData SashProto(uint id, int grade) => new()
+    {
+        Id = id, Size = 1, Type = (byte)EItemType.COSTUME, Subtype = (byte)EItemSubtype.COSTUME_SASH,
+        Values = [grade, 0, 0, 0, 0, 0],
+        Applies = [new ItemApplyData { Type = (byte)EApplyType.MAX_HP, Value = 1000 }],
+    };
+
+    private static ItemInstance Sash(uint vnum, int absorption, uint absorbed, params ItemAttribute[] bonuses)
+    {
+        var sash = Piece(vnum);
+        sash.Sockets[0] = absorption;
+        sash.Sockets[1] = (int)absorbed;
+        bonuses.CopyTo(sash.Attributes, 0);
+        return sash;
+    }
+
+    private int Bonus(EApplyType type) => _player.GetBonus(type);
 
     public static TheoryData<string, ELimitType, uint, bool> Limits => new()
     {
@@ -235,4 +276,109 @@ public sealed class CostumeTests : IAsyncDisposable
         _player.Inventory.RemoveEquipment(charm);
         (_player.GetPoint(EPoint.MAX_HP), _player.GetPoint(EPoint.ATTACK_GRADE)).Should().Be((hp + 302, attack + 9));
     }
+
+    [Fact]
+    public void Sash_GoesInSlot21()
+    {
+        CanWear(SASH_1).Should().BeTrue();
+        _player.Inventory.EquipmentWindow.GetWearPosition(_items, SASH_1)
+            .Should().Be(_player.Inventory.Size + 21, "the client's costume sash slot");
+        var sash = Wear(SASH_1);
+        _player.Inventory.EquipmentWindow.Sash.Should().BeSameAs(sash);
+        _player.Inventory.EquipmentWindow.GetItem(EquipmentSlot.COSTUME_SASH).Should().BeSameAs(sash);
+    }
+
+    public static TheoryData<uint, int, ushort> SashParts => new()
+    {
+        { SASH_1, 1, 1 }, { SASH_4, 18, 4 }, { SASH_4, 19, 1004 }, { SASH_4, 25, 1004 },
+    };
+
+    /// <summary>The 5th part: vnum − 85000, plus 1000 from 19 % (the bigger effect); 0 without a sash</summary>
+    [Theory]
+    [MemberData(nameof(SashParts))]
+    public void Sash_Part(uint vnum, int absorption, ushort part)
+    {
+        _player.Parts()[4].Should().Be(0);
+        var sash = Sash(vnum, absorption, 0);
+        sash.Position = (uint)_player.Inventory.EquipmentWindow.GetWearPosition(_items, vnum);
+        _player.Inventory.SetEquipment(sash, (ushort)sash.Position);
+
+        _player.Parts()[4].Should().Be(part);
+        _player.Inventory.RemoveEquipment(sash);
+        _player.Parts()[4].Should().Be(0);
+    }
+
+    /// <summary>
+    /// F2-04, by hand at 19 %: attack (70 + 15) × 0.19 = 16.15 → 16, + 1 = 17; magic attack (14 + 15) × 0.19 = 5.51
+    /// → 6, + 1 = 7; ST 12 × 0.19 = 2.28 → 2; the negative max HP of the weapon does not pass. The sash's own bonuses:
+    /// max HP 500 → 95, critical 3 → 0.57, at least 1; attack speed −4 → −0.76 + 0.5, 0 (toward zero). The sash's
+    /// proto apply (max HP 1000) does not count.
+    /// </summary>
+    [Fact]
+    public void Sash_AbsorbsAWeapon_ByHand()
+    {
+        Wear(Sash(SASH_4, 19, BLADE, new ItemAttribute((byte)EApplyType.MAX_HP, 500),
+            new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 3), new ItemAttribute((byte)EApplyType.ATTACK_SPEED, -4)));
+
+        (Bonus(EApplyType.ATT_GRADE_BONUS), Bonus(EApplyType.MAGIC_ATT_GRADE)).Should().Be((17, 7));
+        (Bonus(EApplyType.STR), Bonus(EApplyType.MAX_HP)).Should().Be((2, 95));
+        (Bonus(EApplyType.CRITICAL_PCT), Bonus(EApplyType.ATTACK_SPEED)).Should().Be((1, 0));
+        (Bonus(EApplyType.DEF_GRADE_BONUS), Bonus(EApplyType.MAGIC_DEF_GRADE)).Should().Be((0, 0));
+    }
+
+    /// <summary>
+    /// By hand at 10 % (grade 3 with no absorption written yet): defence (40 + 2 × 6) × 0.1 = 5.2 → 5, + 1 = 6; magic
+    /// defence 8 × 0.1 = 0.8 → 1, + 1 = 2
+    /// </summary>
+    [Fact]
+    public void Sash_AbsorbsABodyArmour_ByHand_GradeAbsorptionWhenSocketIsEmpty()
+    {
+        Wear(Sash(SASH_3, 0, PLATE));
+
+        (Bonus(EApplyType.DEF_GRADE_BONUS), Bonus(EApplyType.MAGIC_DEF_GRADE)).Should().Be((6, 2));
+        (Bonus(EApplyType.ATT_GRADE_BONUS), Bonus(EApplyType.MAX_HP)).Should().Be((0, 0));
+    }
+
+    /// <summary>Above 20 % (the original's 25, or a bad row) counts as 20: attack 85 × 0.2 = 17, + 1 = 18</summary>
+    [Theory]
+    [InlineData(20)]
+    [InlineData(25)]
+    [InlineData(int.MaxValue)]
+    public void Sash_AbsorptionCappedAt20(int absorption)
+    {
+        Wear(Sash(SASH_4, absorption, BLADE, new ItemAttribute((byte)EApplyType.MAX_HP, 500)));
+
+        (Bonus(EApplyType.ATT_GRADE_BONUS), Bonus(EApplyType.MAX_HP)).Should().Be((18, 100));
+    }
+
+    /// <summary>
+    /// Without an absorbed item only its own bonuses count; another absorbed item changes the bonuses at the next
+    /// recalculation, and taking it off takes them all away
+    /// </summary>
+    [Fact]
+    public void Sash_RecalculatedWithTheAbsorbedItem_AndGoneWhenTakenOff()
+    {
+        var sash = Wear(Sash(SASH_1, 10, 0, new ItemAttribute((byte)EApplyType.MAX_HP, 500)));
+        (Bonus(EApplyType.MAX_HP), Bonus(EApplyType.ATT_GRADE_BONUS)).Should().Be((50, 0));
+
+        _player.Inventory.RemoveEquipment(sash);
+        sash.Sockets[1] = BLADE;
+        Wear(sash);
+        (Bonus(EApplyType.MAX_HP), Bonus(EApplyType.ATT_GRADE_BONUS)).Should().Be((50, 10), "85 × 0.1 = 8.5 → 9, + 1");
+
+        _player.Inventory.RemoveEquipment(sash);
+        (Bonus(EApplyType.MAX_HP), Bonus(EApplyType.ATT_GRADE_BONUS), Bonus(EApplyType.STR)).Should().Be((0, 0, 0));
+    }
+
+    [Theory]
+    [InlineData(100, 19, 19)]
+    [InlineData(1, 19, 1)]
+    [InlineData(4, 10, 1)]
+    [InlineData(5, 10, 1)]
+    [InlineData(15, 10, 2)]
+    [InlineData(-5, 10, 0)]
+    [InlineData(-15, 10, -1)]
+    [InlineData(0, 10, 0)]
+    public void Sash_Share_RoundsAsTheOriginal(int value, int percent, int share) =>
+        QuantumCore.Game.PlayerUtils.Sash.Share(value, percent).Should().Be(share);
 }
