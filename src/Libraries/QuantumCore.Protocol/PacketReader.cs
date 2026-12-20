@@ -77,6 +77,28 @@ public class PacketReader : IPacketReader
 
             if (!_packetManager.TryGetPacketInfo(header, subHeader, out var packetInfo))
             {
+                if (subHeader is null && _packetManager.TryGetSkippedSize(header, out var skippedSize))
+                {
+                    // SEC-04: a packet of the original client we do not define yet. Its size is known, so the next
+                    // header is found and the connection stays. Debug only: it is legitimate traffic, not an attack
+                    try
+                    {
+                        for (var left = skippedSize - 1; left > 0; left -= buffer.Length)
+                        {
+                            await stream.ReadExactlyAsync(buffer.AsMemory(0, Math.Min(left, buffer.Length)), token);
+                        }
+                    }
+                    catch (Exception e) when (e is ObjectDisposedException or IOException)
+                    {
+                        _logger.LogDebug("Connection was closed while skipping a packet. This may be fine");
+                        break;
+                    }
+
+                    _logger.LogDebug("Skipped packet 0x{Header:X2} of the original protocol ({Size} bytes)",
+                        header, skippedSize);
+                    continue;
+                }
+
                 // Without the packet's size there is no way to find the next header: the connection ends, like
                 // the original (UNKNOWN HEADER closes the descriptor). Never the payload: it may hold a password.
                 LogUnreadable("unknown header", header, subHeader);

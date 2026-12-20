@@ -32,8 +32,10 @@ public class NetworkingTests
             .AddSingleton<IHostEnvironment>(_ => new HostingEnvironment())
             .AddKeyedSingleton<IPacketManager>(HostingOptions.MODE_GAME, (provider, _) =>
             {
+                // the server's reader: the original client's packets we do not define are skipped (SEC-04)
                 return new PacketManager(provider.GetRequiredService<ILogger<PacketManager>>(),
-                    packetTypes ?? [typeof(Attack), typeof(CharacterDead), typeof(ChatIncoming), typeof(ShopBuy)]);
+                    packetTypes ?? [typeof(Attack), typeof(CharacterDead), typeof(ChatIncoming), typeof(ShopBuy)],
+                    skippedSizes: OriginalClientPackets.Sizes);
             })
             .AddKeyedSingleton<IPacketReader, PacketReader>(HostingOptions.MODE_GAME)
             .BuildServiceProvider();
@@ -196,8 +198,73 @@ public class NetworkingTests
         var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
             .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
 
+        OriginalClientPackets.Sizes.Should().NotContainKey(0xEE);
         results.Should().BeEmpty();
         stream.Position.Should().Be(1);
+    }
+
+    public static TheoryData<byte> OriginalHeaders => [..OriginalClientPackets.Sizes.Keys.Order()];
+
+    [Theory]
+    [MemberData(nameof(OriginalHeaders))]
+    public async Task OriginalPacketWeDoNotDefine_IsSkippedBySizeAsync(byte header)
+    {
+        // SEC-04: the packet as the original client sends it, then one we define; the buffer (32) is smaller than
+        // the largest skipped packet (mark upload, 773)
+        var attack = new Attack { Unknown = [0, 0], Vid = 1_000_000, SkillMotion = (ESkill)53 };
+        var size = OriginalClientPackets.Sizes[header];
+        var bytes = new byte[size + attack.GetSize()];
+        bytes.AsSpan(0, size).Fill(0xEE);
+        bytes[0] = header;
+        attack.Serialize(bytes, size);
+
+        using var stream = new MemoryStream(bytes);
+        var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        results.Should().ContainSingle().Which.Should().BeEquivalentTo(attack);
+        stream.Position.Should().Be(bytes.Length);
+    }
+
+    [Fact]
+    public async Task OriginalPacketWeDoNotDefine_IsLoggedInDebugOnlyAsync()
+    {
+        var log = new DebugLogger<PacketReader>();
+        var services = new ServiceCollection()
+            .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().Build())
+            .AddSingleton<ILogger<PacketReader>>(log)
+            .AddKeyedSingleton<IPacketManager>(HostingOptions.MODE_GAME, (_, _) =>
+                new PacketManager(NullLogger<PacketManager>.Instance, [typeof(Attack)],
+                    skippedSizes: OriginalClientPackets.Sizes))
+            .AddKeyedSingleton<IPacketReader, PacketReader>(HostingOptions.MODE_GAME)
+            .BuildServiceProvider();
+        var reader = services.GetRequiredKeyedService<IPacketReader>(HostingOptions.MODE_GAME);
+        var bytes = new byte[OriginalClientPackets.Sizes[0x1B]]; // exchange
+        bytes[0] = 0x1B;
+
+        using var stream = new MemoryStream(bytes);
+        await reader.EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        log.Entries.Should().Contain(e => e.Level == LogLevel.Debug && e.Message.Contains("Skipped packet 0x1B"));
+        log.Entries.Should().NotContain(e => e.Level > LogLevel.Debug);
+    }
+
+    [Fact]
+    public void OriginalPackets_HoldNoHeaderTheGameServerDefines()
+    {
+        // a defined packet is read as itself; its entry is left over and should go when the packet is defined
+        var defined = ProtocolPackets.Game(EDirection.INCOMING)
+            .Select(t => (byte)t.GetProperty(nameof(IPacketSerializable.Header))!.GetValue(null)!);
+        OriginalClientPackets.Sizes.Keys.Should().NotIntersectWith(defined);
+    }
+
+    [Fact]
+    public void PacketManagerWithoutSkippedSizes_SkipsNothing()
+    {
+        // the headless client reads the server's packets: an unknown one there is a bug, not a feature we lack
+        new PacketManager(NullLogger<PacketManager>.Instance, [typeof(Attack)])
+            .TryGetSkippedSize(0x1B, out _).Should().BeFalse();
     }
 
     [Fact]
@@ -247,12 +314,13 @@ public class NetworkingTests
 
     private sealed class DebugLogger<T> : ILogger<T>
     {
-        public List<string> Messages { get; } = [];
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IEnumerable<string> Messages => Entries.Select(e => e.Message);
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+            Func<TState, Exception?, string> formatter) => Entries.Add((logLevel, formatter(state, exception)));
     }
 
     [Fact]

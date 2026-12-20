@@ -14,11 +14,15 @@ public class PacketManager : IPacketManager
     private readonly FrozenDictionary<Type, PacketInfo> _infosByType;
     private readonly bool[] _hasSubPackets = new bool[byte.MaxValue + 1];
     private readonly int[] _subHeaderOffsets = new int[byte.MaxValue + 1];
+    private readonly IReadOnlyDictionary<byte, int> _skippedSizes;
 
+    /// <param name="skippedSizes">Headers read past by size, without a type (<see cref="OriginalClientPackets"/>
+    /// on the server); none by default</param>
     public PacketManager(ILogger<PacketManager> logger, IEnumerable<Type> packetTypes,
-        Type[]? packetHandlerTypes = null)
+        Type[]? packetHandlerTypes = null, IReadOnlyDictionary<byte, int>? skippedSizes = null)
     {
         ArgumentNullException.ThrowIfNull(packetTypes);
+        _skippedSizes = skippedSizes ?? FrozenDictionary<byte, int>.Empty;
         var infos = new Dictionary<(byte Header, byte? SubHeader), PacketInfo>();
         var infosByType = new Dictionary<Type, PacketInfo>();
         foreach (var packetType in packetTypes)
@@ -88,6 +92,8 @@ public class PacketManager : IPacketManager
     {
         return _subHeaderOffsets[header];
     }
+
+    public bool TryGetSkippedSize(in byte header, out int size) => _skippedSizes.TryGetValue(header, out size);
 
     private static (byte Header, byte? SubHeader) GetHeaders(Type packetType)
     {

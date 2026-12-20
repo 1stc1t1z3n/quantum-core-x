@@ -255,6 +255,10 @@ public sealed class HeadlessClient : IAsyncDisposable
         await Game.SendAsync(packet, cancellationToken);
     }
 
+    /// <inheritdoc cref="PacketConnection.SendRawAsync"/>
+    internal Task SendRawAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default) =>
+        Game.SendRawAsync(bytes, cancellationToken);
+
     /// <inheritdoc cref="PacketConnection.WaitForAsync{T}"/>
     public Task<T> WaitForAsync<T>(Func<T, bool>? predicate, TimeSpan timeout,
         CancellationToken cancellationToken = default)
