@@ -1,5 +1,8 @@
 using AwesomeAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Extensions;
@@ -219,6 +222,24 @@ public class ChatFloodTests
 
         Received(world).Should().Be(Defaults.WhispersPerBurst);
         world.Connections[0].Closed.Should().BeFalse("dropped, not closed");
+    }
+
+    /// <summary>#184 review: an invalid whisper limit stops the start</summary>
+    [Theory]
+    [InlineData("Game:Chat:WhispersPerBurst", "-1")]
+    [InlineData("Game:Chat:WhisperBurstSeconds", "0")]
+    [InlineData("Game:Chat:WhisperFloodAction", "2")]
+    public async Task InvalidWhisperLimit_TheStartFailsAsync(string key, string value)
+    {
+        var config = new ReloadableConfiguration();
+        config.Change(key, value);
+        await using var services = new ServiceCollection().AddSingleton<IConfiguration>(config.Root).AddLogging()
+            .AddGameOptions().BuildServiceProvider();
+
+        var start = async () => await services.GetRequiredService<IAsyncStartupValidator>()
+            .ValidateAsync(TestContext.Current.CancellationToken);
+
+        await start.Should().ThrowAsync<OptionsValidationException>().WithMessage("*Game:Chat:WhispersPerBurst*");
     }
 
     /// <summary>Rule 5: the check runs on every whisper, passed or dropped</summary>

@@ -11,7 +11,8 @@ public static class ServiceExtensions
     {
         services.AddPacketProvider<AuthPacketLocationProvider>(HostingOptions.MODE_AUTH);
         services.AddOptions<HostingOptions>(HostingOptions.MODE_AUTH).BindConfiguration("Hosting")
-            .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError).ValidateOnStart();
+            .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError)
+            .Validate(o => o.MinClientVersionIsValid, HostingOptions.MinClientVersionError).ValidateOnStart();
         services.AddAuthDatabase();
         services.AddQuantumCoreCaching();
         services.Scan(scan =>
