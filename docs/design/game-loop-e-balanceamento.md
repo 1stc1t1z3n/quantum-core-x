@@ -38,11 +38,14 @@ python -I tools/analysis/balance_original.py --ulthar <recursos>/ulthar-sf-v2/ex
    - **Nível máximo no lançamento: 99.**
    - **Sash: teto de absorção de 20 % no lançamento**, aplicado no servidor (regra 3, F2-04).
 
-   **Recomendação ainda por decidir:** XP ×2,5 do 1 ao 69 e ×2 do 70 ao 98 (~163 h até ao 75,
-   ~1 300 h de jogo dedicado até ao 99); ouro e drops a ×1 até haver telemetria. Métricas de entrada
-   e saída de yang e de itens por fonte desde o primeiro dia do beta.
+   - **Taxa de XP de lançamento: ×2,5 do 1 ao 69 e ×2 do 70 ao 98** ("Sim, aceito a taxa de XP",
+     2026-12-20): ~163 h até ao 75 e ~1 300 h de jogo dedicado até ao 99. Fica no perfil de
+     lançamento do `Game:Rates` (BAL-01); o default do código continua ×1.
 
-Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-11).
+   **Recomendação:** ouro e drops a ×1 até haver telemetria. Métricas de entrada e saída de yang e
+   de itens por fonte desde o primeiro dia do beta.
+
+Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-12).
 
 ---
 
@@ -179,7 +182,7 @@ O ROADMAP pede progressão clássica, mas o público alvo (lusófonos, comunidad
 com servidores privados que se vendem pela qualidade de vida) não vai dar 2 650 h ao 99. Proponho
 estas metas para o jogador dedicado (~4 h por dia):
 
-| Marco | Meta | Original ×1 (modelo) | Com a proposta (secção 5.1) |
+| Marco | Meta | Original ×1 (modelo) | Com a taxa decidida (secção 5.1) |
 |---|---:|---:|---:|
 | 30 (fim do tutorial e das primeiras quests) | 5–10 h | 18 h | ~7 h |
 | 75 (PvP médio, grutas) | 150–200 h (~6 semanas) | 374 h | ~163 h |
@@ -454,8 +457,8 @@ Para lá chegar, quando os sistemas forem implementados:
 
 | Taxa | Original | Proposta | Razão |
 |---|---|---|---|
-| XP, níveis 1–69 | ×1 | **×2,5** (recomendação, por decidir) | 75 em ~163 h (meta 150–200 h); compensa o buraco de conteúdo do 70–78 |
-| XP, níveis 70–98 | ×1 | **×2** (recomendação, por decidir) | Põe o 99 em ~1 299 h de jogo dedicado (meta: menos de 1 300 h) |
+| XP, níveis 1–69 | ×1 | **×2,5: decisão aceite pelo dono a 2026-12-20** ("Sim, aceito a taxa de XP") | 75 em ~163 h (meta 150–200 h); compensa o buraco de conteúdo do 70–78 |
+| XP, níveis 70–98 | ×1 | **×2: decisão aceite pelo dono a 2026-12-20** | Põe o 99 em ~1 299 h de jogo dedicado (meta: menos de 1 300 h) |
 | Nível máximo | 120 (Ulthar) | **99 no lançamento: decisão aceite pelo dono a 2026-12-20** ("Sim, aceito nível 99 e teto de 20% na sash"); 105 só com conteúdo novo | Não há mobs acima do 100; o 99–120 custa 50 mil milhões de XP e não tem onde ser ganho |
 | Absorção da sash | até 25 % | **20 %: decisão aceite pelo dono a 2026-12-20**, aplicada no servidor | Corta o maior salto de poder do PvP (secção 4.4) e baixa o custo de ~40 M para ~24 M de yang |
 | Teto de XP por morte | 1/10 do nível | **1/10 do nível** | Corta o "power leveling" em mobs muito acima, sem efeito na caça normal |
@@ -534,7 +537,7 @@ Ids provisórios (BAL-xx). O `producer` atribui os definitivos e a sprint.
 
 | ID | Título | Dono | Est. | Critério de aceitação |
 |---|---|---|---|---|
-| BAL-01 | Taxas do servidor configuráveis (`Game:Rates`: `Exp`, `ExpFrom90`, `GoldDrop`, `GoldAmount`, `Item`, em %, 100 por omissão, documentadas em `game.md`) e correção de `GetMobItemRate` (100 sem premium; contas em `long`, sem transbordo); tabelas `Game:Drops:Delta` com valores por omissão para não indexar −1 | gameplay-engineer | S | Testes: com delta 85 e 100 a probabilidade de drop é a da fórmula (sem transbordo); premium não reduz a taxa; sem `Delta` configurado a morte não lança; `Rates:Exp = 300` triplica o XP de uma morte |
+| BAL-01 | Taxas do servidor configuráveis (`Game:Rates`, em %, documentadas em `game.md`): XP **por faixa de nível** (lista de pares nível inicial → taxa, por exemplo `Exp: [{From: 1, Rate: 250}, {From: 70, Rate: 200}]`), `GoldDrop`, `GoldAmount` e `Item`. O default do código é 100 (×1) em tudo; o perfil de lançamento (`appsettings` do `Game`) leva a taxa de XP decidida a 2026-12-20 (×2,5 do 1 ao 69, ×2 do 70 ao 98). Junta-se a correção de `GetMobItemRate` (100 sem premium; contas em `long`, sem transbordo); tabelas `Game:Drops:Delta` com valores por omissão para não indexar −1 | gameplay-engineer | S | Testes: com delta 85 e 100 a probabilidade de drop é a da fórmula (sem transbordo); premium não reduz a taxa; sem `Delta` configurado a morte não lança; sem configuração o XP de uma morte é o do ×1; com o perfil de lançamento, uma morte no nível 69 dá ×2,5 e no 70 dá ×2 (o teto de 1/10 do nível aplica-se depois da taxa) |
 | BAL-02 | Ouro dos monstros como o original: probabilidade por rank × diferença de nível × taxa, quantidade entre `GOLD_MIN` e `GOLD_MAX`, montes de chefe, 1 % de ×10; ouro sem dono, como já está no `AddGroundItem`. Depende do BAL-01 | gameplay-engineer | S | Testes por tabela (rank, diferença de nível) com aleatório fixo; 10 000 mortes de um peão do mesmo nível dão 20 % ± 1 % de drops de ouro e a média de quantidade certa; cenário E2E: matar mobs faz cair yang que se apanha |
 | BAL-03 | Venda a NPC como o original: preço da loja × quantidade (ou quantidade ÷ preço nos itens contados à unidade), ÷ 5, − 3 % | gameplay-engineer | S | Testes: vender uma arma de preço 1 000 dá 194; vender uma pilha de 200 paga as 200; o caminho do S1-42 (falha da BD) continua verde |
 | BAL-04 | XP como o original: tabela normal vs chefe, teto de 1/10 do nível, pontos de estado só até ao 90, penalização de XP ao morrer, 0 em PvP consentido | gameplay-engineer | S | Testes por tabela: −10 níveis dá 50 % num mob normal e 30 % num chefe; uma morte nunca dá mais de 1/10 do nível; no nível 91 não há pontos novos; morrer em `/pvp` não tira XP |
@@ -543,8 +546,9 @@ Ids provisórios (BAL-xx). O `producer` atribui os definitivos e a sprint.
 | BAL-07 | Telemetria da economia (tabela da secção 5.4) no `GameServer.Meter`, sem alocações no tick, e alertas de inflação e de concentração | devops-sre (com gameplay-engineer) | M | As métricas aparecem no Prometheus/Aspire; um benchmark do tick com as métricas não regride mais de 5 %; teste: comprar, vender e apanhar ouro mexe nos contadores certos; os alertas estão documentados |
 | BAL-08 | Extrair os dados em falta do Ulthar v2 para a pasta de recursos (fora do repo): tabelas `shop`, `shop_item`, `refine_proto` e `skill_proto` do dump MySQL (parte 002) e os ficheiros de drop do servidor da VM, se lá estiverem cheios | persistence-engineer | S | Ficheiros em `quantum-core-x-recursos/ulthar-sf-v2/extracted/db/` com nota no `README` dos recursos; nada no repo; o script de análise passa a ler a `refine_proto` e a `shop` e o estudo é atualizado com os custos de refinação e das poções |
 | BAL-09 | Tabela de drops própria (escrita por nós, não copiada): livros, pedra da alma, pergaminhos, materiais por mapa e pedras dos metins do 75 ao 105, com as metas da secção 5.2, nos formatos que o `DropProvider` lê. Depende do BAL-01 | balance-designer (com gameplay-engineer) | M | Os ficheiros carregam sem avisos; uma simulação de 100 000 mortes por faixa (script ou teste) fica a ±10 % das metas por hora; nenhuma linha copiada do original |
-| BAL-10 | `exp.csv` do servidor para o lançamento: 99 níveis com a curva do original (os números são uma curva de jogo, mas ficam gerados por fórmula nossa que a aproxima a ±2 % por faixa) e as taxas da secção 5.1 por configuração. Nível máximo 99 decidido pelo dono a 2026-12-20 (registar no ROADMAP); as taxas de XP ficam por decidir | balance-designer (com game-designer) | S | `exp.csv` com 99 linhas gerado por script em `tools/analysis/`; o total por faixa fica a ±2 % da tabela da secção 2.1; com as taxas, o modelo dá 75/90/99 dentro das metas da secção 2.3 |
+| BAL-10 | `exp.csv` do servidor para o lançamento: 99 níveis com a curva do original (os números são uma curva de jogo, mas ficam gerados por fórmula nossa que a aproxima a ±2 % por faixa) e as taxas da secção 5.1 por configuração. Nível máximo 99 e taxa de XP decididos pelo dono a 2026-12-20 (registar no ROADMAP) | balance-designer (com game-designer) | S | `exp.csv` com 99 linhas gerado por script em `tools/analysis/`; o total por faixa fica a ±2 % da tabela da secção 2.1; com as taxas, o modelo dá 75/90/99 dentro das metas da secção 2.3 |
 
+| BAL-12 | Buraco de conteúdo do 70–78 (secção 2.2): as aranhas 2 (mobs de nível ~64) ficam abaixo do jogador e as grutas do Exílio 1 (~85) ainda 8 ou mais níveis acima; a faixa 71–80 leva 456 h contra 110 h na 61–70. Um mapa ou uma dungeon à volta do nível 75 (mobs de 72 a 78), com spec do `game-designer` e missões do `quest-designer` | game-designer (com quest-designer e balance-designer) | M | Spec com mapa ou dungeon, mobs e níveis; com os spawns propostos, o modelo do script dá à faixa 71–80 no máximo 1,5 vezes as horas da faixa 61–70 (hoje 4,1 vezes) |
 | BAL-11 | Teto da sash no F2-04: absorção máxima de 20 % (decisão do dono, 2026-12-20) aplicada **no servidor** (regra 3): na criação do grau 4, na combinação (sem melhorias acima de 20 %) e ao carregar o item (um socket com mais de 20 % passa a 20 %, com aviso no log). O valor fica em configuração (`Game:Sash:MaxAbsorption`, 20 por omissão). Entra no critério do F2-04 | gameplay-engineer (com game-designer) | S | Testes: o grau 4 criado nunca passa de 20 %; combinar uma sash de 20 % é recusado sem cobrar yang; um item com 25 % na BD carrega a 20 %; o client recebe o valor com teto; cenário E2E da sash com a combinação a parar nos 20 % |
 
 **Notas para o `game-designer`** (decisões de 2026-12-20, palavras do dono: "Sim, aceito nível 99
@@ -554,8 +558,9 @@ e teto de 20% na sash"):
 - Sash: a spec do F2-04 (`sistemas-do-client.md`, §2) tem de passar a dizer que a absorção máxima é
   20 % e que o servidor aplica o teto (não o client), como no BAL-11. A tabela da combinação no grau 4
   passa a "aleatório entre atual + 1 e mín(atual + 5, 20)".
-- As taxas de XP (×2,5 até ao 69 e ×2 a seguir) continuam a ser uma recomendação: o dono decide
-  depois de ver os números refeitos.
+- Taxa de XP de lançamento aceite pelo dono a 2026-12-20 ("Sim, aceito a taxa de XP"): ×2,5 do 1 ao
+  69 e ×2 do 70 ao 98, no perfil de lançamento do `Game:Rates` (BAL-01).
+- O buraco de conteúdo do 70–78 está no BAL-12 (mapa ou dungeon à volta do nível 75).
 
 ### Dependências e ordem
 
@@ -567,6 +572,7 @@ BAL-04 ─ BAL-05
 BAL-06 (com S1-39) ─ F2-03 elementos ─ F2-04 sash (com BAL-11)
 BAL-08 ─ atualização deste estudo (refinação, lojas)
 BAL-10 (antes do beta fechado)
+BAL-12 (mapa ou dungeon do ~75, antes do beta aberto)
 ```
 
 ## Anexo: limites deste estudo
