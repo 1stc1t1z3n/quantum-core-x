@@ -215,10 +215,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly int _speedHackBonus;
     private readonly ComboSpeeds? _comboSpeeds;
 
+    // the original's m_dwFlyTargetID: the target of the next arrow (FlyTargeting, then Shoot)
+    private uint _flyTarget;
+
     // S2-04, the original's m_kAttackLog: the last target hit and when (ms of the server clock)
     private uint _attackLogVid;
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
+    private ServerTimestamp? _alignmentMinuteStart; // the minute of play the alignment has not counted yet
 
     // S2-10: on the tick only (since #160 the chat and whisper handlers run there, one packet after the other)
     private readonly ChatOptions _chat;
@@ -268,8 +272,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>
     /// Tick only: the logout (World.DespawnPlayerAsync) began. This entity never enters the world again (a new login
     /// makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no connection.
+    /// Volatile: WarpAsync reads it between its awaits, off the tick.
     /// </summary>
-    internal bool LeftTheGame { get; set; }
+    internal bool LeftTheGame { get => _leftTheGame; set => _leftTheGame = value; }
+    private volatile bool _leftTheGame;
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -660,10 +666,45 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var dealt = base.Damage(attacker, damageType, damage);
         if (!wasDead && Dead && attacker is IPlayerEntity killer)
         {
-            _pvp.Died(this, killer);
+            PunishMurder(killer, duel: _pvp.Died(this, killer));
         }
 
         return dealt;
+    }
+
+    /// <summary>
+    /// The original's CHARACTER::Dead for a player killed by a player: killing one of the same empire outside a
+    /// duel, who has no negative alignment, costs 20000, unless the roll spares it (32 %, or 19 % for a killer
+    /// with a negative alignment). In a party, the members near the killer (him included) share it.
+    /// </summary>
+    // ponytail: no guild war, arena, three-way war nor killer mode yet; each of them makes a death no murder
+    internal void PunishMurder(IPlayerEntity killer, bool duel)
+    {
+        if (!AlignmentRules.IsMurder(killer.Empire == Empire, duel, Alignment)) return;
+        if (AlignmentRules.Spared(RollInclusive(1, 100), killer.Alignment))
+        {
+            killer.SendChatInfo("Luck was with you: your rank did not fall.");
+            return;
+        }
+
+        var near = new List<IPlayerEntity>();
+        foreach (var member in killer.Party?.Members ?? [])
+        {
+            var online = _world.GetPlayerByPid(member.Id);
+            if (online is null || online.Map != killer.Map) continue;
+            if (MathUtils.DistanceApprox(online.PositionX - killer.PositionX, online.PositionY - killer.PositionY)
+                >= AlignmentRules.PartyRange) continue;
+            near.Add(online);
+        }
+
+        if (near.Count == 0)
+        {
+            killer.AddAlignment(AlignmentRules.MurderPenalty);
+            return;
+        }
+
+        var share = AlignmentRules.PartyShare(near.Count);
+        foreach (var member in near) member.AddAlignment(share);
     }
 
     public async Task ReloadPermissionsAsync()
@@ -704,6 +745,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (QueuesForTheTick && !_simulation!.IsCurrent)
         {
             _simulation.Posted.Enqueue(() => Warp(x, y));
+            return;
+        }
+
+        if (LeftTheGame)
+        {
+            // S1-135: the close ran first (this was posted to the tick): the player was saved and left the world
+            LogWarpDropped();
             return;
         }
 
@@ -758,9 +806,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpAsync(Warp packet)
     {
+        // S1-135: a close may run between the awaits here, or before this (Warp yields first). As in the original,
+        // where a character without its connection cannot warp: once the player left the world (the close saved it)
+        // no session key for a reconnect and no second snapshot. The close after a Warp the client got is the
+        // normal case and keeps the key (GameConnection.EndSessionAsync)
+        if (LeftTheGame)
+        {
+            LogWarpDropped();
+            return;
+        }
+
         await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
         // in the snapshot below: the destination core reads it from the database
         await CalculatePlayedTimeAsync();
+        if (await DroppedAfterTheKeyAsync()) return;
+
         // The destination core reads this player from the database as soon as the client reconnects: commit
         // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
         // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
@@ -770,11 +830,29 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             // not on the caller's context: Warp blocks it until this completes
             await _writeBehind.FlushAsync().ConfigureAwait(false);
+            // the longest await here: a close meanwhile leaves the session ending in 30 s (WarpPending), not gone
+            if (await DroppedAfterTheKeyAsync()) return;
         }
 
         Connection.Send(packet);
         await _world.DespawnPlayerAsync(this);
     }
+
+    /// <summary>
+    /// Closed after the key was issued: the client never gets the Warp, so nobody may log in with that key.
+    /// ponytail: no test pauses WarpAsync between its awaits (the E2E covers the check in Warp(x, y) only); add a
+    /// seam in the cache or the write-behind if this regresses.
+    /// </summary>
+    private async Task<bool> DroppedAfterTheKeyAsync()
+    {
+        if (!LeftTheGame) return false;
+        await _cacheManager.Server.DelAsync($"token:{Connection.SessionKey}");
+        LogWarpDropped();
+        return true;
+    }
+
+    private void LogWarpDropped() =>
+        _logger.LogInformation("Warp of {Name} dropped: the player already left the world", Name);
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
 
@@ -1104,6 +1182,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var reach = MeleeReach(victim);
         if (distance <= reach) return true;
 
+        OutOfReach(victim, distance, reach);
+        return false;
+    }
+
+    /// <summary>
+    /// A hit, an arrow or a skill refused for the distance: logged, and past <paramref name="reach"/> (the farthest
+    /// accepted) by more than <see cref="BattleOptions.AttackAbuseMargin"/> it counts on the movement's abuse
+    /// counter (<see cref="BattleOptions.RefusedAttacksToKick"/>)
+    /// </summary>
+    private void OutOfReach(IEntity victim, long distance, long reach)
+    {
         if (_logger.IsEnabled(LogLevel.Debug))
         {
             _logger.LogDebug("Attack of {Name} on {Vid} refused: {Distance} units away, reach {Reach}", Name,
@@ -1116,8 +1205,168 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             _logger.LogWarning("Closing the connection of {Name}: attacks out of reach too often", Name);
             CloseConnection();
         }
+    }
 
+    /// <summary>The original's DISTANCE_SQRT, which the bow and the skills use (the melee hit uses DISTANCE_APPROX)</summary>
+    private int DistanceTo(IEntity other)
+    {
+        double dx = other.PositionX - PositionX, dy = other.PositionY - PositionY;
+        return (int)Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>
+    /// The farthest an arrow does damage, as the original's CalcArrowDamage: it loses 5 % for every metre (100 units)
+    /// past 5 m plus the bow distance bonus, so nothing is left from 25 m plus the bonus on
+    /// </summary>
+    internal static int BowReach(int bowDistance) => (25 + bowDistance) * 100 - 1;
+
+    /// <summary>
+    /// S2-04: false if <paramref name="target"/> is too far for <paramref name="skill"/>, as the original's
+    /// ComputeSkill: its TargetRange + 50 (0: any distance). Refused before the cost is paid; past the margin it
+    /// counts on the abuse counter, as a hit out of reach.
+    /// </summary>
+    internal bool AcceptSkillTarget(SkillData skill, IEntity target)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        ArgumentNullException.ThrowIfNull(target);
+        if (skill.TargetRange <= 0) return true;
+        var distance = DistanceTo(target);
+        var reach = skill.TargetRange + 49L; // the original refuses from TargetRange + 50 on
+        if (distance <= reach) return true;
+
+        OutOfReach(target, distance, reach);
         return false;
+    }
+
+    /// <summary>
+    /// The arrow's target, as the original's CHARACTER::FlyTarget: shown to the players around (not the shooter, who
+    /// draws it already). Only <see cref="FlyTargeting"/> sets the target of the next <see cref="Shoot"/>.
+    /// </summary>
+    internal void FlyTarget(uint targetVid, int x, int y, bool add)
+    {
+        var target = targetVid == 0 ? null : Map?.GetEntity(targetVid);
+        if (target is not null)
+        {
+            (x, y) = (target.PositionX, target.PositionY);
+            // ponytail: the original keeps AddFlyTargeting's targets for the skills that shoot at several (arrow
+            // shower); skill damage is not computed on the server yet, so they are only shown
+            if (!add) _flyTarget = targetVid;
+        }
+
+        var shown = target?.Vid ?? 0;
+        foreach (var nearby in NearbyEntities)
+        {
+            if (nearby is not IPlayerEntity player || player == this) continue;
+            if (add)
+            {
+                player.Connection.Send(new AddProjectilePacket { Shooter = Vid, Target = shown, TargetX = x, TargetY = y });
+            }
+            else
+            {
+                player.Connection.Send(new ProjectilePacket { Shooter = Vid, Target = shown, TargetX = x, TargetY = y });
+            }
+        }
+    }
+
+    /// <summary>
+    /// The arrow at the target set by <see cref="FlyTarget"/>, as the original's CHARACTER::Shoot (type 0): only a
+    /// ninja with a bow and arrows worn; one arrow spent from the worn stack; the branch that is not the archer's pays
+    /// 5 SP. The damage is the original's CalcArrowDamage less the resistance to bows. Refused, with nothing spent,
+    /// when the target is out of the bow's reach (<see cref="BowReach"/>, counted as a hit out of reach) or hit too
+    /// soon (<see cref="IsSpeedHack"/>), where the original spent the arrow for no damage. No allocation but the
+    /// packets (rule 5).
+    /// </summary>
+    internal void Shoot(byte type, PvpManager pvp)
+    {
+        var vid = _flyTarget;
+        _flyTarget = 0;
+        // ponytail: type > 0 is a skill's shot (fire arrow, arrow shower...); skill damage is not computed on the
+        // server yet, as for every other skill
+        if (type != 0 || vid == 0 || CannotUseSkills || Job != EPlayerClass.NINJA) return;
+
+        var victim = Map?.GetEntity(vid);
+        if (victim is null || victim == this || victim.Dead) return;
+        if (this.PositionIsAttr(EMapAttributes.NON_PVP) || victim.PositionIsAttr(EMapAttributes.NON_PVP)) return;
+        if (victim is IPlayerEntity other && !pvp.CanAttack(this, other)) return;
+
+        var equipment = Inventory.EquipmentWindow;
+        var arrows = equipment.GetItem(EquipmentSlot.ARROW);
+        var bow = equipment.Weapon is { } weapon ? _itemManager.GetItem(weapon.ItemId) : null;
+        var arrow = arrows is null ? null : _itemManager.GetItem(arrows.ItemId);
+        if (arrows is not { Count: > 0 } || bow is null || !bow.IsType(EItemType.WEAPON) ||
+            bow.Subtype != (byte)EWeaponType.BOW || arrow is null || !arrow.IsType(EItemType.WEAPON) ||
+            arrow.Subtype != (byte)EWeaponType.ARROW)
+        {
+            return;
+        }
+
+        var distance = DistanceTo(victim);
+        var reach = BowReach(GetBonus(EApplyType.BOW_DISTANCE));
+        if (distance > reach)
+        {
+            OutOfReach(victim, distance, reach);
+            return;
+        }
+
+        if (IsSpeedHack(victim)) return;
+
+        if (Player.SkillGroup == ESkillGroup.BRANCH_A)
+        {
+            if (Mana < 5) return;
+            Mana -= 5;
+            this.SendPoints();
+        }
+
+        var damage = ArrowDamage(victim, bow, arrow, distance);
+        UseArrow(arrows);
+        damage = (int)(damage * (100 - (long)victim.GetPoint(EPoint.RESIST_BOW)) / 100);
+
+        // the original's Damage: a hit from afar can be dodged
+        var dodge = victim.GetPoint(EPoint.DODGE);
+        if (dodge > 0 && RollInclusive(1, 100) <= dodge) damage = 0;
+        victim.Damage(this, EDamageType.NORMAL_RANGE, Math.Max(0, damage));
+    }
+
+    /// <summary>
+    /// The original's CalcArrowDamage at <paramref name="distance"/>. As the original, the victim's defence grows with
+    /// the attacker's defence bonus (the melee hit uses the victim's), and nothing is added for a party: no party
+    /// attack bonus yet.
+    /// </summary>
+    internal int ArrowDamage(IEntity victim, ItemData bow, ItemData arrow, int distance)
+    {
+        var gap = distance / 100 - 5 - GetBonus(EApplyType.BOW_DISTANCE);
+        var percent = Math.Min(100, 100 - gap * 5);
+        if (percent <= 0) return 0;
+
+        var level = (int)GetPoint(EPoint.LEVEL);
+        var damage = RollInclusive(bow.Values[3], bow.Values[4]) * 2 + arrow.Values[3];
+        var attack = (int)GetPoint(EPoint.ATTACK_GRADE) + damage - level * 2;
+        attack = (int)(attack * AttackRating(victim)) + level * 2;
+        attack += bow.Values[5] * 2;
+        attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
+        attack = CalculateAttackBonus(victim, attack);
+
+        var defence = (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + GetPoint(EPoint.DEFENCE_BONUS)) / 100);
+        return Math.Max(0, attack - defence) * percent / 100;
+    }
+
+    /// <summary>
+    /// One arrow less in the worn stack, as the original's UseArrow; the last one leaves the body. Written behind,
+    /// no I/O on the tick.
+    /// </summary>
+    // ponytail: the original then wears the next stack of the same arrows from the inventory; here the player does
+    private void UseArrow(ItemInstance arrows)
+    {
+        if (--arrows.Count > 0)
+        {
+            _writeBehind?.SaveItem(arrows);
+            this.SendItem(arrows);
+            return;
+        }
+
+        _writeBehind?.DeleteItem(arrows.Id, Player.Id);
+        RemoveItem(arrows);
+        this.SendRemoveItem(arrows.Window, (ushort)arrows.Position);
     }
 
     /// <summary>
@@ -1484,6 +1733,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SavePlayerSnapshot();
         }
 
+        // the original counts the whole minutes at each save, with the position at that moment; here each whole
+        // minute on the tick, the rest carried to the next
+        _alignmentMinuteStart ??= ctx.Timestamp;
+        var minutes = (int)ctx.ElapsedSince(_alignmentMinuteStart.Value).TotalMinutes;
+        if (minutes > 0)
+        {
+            _alignmentMinuteStart = ctx.Clock.Advance(_alignmentMinuteStart.Value, TimeSpan.FromMinutes(minutes));
+            AddAlignment(AlignmentRules.PlayTime(minutes, Alignment,
+                HasUniqueItemEquipped(AlignmentRules.FasterByTimeItem), this.PositionIsAttr(EMapAttributes.NON_PVP)));
+        }
+
         RemoveExpired();
         if (ctx.ElapsedSince(_lastExpiryCheck) >= ExpiryCheckInterval)
         {
@@ -1694,6 +1954,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var item = _itemManager.GetItem(weapon.ItemId);
         if (item is null) return 0;
         return item.Values[5];
+    }
+
+    public int Alignment => Player.Alignment;
+
+    public void AddAlignment(int amount)
+    {
+        var before = Player.Alignment;
+        Player.Alignment = AlignmentRules.Clamp((long)before + amount);
+        if (before / 10 != Player.Alignment / 10)
+        {
+            this.SendCharacterUpdate();
+        }
     }
 
     public override void AddPoint(EPoint point, int value)
