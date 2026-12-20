@@ -262,6 +262,13 @@ public class CommandTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        // Disposing the write-behind does not drain it nor wait for its consumer (as if the process died), so a
+        // batch still being written kept commands.db open and the next test could not delete it: drain it first
+        if (_services.GetService<WriteBehindQueue>() is { } writeBehind)
+        {
+            await writeBehind.StopAsync(TestContext.Current.CancellationToken);
+        }
+
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
         await _services.DisposeAsync();
@@ -1054,6 +1061,27 @@ public class CommandTests : IAsyncLifetime
         _player.Skills.SkillUp(ESkill.SHOCKWAVE);
 
         (_player.Skills[ESkill.SHOCKWAVE]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Theory]
+    [InlineData(ESkillGroup.UNKNOWN, ESkillLevel.UNLEARNED)]
+    [InlineData(ESkillGroup.BRANCH_A, ESkillLevel.NORMAL01)]
+    public void SkillUp_HorseSkillByQuest_OnlyWithSkillGroup(ESkillGroup skillGroup, ESkillLevel expected)
+    {
+        // horse skills (type 5) skip the group in the original's IsLearnableSkill, but SkillLevelUp still needs one;
+        // by quest, so no horse skill point is needed
+        _skillManager.GetSkill(ESkill.HORSE_CHARGE).Returns(new SkillData
+        {
+            Id = ESkill.HORSE_CHARGE, Type = ESkillCategoryType.HORSE_SKILLS, Flags = ESkillFlags.ATTACK
+        });
+        _player.SetPoint(EPoint.LEVEL, 10);
+        _player.Player.PlayerClass = 0;
+        if (skillGroup == ESkillGroup.UNKNOWN) _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        else _player.Skills.SetSkillGroup(skillGroup);
+
+        _player.Skills.SkillUp(ESkill.HORSE_CHARGE, ESkillLevelMethod.QUEST);
+
+        (_player.Skills[ESkill.HORSE_CHARGE]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(expected);
     }
 
     [Fact]
