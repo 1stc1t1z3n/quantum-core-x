@@ -9,26 +9,33 @@ namespace QuantumCore.Caching;
 /// <summary>
 /// Redis/Valkey store on StackExchange.Redis. Values are JSON with the System.Text.Json defaults and lists use LPUSH,
 /// exactly what the BeetleX.Redis client this replaced wrote, so servers on the old and the new client can share
-/// one cache during a rolling update.
+/// one cache during a rolling update. The stores of a process share one multiplexer (<see cref="Connect"/>), as
+/// StackExchange.Redis recommends: each multiplexer opens two connections (commands and pub/sub).
 /// </summary>
-public sealed class RedisStore : IRedisStore, IDisposable
+public sealed class RedisStore : IRedisStore
 {
-    private readonly ConnectionMultiplexer _connection;
+    private readonly IConnectionMultiplexer _connection;
     private readonly IDatabase _db;
 
-    public RedisStore(CacheStoreType db, ILogger logger, CacheOptions options)
+    /// <param name="connection">Shared, owned by the caller (the DI container disposes it)</param>
+    public RedisStore(CacheStoreType db, ILogger logger, IConnectionMultiplexer connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        logger.LogInformation("Initialize {Store} Cache Store", db.AsString(EnumFormat.EnumMemberValue));
+        _connection = connection;
+        _db = connection.GetDatabase((int)db);
+    }
+
+    public static ConnectionMultiplexer Connect(CacheOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        logger.LogInformation("Initialize {Store} Cache Store", db.AsString(EnumFormat.EnumMemberValue));
-        _connection = ConnectionMultiplexer.Connect(new ConfigurationOptions
+        return ConnectionMultiplexer.Connect(new ConfigurationOptions
         {
             EndPoints = { { options.Host, options.Port } },
             Password = options.Password,
-            DefaultDatabase = (int)db,
             AbortOnConnectFail = false, // like before: start without the cache and connect once it is up
             AllowAdmin = true, // FLUSHALL
         });
-        _db = _connection.GetDatabase();
     }
 
     internal static RedisValue Serialize<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value);
@@ -94,9 +101,4 @@ public sealed class RedisStore : IRedisStore, IDisposable
 
     public async ValueTask<long> DelIfEqualsAsync(string key, object value) =>
         (long)await _db.ScriptEvaluateAsync(DEL_IF_EQUALS, [key], [Serialize(value)]);
-
-    public void Dispose()
-    {
-        _connection.Dispose();
-    }
 }
