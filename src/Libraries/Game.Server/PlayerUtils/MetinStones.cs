@@ -45,7 +45,8 @@ internal static class MetinStones
         if (targetProto.IsType(EItemType.ARMOR))
         {
             // only the body armour, and only stones made for it
-            if (!stoneWear.HasFlag(EWearFlags.BODY) || !((EWearFlags)targetProto.WearFlags).HasFlag(EWearFlags.BODY))
+            if ((stoneWear & EWearFlags.BODY) != EWearFlags.BODY ||
+                ((EWearFlags)targetProto.WearFlags & EWearFlags.BODY) != EWearFlags.BODY)
             {
                 refusal = "This stone cannot be put in this armour.";
                 return null;
@@ -53,7 +54,7 @@ internal static class MetinStones
         }
         else if (targetProto.IsType(EItemType.WEAPON))
         {
-            if (!stoneWear.HasFlag(EWearFlags.WEAPON))
+            if ((stoneWear & EWearFlags.WEAPON) != EWearFlags.WEAPON)
             {
                 refusal = "This stone cannot be put in a weapon.";
                 return null;

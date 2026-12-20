@@ -26,7 +26,7 @@ public static class ProtocolPackets
     public static Type[] Game(EDirection direction) => Select(direction, GAME);
 
     private static Type[] Select(EDirection direction, string server) =>
-        All.Where(x => x.GetCustomAttribute<PacketAttribute>()!.Direction.HasFlag(direction) &&
+        All.Where(x => (x.GetCustomAttribute<PacketAttribute>()!.Direction & direction) == direction &&
                        (In(x, server) || In(x, BOTH)))
             .ToArray();
 

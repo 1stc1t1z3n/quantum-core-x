@@ -258,23 +258,23 @@ public class Equipment : IEquipment
         switch ((EquipmentSlot)(position - _offset))
         {
             case EquipmentSlot.BODY:
-                return wearFlags.HasFlag(EWearFlags.BODY);
+                return (wearFlags & EWearFlags.BODY) == EWearFlags.BODY;
             case EquipmentSlot.HEAD:
-                return wearFlags.HasFlag(EWearFlags.HEAD);
+                return (wearFlags & EWearFlags.HEAD) == EWearFlags.HEAD;
             case EquipmentSlot.SHOES:
-                return wearFlags.HasFlag(EWearFlags.SHOES);
+                return (wearFlags & EWearFlags.SHOES) == EWearFlags.SHOES;
             case EquipmentSlot.BRACELET:
-                return wearFlags.HasFlag(EWearFlags.BRACELET);
+                return (wearFlags & EWearFlags.BRACELET) == EWearFlags.BRACELET;
             case EquipmentSlot.WEAPON:
-                return wearFlags.HasFlag(EWearFlags.WEAPON);
+                return (wearFlags & EWearFlags.WEAPON) == EWearFlags.WEAPON;
             case EquipmentSlot.NECKLACE:
-                return wearFlags.HasFlag(EWearFlags.NECKLACE);
+                return (wearFlags & EWearFlags.NECKLACE) == EWearFlags.NECKLACE;
             case EquipmentSlot.EARRING:
-                return wearFlags.HasFlag(EWearFlags.EARRINGS);
+                return (wearFlags & EWearFlags.EARRINGS) == EWearFlags.EARRINGS;
             case EquipmentSlot.SHIELD:
-                return wearFlags.HasFlag(EWearFlags.SHIELD);
+                return (wearFlags & EWearFlags.SHIELD) == EWearFlags.SHIELD;
             case EquipmentSlot.ARROW:
-                return wearFlags.HasFlag(EWearFlags.ARROW);
+                return (wearFlags & EWearFlags.ARROW) == EWearFlags.ARROW;
             case EquipmentSlot.COSTUME:
                 return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_BODY);
             case EquipmentSlot.HAIR:

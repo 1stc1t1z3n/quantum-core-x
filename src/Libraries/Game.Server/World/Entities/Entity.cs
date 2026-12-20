@@ -495,7 +495,7 @@ public abstract class Entity : IEntity
 
         if (target?.MonsterRace is { } race)
         {
-            // bitwise, not HasFlag: unoptimized (Debug, tier-0 JIT) HasFlag boxes both enums, ~800 B a hit
+            // bitwise: unoptimized (Debug, tier-0 JIT) Enum flag checks box both enums, ~800 B a hit
             foreach (var (flag, bonus) in MonsterBonuses)
             {
                 if ((race & flag) != flag) continue;
@@ -559,7 +559,7 @@ public abstract class Entity : IEntity
     {
         if ((victim as Entity)?.MonsterRace is null) return damage;
 
-        long value = damage; // bitwise, not HasFlag: see CalculateAttackBonus
+        long value = damage; // bitwise: see CalculateAttackBonus
         if ((flags & ESkillFlags.WIND) != 0) value = value * (100 - (int)victim.GetPoint(EPoint.RESIST_WIND)) / 100;
         if ((flags & ESkillFlags.ELEC) != 0) value = value * (100 - (int)victim.GetPoint(EPoint.RESIST_ELECTRIC)) / 100;
         if ((flags & ESkillFlags.FIRE) != 0) value = value * (100 - (int)victim.GetPoint(EPoint.RESIST_FIRE)) / 100;

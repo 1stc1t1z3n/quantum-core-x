@@ -281,6 +281,10 @@ internal sealed class ErrorCounter : ILoggerProvider, ILogger
     public IEnumerable<string> First => _first;
     public ILogger CreateLogger(string categoryName) => this;
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    // The logger does not ask the provider's IsEnabled: Log gets every level the host lets through (Information and
+    // up), so an exception logged at Information counts too (S1-130). ponytail: Debug and Trace stay below the host's
+    // minimum and do not count; letting them through would make every LogDebug of the tick allocate (the refused
+    // hits' allocation tests), and an exception logged only in Debug is not an operational error
     public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning; // a warning may carry an exception
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
@@ -326,6 +330,9 @@ internal sealed class FakeConnection(IServerBase server) : IGameConnection
     /// <summary>When set, the type of every packet sent (allocates: not for the allocation tests)</summary>
     public List<Type>? Log { get; set; }
 
+    /// <summary>When set, every packet sent (allocates too)</summary>
+    public List<object>? Packets { get; set; }
+
     /// <summary>The server closed this connection (the abuse counters)</summary>
     public bool Closed { get; private set; }
 
@@ -335,6 +342,7 @@ internal sealed class FakeConnection(IServerBase server) : IGameConnection
     {
         Sent++;
         Log?.Add(typeof(T));
+        Packets?.Add(packet);
     }
     public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
     public bool HandleHandshake(GcHandshakeData handshake) => true;

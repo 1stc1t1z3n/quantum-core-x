@@ -89,7 +89,7 @@ internal sealed class MapAttributeProvider : IMapAttributeProvider
                     var rawCellFlags = BinaryPrimitives.ReadUInt32LittleEndian(
                         decompressedSectree.AsSpan(i * sizeof(uint), sizeof(uint))
                     );
-                    // all set bits of `rawCellFlags` are preserved when cast to enum - individual flags can be extracted with HasFlag()
+                    // all set bits of `rawCellFlags` are preserved when cast to enum - individual flags can be tested bitwise
                     var cellAttrFlags = (EMapAttributes)rawCellFlags;
                     allCellsAttrs[i] = cellAttrFlags;
 
@@ -99,7 +99,7 @@ internal sealed class MapAttributeProvider : IMapAttributeProvider
                         var cellHasValidFlag = false;
                         foreach (var flag in flagCountsDebugInfo.Keys.ToList())
                         {
-                            if (cellAttrFlags.HasFlag(flag))
+                            if ((cellAttrFlags & flag) == flag)
                             {
                                 flagCountsDebugInfo[flag]++;
                                 cellHasValidFlag = true;
