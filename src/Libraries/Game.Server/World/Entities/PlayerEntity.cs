@@ -2867,7 +2867,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         AssertTheTick();
         if (value == 0 && !evenIfZero) return;
-        var flags = AffectFlags;
+        var seen = Seen;
 
         // Replace existing affect with same type+applyOn
         var existing = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
@@ -2927,7 +2927,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         AffectChanged(applyOn);
         if (!isPassive) SaveAffects();
 
-        if (AffectFlags != flags) this.SendCharacterUpdate(); // the effect starts for whoever is around (UpdatePacket)
+        SendIfSeenChanged(seen); // the effect starts for whoever is around (UpdatePacket)
     }
 
     /// <summary>The flags of the affects on (the original's m_afAffectFlag); the passive skills show none</summary>
@@ -2960,14 +2960,25 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 CalculateDefence();
                 break;
             case EApplyType.MOV_SPEED or EApplyType.ATTACK_SPEED:
-                var (movement, attack) = (MovementSpeed, AttackSpeed);
                 CalculateMovement();
                 CalculateAttackSpeed();
-                if (movement == MovementSpeed && attack == AttackSpeed) break;
-                this.SendCharacterUpdate();
-                this.SendPoints();
                 break;
         }
+    }
+
+    /// <summary>What the others see of the affects: the speeds and the flags (the original's afOld, lMovSpd, lAttSpd)</summary>
+    private (byte Movement, byte Attack, ulong Flags) Seen => (MovementSpeed, AttackSpeed, AffectFlags);
+
+    /// <summary>
+    /// As the original after an affect change: one UpdatePacket if the speeds or the flags changed (a speed potion
+    /// changes both), and the points if a speed did
+    /// </summary>
+    private void SendIfSeenChanged((byte Movement, byte Attack, ulong Flags) before)
+    {
+        var now = Seen;
+        if (now == before) return;
+        this.SendCharacterUpdate();
+        if ((now.Movement, now.Attack) != (before.Movement, before.Attack)) this.SendPoints();
     }
 
     /// <summary>
@@ -3085,7 +3096,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void RemoveAffect(ActiveAffect affect)
     {
         AssertTheTick();
-        var flags = AffectFlags;
+        var seen = Seen;
         if (!_activeAffects.Remove(affect)) return;
         _affectBonus[(byte)affect.ApplyOn] -= affect.Value;
 
@@ -3095,7 +3106,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         AffectChanged(affect.ApplyOn);
         if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
 
-        if (AffectFlags != flags) this.SendCharacterUpdate(); // the effect ends for whoever is around
+        SendIfSeenChanged(seen); // the effect ends for whoever is around
     }
 
     /// <summary>

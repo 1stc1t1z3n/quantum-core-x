@@ -1718,7 +1718,7 @@ public class CommandTests : IAsyncLifetime
     }
 
     // Like the original's m_afAffectFlag: the affects' flags, sent in CharacterUpdate (UpdatePacket) when they change,
-    // on add and on end; the passive skills and a replaced affect with the same flag send nothing
+    // on add and on end; the passive skills send nothing, and a replaced affect with the same flag only for its speed
     [Fact]
     public void AffectFlags_FollowTheAffects_AndAnUpdateGoesOnEachChange()
     {
@@ -1729,7 +1729,7 @@ public class CommandTests : IAsyncLifetime
 
         player.AddAffect(1, EApplyType.STR, 5, berserk, -1, 0, isPassive: true);
         player.AddAffect(200, EApplyType.MOV_SPEED, 20, potion, -1, 0);
-        player.AddAffect(200, EApplyType.MOV_SPEED, 30, potion, -1, 0); // the same flag: nothing new to see
+        player.AddAffect(200, EApplyType.MOV_SPEED, 30, potion, -1, 0); // the same flag, a new speed
         player.AddAffect(94, EApplyType.ATTACK_SPEED, 10, berserk, -1, 0);
         player.AffectFlags.Should().Be(potion | berserk);
 
@@ -1737,7 +1737,30 @@ public class CommandTests : IAsyncLifetime
         player.RemoveAffects(94);
 
         player.AffectFlags.Should().Be(0);
-        Updates().Should().Equal(potion, potion | berserk, berserk, 0UL);
+        Updates().Should().Equal(potion, potion, potion | berserk, berserk, 0UL);
+    }
+
+    // A speed potion changes the speed and the flag at once: one CharacterUpdate with both, as the original's single
+    // UpdatePacket after the change (here two went, one for the speed and one for the flag); and one when it ends
+    [Fact]
+    public void SpeedPotion_OneUpdateWithTheSpeedAndTheFlag_OnAddAndOnEnd()
+    {
+        var player = (PlayerEntity)_player;
+        var sent = ((MockedGameConnection)_connection).SentPackets;
+        const uint potion = (uint)EAffectFlags.MOVEMENT_SPEED_POTION;
+        var speed = player.MovementSpeed;
+
+        player.AddAffect(200, EApplyType.MOV_SPEED, 20, potion, -1, 0);
+
+        var add = sent.OfType<CharacterUpdate>().Should().ContainSingle().Subject;
+        (add.Affects, add.MoveSpeed).Should().Be(((ulong)potion, player.MovementSpeed));
+        player.MovementSpeed.Should().BeGreaterThan(speed);
+        sent.Clear();
+
+        player.RemoveAffect(200, EApplyType.MOV_SPEED);
+
+        var end = sent.OfType<CharacterUpdate>().Should().ContainSingle().Subject;
+        (end.Affects, end.MoveSpeed).Should().Be((0UL, speed));
     }
 
     private abstract record AffectOp;
