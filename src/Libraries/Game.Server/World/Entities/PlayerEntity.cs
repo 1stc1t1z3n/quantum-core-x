@@ -1017,6 +1017,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
         SashWindow.Close(this);
         base.Die();
+        ClearAffectsOnDeath();
 
         var dead = new CharacterDead { Vid = Vid };
         foreach (var entity in NearbyEntities)
@@ -2657,6 +2658,31 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private const uint AFFECT_REVIVE_INVISIBLE = 215, AFFECT_WAR_FLAG = 222; // the original's affect.h
     private const uint AFFECT_PREMIUM_START = 500, AFFECT_PREMIUM_END = 509;
+    internal const uint AFFECT_STUN = 210, AFFECT_POLYMORPH = 220, AFFECT_BLOCK_CHAT = 223;
+
+    /// <summary>
+    /// The original's ClearAffect at death: every affect goes (skill buffs, potions, poison, stun, polymorph, quest
+    /// affects) but the chat block, 500 to 599 (premium, the books, auto potions...) and the ones it never saves (the
+    /// war flag, the revive invisibility). Passive skills are points there, not affects: they stay.
+    /// </summary>
+    private void ClearAffectsOnDeath()
+    {
+        for (var i = _activeAffects.Count - 1; i >= 0; i--)
+        {
+            var a = _activeAffects[i];
+            if (a.IsPassive || KeptOnDeath(a.Type)) continue;
+            RemoveAffect(a); // tells the client and saves, as the original sends each AffectRemove
+        }
+    }
+
+    internal static bool KeptOnDeath(uint type) =>
+        type is AFFECT_BLOCK_CHAT or AFFECT_WAR_FLAG or AFFECT_REVIVE_INVISIBLE or >= 500 and < 600;
+
+    /// <summary>The original's UseSkill gate: no skill stunned (CanMove: AFF_STUN) or polymorphed; dead, the server
+    /// checks too instead of trusting the client</summary>
+    internal bool CannotUseSkills =>
+        Dead || _activeAffects.Exists(a => a.Type is AFFECT_STUN or AFFECT_POLYMORPH ||
+                                           ((EAffectFlags)a.Flag & EAffectFlags.STUN) != 0);
 
     /// <summary>Queues the affects as they are now (no I/O: also from the tick, when one ends)</summary>
     // ponytail: the whole set on every change (a list and an array, 1 DELETE + N INSERT per player and batch, coalesced);
