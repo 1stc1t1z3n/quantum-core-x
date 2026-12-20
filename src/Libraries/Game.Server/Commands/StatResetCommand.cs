@@ -1,5 +1,6 @@
 ﻿using QuantumCore.API;
 using QuantumCore.API.Game;
+using QuantumCore.API.Game.Types.Entities;
 
 namespace QuantumCore.Game.Commands;
 
@@ -31,6 +32,9 @@ public class StatResetCommand : ICommandHandler
         context.Player.Player.GivenStatusPoints = 0;
         context.Player.RecalculateStatusPoints();
         context.Player.RecalculateMaxHpSp(); // HT and IQ changed, like AddPoint(HT/IQ) does
+        // S1-67: full HP and SP after the reset, like the original's point reset (ResetPoint)
+        context.Player.Health = context.Player.GetPoint(EPoint.MAX_HP);
+        context.Player.Mana = context.Player.GetPoint(EPoint.MAX_SP);
         context.Player.SendPoints();
 
         return Task.CompletedTask;
