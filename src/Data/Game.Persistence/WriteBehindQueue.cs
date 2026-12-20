@@ -57,8 +57,11 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
-        // Runs from construction, not from StartAsync: code without a host (tools, tests) still gets its writes
-        _loop = Task.Run(() => RunAsync(_kill.Token));
+        // Runs from construction, not from StartAsync: code without a host (tools, tests) still gets its writes.
+        // The token is read here: a Dispose right after the constructor (a crash at startup) may dispose _kill
+        // before the task runs, and _kill.Token would then throw ObjectDisposedException.
+        var kill = _kill.Token;
+        _loop = Task.Run(() => RunAsync(kill));
     }
 
     /// <summary>
@@ -721,7 +724,14 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         catch (OperationCanceledException)
         {
             _logger.LogCritical("Shutdown timeout: {Pending} changes were not written to the database", Pending);
-            await _kill.CancelAsync();
+            try
+            {
+                await _kill.CancelAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Dispose already killed the loop (it cancels before it disposes)
+            }
         }
     }
 
