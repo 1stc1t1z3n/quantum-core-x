@@ -1782,7 +1782,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
             await Skills.PersistAsync();
             // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
-            // ponytail: reads the affects off the tick, which may change them meanwhile (as the items) until S1-53
+            // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
             SaveAffects();
 
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();

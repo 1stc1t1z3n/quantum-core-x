@@ -29,7 +29,7 @@ public sealed class GuildTests(TestServer server) : IClassFixture<TestServer>
                 .CreateGuildAsync("Testes", player.Player.Id, ct);
         }
 
-        await player.RefreshGuildAsync();
+        await server.OnTheTickAsync(player.RefreshGuildAsync); // as /makeguild does, from the GM's chat
 
         var members = await bot.WaitForAsync<GuildMemberPacket>(null, HeadlessClient.DefaultTimeout, ct);
         members.Members.Should().ContainSingle().Which.Name.Should().Be("Guilda");
