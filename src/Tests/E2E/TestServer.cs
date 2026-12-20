@@ -65,6 +65,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
     public const uint AddBonus = 71085;
 
+    /// <summary>The prism (Vidro da Perspicácia) an item link in the chat uses up, not in the seed</summary>
+    public const uint Prism = 71113;
+
     /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
     public const uint SashClean = 85009;
 
@@ -274,8 +277,14 @@ public sealed class TestServer : IAsyncLifetime
             Subtype = (byte)EItemSubtype.COSTUME_SASH, Values = [4, 0, 0, 0, 0, 0],
         };
 
+        private static readonly ItemData PrismProto = new()
+        {
+            Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
+        };
+
         public ItemData? GetItem(uint id) => id switch
         {
+            Prism => PrismProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto,
