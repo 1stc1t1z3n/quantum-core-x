@@ -33,6 +33,7 @@ public abstract class Entity : IEntity
         get => _positionX;
         set
         {
+            AssertTheTick();
             _positionChanged = _positionChanged || _positionX != value;
             _positionX = value;
         }
@@ -43,6 +44,7 @@ public abstract class Entity : IEntity
         get => _positionY;
         set
         {
+            AssertTheTick();
             _positionChanged = _positionChanged || _positionY != value;
             _positionY = value;
         }
@@ -72,11 +74,22 @@ public abstract class Entity : IEntity
         }
     }
 
-    /// <summary>In the world, the HP and the affects are the tick's (S1-60): debug builds check it</summary>
+    /// <summary>In the world, the position, movement, HP, mana and affects are the tick's (S1-60): debug builds check it</summary>
     [System.Diagnostics.Conditional("DEBUG")]
     protected void AssertTheTick([System.Runtime.CompilerServices.CallerMemberName] string what = "") =>
         (Map as Map)?.Simulation?.AssertTick(what);
-    public long Mana { get; set; }
+    private long _mana;
+
+    public long Mana
+    {
+        get => _mana;
+        set
+        {
+            AssertTheTick();
+            _mana = value;
+        }
+    }
+
     public abstract byte HealthPercentage { get; }
     public bool Dead { get; protected set; }
 
@@ -178,6 +191,7 @@ public abstract class Entity : IEntity
 
     public virtual void Goto(int x, int y, ServerTimestamp startAt)
     {
+        AssertTheTick();
         if (PositionX == x && PositionY == y) return;
         if (TargetPositionX == x && TargetPositionY == y) return;
 
@@ -250,6 +264,7 @@ public abstract class Entity : IEntity
 
     public void Stop()
     {
+        AssertTheTick();
         State = EEntityState.IDLE;
         MovementDuration = 0;
     }

@@ -605,6 +605,12 @@ public sealed class TestServer : IAsyncLifetime
                 // best effort: a leftover temp folder is not worth failing the run
             }
         }
+
+        // S1-60: a debug check that failed in a handler is only logged there; here it fails the test
+        if (_logs.OffTheTick.TryPeek(out var offTheTick))
+        {
+            throw new InvalidOperationException($"The world was changed off the tick: {offTheTick}");
+        }
     }
 
     // ponytail: the port can be taken between releasing it here and the server binding it (InitializeAsync
@@ -639,6 +645,9 @@ public sealed class TestServer : IAsyncLifetime
         private readonly ConcurrentQueue<string> _messages = new();
         public IReadOnlyCollection<string> Messages => _messages;
 
+        /// <summary>The failed debug checks of the tick (SimulationThread.AssertTick), at any level</summary>
+        public ConcurrentQueue<string> OffTheTick { get; } = new();
+
         public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
 
         public void Dispose()
@@ -654,6 +663,12 @@ public sealed class TestServer : IAsyncLifetime
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
                 Func<TState, Exception?, string> formatter)
             {
+                if (exception is InvalidOperationException e && e.Message.Contains(", not on the tick (",
+                        StringComparison.Ordinal))
+                {
+                    provider.OffTheTick.Enqueue(e.Message);
+                }
+
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
