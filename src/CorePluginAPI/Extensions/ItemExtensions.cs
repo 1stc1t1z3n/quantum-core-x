@@ -257,7 +257,7 @@ public static class ItemExtensions
             // The database first: login rebuilds the inventory from it, and if it throws nothing changed yet.
             if (itemRepository is not null)
             {
-                await itemRepository.DeleteItemAsync(item.Id);
+                await itemRepository.DeleteItemAsync(item);
             }
 
             if (item.PlayerId != 0)

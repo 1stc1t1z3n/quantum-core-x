@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
@@ -162,6 +163,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private int _dropsInWindow;
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
+
+    private readonly TimeSpan _snapshotInterval;
+    private ServerTimestamp? _lastSnapshot;
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
+    private readonly WriteBehindQueue? _writeBehind;
+    private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
     private readonly IItemManager _itemManager;
     private readonly IJobManager _jobManager;
@@ -204,11 +211,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _time = time;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
+        _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
+        _snapshotInterval = TimeSpan.FromSeconds(Math.Max(1,
+            _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.PlayerSnapshotSeconds ?? 30));
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
         Inventory.OnSlotChanged += Inventory_OnSlotChanged;
         Player = player;
+        if (_writeBehind is not null)
+        {
+            _writeBehind.PlayerDeadLettered += OnDeadLettered;
+        }
         Empire = player.Empire;
         PositionX = player.PositionX;
         PositionY = player.PositionY;
@@ -254,6 +268,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task LoadAsync()
     {
+        if (_writeBehind is not null)
+        {
+            // Loaded from the database again, so saved again; first what an old dead-lettered session still had
+            // queued is discarded (it would be written on top of this load otherwise)
+            await _writeBehind.FlushAsync();
+            _writeBehind.ForgetDeadLetter(Player.Id);
+        }
+
         await Inventory.LoadAsync();
         await QuickSlotBar.LoadAsync();
         RecalculateMaxHpSp();
@@ -329,7 +351,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // Reissue the session key, send the Warp, then persist the new position and remove from world.
         // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
         // and the save should not race with that reconnect (old position).
-        // TODO(S1-02): make Warp async / move persistence to write-behind and drop this blocking wait.
+        // TODO(S1-02): make Warp async and drop this blocking wait.
+        // ponytail: it now also waits for the write-behind queue (FlushAsync above), so a slow database stalls
+        // this thread for the warp; goes away with S1-02.
 #pragma warning disable VSTHRD002
         WarpAsync(packet).Wait();
 #pragma warning restore VSTHRD002
@@ -338,6 +362,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private async Task WarpAsync(Warp packet)
     {
         await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
+        // The destination core reads this player from the database as soon as the client reconnects: commit
+        // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
+        // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
+        SavePlayerSnapshot();
+        if (_writeBehind is not null)
+        {
+            // not on the caller's context: Warp blocks it until this completes
+            await _writeBehind.FlushAsync().ConfigureAwait(false);
+        }
+
         Connection.Send(packet);
         await _world.DespawnPlayerAsync(this);
     }
@@ -722,6 +756,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         base.Update(ctx);
 
+        _lastSnapshot ??= ctx.Timestamp;
+        if (ctx.ElapsedSince(_lastSnapshot.Value) >= _snapshotInterval)
+        {
+            _lastSnapshot = ctx.Timestamp;
+            SavePlayerSnapshot();
+        }
+
         var hpOrSpChanged = false;
 
         var maxHp = GetPoint(EPoint.MAX_HP);
@@ -855,6 +896,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             case EPoint.GOLD:
                 var gold = Player.Gold + value;
                 Player.Gold = (uint)Math.Min(uint.MaxValue, Math.Max(0, gold));
+                SavePlayerSnapshot();
                 break;
             case EPoint.ST:
                 Player.St += (byte)value;
@@ -976,6 +1018,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 break;
             case EPoint.GOLD:
                 Player.Gold = value;
+                SavePlayerSnapshot();
                 break;
             case EPoint.PLAY_TIME:
                 Player.PlayTime = value;
@@ -1107,6 +1150,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task PersistAsync()
     {
+        if (_deadLettered)
+        {
+            return; // memory has a change the database refused; the next login reads the database
+        }
+
         await _dbLock.WaitAsync();
         try
         {
@@ -1125,6 +1173,39 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             _dbLock.Release();
         }
     }
+
+    /// <summary>
+    /// Queues a copy of the player row (no I/O, safe in the tick). Also on every gold change, so the queue (FIFO)
+    /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
+    /// crash. Code that moves value between an item and gold does it in one unit (<see cref="BeginWriteUnit"/>).
+    /// </summary>
+    // ponytail: the tick snapshot and a handler's (shop unit) run on different threads until S1-01; a tick
+    // snapshot in the middle of a unit can be queued before it.
+    private void SavePlayerSnapshot()
+    {
+        if (_deadLettered)
+        {
+            return; // see PersistAsync
+        }
+
+        Player.PositionX = PositionX;
+        Player.PositionY = PositionY;
+        _writeBehind?.SavePlayer(Player);
+    }
+
+    // The database refused a change of this player (ADR-003): the next login reads it from the database again
+    private void OnDeadLettered(uint playerId)
+    {
+        if (playerId == Player.Id)
+        {
+            _deadLettered = true;
+            _logger.LogError("Disconnecting player {PlayerId}: a change of it could not be saved", playerId);
+            Connection.Close();
+        }
+    }
+
+    /// <summary>Changes until the scope is disposed reach the database together (see <see cref="Shop"/>)</summary>
+    internal WriteBehindQueue.UnitScope BeginWriteUnit() => _writeBehind?.BeginUnit() ?? default;
 
     protected override void OnNewNearbyEntity(IEntity entity)
     {
@@ -1164,7 +1245,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             try
             {
                 // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
-                await _itemRepository.DeleteItemAsync(item.Id);
+                await _itemRepository.DeleteItemAsync(item);
                 RemoveItem(item);
                 this.SendRemoveItem(item.Window, (ushort)item.Position);
                 removed = true;
@@ -1480,7 +1561,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ArgumentNullException.ThrowIfNull(item);
         // The database first (login loads the inventory from it): if it throws, nothing changed. Once the row is
         // gone the item leaves the inventory too, even if the cache cleanup below throws.
-        await _itemRepository.DeleteItemAsync(item.Id);
+        await _itemRepository.DeleteItemAsync(item);
         RemoveItem(item);
         this.SendRemoveItem(item.Window, (ushort)item.Position);
         await item.DestroyAsync(_cacheManager);
@@ -1766,6 +1847,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (disposing)
         {
+            if (_writeBehind is not null)
+            {
+                _writeBehind.PlayerDeadLettered -= OnDeadLettered;
+            }
+
             _dbLock.Dispose();
             _scope.Dispose();
         }

@@ -1,4 +1,5 @@
-﻿using AwesomeAssertions;
+﻿using System.Net;
+using AwesomeAssertions;
 using Game.Tests.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -105,6 +106,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     {
         await _db.Database.EnsureDeletedAsync();
         await _db.Database.EnsureCreatedAsync(); // seeds player 1 ("Admin"), the owner used here
+        Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1); // the dead-letter tests go through 5 attempts
     }
 
     public async ValueTask DisposeAsync()
@@ -125,7 +127,23 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private static GroundItem Ground(ItemInstance item, uint amount, int x = 0, string? owner = null) =>
         new(Substitute.For<IAnimationManager>(), 100, item, amount, owner) { PositionX = x };
 
-    private Task<Item[]> RowsAsync() => _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync();
+    private WriteBehindQueue Queue => _services.GetRequiredService<WriteBehindQueue>();
+
+    private async Task<Item[]> RowsAsync()
+    {
+        await Queue.FlushAsync(); // writes are write-behind
+        return await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync();
+    }
+
+    /// <summary>The gold in the database now, without waiting for the queue (what another core would load)</summary>
+    private Task<uint> DbGoldNowAsync() =>
+        _db.Players.AsNoTracking().Where(x => x.Id == PLAYER_ID).Select(x => x.Gold).SingleAsync();
+
+    private async Task<uint> DbGoldAsync()
+    {
+        await Queue.FlushAsync();
+        return await DbGoldNowAsync();
+    }
 
     [Fact]
     public async Task DropWholeStack_KeepsOtherStacksOfSameItem()
@@ -403,6 +421,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private Task<int> StopFailingAsync() =>
         _db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_items", TestContext.Current.CancellationToken);
 
+    // S1-03: with write-behind the sale is one unit (item and gold); the database refuses it while it answers, so
+    // after 5 attempts it is a dead letter: neither is written, the player is disconnected (reloads from the
+    // database) and nothing more of this session is saved.
     [Fact]
     public async Task ShopSell_DatabaseFails_KeepsItemAndGold()
     {
@@ -410,43 +431,96 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         var item = await GiveStackAsync(1);
         var (shop, _) = OpenShopAtNpc();
         _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
         await FailOnAsync(FAIL_DELETE);
 
-        var sell = () => shop.SellAsync(_player, (byte)item.Position);
-
-        await sell.Should().ThrowAsync<Exception>();
-        _player.Inventory.Items.Should().Contain(item);
-        _player.GetPoint(EPoint.GOLD).Should().Be(100);
-        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
-
-        // the next try, with the database back, sells it once
-        await StopFailingAsync();
         await shop.SellAsync(_player, (byte)item.Position);
-        _player.Inventory.Items.Should().NotContain(item);
-        _player.GetPoint(EPoint.GOLD).Should().Be(107);
-        (await RowsAsync()).Should().BeEmpty();
+
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+        (await DbGoldAsync()).Should().Be(100);
+        Queue.DeadLettered.Should().Be(1);
+        _connection.Received().Close();
+
+        // later saves of this session are not written: memory has the refused sale in it
+        await StopFailingAsync();
+        _player.SetPoint(EPoint.GOLD, 5000);
+        (await DbGoldAsync()).Should().Be(100);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+    }
+
+    // Review of #39: the player logs in again while the old session still ends (despawn persist). The old session
+    // has the refused sale in memory and saves nothing; the new one, loaded from the database, saves again.
+    [Fact]
+    public async Task DeadLettered_LoginAgainBeforeTheOldSessionEnds_OldSessionSavesNothing()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
+        var item = await GiveStackAsync(1);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+        await FailOnAsync(FAIL_DELETE);
+        await shop.SellAsync(_player, (byte)item.Position);
+        (await DbGoldAsync()).Should().Be(100);
+        await StopFailingAsync();
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.LoadAsync();
+        await _player.OnDespawnAsync(); // the old session ends after the new login
+
+        (await DbGoldAsync()).Should().Be(100);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+        again.Inventory.Items.Should().ContainSingle(x => x.Id == item.Id);
+
+        again.SetPoint(EPoint.GOLD, 300);
+        (await DbGoldAsync()).Should().Be(300);
     }
 
     [Fact]
-    public async Task ShopBuy_DatabaseFails_KeepsGoldAndFreesTheSlot()
+    public async Task ShopBuy_DatabaseFails_KeepsGoldAndNoRow()
     {
         var (shop, _) = OpenShopAtNpc();
         _player.SetPoint(EPoint.GOLD, 1000);
+        (await DbGoldAsync()).Should().Be(1000);
         await FailOnAsync(FAIL_INSERT);
 
-        var buy = () => shop.BuyAsync(_player, 0, 1);
-
-        await buy.Should().ThrowAsync<Exception>();
-        _player.GetPoint(EPoint.GOLD).Should().Be(1000);
-        _player.Inventory.Items.Should().BeEmpty();
-        (await RowsAsync()).Should().BeEmpty();
-
-        // with the database back: the first slot is free again, one item, one row, charged once
-        await StopFailingAsync();
         await shop.BuyAsync(_player, 0, 1);
-        _player.GetPoint(EPoint.GOLD).Should().Be(990);
-        _player.Inventory.Items.Should().ContainSingle().Which.Position.Should().Be(0);
-        (await RowsAsync()).Should().ContainSingle();
+
+        (await RowsAsync()).Should().BeEmpty();
+        (await DbGoldAsync()).Should().Be(1000);
+        Queue.DeadLettered.Should().Be(1);
+        _connection.Received().Close();
+    }
+
+    // S1-03 (review of #39): the destination core loads the player from the database when the client reconnects,
+    // so the warp commits what is queued first; else it loads the old gold (a dupe of what was dropped or paid).
+    [Fact]
+    public async Task DropGoldThenWarp_DestinationSeesTheGoldGone()
+    {
+        _world.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+
+        _player.DropGold(40);
+        _player.Teleport(500, 500);
+
+        (await DbGoldNowAsync()).Should().Be(60);
+    }
+
+    [Fact]
+    public async Task ShopBuyThenWarp_DestinationSeesTheGoldPaidAndTheItem()
+    {
+        _world.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        (await DbGoldAsync()).Should().Be(1000);
+
+        await shop.BuyAsync(_player, 0, 1);
+        _player.Teleport(500, 500);
+
+        (await DbGoldNowAsync()).Should().Be(990);
+        (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync(TestContext.Current.CancellationToken)).Should().ContainSingle();
     }
 
     // S1-36: ground items, like the original (item.cpp StartDestroyEvent/SetOwnership, char_item.cpp)

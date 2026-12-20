@@ -161,8 +161,10 @@ public class Shop : IShop
         // todo set bonuses and sockets
 
         // Gold follows the item: charged exactly when it is in the inventory (so in the database), also when a
-        // cache step after the write threw. A failed database write leaves both as they were.
+        // cache step after the write threw. A failed database write leaves both as they were. One write-behind
+        // unit: item and gold reach the database in the same transaction or not at all (ADR-003).
         var placed = false;
+        using var unit = p.BeginWriteUnit();
         try
         {
             placed = await p.Inventory.PlaceItemAsync(playerItem);
@@ -203,7 +205,9 @@ public class Shop : IShop
         }
 
         // Gold follows the item: paid exactly when it left the inventory (its row is gone), also when the cache
-        // cleanup after the delete threw. A failed database delete leaves both as they were.
+        // cleanup after the delete threw. A failed database delete leaves both as they were. One write-behind
+        // unit, like BuyAsync.
+        using var unit = p.BeginWriteUnit();
         try
         {
             await p.DestroyItemAsync(item);
