@@ -234,6 +234,7 @@ public class CommandTests : IAsyncLifetime
             .AddSingleton<IPlayerEntity, PlayerEntity>()
             .AddSingleton(_ => _playerDataFaker.Generate())
             .AddSingleton(Substitute.For<IGameServer>())
+            .AddSingleton<EventSystem>()
             .BuildServiceProvider();
         _itemManager = _services.GetRequiredService<IItemManager>();
         _commandManager = _services.GetRequiredService<ICommandManager>();
@@ -1145,11 +1146,11 @@ public class CommandTests : IAsyncLifetime
         _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
         _player.Mana.Should().Be(15);
 
-        EventSystem.Update(Tick(1000));
+        _services.GetRequiredService<EventSystem>().Update(Tick(1000));
         _player.Mana.Should().Be(5);
         AttackSpeedBonus.Should().Be(25);
 
-        EventSystem.Update(Tick(1000));
+        _services.GetRequiredService<EventSystem>().Update(Tick(1000));
         _player.Mana.Should().Be(5);
         AttackSpeedBonus.Should().Be(0);
     }
@@ -1225,7 +1226,7 @@ public class CommandTests : IAsyncLifetime
         _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
 
         ((PlayerEntity)_player).OnDespawn();
-        EventSystem.Update(Tick(1000));
+        _services.GetRequiredService<EventSystem>().Update(Tick(1000));
 
         _player.Mana.Should().Be(380);
         AttackSpeedBonus.Should().Be(0);

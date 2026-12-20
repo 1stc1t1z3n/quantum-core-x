@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using EnumsNET;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
@@ -50,6 +51,7 @@ public class Map : IMap
     private readonly ICacheManager _cacheManager;
     private readonly IWorld _world;
     private readonly ILogger _logger;
+    private readonly EventSystem _events;
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
@@ -73,6 +75,7 @@ public class Map : IMap
         _dropProvider = dropProvider;
         _server = server;
         _serviceProvider = serviceProvider;
+        _events = serviceProvider.GetRequiredService<EventSystem>();
         Name = name;
         Position = position;
         Width = width;
@@ -389,7 +392,7 @@ public class Map : IMap
         ArgumentNullException.ThrowIfNull(group);
         if (group.SpawnPoint is null) return;
 
-        EventSystem.EnqueueEvent(() =>
+        _events.EnqueueEvent(() =>
         {
             // TODO
             SpawnGroup(group);

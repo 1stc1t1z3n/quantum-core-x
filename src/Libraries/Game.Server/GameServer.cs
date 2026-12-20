@@ -21,6 +21,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     private readonly ILogger<GameServer> _logger;
     private readonly ICommandManager _commandManager;
     private readonly IWorld _world;
+    private readonly EventSystem _events;
 
     private ServerTimestamp _lastTick;
     private TimeSpan _accumulatedElapsedTime;
@@ -34,19 +35,20 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketManager packetManager, ILogger<GameServer> logger,
         IServiceProvider serviceProvider, ServerClock clock,
-        ICommandManager commandManager, IWorld world)
+        ICommandManager commandManager, IWorld world, EventSystem events)
         : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_GAME)
     {
         _logger = logger;
         _commandManager = commandManager;
         _world = world;
+        _events = events;
         _lastTick = Clock.Now;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
     }
 
     private void Update(TickContext ctx)
     {
-        EventSystem.Update(ctx);
+        _events.Update(ctx);
 
         _world.Update(ctx);
     }
