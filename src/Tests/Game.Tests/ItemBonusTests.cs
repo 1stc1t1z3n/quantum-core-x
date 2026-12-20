@@ -55,12 +55,16 @@ public class ItemBonusTests
             "\n" +
             "NOT_AN_APPLY 1 1 1 1 1 1 1 1 1 1 1 1 1 1\n" +
             "CRITICAL_PCT 1 1 1 1 1 1 9 1 1 1 1 1 1 1\n" + // level 9 > 5
-            "MAX_SP 1 2 3\n", (line, _) => skipped.Add(line));
+            "MAX_SP 1 2 3\n" +
+            "MAX_SP 1 1 1 1 1 40000 1 1 1 1 1 1 1 1\n" + // above a bonus value (short)
+            "MAX_HP 70 100 200 300 400 600 0 5 5 5 5 5 5 5\n", // the same apply again: the last one counts
+            (line, _) => skipped.Add(line));
 
         rows.Select(r => r.Apply).Should().Equal(MAX_HP, CRITICAL);
+        rows[0].Probability.Should().Be(70);
         rows[1].Values.Should().Equal(1, 2, 3, 5, 10);
         rows[1].MaxLevelBySet.Should().Equal([5, 2, 0, 0, 0, 0, 0, 0]);
-        skipped.Should().Equal(5, 6, 7);
+        skipped.Should().Equal(5, 6, 7, 8);
     }
 
     public static TheoryData<byte, byte, int> Sets => new()
@@ -107,7 +111,9 @@ public class ItemBonusTests
             Type = (byte)EItemType.WEAPON, Applies = [new ItemApplyData { Type = CRITICAL, Value = 5 }],
         };
         bonuses = Bonuses();
-        ItemBonuses.Add(Table, critSword, bonuses, Rolls(1, 30)); // out of 30: penetration only
+        // out of 30, penetration only: draw 1 is penetration; were the proto's critical not left out, it would be
+        // critical (out of 40, critical first)
+        ItemBonuses.Add(Table, critSword, bonuses, Rolls(1, 1));
         bonuses[0].Should().Be(new ItemAttribute(PENETRATE, 1));
     }
 
@@ -168,6 +174,19 @@ public class ItemBonusTests
         bonuses[5].Should().Be(new ItemAttribute(CRITICAL, 10));
         bonuses[6].Should().Be(new ItemAttribute(PENETRATE, 3), "level 3 at most on a weapon");
         ItemBonuses.AddRare(Table, new ItemData { Type = (byte)EItemType.USE }, Bonuses(), Rolls()).Should().BeFalse();
+    }
+
+    /// <summary>A kind with no rare row: the change is refused and the rare bonuses stay (the original would clear them and crash)</summary>
+    [Fact]
+    public void ChangeRare_NoRowForTheKind_RefusedRareKept()
+    {
+        var bonuses = Bonuses();
+        bonuses[5] = new ItemAttribute(CRITICAL, 10);
+        var weaponsOnly = ItemAttributeTables.Parse("CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0");
+
+        ItemBonuses.ChangeRare(weaponsOnly, Body, bonuses, Rolls()).Should().BeFalse();
+
+        bonuses[5].Should().Be(new ItemAttribute(CRITICAL, 10));
     }
 
     [Fact]

@@ -45,7 +45,10 @@ internal sealed class ItemAttributeTables(ILogger<ItemAttributeTables> logger, I
             logger.LogWarning("{File} line {Line} skipped, not a bonus row: {Text}", name, line, text));
     }
 
-    /// <summary>The rows of one table, by apply as the original (<c>ORDER BY apply</c>); bad lines are skipped</summary>
+    /// <summary>
+    /// The rows of one table, by apply as the original (<c>ORDER BY apply</c>); bad lines are skipped, values must fit
+    /// a bonus (16 bits), and of an apply given twice the last line counts (the original keeps one row per apply)
+    /// </summary>
     internal static List<ItemAttributeRow> Parse(string text, Action<int, string>? skipped = null)
     {
         var rows = new List<ItemAttributeRow>();
@@ -61,14 +64,15 @@ internal sealed class ItemAttributeTables(ILogger<ItemAttributeTables> logger, I
             var cells = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (cells.Length != 15 || !Enum.TryParse<EApplyType>(cells[0], true, out var apply) ||
                 apply == EApplyType.NONE || !int.TryParse(cells[1], out var probability) || probability < 0 ||
-                !TryParseAll(cells[2..7], out int[] values) || !TryParseAll(cells[7..], out byte[] levels) ||
+                !TryParseAll(cells[2..7], out short[] values) || !TryParseAll(cells[7..], out byte[] levels) ||
                 levels.Any(x => x > ItemBonuses.MAX_LEVEL))
             {
                 skipped?.Invoke(i + 1, lines[i].Trim());
                 continue;
             }
 
-            rows.Add(new ItemAttributeRow((byte)apply, probability, values, levels));
+            rows.RemoveAll(x => x.Apply == (byte)apply);
+            rows.Add(new ItemAttributeRow((byte)apply, probability, [.. values.Select(x => (int)x)], levels));
         }
 
         return [.. rows.OrderBy(x => x.Apply)];
@@ -188,12 +192,16 @@ internal static class ItemBonuses
         return true;
     }
 
-    /// <summary>The rare bonuses drawn again, as many as there were (CItem::ChangeRareAttribute); false if none</summary>
+    /// <summary>
+    /// The rare bonuses drawn again, as many as there were (CItem::ChangeRareAttribute); false if none, or if no rare
+    /// row fits the kind of item (the original would clear them first and then index an empty list)
+    /// </summary>
     public static bool ChangeRare(IReadOnlyList<ItemAttributeRow> table, ItemData proto, ItemAttribute[] bonuses,
         Func<int, int, int> roll)
     {
         var count = RareCount(bonuses);
-        if (count == 0)
+        var set = AttributeSet(proto);
+        if (count == 0 || set < 0 || !table.Any(r => r.MaxLevelBySet[set] > 0))
         {
             return false;
         }
