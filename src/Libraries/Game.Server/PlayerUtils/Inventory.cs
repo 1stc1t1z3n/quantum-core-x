@@ -203,7 +203,7 @@ public class Inventory : IInventory
         // Redis snapshot are not silently lost. GetItems() uses the list as a fast-path
         // and skips the DB entirely when the list looks valid — deleting it here forces
         // the DB-authoritative rebuild path every time a player logs in.
-        await _cacheManager.Server.DelAsync($"items:{Owner}:{(byte)Window}");
+        await _cacheManager.Server.DelAsync(ItemExtensions.ItemListKey(Owner, Window));
 
         var pageSize = _width * _height;
         await foreach (var item in _itemRepository.GetItemsAsync(_cacheManager, Owner, Window))
