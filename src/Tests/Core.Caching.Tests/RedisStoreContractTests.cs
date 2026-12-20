@@ -181,6 +181,41 @@ public abstract class RedisStoreContractTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DelIfEqualsWithADependentKey_FreesTheSessionOnlyWhileTheOwnerIsTheSameAsync()
+    {
+        // SessionManager frees a session at start only while account:core is still this core's
+        await Store.SetAsync("account:core:1", "a/7");
+        await Store.SetAsync("account:token:1", 7u);
+
+        (await Store.DelIfEqualsAsync("account:core:1", "b/7", "account:token:1", 7u)).Should().Be(0);
+        (await Store.ExistsAsync("account:core:1")).Should().Be(1, "another owner leaves both alone");
+        (await Store.ExistsAsync("account:token:1")).Should().Be(1);
+
+        await Store.SetAsync("account:token:1", 8u); // a newer session
+        (await Store.DelIfEqualsAsync("account:core:1", "a/7", "account:token:1", 7u)).Should().Be(1);
+        (await Store.ExistsAsync("account:core:1")).Should().Be(0);
+        (await Store.GetAsync<uint>("account:token:1")).Should().Be(8u, "a different session key is left alone");
+
+        await Store.SetAsync("account:core:1", "a/8");
+        (await Store.DelIfEqualsAsync("account:core:1", "a/8", "account:token:1", 8u)).Should().Be(2);
+        (await Store.ExistsAsync("account:core:1")).Should().Be(0);
+        (await Store.ExistsAsync("account:token:1")).Should().Be(0);
+        (await Store.DelIfEqualsAsync("missing", "a/8", "account:token:1", 8u)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SetAsyncWithExpiry_SetsTheValueAndItsTtlAsync()
+    {
+        await Store.SetAsync("token:1", 5u, TimeSpan.FromMilliseconds(50));
+        await Store.SetAsync("kept", 6u, TimeSpan.FromMinutes(1));
+
+        (await Store.GetAsync<uint>("token:1")).Should().Be(5u);
+        await Task.Delay(150, TestContext.Current.CancellationToken);
+        (await Store.ExistsAsync("token:1")).Should().Be(0);
+        (await Store.GetAsync<uint>("kept")).Should().Be(6u);
+    }
+
+    [Fact]
     public async Task ExpiredKey_IsGoneAsync()
     {
         await Store.SetAsync("k", "v");

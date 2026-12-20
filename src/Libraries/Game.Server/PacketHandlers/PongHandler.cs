@@ -25,6 +25,10 @@ public class PongHandler : IGamePacketHandler<Pong>
 
         _logger.LogDebug("Received pong from {Username}", ctx.Connection.AccountId);
         await _cacheManager.Shared.ExpireAsync($"account:token:{ctx.Connection.AccountId}", expiration);
+        if (ctx.Connection.AccountId is { } accountId)
+        {
+            await _cacheManager.Shared.ExpireAsync(SessionManager.OwnerKey(accountId), expiration);
+        }
         await _cacheManager.Server.ExpireAsync($"account:{ctx.Connection.AccountId}:game:select:selected-player",
             expiration);
 

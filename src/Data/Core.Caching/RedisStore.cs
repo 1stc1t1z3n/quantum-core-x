@@ -101,4 +101,20 @@ public sealed class RedisStore : IRedisStore
 
     public async ValueTask<long> DelIfEqualsAsync(string key, object value) =>
         (long)await _db.ScriptEvaluateAsync(DEL_IF_EQUALS, [key], [Serialize(value)]);
+
+    private const string DEL_IF_EQUALS_WITH =
+        "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end " +
+        "redis.call('DEL', KEYS[1]) " +
+        "if redis.call('GET', KEYS[2]) == ARGV[2] then redis.call('DEL', KEYS[2]) return 2 end " +
+        "return 1";
+
+    public async ValueTask<long> DelIfEqualsAsync(string key, object value, string dependentKey, object dependentValue) =>
+        (long)await _db.ScriptEvaluateAsync(DEL_IF_EQUALS_WITH, [key, dependentKey],
+            [Serialize(value), Serialize(dependentValue)]);
+
+    public async ValueTask<string> SetAsync(string key, object item, TimeSpan expiry)
+    {
+        await _db.StringSetAsync(key, Serialize(item), expiry);
+        return "OK";
+    }
 }

@@ -21,10 +21,10 @@ public static class SessionKeys
         }
 
         var key = $"token:{connection.SessionKey}";
+        // with its TTL in one command: a crash in between left a reusable key forever
         await cacheManager.Server.SetAsync(key, new Token
         {
             Username = connection.Username, AccountId = accountId, Ip = connection.RemoteIpAddress.ToString()
-        });
-        await cacheManager.Server.ExpireAsync(key, ExpiresIn.ThirtySeconds);
+        }, ExpiresIn.ThirtySeconds);
     }
 }

@@ -16,6 +16,19 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## #105: sessões por core
+
+- O `IRedisStore` (e com ele o `ICacheManager`) ganhou duas sobrecargas:
+  - `SetAsync(string key, object item, TimeSpan expiry)`, que grava o valor e o TTL num só comando
+    (o `SET` com prazo do Redis);
+  - `DelIfEqualsAsync(string key, object value, string dependentKey, object dependentValue)`, que num só passo,
+    e só enquanto `key` tiver `value`, apaga-a e apaga também `dependentKey` se esta tiver `dependentValue`.
+    Devolve 0 se a primeira não bate certo, 1 se só ela foi apagada e 2 se foram as duas.
+- **Quem implementa o `IRedisStore` ou o `ICacheManager`:** acrescentar as duas, com a mesma comparação em JSON
+  do `ExpireIfEqualsAsync` do #100.
+- **Mocks:** um substitute devolve 0 na sobrecarga nova do `DelIfEqualsAsync` e `null` no `SetAsync` com TTL.
+  Se o teste precisa do efeito, configura-as.
+
 ## #102 (`4e3ecc3d`): `IEntity.NearbyEntities` sem boxing
 
 - `IEntity.NearbyEntities` passou de `IReadOnlyCollection<IEntity>` a `NearbyEntityList`, um `readonly struct`

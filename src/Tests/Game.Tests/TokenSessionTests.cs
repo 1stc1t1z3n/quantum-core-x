@@ -169,6 +169,131 @@ public sealed class TokenSessionTests : IAsyncLifetime
         (await _shared.GetAsync<uint>(AccountTokenKey)).Should().Be(NEW_KEY);
     }
 
+    // Every core wiped all of account:* in the shared cache when it started: restarting one let the players online
+    // on another log in a second time, two sessions saving over each other (a dupe)
+    [Fact]
+    public async Task CoreRestart_FreesOnlyItsOwnSessions_TheOtherCoresStayRefusedAsync()
+    {
+        var coreA = Core(13001);
+        var coreB = Core(13002);
+        var onA = Guid.NewGuid();
+        var legacy = Guid.NewGuid();
+        await IssueTokenAsync(KEY);
+        (await LoginAsync(await NewConnectionAsync(core: coreB), KEY)).Should().BeTrue();
+        await IssueTokenAsync(NEW_KEY, accountId: onA);
+        (await LoginAsync(await NewConnectionAsync(core: coreA), NEW_KEY)).Should().BeTrue();
+        await _shared.SetAsync($"account:token:{legacy}", 5u); // written before the owner existed
+
+        await RestartAsync(coreA);
+
+        (await _shared.ExistsAsync($"account:token:{onA}")).Should().Be(0, "core A frees the sessions it had");
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(onA))).Should().Be(0);
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1, "auth keeps answering ALREADY for core B's player");
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(1);
+        (await _shared.ExistsAsync($"account:token:{legacy}")).Should().Be(1, "a key without an owner waits for its TTL");
+    }
+
+    // Review of #105 (1a): a warp's destination takes the session (same key) between the origin's read of the owner
+    // and its delete. Freeing the account key then left the destination in the game without one: a second login.
+    [Fact]
+    public async Task CoreRestart_WarpDestinationTookTheSessionAfterTheRead_KeepsItAsync()
+    {
+        var coreA = Core(13001);
+        var coreB = Core(13002);
+        await IssueTokenAsync(KEY);
+        var onA = await NewConnectionAsync(core: coreA);
+        (await LoginAsync(onA, KEY)).Should().BeTrue();
+        await _cache.ReissueSessionKeyForWarpAsync(onA);
+        (await LoginAsync(await NewConnectionAsync(core: coreB), KEY)).Should().BeTrue();
+        var staleOwner = SessionManager.Owner(coreA, KEY); // what A read just before
+#pragma warning disable CA2012 // handed to NSubstitute, not awaited twice
+        _sharedSpy.GetAsync<string>(SessionManager.OwnerKey(AccountId)).Returns(ValueTask.FromResult(staleOwner));
+#pragma warning restore CA2012
+
+        await RestartAsync(coreA, _sharedSpy);
+
+        (await _shared.GetAsync<uint>(AccountTokenKey)).Should().Be(KEY, "the session is core B's now");
+        (await _shared.GetAsync<string>(SessionManager.OwnerKey(AccountId))).Should()
+            .Be(SessionManager.Owner(coreB, KEY));
+    }
+
+    // Review of #105 (1b): the destination connects after the origin restarted and freed the session. TokenLogin
+    // took a missing account key as valid and entered without one: a second login.
+    [Fact]
+    public async Task WarpDestination_AfterTheOriginFreedTheSession_IsRefusedAsync()
+    {
+        var coreA = Core(13001);
+        await IssueTokenAsync(KEY);
+        var onA = await NewConnectionAsync(core: coreA);
+        (await LoginAsync(onA, KEY)).Should().BeTrue();
+        await _cache.ReissueSessionKeyForWarpAsync(onA);
+        await RestartAsync(coreA);
+
+        (await LoginAsync(await NewConnectionAsync(core: Core(13002)), KEY)).Should().BeFalse();
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(0);
+    }
+
+    // The same, with the origin freeing the session between the destination's check and its hold of the key
+    [Fact]
+    public async Task WarpDestination_SessionFreedAfterTheCheck_IsRefusedAndOwnsNothingAsync()
+    {
+        await IssueTokenAsync(KEY);
+        await _shared.DelAsync(AccountTokenKey);
+#pragma warning disable CA2012 // handed to NSubstitute, not awaited twice
+        _sharedSpy.GetAsync<uint>(AccountTokenKey).Returns(ValueTask.FromResult(KEY)); // what the check read
+#pragma warning restore CA2012
+
+        (await LoginAsync(await NewConnectionAsync(core: Core(13002)), KEY)).Should().BeFalse();
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(0);
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0);
+    }
+
+    // Review of #105 (2): with an unspecified address (0.0.0.0, no Hosting:AdvertisedIpAddress) cores in different
+    // containers on the same port share the id, and one freed the live sessions of the others
+    [Fact]
+    public async Task CoreRestart_UnspecifiedAddress_FreesNothingAsync()
+    {
+        await IssueTokenAsync(KEY);
+        (await LoginAsync(await NewConnectionAsync(core: Core(13001, IPAddress.Any)), KEY)).Should().BeTrue();
+
+        await RestartAsync(Core(13001, IPAddress.Any));
+
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1);
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CoreRestart_AnotherLiveCoreWithTheSameId_FreesNothingAsync()
+    {
+        var coreA = Core(13001);
+        await IssueTokenAsync(KEY);
+        (await LoginAsync(await NewConnectionAsync(core: Core(13001)), KEY)).Should().BeTrue();
+        await _shared.SetAsync(SessionManager.AliveKey(coreA), "another instance", SessionManager.AliveTtl);
+
+        await RestartAsync(coreA);
+
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1, "the other core with this id keeps its player");
+        (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(1);
+    }
+
+    private async Task RestartAsync(IServerBase core, IRedisStore? shared = null)
+    {
+        var cache = Substitute.For<ICacheManager>();
+        cache.Shared.Returns(shared ?? _shared);
+        cache.Server.Returns(_server);
+        using var manager = new SessionManager(new ListLogger<SessionManager>(), cache, Substitute.For<IGameServer>(),
+            core);
+        await manager.LoadAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static IServerBase Core(ushort port, IPAddress? address = null)
+    {
+        var core = Substitute.For<IServerBase>();
+        core.AdvertisedIpAddress.Returns(address ?? IPAddress.Loopback);
+        core.Port.Returns(port);
+        return core;
+    }
+
     [Fact]
     public async Task NormalLogin_LeaveAndComeBackWithNewKey_WorksAsync()
     {
@@ -254,7 +379,11 @@ public sealed class TokenSessionTests : IAsyncLifetime
             var calls = store.ReceivedCalls().Select(c => (c.GetMethodInfo().Name, Key: (string)c.GetArguments()[0]!))
                 .ToArray();
             calls.Should().NotContain(c => c.Name == nameof(IRedisStore.PersistAsync));
-            foreach (var (_, key) in calls.Where(c => c.Name == nameof(IRedisStore.SetAsync)))
+            // a SetAsync with its TTL (three arguments) needs nothing more
+            var setsWithoutTtl = store.ReceivedCalls()
+                .Where(c => c.GetMethodInfo().Name == nameof(IRedisStore.SetAsync) && c.GetArguments().Length == 2)
+                .Select(c => (string)c.GetArguments()[0]!);
+            foreach (var key in setsWithoutTtl)
             {
                 calls.Should().Contain(c => c.Key == key &&
                                             (c.Name == nameof(IRedisStore.ExpireAsync) ||
@@ -330,13 +459,13 @@ public sealed class TokenSessionTests : IAsyncLifetime
         new TokenLogin().Should().BeAssignableTo<ISensitivePacket>();
     }
 
-    private async Task IssueTokenAsync(uint key, string ip = "127.0.0.1")
+    private async Task IssueTokenAsync(uint key, string ip = "127.0.0.1", Guid? accountId = null)
     {
         // Same keys and TTLs as LoginRequestHandler after a successful password check (the bots connect from loopback)
-        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = AccountId, Ip = ip });
-        await _server.ExpireAsync($"token:{key}", ExpiresIn.ThirtySeconds);
-        await _shared.SetAsync(AccountTokenKey, key);
-        await _shared.ExpireAsync(AccountTokenKey, ExpiresIn.ThirtySeconds);
+        var account = accountId ?? AccountId;
+        await _server.SetAsync($"token:{key}", new Token { Username = USERNAME, AccountId = account, Ip = ip },
+            ExpiresIn.ThirtySeconds);
+        await _shared.SetAsync($"account:token:{account}", key, ExpiresIn.ThirtySeconds);
     }
 
     [Fact]
@@ -376,13 +505,13 @@ public sealed class TokenSessionTests : IAsyncLifetime
         return connection.SessionKey == key;
     }
 
-    private async Task<TestGameConnection> NewConnectionAsync(IWorld? world = null)
+    private async Task<TestGameConnection> NewConnectionAsync(IWorld? world = null, IServerBase? core = null)
     {
         var client = new TcpClient();
         _disposables.Add(client);
         var accept = _listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
         await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, TestContext.Current.CancellationToken);
-        var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
+        var connection = new TestGameConnection(core ?? Substitute.For<IServerBase>(), await accept, _connectionLog,
             world ?? Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache, _events);
         _disposables.Add(connection);
         return connection;
@@ -395,8 +524,12 @@ public sealed class TokenSessionTests : IAsyncLifetime
         spy.ExistsAsync(Arg.Any<string>()).Returns(c => real.ExistsAsync(c.Arg<string>()));
         spy.GetAsync<Token>(Arg.Any<string>()).Returns(c => real.GetAsync<Token>(c.Arg<string>()));
         spy.GetAsync<uint>(Arg.Any<string>()).Returns(c => real.GetAsync<uint>(c.Arg<string>()));
+        spy.GetAsync<string>(Arg.Any<string>()).Returns(c => real.GetAsync<string>(c.Arg<string>()));
+        spy.KeysAsync(Arg.Any<string>()).Returns(c => real.KeysAsync(c.Arg<string>()));
         spy.SetAsync(Arg.Any<string>(), Arg.Any<object>())
             .Returns(c => real.SetAsync(c.ArgAt<string>(0), c.ArgAt<object>(1)));
+        spy.SetAsync(Arg.Any<string>(), Arg.Any<object>(), Arg.Any<TimeSpan>())
+            .Returns(c => real.SetAsync(c.ArgAt<string>(0), c.ArgAt<object>(1), c.ArgAt<TimeSpan>(2)));
         spy.ExpireAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
             .Returns(c => real.ExpireAsync(c.ArgAt<string>(0), c.ArgAt<TimeSpan>(1)));
         spy.DelAsync(Arg.Any<string>()).Returns(c => real.DelAsync(c.Arg<string>()));
@@ -404,6 +537,9 @@ public sealed class TokenSessionTests : IAsyncLifetime
             .Returns(c => real.ExpireIfEqualsAsync(c.ArgAt<string>(0), c.ArgAt<object>(1), c.ArgAt<TimeSpan>(2)));
         spy.DelIfEqualsAsync(Arg.Any<string>(), Arg.Any<object>())
             .Returns(c => real.DelIfEqualsAsync(c.ArgAt<string>(0), c.ArgAt<object>(1)));
+        spy.DelIfEqualsAsync(Arg.Any<string>(), Arg.Any<object>(), Arg.Any<string>(), Arg.Any<object>())
+            .Returns(c => real.DelIfEqualsAsync(c.ArgAt<string>(0), c.ArgAt<object>(1), c.ArgAt<string>(2),
+                c.ArgAt<object>(3)));
         spy.PersistAsync(Arg.Any<string>()).Returns(c => real.PersistAsync(c.Arg<string>()));
         spy.DelAllAsync(Arg.Any<string>()).Returns(c => real.DelAllAsync(c.Arg<string>()));
         return spy;
