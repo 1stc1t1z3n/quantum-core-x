@@ -71,7 +71,7 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   em dois writes com 50 ms de intervalo; o byte de sequência no fim de cada pacote CG.
 - **Esperado:** os três pacotes processados por ordem; ligação mantida.
 - **Bot normal:** o mesmo fluxo pela API normal.
-- **Defesa:** S1-06 (não regredir). **Hoje: deve passar já.** `src/Core.Networking/PacketReader.cs`,
+- **Defesa:** S1-06 (não regredir). **Hoje: deve passar já.** `src/Libraries/QuantumCore.Protocol/PacketReader.cs`,
   `EnumerateAsync`, lê campo a campo com `ReadExactlyAsync`, por isso não depende das fronteiras do TCP.
 - **Bot:** bruto. open-mt2: `packetFraming`.
 
@@ -93,19 +93,19 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   vinham no mesmo read perdem-se (sem tamanho não há como resincronizar); a ligação é mantida e o
   segundo `ItemMove` é executado. Acima de N headers desconhecidos por minuto, a ligação fecha.
 - **Bot normal:** nunca envia headers desconhecidos; zero registos.
-- **Defesa:** S1-06. **Hoje: falha até S1-06.** `src/Core.Networking/PacketReader.cs`, `EnumerateAsync`,
+- **Defesa:** S1-06. **Hoje: falha até S1-06.** `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`,
   lança `NotImplementedException` e `src/Core/Core/Networking/Connection.cs`, `ExecuteAsync`, fecha a
   ligação. Em Development ainda fica 1 s a ler o resto do stream (`GetAsMuchDataAsPossibleAsync`).
 - **Bot:** bruto. open-mt2: `packetFraming` (caso do header desconhecido).
 
 ### SEC-04 · Pacote do protocolo original que ainda não implementamos
 - **Bot batoteiro:** um pacote CG que o client original envia, com o tamanho do original, mas que não
-  está definido em `src/CorePluginAPI/Packets` (a lista sai da captura do S0-02), seguido de um `ItemMove`.
+  está definido em `src/Libraries/QuantumCore.Protocol/Packets/Game` (a lista sai da captura do S0-02), seguido de um `ItemMove`.
 - **Esperado:** o servidor salta exatamente o tamanho conhecido, regista em debug (é tráfego legítimo,
   não um aviso) e executa o `ItemMove`; ligação mantida.
 - **Bot normal:** usa a UI de funcionalidades que ainda não temos (ex.: troca) e não é desligado.
 - **Defesa:** S1-06 (precisa da tabela de tamanhos do original). **Hoje: falha até S1-06.**
-  `src/Core.Networking/PacketReader.cs`, `EnumerateAsync`: é tratado como header desconhecido e a
+  `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`: é tratado como header desconhecido e a
   ligação fecha.
 - **Bot:** bruto. open-mt2: `unimplementedHeaderResyncSecurity`.
 
@@ -116,8 +116,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   não notam nada.
 - **Bot normal:** mensagens de chat de 1 a 512 caracteres passam.
 - **Defesa:** S1-06. **Hoje: deve passar já.** O código gerado por
-  `src/Core.Networking.Generators/DeserializeGenerator.cs` lê para um buffer de
-  `NetworkingConstants.BufferSize`; em `src/Core.Networking/SerializerExtensions.cs`
+  `src/Libraries/QuantumCore.Protocol.Generators/DeserializeGenerator.cs` lê para um buffer de
+  `NetworkingConstants.BufferSize`; em `src/Libraries/QuantumCore.Protocol/SerializerExtensions.cs`
   (`ReadStringFromStreamAsync`) o `AsMemory(0, size)` dá `ArgumentOutOfRangeException`, o `PacketReader`
   relança como `InvalidOperationException` e a ligação fecha. O S1-06 deve trocar isto por uma
   verificação explícita, sem mudar o resultado.
@@ -130,7 +130,7 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   as ligações paradas não seguram recursos para sempre.
 - **Bot normal:** parado na cidade 10 min, a responder aos `Ping`, continua ligado.
 - **Defesa:** S1-06 (acrescentar ao critério: timeout de leitura e de `Pong`). **Hoje: falha até S1-06.**
-  `ReadExactlyAsync` em `src/Core.Networking/PacketReader.cs` espera sem prazo;
+  `ReadExactlyAsync` em `src/Libraries/QuantumCore.Protocol/PacketReader.cs` espera sem prazo;
   `src/Libraries/Game.Server/PacketHandlers/PongHandler.cs` só renova TTLs na cache e nada fecha uma
   ligação que deixou de responder.
 - **Bot:** bruto.

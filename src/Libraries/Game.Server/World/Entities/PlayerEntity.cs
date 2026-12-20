@@ -262,6 +262,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>Sends this player the trace of every hit it deals or takes (<c>/debug_damage</c> toggles it)</summary>
     internal bool DebugDamage { get; set; }
+
+    /// <summary>
+    /// Tick only: the logout (World.DespawnPlayerAsync) began. This entity never enters the world again (a new login
+    /// makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no connection.
+    /// </summary>
+    internal bool LeftTheGame { get; set; }
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -734,7 +740,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpOffTheTickAsync(Warp packet)
     {
-        await Task.Yield(); // the tick has no synchronization context: this leaves it for the thread pool
+        // Lets the tick go on. From a handler or a command (SimulationThread.RunAsync) the rest comes back to the tick
+        // between its awaits; from work posted bare (no synchronization context) it goes on on the thread pool
+        await Task.Yield();
         try
         {
             await WarpAsync(packet).ConfigureAwait(false);
@@ -816,6 +824,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         else action();
     }
 
+    /// <summary>
+    /// The rest of the connection's packets (items, chat and the commands, the entry into the game): on the tick
+    /// (S1-60 step 3), see <see cref="SimulationThread.RunAsync"/>
+    /// </summary>
+    internal Task RunOnTheTickAsync(Func<Task> work) => _simulation is null ? work() : _simulation.RunAsync(work);
+
     /// <summary>The player's connection only (one producer): false if its queue is full</summary>
     internal bool QueueForTheTick(in PlayerInbox.Item item)
     {
@@ -842,6 +856,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private void Place(int x, int y)
     {
+        _simulation?.AssertTick();
         PositionX = x;
         PositionY = y;
 
@@ -856,6 +871,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal void DrainInbox(TickPacketHandlers handlers)
     {
+        _simulation?.AssertTick();
         Inbox.Unschedule();
         while (Inbox.TryDequeue(out var item))
         {
@@ -1913,7 +1929,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
             await Skills.PersistAsync();
             // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
-            // ponytail: reads the affects off the tick, which may change them meanwhile (as the items) until S1-53
+            // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
             SaveAffects();
 
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
@@ -2708,6 +2724,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public void AddAffect(uint type, EApplyType applyOn, int value, uint flag, int duration, int spCost,
         bool isPassive = false, bool evenIfZero = false)
     {
+        AssertTheTick();
         if (value == 0 && !evenIfZero) return;
 
         // Replace existing affect with same type+applyOn
@@ -2883,6 +2900,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>Remove this affect instance (not another one with the same type, such as a passive).</summary>
     private void RemoveAffect(ActiveAffect affect)
     {
+        AssertTheTick();
         if (!_activeAffects.Remove(affect)) return;
         _affectBonus[(byte)affect.ApplyOn] -= affect.Value;
 

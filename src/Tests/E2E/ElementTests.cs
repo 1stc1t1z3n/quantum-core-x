@@ -81,7 +81,7 @@ public sealed class ElementTests(TestServer server) : IClassFixture<TestServer>
         var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
         await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
 
-        dog.Target = player;
+        await server.OnTheTickAsync(() => dog.Target = player);
         var plain = (await bot.WaitForAsync<DamageInfo>(d => d.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct))
             .Damage;
         plain.Should().BeGreaterThan(3, "no random 1-5 hit");
@@ -100,6 +100,6 @@ public sealed class ElementTests(TestServer server) : IClassFixture<TestServer>
             hit.Should().Be(plain);
         }
 
-        dog.Target = null;
+        await server.OnTheTickAsync(() => dog.Target = null);
     }
 }

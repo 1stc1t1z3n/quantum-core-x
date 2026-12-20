@@ -6,9 +6,11 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- Packet classes and packet locations come from the server itself, so the bot never drifts from it -->
-        <ProjectReference Include="..\..\Libraries\Auth.Server\Auth.Server.csproj"/>
-        <ProjectReference Include="..\..\Libraries\Game.Server\Game.Server.csproj"/>
+        <!-- The same protocol library as the servers, so the bot never drifts from them; nothing of the servers -->
+        <ProjectReference Include="..\..\Libraries\QuantumCore.Protocol\QuantumCore.Protocol.csproj"/>
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
     </ItemGroup>
 
     <ItemGroup>
