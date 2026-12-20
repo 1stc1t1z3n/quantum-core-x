@@ -1,10 +1,13 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API;
+using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Skills;
+using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using Xunit;
@@ -93,4 +96,70 @@ public sealed class AffectTests(TestServer server) : IClassFixture<TestServer>
             return saved.Length == 1 && saved[0].Type == PlayerSkills.AFFECT_SKILL_BOOK_BONUS;
         }, "only the book affect is saved after the death", ct);
     }
+
+    /// <summary>
+    /// As the original's ComputeAffect: the speed potion makes the player run faster, the player near it sees the
+    /// new speed (CharacterUpdate), and the movement check takes the longer steps it allows. Without the potion the
+    /// same steps are too fast.
+    /// </summary>
+    [Fact]
+    public async Task SpeedPotion_TheNeighbourSeesItAndTheFasterStepsAreAcceptedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("pocao", "Pocao", ct);
+        await using var _ = bot;
+        var (viewer, _) = await server.EnterGameAsync("vizinho", "Vizinho", ct);
+        await using var __ = viewer;
+        var player = (PlayerEntity)server.Player("Pocao");
+        var neighbour = (PlayerEntity)server.Player("Vizinho");
+        await viewer.WaitForAsync<SpawnCharacter>(s => s.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
+        var before = player.MovementSpeed;
+
+        await server.GiveItemAsync(player, TestServer.SpeedPotion);
+        var potion = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.SpeedPotion,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.SendAsync(new ItemUse { Window = potion.Window, Position = potion.Position }, ct);
+        var seen = await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.MoveSpeed > before,
+            HeadlessClient.DefaultTimeout, ct);
+        seen.MoveSpeed.Should().Be(player.MovementSpeed);
+        player.Inventory.Items.Should().NotContain(i => i.ItemId == TestServer.SpeedPotion, "it is used up");
+
+        // two steps back to back, more than the movement budget at the old speed holds (BurstMs of running plus the
+        // slack) and less than at the new one; no step was sent since the spawn, so the budget is full
+        var steps = (Entity.RunSpeedPerMs(PlayerEntity.FALLBACK_RUN_ANIMATION_SPEED, before) * MovementValidator.BurstMs +
+                     MovementValidator.Slack) * 0.6;
+        (Entity.RunSpeedPerMs(PlayerEntity.FALLBACK_RUN_ANIMATION_SPEED, player.MovementSpeed) *
+         MovementValidator.BurstMs).Should().BeGreaterThan(2 * steps, "the new speed holds both steps");
+        var (startX, startY) = (player.PositionX, player.PositionY);
+        await RunAsync(bot, startX, startY, (int)steps, "pocao", ct);
+        player.PositionX.Should().Be(startX + 2 * (int)steps);
+        server.Logs.Should().NotContain(l => l.Contains("Movement of Pocao") && l.Contains("refused"));
+
+        // the potion raises the budget, it does not lift it: two more steps right away are too fast
+        await RunAsync(bot, startX + 2 * (int)steps, startY, (int)steps, "pocao2", ct);
+        server.Logs.Should().Contain(l => l.Contains("Movement of Pocao") && l.Contains("refused (TooFast"));
+        player.PositionX.Should().BeLessThan(startX + 4 * (int)steps);
+
+        // the same two steps by the neighbour, with no potion: the second one is refused
+        var (x, y) = (neighbour.PositionX, neighbour.PositionY);
+        await RunAsync(viewer, x, y, (int)steps, "vizinho", ct);
+        server.Logs.Should().Contain(l => l.Contains("Movement of Vizinho") && l.Contains("refused (TooFast"));
+        neighbour.PositionX.Should().BeLessThan(x + 2 * (int)steps);
+    }
+
+    private static async Task RunAsync(HeadlessClient bot, int x, int y, int step, string name, CancellationToken ct)
+    {
+        await bot.SendAsync(Step(CharacterMovementType.MOVE, x + step, y), ct);
+        await bot.SendAsync(Step(CharacterMovementType.WAIT, x + 2 * step, y), ct);
+        // unknown command: answered on the same connection after the steps
+        await bot.SendAsync(new ChatIncoming { MessageType = ChatMessageType.NORMAL, Message = "/barreira" + name },
+            ct);
+        await bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("barreira" + name), HeadlessClient.DefaultTimeout,
+            ct);
+    }
+
+    private static CharacterMove Step(CharacterMovementType type, int x, int y) => new()
+    {
+        MovementType = type, PositionX = x, PositionY = y, Time = (uint)Environment.TickCount
+    };
 }
