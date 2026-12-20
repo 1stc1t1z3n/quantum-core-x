@@ -42,6 +42,7 @@ public sealed class HeadlessClient : IAsyncDisposable
     private readonly List<PacketLogEntry> _log = [];
     private readonly TimeSpan _timeout;
     private PacketConnection? _game;
+    private int _syncs;
 
     public string Username { get; }
 
@@ -182,6 +183,48 @@ public sealed class HeadlessClient : IAsyncDisposable
     {
         await Game.SendAsync(new EnterGame(), cancellationToken);
         await Game.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, _timeout, cancellationToken);
+    }
+
+    /// <summary>
+    /// Starts walking to (<paramref name="x"/>, <paramref name="y"/>), like a click on the ground. The server
+    /// does not answer the mover; nearby players get a <see cref="CharacterMoveOut"/>.
+    /// </summary>
+    public Task MoveToAsync(int x, int y, CancellationToken cancellationToken = default)
+    {
+        return Game.SendAsync(new CharacterMove
+        {
+            MovementType = CharacterMovementType.MOVE,
+            PositionX = x,
+            PositionY = y,
+            Time = (uint)_clock.ElapsedMilliseconds
+        }, cancellationToken);
+    }
+
+    /// <summary>Normal attack on <paramref name="vid"/>; returns the <see cref="DamageInfo"/> of that hit</summary>
+    public async Task<DamageInfo> AttackAsync(uint vid, CancellationToken cancellationToken = default)
+    {
+        await Game.SendAsync(new Attack { Vid = vid, Time = (uint)_clock.ElapsedMilliseconds }, cancellationToken);
+        return await Game.WaitForAsync<DamageInfo>(d => d.Vid == vid, _timeout, cancellationToken);
+    }
+
+    /// <summary>Says <paramref name="message"/> in normal chat (or runs it, if it starts with '/')</summary>
+    public Task ChatAsync(string message, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return Game.SendAsync(new ChatIncoming { MessageType = ChatMessageType.NORMAL, Message = message },
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Returns once the server has handled every packet sent before this call: the packets of one connection are
+    /// handled in order, and a normal chat line comes back to the sender. Nearby players see the line too.
+    /// </summary>
+    public async Task SyncAsync(CancellationToken cancellationToken = default)
+    {
+        var line = $"sync {Interlocked.Increment(ref _syncs)}";
+        await ChatAsync(line, cancellationToken);
+        await Game.WaitForAsync<ChatOutcoming>(m => m.Message.EndsWith(": " + line, StringComparison.Ordinal),
+            _timeout, cancellationToken);
     }
 
     /// <summary>Sends any client packet on the game connection</summary>
