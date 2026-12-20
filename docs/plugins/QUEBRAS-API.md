@@ -38,7 +38,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## S1-10: expiração do convite de grupo
+## #169 (S1-10): expiração do convite de grupo
 
 - O `IPartyManager` ganhou o `ExpireInvite(inviteeId, leaderId)`. É o temporizador do convite: tira o convite
   quando este tem 10 s e devolve `TimeSpan.Zero`; quando o convite é mais novo, devolve o tempo que lhe falta; quando
