@@ -220,12 +220,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
 
-    // S2-10: the connection's thread only (its packets run one after the other)
+    // S2-10: on the tick only (since #160 the chat and whisper handlers run there, one packet after the other)
     private readonly ChatOptions _chat;
     private readonly double _droppedChatScore;
     private double _chatWindowStartMs = double.NegativeInfinity;
     private int _chatInWindow;
     private double _lastShoutMs = double.NegativeInfinity;
+    private double _lastWhisperMs = double.NegativeInfinity;
+    private int _whispersInBurst;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
     private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
@@ -941,7 +943,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// S2-10: false when this chat line or whisper reaches <see cref="ChatOptions.FloodLinesPerWindow"/>: dropped,
+    /// S2-10: false when this chat line reaches <see cref="ChatOptions.FloodLinesPerWindow"/>: dropped,
     /// and with <see cref="ChatFloodAction.Disconnect"/> the connection closes (the original's CHAT_HACK), with
     /// <see cref="ChatFloodAction.Drop"/> it counts on the movement's abuse counter. No allocation while it passes.
     /// </summary>
@@ -1002,6 +1004,48 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>S2-10: a shout went out; the next waits for <see cref="ChatOptions.ShoutCooldownSeconds"/></summary>
     internal void Shouted() => _lastShoutMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+
+    /// <summary>
+    /// The original's PMCounter, before anything else of a whisper: false when <see cref="ChatOptions.WhispersPerBurst"/>
+    /// went out in this burst (see <see cref="Whispered"/>). Dropped, and <see cref="ChatOptions.WhisperFloodAction"/>
+    /// closes the connection at once, as there, or counts it as abuse. No allocation while it passes.
+    /// </summary>
+    internal bool AllowWhisper()
+    {
+        if (_chat.WhispersPerBurst <= 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _lastWhisperMs >= _chat.WhisperBurstSeconds * 1000.0) _whispersInBurst = 0;
+        if (_whispersInBurst < _chat.WhispersPerBurst) return true;
+
+        if (_chat.WhisperFloodAction == ChatFloodAction.Disconnect)
+        {
+            if (_whispersInBurst++ == _chat.WhispersPerBurst) // the whispers already queued behind it close nothing more
+            {
+                _logger.LogWarning("Closing the connection of {Name}: whisper flood, {Whispers} in a burst", Name,
+                    _chat.WhispersPerBurst + 1);
+                CloseConnection();
+            }
+
+            return false;
+        }
+
+        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Dropped a whisper of {Name}", Name);
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: whisper flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>A whisper to another player went out: it counts on the burst, which goes on for 1 more gap</summary>
+    internal void Whispered()
+    {
+        _whispersInBurst++;
+        _lastWhisperMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+    }
 
     /// <summary>The original's reach of a player's normal hit (battle_melee_attack), the same for every weapon</summary>
     internal const int MELEE_REACH = 300;

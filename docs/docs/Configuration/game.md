@@ -72,12 +72,15 @@ Section: `Game:Chat`
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
-|`FloodLinesPerWindow`|`int`|`10`|`false`|`10`, `0`|the chat line (normal or shout) or whisper that makes this many in `WindowSeconds` is a flood: it and the next ones in the window are dropped, and `FloodAction` says what else happens. As the original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands (`/stat st` and the others) do not count, as there. `0`: no limit|
+|`FloodLinesPerWindow`|`int`|`10`|`false`|`10`, `0`|the chat line (normal or shout) that makes this many in `WindowSeconds` is a flood: it and the next ones in the window are dropped, and `FloodAction` says what else happens. As the original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands (`/stat st` and the others) do not count, as there. `0`: no limit|
 |`WindowSeconds`|`int`|`5`|`false`|`5`, `1`|the window of `FloodLinesPerWindow`, the original's 5. Above `0`|
 |`FloodAction`|`ChatFloodAction`|`Disconnect`|`false`|`Disconnect`, `Drop`|`Disconnect`: the flooding line closes the connection, as the original. `Drop`, the alternative that throws out nobody who types too fast: the lines are only dropped and count on the abuse counter (`DroppedMessagesToKick`)|
 |`DroppedMessagesToKick`|`int`|`100`|`false`|`50`|with `Drop` only: dropped lines count on the movement's abuse counter, with the refused moves and attacks; each is worth 1/this of what closes the connection, and the counter loses a correction's worth every 10 s. A flood that goes on (a bot) is closed, a few seconds of one is not. Above `0`|
 |`ShoutCooldownSeconds`|`int`|`15`|`false`|`30`, `0`|seconds between two shouts of a player, as the original; one sooner is dropped silently, before it takes any prism. `0`: none|
 |`ShoutMinLevel`|`int`|`15`|`false`|`3`, `0`|level a player needs to shout, as the original (15; 3 without a locale). Below, the original's message: "Precisas de ser nível 15 para poderes usar o Chamar." `0`: any level|
+|`WhispersPerBurst`|`int`|`4`|`false`|`4`, `0`|whispers have their own counter, as the original's PMCounter, and do not count on `FloodLinesPerWindow`: a burst is whispers each less than `WhisperBurstSeconds` after the one before, and the one after this many is a flood (the original's 4: the 5th closes). A whisper to a name that is not online counts, one to oneself does not, as there. `0`: no limit|
+|`WhisperBurstSeconds`|`int`|`1`|`false`|`1`, `2`|the gap after a whisper that ends its burst, the original's 1 s. Above `0`|
+|`WhisperFloodAction`|`ChatFloodAction`|`Disconnect`|`false`|`Disconnect`, `Drop`|as `FloodAction`, for the whispers: `Disconnect` closes the connection at once, as the original; `Drop` only drops them and counts them on the abuse counter (`DroppedMessagesToKick`)|
 
 ## Jobs
 
