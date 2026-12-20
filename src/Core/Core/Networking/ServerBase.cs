@@ -91,25 +91,18 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         Connections.Remove(connection.Id, out _);
     }
 
-#pragma warning disable VSTHRD100 // do not use async void - how to use async Task with tcp accept tcp client?
-    private async void OnClientAccepted(IAsyncResult ar)
-#pragma warning restore VSTHRD100
+    /// <summary>Each accepted connection runs on its own, off the accept loop</summary>
+    private void OnClientAccepted(TcpClient client) => _ = Task.Run(async () =>
     {
         try
         {
-            var listener = (TcpListener) ar.AsyncState!;
-            var client = listener.EndAcceptTcpClient(ar);
-
-            // accept new connections on another thread; first, so a client that fails below cannot stop the accepts
-            Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
-
             await RunAsync(client);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Failed to accept TCP connection");
         }
-    }
+    });
 
     /// <summary>One connection from accept to its end, within the per-IP limit (S1-84): over it the socket closes
     /// before anything is allocated for it; within it the slot is given back however the connection ends (closed
@@ -121,9 +114,9 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         {
             ip = ((IPEndPoint)client.Client.RemoteEndPoint!).Address;
         }
-        catch (SocketException)
+        catch (Exception)
         {
-            client.Dispose(); // gone before we looked
+            client.Dispose(); // gone before we looked (reset, or the socket already disposed)
             return;
         }
 
@@ -299,7 +292,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     protected void StartListening()
     {
         Listener.Start();
-        Listener.BeginAcceptTcpClient(OnClientAccepted, Listener);
+        _ = new AcceptLoop(Listener.AcceptTcpClientAsync, OnClientAccepted, _logger).RunAsync(_stoppingToken.Token);
 
         _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
             _serverMode);
