@@ -1,4 +1,5 @@
 ﻿using System.Net.Sockets;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.Core.Networking;
@@ -12,8 +13,9 @@ public class AuthConnection : Connection, IAuthConnection
 
     public AuthConnection(IServerBase server, TcpClient client, ILogger<AuthConnection> logger,
         [FromKeyedServices(HostingOptions.MODE_AUTH)]
-        IPacketReader packetReader)
-        : base(logger, packetReader)
+        IPacketReader packetReader, IOptionsMonitor<HostingOptions> hosting)
+        : base(logger, packetReader,
+            (hosting ?? throw new ArgumentNullException(nameof(hosting))).Get(HostingOptions.MODE_AUTH))
     {
         _server = server;
         Init(client);

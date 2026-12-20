@@ -27,6 +27,8 @@ public abstract class Connection : BackgroundService, IConnection
     private ServerTimestamp _lastHandshakeTime;
     private CancellationTokenSource? _cts;
     private int _closed;
+    private readonly TimeSpan _idleTimeout;
+    private readonly TimeSpan _loginTimeout;
     private readonly TaskCompletionSource _closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public IPAddress BoundIpAddress { get; private set; } = IPAddress.Any;
@@ -37,10 +39,13 @@ public abstract class Connection : BackgroundService, IConnection
     public bool Handshaking { get; private set; }
     public EPhase Phase { get; set; }
 
-    protected Connection(ILogger logger, IPacketReader packetReader)
+    protected Connection(ILogger logger, IPacketReader packetReader, HostingOptions hosting)
     {
+        ArgumentNullException.ThrowIfNull(hosting);
         _logger = logger;
         _packetReader = packetReader;
+        _idleTimeout = hosting.IdleTimeout;
+        _loginTimeout = hosting.LoginTimeout;
         Id = Guid.NewGuid();
     }
 
@@ -64,6 +69,9 @@ public abstract class Connection : BackgroundService, IConnection
 
     protected abstract ServerClock GetClock();
 
+    /// <summary>Logged in: the <see cref="HostingOptions.LoginTimeout"/> no longer applies</summary>
+    protected virtual bool LoggedIn => false;
+
     protected async override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (_client is null)
@@ -75,12 +83,22 @@ public abstract class Connection : BackgroundService, IConnection
         _logger.LogInformation("New connection from {RemoteEndPoint}", _client.Client.RemoteEndPoint?.ToString());
 
         _stream = _client.GetStream();
+
+        // SEC-06: a client that announces a packet and never sends the rest, sends nothing, or stops answering the
+        // Ping (every 5 s) held its connection forever, as the read waits for the bytes. Closing the connection ends
+        // that read. Re-armed for each packet: no allocation.
+        var time = GetClock().TimeProvider;
+        using var idle = time.CreateTimer(static c => ((Connection)c!).CloseIdle(), this, _idleTimeout,
+            Timeout.InfiniteTimeSpan);
+        using var login = time.CreateTimer(static c => ((Connection)c!).CloseNotLoggedIn(), this, _loginTimeout,
+            Timeout.InfiniteTimeSpan);
         StartHandshake();
 
         try
         {
             await foreach (var packet in _packetReader.EnumerateAsync(_stream, stoppingToken))
             {
+                idle.Change(_idleTimeout, Timeout.InfiniteTimeSpan);
                 // _logger.LogDebug(" IN: {Type} {Data}", packet.GetType(), JsonSerializer.Serialize(packet));
                 await OnReceiveAsync((IPacketSerializable) packet);
             }
@@ -116,6 +134,22 @@ public abstract class Connection : BackgroundService, IConnection
         _cts?.Cancel();
         _client?.Close();
         _ = RunOnCloseAsync(expected);
+    }
+
+    private void CloseIdle()
+    {
+        if (Volatile.Read(ref _closed) == 1) return;
+        _logger.LogInformation("Closing connection {Id} from {RemoteIp}: no packet for {Timeout}", Id, RemoteIpAddress,
+            _idleTimeout);
+        Close(false);
+    }
+
+    private void CloseNotLoggedIn()
+    {
+        if (LoggedIn || Volatile.Read(ref _closed) == 1) return;
+        _logger.LogInformation("Closing connection {Id} from {RemoteIp}: not logged in after {Timeout}", Id,
+            RemoteIpAddress, _loginTimeout);
+        Close(false);
     }
 
     /// <summary>Completes when <see cref="OnCloseAsync"/> of the first <see cref="Close"/> has ended (the server waits for it on shutdown)</summary>

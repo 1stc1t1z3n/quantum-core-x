@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using QuantumCore;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
@@ -37,7 +38,7 @@ public class ConnectionCloseTests
         await connection.Closing.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
-    private sealed class CountingConnection() : Connection(NullLogger.Instance, Substitute.For<IPacketReader>())
+    private sealed class CountingConnection() : Connection(NullLogger.Instance, Substitute.For<IPacketReader>(), new HostingOptions())
     {
         private readonly ServerClock _clock = new(TimeProvider.System);
         private int _closes;

@@ -1,6 +1,7 @@
 ﻿using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
@@ -34,8 +35,9 @@ public class GameConnection : Connection, IGameConnection
         IWorld world,
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketReader packetReader,
-        ICacheManager cacheManager, EventSystem events)
-        : base(logger, packetReader)
+        ICacheManager cacheManager, EventSystem events, IOptionsMonitor<HostingOptions> hosting)
+        : base(logger, packetReader,
+            (hosting ?? throw new ArgumentNullException(nameof(hosting))).Get(HostingOptions.MODE_GAME))
     {
         _world = world;
         Server = server;
@@ -43,6 +45,8 @@ public class GameConnection : Connection, IGameConnection
         _events = events;
         Init(client);
     }
+
+    protected override bool LoggedIn => AccountId is not null;
 
     protected override void OnHandshakeFinished()
     {

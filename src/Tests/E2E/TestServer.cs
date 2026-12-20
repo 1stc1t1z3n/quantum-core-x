@@ -81,6 +81,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Picks the ports of each start attempt; tests replace it to take a port before the server binds it</summary>
     internal Func<(ushort Auth, ushort Game)> FreePorts { get; init; } = GetFreePorts;
 
+    /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
+    internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
+
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
 
@@ -184,8 +187,16 @@ public sealed class TestServer : IAsyncLifetime
         // The appsettings.json of Single (copied to bin) also lists b1 and c1; only the maps in atlasinfo.txt
         // are created, so this server hosts a1 alone. Set here so it does not depend on that file.
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["maps:0"] = MapName });
-        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts => opts.Port = gamePort);
-        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts => opts.Port = authPort);
+        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts =>
+        {
+            opts.Port = gamePort;
+            Hosting(HostingOptions.MODE_GAME, opts);
+        });
+        builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
+        {
+            opts.Port = authPort;
+            Hosting(HostingOptions.MODE_AUTH, opts);
+        });
         builder.Logging.AddProvider(_logs);
         return builder.Build();
     }
