@@ -218,7 +218,7 @@ public class Shop : IShop
         }
 
         var item = p.Inventory.GetItem(position);
-        if (item is null)
+        if (item is null || p.IsExpired(item)) // F2-05: an expired item is destroyed, not paid for
         {
             return;
         }

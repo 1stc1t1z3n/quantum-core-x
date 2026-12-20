@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
@@ -22,6 +23,7 @@ internal sealed class ItemManager : IItemManager, ILoadable
     private readonly IFileProvider _fileProvider;
     private readonly IOptions<GameOptions> _options;
     private ImmutableArray<ItemData> _items;
+    private FrozenDictionary<uint, ItemData> _byId = FrozenDictionary<uint, ItemData>.Empty; // read in the tick
 
     static ItemManager()
     {
@@ -42,12 +44,12 @@ internal sealed class ItemManager : IItemManager, ILoadable
     /// <returns>The item definition or null if the item is not known</returns>
     public ItemData? GetItem(uint id)
     {
-        return _items.FirstOrDefault(item => item.Id == id);
+        return _byId.GetValueOrDefault(id);
     }
 
     public bool TryGetItem(uint id, [NotNullWhen(true)] out ItemData? data)
     {
-        data = _items.FirstOrDefault(item => item.Id == id);
+        data = GetItem(id);
         return data is not null;
     }
 
@@ -114,6 +116,7 @@ internal sealed class ItemManager : IItemManager, ILoadable
             WearFlags = proto.WearFlags,
             MagicItemPercentage = proto.MagicItemPercentage
         }).ToImmutableArray();
+        _byId = _items.DistinctBy(x => x.Id).ToFrozenDictionary(x => x.Id); // the first of a repeated id, as before
         WarnElementAppliesAboveCap(_logger, _items, _options.Value.Battle.ElementApplyCap);
     }
 

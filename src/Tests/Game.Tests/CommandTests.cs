@@ -281,6 +281,18 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ClearInventoryCommand_TakesTheWornShieldToo()
+    {
+        var equipment = _player.Inventory.EquipmentWindow;
+        var position = (ushort)(_player.Inventory.Size + (long)EquipmentSlot.SHIELD);
+        equipment.SetItem(new ItemInstance { Count = 1, ItemId = 1, Window = WindowType.INVENTORY, Position = position }).Should().BeTrue();
+
+        await _commandManager.HandleAsync(_connection, "/ip");
+
+        equipment.Shield.Should().BeNull("every worn slot is cleared, the shield had been left out");
+    }
+
+    [Fact]
     public void RollInclusive_DrawsFromTheEntitysRandom()
     {
         using var player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, _playerDataFaker.Generate());

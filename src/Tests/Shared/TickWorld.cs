@@ -53,7 +53,8 @@ internal sealed class TickWorld : IDisposable
     /// <param name="mobs">Monsters</param>
     /// <param name="players">Players among them</param>
     /// <param name="affectsPerPlayer">Endless affects on each player (what GetPoint and GetBonus walk)</param>
-    public TickWorld(int mobs, int players, int affectsPerPlayer = 0)
+    /// <param name="items">The protos instead of the real ItemManager (which finds no files here)</param>
+    public TickWorld(int mobs, int players, int affectsPerPlayer = 0, IItemManager? items = null)
     {
         _db.Open();
         var config = new ConfigurationBuilder()
@@ -66,7 +67,7 @@ internal sealed class TickWorld : IDisposable
                 { "Game:PlayerSnapshotSeconds", "86400" },
             })
             .Build();
-        var services = new ServiceCollection()
+        var collection = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IConfiguration>(_ => config)
             .AddCoreServices(config)
@@ -140,8 +141,9 @@ internal sealed class TickWorld : IDisposable
             .AddSingleton<EventSystem>()
             .AddSingleton<IFileProvider>(new NullFileProvider()) // no game data: ItemManager & co. find no files
             .AddSingleton(Substitute.For<IHostEnvironment>())
-            .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()))
-            .BuildServiceProvider();
+            .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()));
+        if (items is not null) collection.Replace(ServiceDescriptor.Singleton(items));
+        var services = collection.BuildServiceProvider();
         using (var scope = services.CreateScope())
         {
             scope.ServiceProvider.GetRequiredService<GameDbContext>().Database.EnsureCreated();

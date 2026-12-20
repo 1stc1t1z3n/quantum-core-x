@@ -39,7 +39,8 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             player.GetItem(packet.TargetWindow, packet.TargetPosition) is not { } target ||
             ReferenceEquals(source, target) || !InBag(player, source) || !InBag(player, target) ||
             itemManager.GetItem(source.ItemId) is not { } sourceProto ||
-            itemManager.GetItem(target.ItemId) is not { } targetProto)
+            itemManager.GetItem(target.ItemId) is not { } targetProto ||
+            player.IsExpired(source) || player.IsExpired(target)) // F2-05: being destroyed
         {
             return;
         }

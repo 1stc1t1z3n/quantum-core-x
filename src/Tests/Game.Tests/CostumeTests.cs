@@ -29,6 +29,7 @@ public sealed class CostumeTests : IAsyncDisposable
 {
     private const ushort SWORD = 10, DAGGER = 1000, ARROW = 8000, ROD = 27400, ARMOUR = 11010;
     private const ushort BODY = 41001, HAIR = 45001, SWORD_COSTUME = 42100, DAGGER_COSTUME = 42101;
+    private const ushort CHARM_SWORD = 20; // a weapon with APPLY_COSTUME_ATTR_BONUS 50
 
     private readonly Dictionary<uint, ItemData> Protos = new()
     {
@@ -36,6 +37,7 @@ public sealed class CostumeTests : IAsyncDisposable
         [DAGGER] = Proto(DAGGER, EItemType.WEAPON, 1, EWearFlags.WEAPON),
         [ARROW] = Proto(ARROW, EItemType.WEAPON, 6, EWearFlags.ARROW),
         [ROD] = Proto(ROD, EItemType.ROD, 0, EWearFlags.WEAPON),
+        [CHARM_SWORD] = Proto(CHARM_SWORD, EItemType.WEAPON, 0, EWearFlags.WEAPON, apply: (EApplyType.COSTUME_ATTR_BONUS, 50)),
         [ARMOUR] = Proto(ARMOUR, EItemType.ARMOR, 0, EWearFlags.BODY),
         [BODY] = Proto(BODY, EItemType.COSTUME, 0, 0, value3: 40031, apply: (EApplyType.MAX_HP, 100)),
         [HAIR] = Proto(HAIR, EItemType.COSTUME, 1, 0, value3: 5001),
@@ -93,9 +95,11 @@ public sealed class CostumeTests : IAsyncDisposable
     private static ItemInstance Piece(uint vnum) =>
         new() { Id = Guid.NewGuid(), ItemId = vnum, Count = 1, Attributes = new ItemAttribute[ItemInstance.ATTRIBUTE_COUNT] };
 
-    private ItemInstance Wear(uint vnum)
+    private ItemInstance Wear(uint vnum) => Wear(Piece(vnum));
+
+    private ItemInstance Wear(ItemInstance item)
     {
-        var item = Piece(vnum);
+        var vnum = item.ItemId;
         item.Position = (uint)_player.Inventory.EquipmentWindow.GetWearPosition(_items, vnum);
         _player.Inventory.SetEquipment(item, (ushort)item.Position);
         return item;
@@ -202,5 +206,33 @@ public sealed class CostumeTests : IAsyncDisposable
         _player.Inventory.RemoveEquipment(body);
         _player.Inventory.RemoveEquipment(weapon);
         (_player.GetPoint(EPoint.MAX_HP), _player.GetPoint(EPoint.ATTACK_GRADE)).Should().Be((hp, attack));
+    }
+
+    /// <summary>
+    /// F2-05: apply 84 (COSTUME_ATTR_BONUS) adds N % of the costumes' own bonuses, summed per type before the
+    /// percentage (CBuffOnAttributes), and not of their proto applies or of the other items' bonuses
+    /// </summary>
+    [Fact]
+    public void CostumeAttrBonus_PercentOfTheCostumesBonusesPerType()
+    {
+        var hp = _player.GetPoint(EPoint.MAX_HP);
+        var attack = _player.GetPoint(EPoint.ATTACK_GRADE);
+        var body = Piece(BODY);
+        body.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 101);
+        var hair = Piece(HAIR);
+        hair.Attributes[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 101);
+        hair.Attributes[1] = new ItemAttribute((byte)EApplyType.ATT_GRADE_BONUS, 9);
+        Wear(body);
+        Wear(hair);
+        (_player.GetPoint(EPoint.MAX_HP), _player.GetPoint(EPoint.ATTACK_GRADE)).Should().Be((hp + 302, attack + 9));
+
+        var charm = Piece(CHARM_SWORD);
+        charm.Attributes[0] = new ItemAttribute((byte)EApplyType.ATT_GRADE_BONUS, 40);
+        Wear(charm);
+        (_player.GetPoint(EPoint.MAX_HP), _player.GetPoint(EPoint.ATTACK_GRADE)).Should().Be(
+            (hp + 302 + 101, attack + 9 + 40 + 4), "50 % of 202 (not 50 + 50), 50 % of 9 rounded down; the weapon's own 40 not");
+
+        _player.Inventory.RemoveEquipment(charm);
+        (_player.GetPoint(EPoint.MAX_HP), _player.GetPoint(EPoint.ATTACK_GRADE)).Should().Be((hp + 302, attack + 9));
     }
 }

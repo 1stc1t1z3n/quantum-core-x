@@ -1,4 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using AwesomeAssertions;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Tests;
 
 namespace Game.Tests;
@@ -27,6 +32,70 @@ public class TickAllocationTests
 
         (world.Connections[0].Sent - sentBefore).Should().Be(0, "no mob may move yet, or this measures moves");
         allocated.Should().Be(0, "a tick where nothing moves allocates nothing, for any number of entities");
+    }
+
+    /// <summary>
+    /// F2-05: the once-a-second check of the items with a duration (a worn costume and bag items, some timed, none
+    /// expired yet) allocates nothing. The items are in memory only (TickWorld has no player rows) and their clocks
+    /// already started, so nothing is written; one expiring at the end shows the check was running.
+    /// </summary>
+    [Fact]
+    public async Task ExpiryCheckAllocatesNothing()
+    {
+        const uint TIMED = 41002, PLAIN = 27001;
+        using var world = new TickWorld(mobs: 0, players: 10, items: new Protos(
+            new ItemData
+            {
+                Id = TIMED, Size = 1, Type = (byte)EItemType.COSTUME, Values = [0, 0, 0, 0, 0, 0],
+                Limits = [new ItemLimitData { Type = (byte)ELimitType.LEVEL, Value = 1 }, new ItemLimitData
+                {
+                    Type = (byte)ELimitType.REAL_TIME, Value = 86400,
+                }],
+            },
+            new ItemData { Id = PLAIN, Size = 1 }));
+        ItemInstance Item(uint vnum, uint position) => new()
+        {
+            Id = Guid.NewGuid(), ItemId = vnum, Count = 1, Window = WindowType.INVENTORY, Position = position,
+            Sockets = [int.MaxValue, 0, 0], // its end, far away
+        };
+        foreach (var player in world.Players)
+        {
+            var bag = (Inventory)player.Inventory;
+            for (var i = 0u; i < 20; i++) bag.PutBack(Item(i % 2 == 0 ? TIMED : PLAIN, i)).Should().BeTrue();
+            bag.SetEquipment(Item(TIMED, (uint)(bag.Size + (long)EquipmentSlot.COSTUME)),
+                (ushort)(bag.Size + (long)EquipmentSlot.COSTUME));
+        }
+
+        for (var i = 0; i < 10_000; i++) world.Tick(); // 2 s of warm-up: the JIT
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 35_000; i++) world.Tick(); // 7 s: 7 checks of 21 items for each player
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        allocated.Should().Be(0, "the expiry check reads the items and their protos only");
+        var player0 = world.Players[0];
+        var costume = player0.Inventory.EquipmentWindow.Costume!;
+        costume.Sockets[0] = 1;
+        for (var i = 0; i < 5_000; i++) world.Tick();
+#pragma warning disable VSTHRD003 // the delete the ticks above started
+        await player0.ExpiryInFlight;
+#pragma warning restore VSTHRD003
+        world.Tick();
+        player0.Inventory.EquipmentWindow.Costume.Should().BeNull("the check was running");
+    }
+
+    /// <summary>The protos from a dictionary: a substitute would allocate on every call</summary>
+    private sealed class Protos(params ItemData[] protos) : IItemManager
+    {
+        private readonly Dictionary<uint, ItemData> _byId = protos.ToDictionary(p => p.Id);
+        public ItemData? GetItem(uint id) => _byId.GetValueOrDefault(id);
+
+        public bool TryGetItem(uint id, [NotNullWhen(true)] out ItemData? itemData) =>
+            _byId.TryGetValue(id, out itemData);
+
+        public ItemData? GetItemByName(ReadOnlySpan<char> name) => null;
+        public Task LoadAsync(CancellationToken token = default) => Task.CompletedTask;
+        public ItemInstance CreateItem(ItemData proto, byte count = 1) => new() { ItemId = proto.Id, Count = count };
     }
 
     [Fact]
