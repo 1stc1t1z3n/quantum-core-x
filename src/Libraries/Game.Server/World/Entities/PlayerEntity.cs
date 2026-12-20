@@ -420,6 +420,45 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// One of <paramref name="used"/> (a skill book) used up: the row is deleted, or saved with one less, and committed
+    /// before the client and the cache follow. A refusal leaves the item as it was and throws
+    /// <see cref="DeadLetterException"/>, so the caller does nothing either.
+    /// </summary>
+    internal async Task UseOneAsync(ItemInstance used)
+    {
+        ArgumentNullException.ThrowIfNull(used);
+        var count = used.Count;
+        try
+        {
+            if (count == 1)
+            {
+                await _itemRepository.DeleteItemAsync(used);
+            }
+            else
+            {
+                used.Count--;
+                await _itemRepository.SaveItemToDatabaseAsync(used);
+            }
+        }
+        catch
+        {
+            used.Count = count;
+            throw;
+        }
+
+        if (count == 1)
+        {
+            RemoveItem(used);
+            this.SendRemoveItem(used.Window, (ushort)used.Position);
+            await used.DestroyAsync(_cacheManager);
+        }
+        else
+        {
+            this.SendItem(used);
+        }
+    }
+
     /// <summary>One per-level HP/SP draw from the job's range.</summary>
     private (uint Hp, uint Sp) RollLevelGain()
     {
