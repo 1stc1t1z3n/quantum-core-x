@@ -560,6 +560,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task LoadAsync()
     {
+        _loadedAffects = []; // until the read below: nothing saves the affects over what the database has
         if (_writeBehind is not null)
         {
             // Loaded from the database again, so saved again; first what an old dead-lettered session still had
@@ -2588,6 +2589,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const uint AFFECT_PREMIUM_START = 500, AFFECT_PREMIUM_END = 509;
 
     /// <summary>Queues the affects as they are now (no I/O: also from the tick, when one ends)</summary>
+    // ponytail: the whole set on every change (a list and an array, 1 DELETE + N INSERT per player and batch, coalesced);
+    // write only what changed if profiling ever shows the buffs of a fight here
     private void SaveAffects() => QueueAffects([.. AffectsToSave()]);
 
     private void QueueAffects(AffectData[] affects)

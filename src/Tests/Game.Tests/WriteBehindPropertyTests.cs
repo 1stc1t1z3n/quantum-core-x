@@ -601,6 +601,56 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     public Task ScrollThenReadDuringTheWait_ThenCrash_BookAndAffectTogether() =>
         RunAsync([new Buy(5), new Read(0), new Buy(6), new Scroll(0), new Flush(), new Read(0), new Crash()]);
 
+    // Review of #156: the scroll's affect goes in the unit that uses the scroll up. With them in two units, a crash
+    // right after the use left the scroll gone and no affect in the database
+    [Fact]
+    public Task ScrollThenCrash_ScrollAndAffectTogether() => RunAsync([new Buy(6), new Scroll(0), new Crash()]);
+
+    /// <summary>
+    /// Review of #156, without timing: the database refuses only the affects. The unit with the item is refused with
+    /// them, so the scroll (or the book read during the wait with 513) stays in memory and in the database, and the
+    /// affects stay as they were. In two units the item's change was committed on its own.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AffectsRefused_TheItemUseIsRefusedWithThem(bool read)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, read ? (byte)5 : (byte)6, 1);
+        var item = player.Inventory.Items.Single();
+        var count = item.Count;
+        if (read)
+        {
+            player.Skills.SetSkillNextReadTime(ESkill.LEADERSHIP, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600);
+            player.AddAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY, EApplyType.NONE, 0, 0, 536870911, 0,
+                evenIfZero: true);
+        }
+
+        player.AddAffect(BUFF, EApplyType.ATTACK_SPEED, 10, 0, 600, 0); // the read's affects are not all gone then
+        await world.Queue.FlushAsync();
+        var saved = (await SavedAffectsAsync()).Keys.ToArray();
+        _writeFailures.When(command => WriteFailures.Matches("INSERT", "PlayerAffects")(command) ||
+                                       WriteFailures.Matches("DELETE", "PlayerAffects")(command));
+        try
+        {
+            await FluentActions.Awaiting(() => world.UseAsync(player, item)).Should().ThrowAsync<DeadLetterException>();
+        }
+        finally
+        {
+            _writeFailures.Stop();
+        }
+
+        item.Count.Should().Be(count);
+        player.Inventory.Items.Should().Contain(item);
+        player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY).Should().Be(read, "neither added nor used up");
+        (await world.DatabaseStateAsync()).Should().Contain($"{item.ItemId}x{count}@");
+        (await SavedAffectsAsync()).Keys.Should().BeEquivalentTo(saved);
+        player.Dispose();
+    }
+
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
     /// <param name="memoryIsTheDatabase">also check, when a failure ends, that memory before the relogin is what
