@@ -48,7 +48,7 @@ Section: `Game:Drops`
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
-|`OwnershipSeconds`|`int`|`30`|`false`|`10`|Seconds only the killer (or a member of the killer's party, for the killer) can pick up a monster item drop. The original uses 10, raised to 30 in its Europe locales; 30 is this project's choice. Ground items disappear after 5 minutes (gold dropped by a player after 150 s)|
+|`OwnershipSeconds`|`int`|`30`|`false`|`10`|Seconds only the killer (or a member of the killer's party, for the killer) can pick up a monster item drop. The original uses 10, raised to 30 in its Europe locales; 30 is this project's choice; `0` = no ownership (negative values count as `0`). Ground items disappear after 5 minutes (gold dropped by a player after 150 s)|
 
 ## Jobs
 

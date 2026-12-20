@@ -1122,11 +1122,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // Ownership applies to gold too. An item owned by a party member goes to that member (original PickupItem).
-        var receiver = this;
-        var owner = groundItem.OwnerName;
-        if (!string.IsNullOrEmpty(owner) && !string.Equals(owner, Name) &&
-            (receiver = PartyOwner(owner, groundItem.Item)) is null)
+        // Ownership applies to gold too. While it lasts only the owner picks the item up.
+        // ponytail: the original hands an item picked up by a party member to its owner (PickupItem,
+        // FFindOwnership). That writes the owner's inventory and DbContext from this connection's thread, so it
+        // waits for the single simulation thread (S1-01, ADR-001); until then the member waits for the ownership
+        // to end.
+        if (!string.IsNullOrEmpty(groundItem.OwnerName) && !string.Equals(groundItem.OwnerName, Name))
         {
             this.SendChatInfo("This item is not yours");
             return;
@@ -1150,46 +1151,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         // If PlaceItemAsync throws, the claim stays on purpose: releasing it could let the item be taken twice.
-        // Like the original, when the party owner has no space the member who picked it up keeps it.
-        if (!await receiver.Inventory.PlaceItemAsync(item))
+        if (!await Inventory.PlaceItemAsync(item)) // TODO
         {
-            if (receiver == this || !await Inventory.PlaceItemAsync(item))
-            {
-                groundItem.ReleaseClaim();
-                this.SendChatInfo("No inventory space left");
-                return;
-            }
-
-            receiver = this;
+            groundItem.ReleaseClaim();
+            this.SendChatInfo("No inventory space left");
+            return;
         }
 
         var itemName = _itemManager.GetItem(item.ItemId)?.TranslatedName ?? "Unknown";
-        if (receiver == this)
-        {
-            this.SendChatInfo($"You picked up {groundItem.Amount}x {itemName}");
-        }
-        else
-        {
-            receiver.SendChatInfo($"You received {itemName} from {Name}");
-            this.SendChatInfo($"You gave {itemName} to {receiver.Name}");
-        }
+        this.SendChatInfo($"You picked up {groundItem.Amount}x {itemName}");
 
-        receiver.SendItem(item);
+        this.SendItem(item);
         Map.DespawnEntity(groundItem);
-    }
-
-    /// <summary>
-    /// The owner of a ground item, when they are online and in this player's party and the item may change hands
-    /// (no ANTI_GIVE/ANTI_DROP). Gold is never handed over: only monster items have an owner.
-    /// </summary>
-    private PlayerEntity? PartyOwner(string ownerName, ItemInstance item)
-    {
-        if (item.ItemId == 1 || Party?.Members.Any(m => m.Name == ownerName) != true) return null;
-
-        var flags = (EAntiFlags)(_itemManager.GetItem(item.ItemId)?.AntiFlags ?? 0);
-        if ((flags & (EAntiFlags.GIVE | EAntiFlags.DROP)) != 0) return null;
-
-        return _world.GetPlayer(ownerName) as PlayerEntity;
     }
 
     /// <summary>At most <see cref="MAX_DROPS_PER_SECOND"/> drops (items and gold) per second</summary>

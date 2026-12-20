@@ -485,69 +485,62 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _events.Count.Should().Be(before);
     }
 
+    // Like the original while the ownership lasts; the original's hand-over to the owner waits for S1-01.
     [Fact]
-    public async Task PartyMember_PicksUpTheOwnersItem_ItGoesToTheOwner()
+    public async Task PartyMemberOfTheOwner_PicksUpOnlyAfterTheOwnershipEnds()
     {
         var map = NewMap();
-        _player.Map = map;
         using var friend = OtherPlayer(2, "Friend", map);
         var party = _services.GetRequiredService<IPartyManager>().Join(PLAYER_ID, "Dropper", 2, "Friend", out _)!;
         _player.SetParty(party);
         friend.SetParty(party);
         _world.GetPlayer("Dropper").Returns(_player);
-        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
+        map.AddGroundItem(new ItemInstance { ItemId = 1 }, 0, 0, 500, "Dropper"); // gold: no row needed for Friend
         Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Single();
+        friend.SetPoint(EPoint.GOLD, 0);
 
-        await friend.PickupAsync(GroundItems(map).Single());
-
-        _player.Inventory.Items.Should().ContainSingle(i => i.ItemId == VNUM);
-        friend.Inventory.Items.Should().BeEmpty();
-        Tick(map, TimeSpan.Zero);
-        GroundItems(map).Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task PartyOwnerWithoutSpace_ThePickerKeepsIt()
-    {
-        // the picker gets the item this time, so it needs a row (a copy of the seeded player)
-        var row = await _db.Players.AsNoTracking().SingleAsync(p => p.Id == PLAYER_ID, TestContext.Current.CancellationToken);
-        row.Id = 2;
-        row.Name = "Friend";
-        _db.Players.Add(row);
-        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        var map = NewMap();
-        _player.Map = map;
-        using var friend = OtherPlayer(2, "Friend", map);
-        var party = _services.GetRequiredService<IPartyManager>().Join(PLAYER_ID, "Dropper", 2, "Friend", out _)!;
-        _player.SetParty(party);
-        friend.SetParty(party);
-        _world.GetPlayer("Dropper").Returns(_player);
-        for (var i = 0; i < 200 && await _player.Inventory.PlaceItemAsync(new ItemInstance { ItemId = 27002, Count = 1 }); i++)
-        {
-        }
-
-        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
-        Tick(map, TimeSpan.Zero);
-
-        await friend.PickupAsync(GroundItems(map).Single());
-
-        _player.Inventory.Items.Should().NotContain(i => i.ItemId == VNUM);
-        friend.Inventory.Items.Should().ContainSingle(i => i.ItemId == VNUM);
-    }
-
-    [Fact]
-    public async Task NotInTheOwnersParty_CannotPickUp()
-    {
-        var map = NewMap();
-        using var stranger = OtherPlayer(2, "Stranger", map);
-        _world.GetPlayer("Dropper").Returns(_player);
-        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
-        Tick(map, TimeSpan.Zero);
-
-        await stranger.PickupAsync(GroundItems(map).Single());
-
-        stranger.Inventory.Items.Should().BeEmpty();
+        await friend.PickupAsync(ground);
+        friend.GetPoint(EPoint.GOLD).Should().Be(0);
         _player.Inventory.Items.Should().BeEmpty();
+
+        Tick(map, TimeSpan.FromSeconds(7)); // Game:Drops:OwnershipSeconds in this fixture
+        await friend.PickupAsync(ground);
+        friend.GetPoint(EPoint.GOLD).Should().Be(500);
+    }
+
+    [Fact]
+    public void ClaimedByAPickup_IsNotDestroyed_UntilTheClaimIsReleased()
+    {
+        var map = NewMap();
+        var before = _events.Count;
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0);
+        Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Single();
+        ground.TryClaim().Should().BeTrue();
+
+        Tick(map, TimeSpan.FromSeconds(300));
+        GroundItems(map).Should().ContainSingle("a pickup in progress holds it");
+
+        ground.ReleaseClaim(); // the pickup failed (no space)
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+        _events.Count.Should().Be(before);
+    }
+
+    [Fact]
+    public void ClaimNeverReleased_DestroyedAfterTenRetries()
+    {
+        var map = NewMap();
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0);
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Single().TryClaim().Should().BeTrue();
+
+        Tick(map, TimeSpan.FromSeconds(300));
+        for (var i = 1; i < 9; i++) Tick(map, TimeSpan.FromSeconds(1)); // 10 tries: at 300 s and 301-309 s
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
     }
 
     [Fact]

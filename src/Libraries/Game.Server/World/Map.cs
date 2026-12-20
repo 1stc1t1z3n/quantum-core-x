@@ -54,6 +54,7 @@ public class Map : IMap
     private readonly ILogger _logger;
     private readonly EventSystem _events;
     private readonly TimeSpan _ownershipTime;
+    private const int DESTROY_TRIES = 10;
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
@@ -78,8 +79,8 @@ public class Map : IMap
         _server = server;
         _serviceProvider = serviceProvider;
         _events = serviceProvider.GetRequiredService<EventSystem>();
-        _ownershipTime = TimeSpan.FromSeconds(
-            (serviceProvider.GetService<IOptions<GameOptions>>()?.Value.Drops ?? new DropOptions()).OwnershipSeconds);
+        _ownershipTime = TimeSpan.FromSeconds(Math.Max(0,
+            (serviceProvider.GetService<IOptions<GameOptions>>()?.Value.Drops ?? new DropOptions()).OwnershipSeconds));
         Name = name;
         Position = position;
         Width = width;
@@ -436,16 +437,26 @@ public class Map : IMap
     public void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null,
         TimeSpan? lifetime = null)
     {
+        if (_ownershipTime == TimeSpan.Zero) ownerName = null; // Game:Drops:OwnershipSeconds = 0: no ownership
+
         var groundItem = new GroundItem(_animationManager, _world.GenerateVid(), item, amount, ownerName)
         {
             PositionX = x, PositionY = y
         };
 
         // Claimed by a pickup in progress: wait for it (the item leaves the map and the timer is cancelled), or
-        // for the claim to be released (no space) and destroy it then.
+        // for the claim to be released (no space) and destroy it then. A claim never released (the pickup threw)
+        // must not keep the item forever.
+        var tries = 0;
         groundItem.DestroyEventId = _events.EnqueueEvent(() =>
         {
-            if (!groundItem.TryClaim()) return TimeSpan.FromSeconds(1);
+            if (!groundItem.TryClaim())
+            {
+                if (++tries < DESTROY_TRIES) return TimeSpan.FromSeconds(1);
+                _logger.LogWarning("Ground item {Vid} still claimed after {Tries} s, destroying it", groundItem.Vid,
+                    DESTROY_TRIES);
+            }
+
             DespawnEntity(groundItem);
             return TimeSpan.Zero;
         }, lifetime ?? GroundItem.Lifetime);
