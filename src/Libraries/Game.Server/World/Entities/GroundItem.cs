@@ -19,9 +19,6 @@ public class GroundItem : Entity, IGroundItem
     /// <summary>Gold dropped by a player (original: 150 s, 60 s in Brazil)</summary>
     public static readonly TimeSpan GoldDropLifetime = TimeSpan.FromSeconds(150);
 
-    /// <summary>How long only the owner can pick up a monster drop (original SetOwnership default)</summary>
-    public static readonly TimeSpan OwnershipTime = TimeSpan.FromSeconds(10);
-
     public ItemInstance Item => _item;
     public uint Amount => _amount;
 

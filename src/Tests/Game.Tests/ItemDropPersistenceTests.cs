@@ -74,6 +74,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
                 {
                     { "Database:Provider", "sqlite" },
                     { "Database:ConnectionString", "Data Source=item_drop.db" },
+                    { "Game:Drops:OwnershipSeconds", "7" }, // not the default (30), to see it is read
                 })
                 .Build())
             .AddKeyedSingleton<IRedisStore>(CacheStoreType.SHARED, new InMemoryRedisStore())
@@ -442,7 +443,10 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task MonsterDrop_OwnershipEndsAfterTenSeconds_ThenAnyoneCanPickIt()
+    public void OwnershipSeconds_DefaultsToThirty() => new DropOptions().OwnershipSeconds.Should().Be(30);
+
+    [Fact]
+    public async Task MonsterDrop_OwnershipEndsAfterTheConfiguredTime_ThenAnyoneCanPickIt()
     {
         var map = NewMap();
         _player.Map = map;
@@ -452,9 +456,11 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         var ground = GroundItems(map).Single();
 
         await _player.PickupAsync(ground);
-        _player.Inventory.Items.Should().BeEmpty("the killer owns it for 10 s");
+        _player.Inventory.Items.Should().BeEmpty("the killer owns it for Game:Drops:OwnershipSeconds (7 here)");
 
-        Tick(map, TimeSpan.FromSeconds(10));
+        Tick(map, TimeSpan.FromSeconds(6));
+        ground.OwnerName.Should().Be("Killer");
+        Tick(map, TimeSpan.FromSeconds(1));
         ground.OwnerName.Should().BeNull();
         _connection.Received().Send(Arg.Is<ItemOwnership>(o => o.Vid == ground.Vid && o.Player == ""));
 
@@ -498,6 +504,35 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         friend.Inventory.Items.Should().BeEmpty();
         Tick(map, TimeSpan.Zero);
         GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PartyOwnerWithoutSpace_ThePickerKeepsIt()
+    {
+        // the picker gets the item this time, so it needs a row (a copy of the seeded player)
+        var row = await _db.Players.AsNoTracking().SingleAsync(p => p.Id == PLAYER_ID, TestContext.Current.CancellationToken);
+        row.Id = 2;
+        row.Name = "Friend";
+        _db.Players.Add(row);
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var map = NewMap();
+        _player.Map = map;
+        using var friend = OtherPlayer(2, "Friend", map);
+        var party = _services.GetRequiredService<IPartyManager>().Join(PLAYER_ID, "Dropper", 2, "Friend", out _)!;
+        _player.SetParty(party);
+        friend.SetParty(party);
+        _world.GetPlayer("Dropper").Returns(_player);
+        for (var i = 0; i < 200 && await _player.Inventory.PlaceItemAsync(new ItemInstance { ItemId = 27002, Count = 1 }); i++)
+        {
+        }
+
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
+        Tick(map, TimeSpan.Zero);
+
+        await friend.PickupAsync(GroundItems(map).Single());
+
+        _player.Inventory.Items.Should().NotContain(i => i.ItemId == VNUM);
+        friend.Inventory.Items.Should().ContainSingle(i => i.ItemId == VNUM);
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using EnumsNET;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
@@ -52,6 +53,7 @@ public class Map : IMap
     private readonly IWorld _world;
     private readonly ILogger _logger;
     private readonly EventSystem _events;
+    private readonly TimeSpan _ownershipTime;
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
@@ -76,6 +78,8 @@ public class Map : IMap
         _server = server;
         _serviceProvider = serviceProvider;
         _events = serviceProvider.GetRequiredService<EventSystem>();
+        _ownershipTime = TimeSpan.FromSeconds(
+            (serviceProvider.GetService<IOptions<GameOptions>>()?.Value.Drops ?? new DropOptions()).OwnershipSeconds);
         Name = name;
         Position = position;
         Width = width;
@@ -452,7 +456,7 @@ public class Map : IMap
             {
                 groundItem.ClearOwnership();
                 return TimeSpan.Zero;
-            }, GroundItem.OwnershipTime);
+            }, _ownershipTime);
         }
 
         SpawnEntity(groundItem);
