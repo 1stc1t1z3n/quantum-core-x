@@ -262,6 +262,13 @@ public class CommandTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        // Disposing the write-behind does not drain it nor wait for its consumer (as if the process died), so a
+        // batch still being written kept commands.db open and the next test could not delete it: drain it first
+        if (_services.GetService<WriteBehindQueue>() is { } writeBehind)
+        {
+            await writeBehind.StopAsync(TestContext.Current.CancellationToken);
+        }
+
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
         await _services.DisposeAsync();
@@ -988,6 +995,110 @@ public class CommandTests : IAsyncLifetime
         await _commandManager.HandleAsync(_connection, $"/skillup {(uint)SKILL_ID}");
         ((MockedGameConnection)_connection).SentMessages.Should()
             .NotContain(x => x.Message.StartsWith("Failed to execute command"));
+    }
+
+    // Leadership (vnum 121), a passive skill outside the skill groups
+    private void PrepareLeadership(ESkillGroup skillGroup)
+    {
+        _skillManager.GetSkill(ESkill.LEADERSHIP).Returns(new SkillData
+        {
+            Id = ESkill.LEADERSHIP, Type = ESkillCategoryType.PASSIVE_SKILLS, MaxLevel = 40
+        });
+        _player.SetPoint(EPoint.LEVEL, 10);
+        _player.Player.PlayerClass = 0;
+        if (skillGroup == ESkillGroup.UNKNOWN) _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        else _player.Skills.SetSkillGroup(skillGroup);
+    }
+
+    private ESkillLevel LeadershipLevel => _player.Skills[ESkill.LEADERSHIP]?.Level ?? ESkillLevel.UNLEARNED;
+
+    [Fact]
+    public async Task SkillUpCommand_PassiveWithoutSkillGroup_DoesNotGoUpAsync()
+    {
+        // the original's SkillLevelUp returns before anything goes up while the skill group is 0
+        PrepareLeadership(ESkillGroup.UNKNOWN);
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)ESkill.LEADERSHIP}");
+
+        LeadershipLevel.Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Fact]
+    public async Task SkillUpCommand_PassiveWithSkillGroup_GoesUpAsync()
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_B);
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)ESkill.LEADERSHIP}");
+
+        LeadershipLevel.Should().Be(ESkillLevel.NORMAL01);
+    }
+
+    [Fact]
+    public void LearnSkillByBook_WithoutSkillGroup_IsRefusedBeforeCostingExperience()
+    {
+        PrepareLeadership(ESkillGroup.UNKNOWN);
+        _player.Player.Experience = 30000;
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeFalse();
+
+        _player.Player.Experience.Should().Be(30000);
+        LeadershipLevel.Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Fact]
+    public async Task SkillUp_SkillOfTheOtherGroup_DoesNotGoUpAsync()
+    {
+        // warrior in group A (body); Shockwave is the first skill of group B (mental)
+        _skillManager.GetSkill(ESkill.SHOCKWAVE).Returns(new SkillData
+        {
+            Id = ESkill.SHOCKWAVE, Type = ESkillCategoryType.WARRIOR_SKILLS, Flags = ESkillFlags.ATTACK
+        });
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        _player.Skills.SetSkillGroup(ESkillGroup.BRANCH_A);
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)ESkill.SHOCKWAVE}");
+        _player.Skills.SkillUp(ESkill.SHOCKWAVE);
+
+        (_player.Skills[ESkill.SHOCKWAVE]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Theory]
+    [InlineData(ESkillGroup.UNKNOWN, ESkillLevel.UNLEARNED)]
+    [InlineData(ESkillGroup.BRANCH_A, ESkillLevel.NORMAL01)]
+    public void SkillUp_HorseSkillByQuest_OnlyWithSkillGroup(ESkillGroup skillGroup, ESkillLevel expected)
+    {
+        // horse skills (type 5) skip the group in the original's IsLearnableSkill, but SkillLevelUp still needs one;
+        // by quest, so no horse skill point is needed
+        _skillManager.GetSkill(ESkill.HORSE_CHARGE).Returns(new SkillData
+        {
+            Id = ESkill.HORSE_CHARGE, Type = ESkillCategoryType.HORSE_SKILLS, Flags = ESkillFlags.ATTACK
+        });
+        _player.SetPoint(EPoint.LEVEL, 10);
+        _player.Player.PlayerClass = 0;
+        if (skillGroup == ESkillGroup.UNKNOWN) _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        else _player.Skills.SetSkillGroup(skillGroup);
+
+        _player.Skills.SkillUp(ESkill.HORSE_CHARGE, ESkillLevelMethod.QUEST);
+
+        (_player.Skills[ESkill.HORSE_CHARGE]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(expected);
+    }
+
+    [Fact]
+    public void LearnSkillByBook_ClassSkillWithoutSkillGroup_IsRefused()
+    {
+        _skillManager.GetSkill(ESkill.THREE_WAY_CUT).Returns(new SkillData
+        {
+            Id = ESkill.THREE_WAY_CUT, Type = ESkillCategoryType.WARRIOR_SKILLS, Flags = ESkillFlags.ATTACK
+        });
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        _player.Player.Experience = 30000;
+
+        _player.Skills.LearnSkillByBook(ESkill.THREE_WAY_CUT).Should().BeFalse();
+
+        _player.Player.Experience.Should().Be(30000);
     }
 
     // First skill of group A per job (warrior, ninja, sura, shaman)
