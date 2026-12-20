@@ -23,6 +23,23 @@ namespace QuantumCore.Game.Extensions;
 
 public static class ServiceExtensions
 {
+    /// <summary>
+    /// The <c>Game</c> section, validated at start, and <see cref="BattleSettings"/>, which keeps its last valid
+    /// battle values when a reload is refused
+    /// </summary>
+    internal static IServiceCollection AddGameOptions(this IServiceCollection services)
+    {
+        services.AddOptions<GameOptions>().BindConfiguration("Game")
+            .Validate(o => o.Drops.Delta.IsValid,
+                $"Game:Drops:Delta:Boss and Game:Drops:Delta:Normal need {DeltaChances.Size} entries each " +
+                "(level difference -15 to +15), or none for the original tables")
+            .Validate(o => o.Battle.MobDamageRate >= 0 && o.Battle.ElementApplyCap >= 0,
+                "Game:Battle:MobDamageRate and Game:Battle:ElementApplyCap cannot be negative")
+            .ValidateOnStart();
+        services.AddSingleton<BattleSettings>();
+        return services;
+    }
+
     public static IServiceCollection AddGameServices(this IServiceCollection services)
     {
         services.AddPacketProvider<GamePacketLocationProvider>(HostingOptions.MODE_GAME);
@@ -38,13 +55,7 @@ public static class ServiceExtensions
         services.AddGameCommands();
         services.AddQuantumCoreDatabase(HostingOptions.MODE_GAME);
         services.AddOptions<AuthOptions>().BindConfiguration("Auth");
-        services.AddOptions<GameOptions>().BindConfiguration("Game")
-            .Validate(o => o.Drops.Delta.IsValid,
-                $"Game:Drops:Delta:Boss and Game:Drops:Delta:Normal need {DeltaChances.Size} entries each " +
-                "(level difference -15 to +15), or none for the original tables")
-            .Validate(o => o.Battle.MobDamageRate >= 0 && o.Battle.ElementApplyCap >= 0,
-                "Game:Battle:MobDamageRate and Game:Battle:ElementApplyCap cannot be negative")
-            .ValidateOnStart();
+        services.AddGameOptions();
         services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting");
         services.AddHttpClient("", (provider, http) =>
         {

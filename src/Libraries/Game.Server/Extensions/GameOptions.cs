@@ -36,8 +36,9 @@ public class BattleOptions
 {
     /// <summary>
     /// Percent of a monster's hit on a player, before the element resistance (the original's <c>mob_dam</c> event
-    /// flag, GetMobDamageRate in CalcAttBonus: 100 unless an event changes it). Read on every hit, so a change to the
-    /// configuration applies at once.
+    /// flag, GetMobDamageRate in CalcAttBonus: 100 unless an event changes it). A change to the configuration applies at
+    /// once; a reload with an invalid value is refused with a warning and the previous value stays
+    /// (<see cref="BattleSettings"/>).
     /// </summary>
     public int MobDamageRate { get; set; } = 100;
 
