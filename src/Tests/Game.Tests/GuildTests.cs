@@ -193,6 +193,44 @@ public class GuildTests
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
     }
 
+    // S1-40: a failure between removing and starting the penalty must leave nothing half done.
+    // The second step is made to fail with a SQLite trigger.
+    [Fact]
+    public async Task RemoveMember_SecondStepFails_MemberStaysAndNoPenaltyAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        var gm = services.GetRequiredService<IGuildManager>();
+        await services.GetRequiredService<GameDbContext>().Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_penalty BEFORE UPDATE OF GuildWithdrawnAt ON Players " +
+            "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;", ct);
+
+        var remove = () => gm.RemoveMemberAsync(1, ct);
+
+        await remove.Should().ThrowAsync<Exception>();
+        (await gm.GetGuildForPlayerAsync(1, ct)).Should().NotBeNull("the member must not leave without the penalty");
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
+    }
+
+    [Fact]
+    public async Task RemoveGuild_DeleteFails_GuildStaysAndNoPenaltyAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        var gm = services.GetRequiredService<IGuildManager>();
+        var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
+        await services.GetRequiredService<GameDbContext>().Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_disband BEFORE DELETE ON Guilds " +
+            "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;", ct);
+
+        var remove = () => gm.RemoveGuildAsync(guild.Id, ct);
+
+        await remove.Should().ThrowAsync<Exception>();
+        (await gm.GetGuildByIdAsync(guild.Id, ct)).Should().NotBeNull();
+        (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0),
+            "no penalty for a guild that still exists");
+    }
+
     private static async Task<IGuildManager> SetupGuildAsync()
     {
         var services = await SetupServicesAsync(new FakeTimeProvider());

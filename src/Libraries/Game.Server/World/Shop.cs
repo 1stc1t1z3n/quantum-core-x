@@ -25,7 +25,16 @@ public class Shop : IShop
 
     public IReadOnlyList<ShopItem> Items => _items;
 
-    public List<IPlayerEntity> Visitors { get; } = new();
+    // Locked: Open/Close run on the connection threads, despawn on the tick (ADR-001 not done yet).
+    private readonly HashSet<IPlayerEntity> _visitors = [];
+
+    public IReadOnlyCollection<IPlayerEntity> Visitors
+    {
+        get
+        {
+            lock (_visitors) return [.. _visitors];
+        }
+    }
 
     private Grid<ShopItem> _grid = new(5, 8);
     private readonly List<ShopItem> _items = new();
@@ -74,9 +83,14 @@ public class Shop : IShop
             return;
         }
 
+        if (p.Shop != this)
+        {
+            p.Shop?.Close(p); // opening another shop leaves the previous one
+        }
+
         p.Shop = this;
         p.ShopKeeper = npc;
-        Visitors.Add(p);
+        lock (_visitors) _visitors.Add(p);
 
         var shopStart = new ShopOpen { Vid = npcVid };
         foreach (var item in _items)
@@ -194,7 +208,7 @@ public class Shop : IShop
 
         p.Shop = null;
         p.ShopKeeper = null;
-        Visitors.Remove(p);
+        lock (_visitors) _visitors.Remove(p);
 
         // todo send close if flag specified
     }
