@@ -22,7 +22,7 @@ As quests são **classes C#** compiladas no `Game.Server`. Não há Lua nem fich
 | `InternalQuest` | `Game.Server/Quest/InternalQuest.cs` | A única quest com `[Quest]`: serve para o menu "qual destas conversas?" |
 | `TestQuest` | `Game.Server/Quest/TestQuest.cs` | Exemplo sem `[Quest]` (NPC 20354 e 20016). Só corre se for registada à mão |
 | `LevelUpQuest`, `QuestState` | `Game.Server/Quest/LevelUpQuest.cs`, `CorePluginAPI/Core/Models/QuestState.cs` | Classes vazias |
-| Pacotes | `CorePluginAPI/Packets/Quest/` | `QuestScript` (GC 0x2D) e `QuestAnswer` (CG 0x1D) |
+| Pacotes | `Libraries/QuantumCore.Protocol/Packets/Game/Quest/` | `QuestScript` (GC 0x2D) e `QuestAnswer` (CG 0x1D) |
 | Testes | `Tests/Game.Tests/QuestEventTests.cs` | Loads concorrentes não escrevem os eventos partilhados e o jogador não fica preso depois do logout (S1-23) |
 
 Como corre um diálogo hoje: o client clica num NPC (`ClickNpc`, CG 0x1A) → `ClickNpcHandler` →
@@ -54,7 +54,7 @@ Para escolher o caminho de skills há `PlayerSkills.SetSkillGroup` (o jogador ta
 | Timers (por jogador e de servidor) | **não** | Nada corre no tick para as quests |
 | Missões diárias e semanais | **não** | Precisam de estado guardado e de uma hora de reset |
 | Eventos de servidor (hora feliz, OX, drops de evento) | **não** | Precisam das flags de servidor e dos timers |
-| Texto com acentos | **não** | O serializador escreve as strings em ASCII (`Core.Networking/SerializerExtensions.cs`): "Missão" chega ao client como "Miss?o". O client europeu usa a página de código 1252 |
+| Texto com acentos | **não** | O serializador escreve as strings em ASCII (`Libraries/QuantumCore.Protocol/SerializerExtensions.cs`): "Missão" chega ao client como "Miss?o". O client europeu usa a página de código 1252 |
 | Caixa de texto, confirmação, escolher item do inventário | **não** | `QuestInputString` (CG 30), `QuestConfirm` (CG 31 / GC 46), `ScriptSelectItem` (CG 114). A cadeia 01 não precisa delas |
 
 Riscos a ter em conta:

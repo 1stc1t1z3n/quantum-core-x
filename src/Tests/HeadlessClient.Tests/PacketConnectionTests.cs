@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using AwesomeAssertions;
-using QuantumCore;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Packets;
 using QuantumCore.Core.Packets;
@@ -28,7 +27,7 @@ public sealed class PacketConnectionTests : IAsyncLifetime
         _listener.Start();
         var accept = _listener.AcceptTcpClientAsync();
         _bot = await PacketConnection.ConnectAsync("game", (IPEndPoint)_listener.LocalEndpoint,
-            QuantumCore.HeadlessClient.HeadlessClient.GetPacketReader(HostingOptions.MODE_GAME),
+            QuantumCore.HeadlessClient.HeadlessClient.GetPacketReader(QuantumCore.HeadlessClient.HeadlessClient.MODE_GAME),
             (_, sent, packet) =>
             {
                 lock (_log) _log.Add((sent, packet));

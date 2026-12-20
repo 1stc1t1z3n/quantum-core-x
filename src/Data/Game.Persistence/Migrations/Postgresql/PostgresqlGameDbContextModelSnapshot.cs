@@ -499,6 +499,9 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("Stamina")
                     .HasColumnType("bigint");
 
+                b.Property<long>("StatResetCount")
+                    .HasColumnType("bigint");
+
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("timestamp with time zone")
@@ -541,6 +544,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,
+                        StatResetCount = 0L,
                         UpdatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified)
                     });
             });

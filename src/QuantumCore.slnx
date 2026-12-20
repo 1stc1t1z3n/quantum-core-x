@@ -14,13 +14,15 @@
     </Folder>
     <Folder Name="/Libraries/">
         <Project Path="Libraries/Auth.Server/Auth.Server.csproj" />
+        <Project Path="Libraries/QuantumCore.Protocol/QuantumCore.Protocol.csproj" />
+        <Project Path="Libraries/QuantumCore.Protocol.Generators/QuantumCore.Protocol.Generators.csproj" />
         <Project Path="Libraries/Game.Commands/Game.Commands.csproj" />
         <Project Path="Libraries/Game.Server/Game.Server.csproj" />
     </Folder>
     <Folder Name="/Tests/">
         <Project Path="Tests/Auth.Tests/Auth.Tests.csproj" />
         <Project Path="Tests/Core.Caching.Tests/Core.Caching.Tests.csproj" />
-        <Project Path="Tests/Core.Networking.Generators.Tests/Core.Networking.Generators.Tests.csproj" />
+        <Project Path="Tests/QuantumCore.Protocol.Generators.Tests/QuantumCore.Protocol.Generators.Tests.csproj" />
         <Project Path="Tests/Core.Tests/Core.Tests.csproj" />
         <Project Path="Tests/Data.Auth.Tests/Data.Auth.Tests.csproj" />
         <Project Path="Tests/E2E/E2E.csproj" />
@@ -32,8 +34,6 @@
         <Project Path="Tools/QuantumCore.HeadlessClient/QuantumCore.HeadlessClient.csproj" />
         <Project Path="Tools/QuantumCore.LoadTest/QuantumCore.LoadTest.csproj" />
     </Folder>
-    <Project Path="Core.Networking.Generators/Core.Networking.Generators.csproj" />
-    <Project Path="Core.Networking/Core.Networking.csproj" />
     <Project Path="Core/Core.csproj" />
     <Project Path="CorePluginAPI/CorePluginAPI.csproj" />
     <Project Path="Game.Benchmarks/Game.Benchmarks.csproj" />

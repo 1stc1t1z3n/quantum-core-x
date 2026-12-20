@@ -38,11 +38,7 @@ public static class ServiceExtensions
             var packetLocationProvider = provider.GetRequiredKeyedService<IPacketLocationProvider>(key);
             var assemblies = packetLocationProvider.GetPacketAssemblies();
             var assemblyTypes = assemblies.SelectMany(x => x.DefinedTypes).ToArray();
-            var packetTypes = assemblyTypes
-                .Where(x => x.IsAssignableTo(typeof(IPacketSerializable)) &&
-                            x.GetCustomAttribute<PacketAttribute>()?.Direction.HasFlag(direction) == true)
-                .OrderBy(x => x.FullName)
-                .ToArray();
+            var packetTypes = packetLocationProvider.GetPacketTypes(direction);
             var handlerTypes = assemblyTypes
                 .Where(x =>
                     x.IsAssignableTo(typeof(IPacketHandler)) &&
@@ -53,7 +49,7 @@ public static class ServiceExtensions
             if (logger.IsEnabled(LogLevel.Debug))
             {
                 logger.LogDebug(
-                    "Found {Count:d} packet types:\n{PacketTypes}", packetTypes.Length,
+                    "Found {Count:d} packet types:\n{PacketTypes}", packetTypes.Count,
                     packetTypes.Select(x => x.FullName));
                 logger.LogDebug(
                     "Found {Count:d} packet handler types:\n{PacketHandlerTypes}", handlerTypes.Length,

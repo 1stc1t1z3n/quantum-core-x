@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using QuantumCore.Networking;
 using Xunit;
 
-namespace Core.Networking.Generators.Tests;
+namespace QuantumCore.Protocol.Generators.Tests;
 
 public class SerializerGeneratorTests
 {
