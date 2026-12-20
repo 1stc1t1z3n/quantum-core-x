@@ -47,6 +47,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private const uint VNUM = 27001;
     private const uint WEAPON_A = 19;
     private const uint WEAPON_B = 29;
+    private const uint STONE = 28030; // weapon stone, kind 3, 5 % penetration
 
     private readonly ServiceProvider _services;
     private readonly AsyncServiceScope _scope;
@@ -64,9 +65,21 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     public ItemDropPersistenceTests()
     {
         var itemManager = Substitute.For<IItemManager, ILoadable>();
-        itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() is WEAPON_A or WEAPON_B
-            ? new ItemData { Id = call.Arg<uint>(), Size = 1, WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 10, 20, 0] }
-            : new ItemData { Id = call.Arg<uint>(), Size = 1 });
+        itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() switch
+        {
+            WEAPON_A or WEAPON_B => new ItemData
+            {
+                Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.WEAPON, WearFlags = (uint)EWearFlags.WEAPON,
+                Values = [0, 0, 0, 10, 20, 0],
+            },
+            STONE => new ItemData
+            {
+                Id = STONE, Size = 1, Type = (byte)EItemType.METIN, WearFlags = (uint)EWearFlags.WEAPON,
+                Values = [0, 0, 0, 0, 0, 3],
+                Applies = [new ItemApplyData { Type = (byte)EApplyType.PENETRATE_PCT, Value = 5 }],
+            },
+            var id => new ItemData { Id = id, Size = 1 },
+        });
         itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>())
             .Returns(call => new ItemInstance { ItemId = call.Arg<ItemData>().Id, Count = call.Arg<byte>() });
 
@@ -1262,6 +1275,130 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         again.GetPoint(EPoint.ATTACK_SPEED).Should().Be(120, "100 × 1.2");
         again.Health.Should().Be(again.GetPoint(EPoint.MAX_HP));
         again.Mana.Should().Be(again.GetPoint(EPoint.MAX_SP));
+    }
+
+    private async Task<(ItemInstance Stone, ItemInstance Weapon)> GiveStoneAndWeaponAsync(byte stones = 1)
+    {
+        var stone = new ItemInstance { ItemId = STONE, Count = stones };
+        (await _player.Inventory.PlaceItemAsync(stone)).Should().BeTrue();
+        var weapon = new ItemInstance { ItemId = WEAPON_A, Count = 1, Sockets = [1, 1, 0] };
+        (await _player.Inventory.PlaceItemAsync(weapon)).Should().BeTrue();
+        await Queue.FlushAsync();
+        return (stone, weapon);
+    }
+
+    private Task UseOnAsync(ItemInstance source, ItemInstance target)
+    {
+        var (sourceWindow, sourcePosition) = _player.ToClientItemPosition(source.Window, source.Position);
+        var (targetWindow, targetPosition) = _player.ToClientItemPosition(target.Window, target.Position);
+        return new ItemUseToItemHandler(_itemManager).ExecuteAsync(new GamePacketContext<ItemUseToItem>(
+            new ItemUseToItem
+            {
+                SourceWindow = sourceWindow, SourcePosition = sourcePosition, TargetWindow = targetWindow,
+                TargetPosition = targetPosition,
+            }, _connection));
+    }
+
+    private static int[] Sockets(Item row) => [row.Socket0, row.Socket1, row.Socket2];
+
+    private async Task<Item?> RowOrNullAsync(ItemInstance item)
+    {
+        await Queue.FlushAsync();
+        return await _db.Items.AsNoTracking().SingleOrDefaultAsync(x => x.Id == item.Id);
+    }
+
+    /// <summary>F2-17: roll 1..30 (30 %) the stone holds: in the first open socket, the stone used up, in the database</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(30)]
+    public async Task Stone_Holds_InTheFirstOpenSocket(int roll)
+    {
+        var (stone, weapon) = await GiveStoneAndWeaponAsync();
+        _player.RollInclusive = (_, _) => roll;
+
+        await UseOnAsync(stone, weapon);
+
+        weapon.Sockets.Should().Equal((int)STONE, 1, 0);
+        _player.Inventory.Items.Should().NotContain(stone);
+        (await RowOrNullAsync(stone)).Should().BeNull();
+        Sockets(await RowAsync(weapon)).Should().Equal((int)STONE, 1, 0);
+        ClientShouldSee(weapon.Position, WEAPON_A);
+    }
+
+    /// <summary>F2-17: roll 31..100 the stone breaks: the socket holds a broken stone (28960), the stone is used up</summary>
+    [Fact]
+    public async Task Stone_Breaks_BrokenStoneInTheSocket()
+    {
+        var (stone, weapon) = await GiveStoneAndWeaponAsync();
+        _player.RollInclusive = (_, _) => 31;
+
+        await UseOnAsync(stone, weapon);
+
+        weapon.Sockets.Should().Equal(28960, 1, 0);
+        (await RowOrNullAsync(stone)).Should().BeNull();
+        Sockets(await RowAsync(weapon)).Should().Equal(28960, 1, 0);
+    }
+
+    /// <summary>F2-17: from a stack only one stone is used (the original removes the whole item: stones never stack there)</summary>
+    [Fact]
+    public async Task StoneFromAStack_OneUsed()
+    {
+        var (stone, weapon) = await GiveStoneAndWeaponAsync(stones: 3);
+        _player.RollInclusive = (_, _) => 1;
+
+        await UseOnAsync(stone, weapon);
+
+        stone.Count.Should().Be(2);
+        (await RowAsync(stone)).Count.Should().Be(2);
+        Sockets(await RowAsync(weapon)).Should().Equal((int)STONE, 1, 0);
+    }
+
+    /// <summary>F2-17: the database refuses the unit: the stone is still there and the socket still open, in memory and in the database</summary>
+    [Theory]
+    [InlineData(FAIL_UPDATE, 1)]
+    [InlineData(FAIL_DELETE, 1)]
+    [InlineData(FAIL_UPDATE, 3)]
+    public async Task Stone_RefusedByTheDatabase_NothingLostNothingDuped(string trigger, byte stones)
+    {
+        var (stone, weapon) = await GiveStoneAndWeaponAsync(stones);
+        _player.RollInclusive = (_, _) => 1;
+        await FailOnAsync(trigger);
+
+        await FluentActions.Awaiting(() => UseOnAsync(stone, weapon)).Should().ThrowAsync<DeadLetterException>();
+
+        weapon.Sockets.Should().Equal(1, 1, 0);
+        stone.Count.Should().Be(stones);
+        _player.Inventory.GetItem((ushort)stone.Position).Should().BeSameAs(stone);
+        await StopFailingAsync();
+        Sockets(await RowAsync(weapon)).Should().Equal(1, 1, 0);
+        (await RowAsync(stone)).Count.Should().Be(stones);
+    }
+
+    /// <summary>F2-17: a worn weapon takes no stone (the original's fix), and the stone stays</summary>
+    [Fact]
+    public async Task Stone_OnAWornWeapon_Refused()
+    {
+        var (stone, weapon) = await GiveStoneAndWeaponAsync();
+        await UseAsync(weapon);
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(weapon);
+
+        await UseOnAsync(stone, weapon);
+
+        weapon.Sockets.Should().Equal(1, 1, 0);
+        _player.Inventory.GetItem((ushort)stone.Position).Should().BeSameAs(stone);
+    }
+
+    /// <summary>F2-17: a stone in a weapon counts once the weapon is worn (the F2-02 engine)</summary>
+    [Fact]
+    public async Task StoneInAWeapon_CountsWhenWorn()
+    {
+        var (stone, weapon) = await GiveStoneAndWeaponAsync();
+        _player.RollInclusive = (_, _) => 1;
+        await UseOnAsync(stone, weapon);
+
+        await UseAsync(weapon);
+
+        _player.GetPoint(EPoint.PENETRATE_PERCENTAGE).Should().Be(5);
     }
 
     private async Task<ItemInstance> GiveBonusWeaponAsync()

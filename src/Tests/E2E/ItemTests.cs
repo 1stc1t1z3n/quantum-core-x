@@ -7,6 +7,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using Xunit;
 
@@ -129,6 +130,40 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         await bot.SendAsync(new ItemUse { Window = worn.Window, Position = worn.Position }, ct);
         await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.MAX_HP] == maxHp &&
             p.Points[(int)EPoint.CRITICAL_PERCENTAGE] == 0, HeadlessClient.DefaultTimeout, ct);
+    }
+
+    /// <summary>
+    /// F2-17: a stone used on a sword (ItemUseToItem) goes in its first open socket and is used up; wearing the sword
+    /// then gives the stone's 5 % penetration in CharacterPoints. The roll is fixed on the server player (30 % holds).
+    /// </summary>
+    [Fact]
+    public async Task StoneInASword_ThenWorn_ClientSeesThePenetrationAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("engastador", "Engastador", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Engastador");
+        player.RollInclusive = (min, _) => min; // 1: the stone holds
+        await server.GiveItemAsync(player, TestServer.PenetrationStone);
+        var stone = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.PenetrationStone,
+            HeadlessClient.DefaultTimeout, ct);
+        await server.GiveItemAsync(player, TestServer.Sword, i => i.Sockets = [1, 1, 0]);
+        var sword = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword, HeadlessClient.DefaultTimeout,
+            ct);
+
+        await bot.SendAsync(new ItemUseToItem
+        {
+            SourceWindow = stone.Window, SourcePosition = stone.Position, TargetWindow = sword.Window,
+            TargetPosition = sword.Position,
+        }, ct);
+        await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword && i.Sockets[0] == TestServer.PenetrationStone,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<SetItem>(i => i.ItemId == 0 && i.Window == stone.Window && i.Position == stone.Position,
+            HeadlessClient.DefaultTimeout, ct); // the stone is used up
+
+        await bot.SendAsync(new ItemUse { Window = sword.Window, Position = sword.Position }, ct);
+        await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.PENETRATE_PERCENTAGE] == 5,
+            HeadlessClient.DefaultTimeout, ct);
     }
 
     /// <summary>

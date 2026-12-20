@@ -261,6 +261,24 @@ public class OriginalPacketSizeTests
         ReadsBack(packet, bytes);
     }
 
+    // TPacketCGItemUseToItem: header, TItemPos source_pos, TItemPos target_pos (each BYTE window_type, WORD cell)
+    [Fact]
+    public void ItemUseToItem_Is7()
+    {
+        var packet = new ItemUseToItem
+        {
+            SourceWindow = WindowType.INVENTORY, SourcePosition = 0x0102, TargetWindow = WindowType.INVENTORY,
+            TargetPosition = 0x0A0B,
+        };
+        var bytes = Serialize(packet, 7, header: 0x3C, sequence: true);
+
+        bytes[1].Should().Be((byte)WindowType.INVENTORY);
+        U16(bytes, 2).Should().Be(0x0102);
+        bytes[4].Should().Be((byte)WindowType.INVENTORY);
+        U16(bytes, 5).Should().Be(0x0A0B);
+        ReadsBack(packet, bytes);
+    }
+
     // TPacketCGFlyTargeting: header, DWORD dwTargetVID, long x, long y
     [Fact]
     public void FlyTargeting_Is13()

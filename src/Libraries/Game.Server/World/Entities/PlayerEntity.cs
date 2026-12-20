@@ -304,9 +304,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             var item = Inventory.EquipmentWindow.GetItem(slot);
             if (item is null) continue;
-            foreach (var apply in _itemManager.GetItem(item.ItemId)?.Applies ?? [])
+            var proto = _itemManager.GetItem(item.ItemId);
+            AddApplies(proto);
+            if (MetinStones.TakesStones(proto))
             {
-                _equipmentBonus[apply.Type] += (int)apply.Value;
+                foreach (var socket in item.Sockets)
+                {
+                    if (MetinStones.Stone(_itemManager, socket) is { } stone) AddApplies(stone);
+                }
             }
 
             foreach (var bonus in item.Attributes)
@@ -322,6 +327,65 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         CalculateMovement();
         CalculateAttackSpeed();
         ClampHpSp();
+    }
+
+    private void AddApplies(ItemData? proto)
+    {
+        foreach (var apply in proto?.Applies ?? [])
+        {
+            _equipmentBonus[apply.Type] += (int)apply.Value;
+        }
+    }
+
+    /// <summary>
+    /// Puts <paramref name="stone"/> in socket <paramref name="socket"/> of <paramref name="target"/> (checked by
+    /// <see cref="MetinStones.FreeSocket"/>): 30 % it holds the stone, else a broken stone; one stone is used either
+    /// way. Both rows go in one write unit, queued before anything else can throw, so the database gets both or
+    /// neither; memory, client and cache follow only after the commit. A refusal leaves both items as they were and
+    /// throws <see cref="DeadLetterException"/>.
+    /// </summary>
+    internal async Task<bool> InsertStoneAsync(ItemInstance stone, ItemInstance target, int socket)
+    {
+        ArgumentNullException.ThrowIfNull(stone);
+        ArgumentNullException.ThrowIfNull(target);
+        var success = RollInclusive(1, 100) <= MetinStones.SUCCESS_PERCENT;
+        var (old, count) = (target.Sockets[socket], stone.Count);
+        try
+        {
+            using var unit = BeginWriteUnit();
+            target.Sockets[socket] = success ? (int)stone.ItemId : (int)MetinStones.BROKEN_STONE;
+            await _itemRepository.SaveItemToDatabaseAsync(target);
+            if (count == 1)
+            {
+                await _itemRepository.DeleteItemAsync(stone);
+            }
+            else
+            {
+                stone.Count--;
+                await _itemRepository.SaveItemToDatabaseAsync(stone);
+            }
+
+            await unit.CommitAsync();
+        }
+        catch
+        {
+            (target.Sockets[socket], stone.Count) = (old, count);
+            throw;
+        }
+
+        this.SendItem(target);
+        if (count == 1)
+        {
+            RemoveItem(stone);
+            this.SendRemoveItem(stone.Window, (ushort)stone.Position);
+            await stone.DestroyAsync(_cacheManager);
+        }
+        else
+        {
+            this.SendItem(stone);
+        }
+
+        return success;
     }
 
     /// <summary>One per-level HP/SP draw from the job's range.</summary>
