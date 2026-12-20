@@ -10,7 +10,7 @@ public class RedisFixture : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Container = new RedisBuilder("valkey/valkey:9.1.1-alpine3.24").OnLoopbackOnly().Build();
-        await Container.StartAsync();
+        await Container.StartWithLogAsync();
     }
 
 

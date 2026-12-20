@@ -122,7 +122,7 @@ public sealed class ValkeyFixture : IAsyncLifetime
         _container = new RedisBuilder("valkey/valkey:9.1.1-alpine3.24")
             .OnLoopbackOnly()
             .Build();
-        await _container.StartAsync();
+        await _container.StartWithLogAsync();
 
         var port = Port = _container.GetMappedPublicPort(RedisBuilder.RedisPort);
         _store = RedisStore.Connect(new CacheOptions { Host = "127.0.0.1", Port = port });

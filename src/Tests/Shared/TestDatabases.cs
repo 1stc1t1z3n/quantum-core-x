@@ -55,7 +55,8 @@ public sealed class TestDatabases : IAsyncDisposable
             {
                 // root and the postgres superuser: each test creates its own database
                 DatabaseProvider.MYSQL => (_mysql ??= await StartAsync(() => new MySqlBuilder(MYSQL_IMAGE)
-                    .WithUsername("root").WithPassword("metin2").OnLoopbackOnly().Build())).GetConnectionString(),
+                    .WithUsername("root").WithPassword("metin2").WithCommand(LoopbackContainers.MysqlNoNativeAio)
+                    .OnLoopbackOnly().Build())).GetConnectionString(),
                 DatabaseProvider.POSTGRESQL => (_postgres ??= await StartAsync(() => new PostgreSqlBuilder(POSTGRES_IMAGE)
                     .WithUsername("postgres").WithPassword("metin2").OnLoopbackOnly().Build())).GetConnectionString(),
                 _ => throw new ArgumentOutOfRangeException(nameof(provider), provider, null),
@@ -78,7 +79,7 @@ public sealed class TestDatabases : IAsyncDisposable
         try
         {
             container = build();
-            await container.StartAsync(TestContext.Current.CancellationToken);
+            await container.StartWithLogAsync(TestContext.Current.CancellationToken);
             return container;
         }
         catch (DockerUnavailableException e)

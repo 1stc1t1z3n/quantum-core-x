@@ -18,6 +18,13 @@ internal static class LoopbackContainers
 
     internal static readonly string Owner = OwnerOf(Process.GetCurrentProcess());
 
+    /// <summary>
+    /// MySQL without the kernel's native AIO: each MySQL takes thousands of the Docker VM's AIO contexts
+    /// (fs.aio-max-nr, 65536), and with a few test processes left running a new one died at startup
+    /// ("io_setup() failed with EAGAIN"). The tests do not measure I/O.
+    /// </summary>
+    internal const string MysqlNoNativeAio = "--innodb-use-native-aio=0";
+
     private static readonly Lazy<bool> Cleanup = new(() =>
     {
         RemoveContainers(IsOrphan);
@@ -27,8 +34,9 @@ internal static class LoopbackContainers
     });
 
     /// <summary>
-    /// Publishes the ports only on 127.0.0.1, starts no Ryuk container (it listens on every interface) and lets
-    /// Docker remove the container when it is stopped. Without Ryuk, whoever starts the container must dispose it;
+    /// Publishes the ports only on 127.0.0.1 and starts no Ryuk container (it listens on every interface). Without
+    /// Ryuk, whoever starts the container must dispose it (DisposeAsync removes it). Not AutoRemove: a container that
+    /// dies at once would take its log with it (<see cref="StartWithLogAsync"/>);
     /// a test process that dies before it does leaves the container running, so each container is labelled with its
     /// process (<see cref="OWNER_LABEL"/>), removed when that process exits, and removed by the next test process if
     /// its own died first.
@@ -44,7 +52,6 @@ internal static class LoopbackContainers
         return builder
             .WithLabel(OWNER_LABEL, Owner)
             .WithCleanUp(false)
-            .WithAutoRemove(true)
             .WithCreateParameterModifier(parameters =>
             {
                 foreach (var binding in parameters.HostConfig!.PortBindings!.Values.SelectMany(x => x))
@@ -52,6 +59,35 @@ internal static class LoopbackContainers
                     binding.HostIP = "127.0.0.1";
                 }
             });
+    }
+
+    /// <summary>
+    /// Starts the container; when it does not start, throws with its log (a MySQL out of kernel AIO only says so
+    /// there, a few seconds after it started) and removes it.
+    /// </summary>
+    public static async Task StartWithLogAsync(this IContainer container, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        try
+        {
+            await container.StartAsync(cancellationToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not DockerUnavailableException)
+        {
+            string log;
+            try
+            {
+                var (stdout, stderr) = await container.GetLogsAsync(ct: CancellationToken.None);
+                log = stdout + stderr;
+            }
+            catch (Exception)
+            {
+                log = "(no log: the container is gone)";
+            }
+
+            await container.DisposeAsync();
+            throw new InvalidOperationException($"The {container.Image.FullName} container did not start. Its log:\n{log}", e);
+        }
     }
 
     /// <summary>
