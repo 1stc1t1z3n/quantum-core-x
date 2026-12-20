@@ -9,6 +9,7 @@ using QuantumCore.Auth.Persistence.Extensions;
 using Testcontainers.MySql;
 using Testcontainers.PostgreSql;
 using Xunit;
+using QuantumCore.Tests;
 
 namespace Auth.Tests;
 
@@ -17,10 +18,11 @@ public class MigrateTests
     [Fact]
     public async Task MysqlAsync()
     {
-        var container = new MySqlBuilder("mysql:9.7.2")
+        await using var container = new MySqlBuilder("mysql:9.7.2")
             .WithDatabase("game")
             .WithUsername("metin2")
             .WithPassword("metin2")
+            .OnLoopbackOnly()
             .Build();
         await container.StartAsync(TestContext.Current.CancellationToken);
         await ExecuteMigrateAsync(DatabaseProvider.MYSQL, container.GetConnectionString());
@@ -30,10 +32,11 @@ public class MigrateTests
     [Fact]
     public async Task PostgresqlAsync()
     {
-        var container = new PostgreSqlBuilder("postgres:18.4-alpine3.24")
+        await using var container = new PostgreSqlBuilder("postgres:18.4-alpine3.24")
             .WithDatabase("game")
             .WithUsername("metin2")
             .WithPassword("metin2")
+            .OnLoopbackOnly()
             .Build();
         await container.StartAsync(TestContext.Current.CancellationToken);
         await ExecuteMigrateAsync(DatabaseProvider.POSTGRESQL, container.GetConnectionString());

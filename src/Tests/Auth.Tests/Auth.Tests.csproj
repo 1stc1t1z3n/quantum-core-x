@@ -21,4 +21,8 @@
         <ProjectReference Include="..\..\Libraries\Auth.Server\Auth.Server.csproj"/>
     </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\LoopbackContainers.cs" Link="LoopbackContainers.cs" />
+  </ItemGroup>
+
 </Project>
