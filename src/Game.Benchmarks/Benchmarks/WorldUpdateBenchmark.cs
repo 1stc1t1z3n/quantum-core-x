@@ -103,8 +103,9 @@ public class WorldUpdateBenchmark : IDisposable
                                     Chance = 100,
                                     Type = ESpawnPointType.MONSTER,
                                     Monster = 42,
-                                    X = 1,
-                                    Y = 1,
+                                    // spawn units (x100): 5..15 after the random offset, inside the map
+                                    X = 10,
+                                    Y = 10,
                                     RangeX = 0,
                                     RangeY = 0
                                 }
@@ -147,13 +148,16 @@ public class WorldUpdateBenchmark : IDisposable
             .CreateInstance<GameServer>(services); // for setting the singleton GameServer.Instance
 #pragma warning disable VSTHRD002 // await
         _world.LoadAsync().Wait();
+        _world.InitAsync().Wait(); // spawns the monsters; without it the mob counts measured an empty map
 #pragma warning restore VSTHRD002
 
         foreach (var i in Enumerable.Range(0, _playerAmount))
         {
             var player = new PlayerData
             {
-                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 1, PositionY = 1
+                // among the mobs (500..1500), so their moves reach the players' connections (the broadcast)
+                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 1000,
+                PositionY = 1000
             };
             var conn = Substitute.For<IGameConnection>();
             conn.BoundIpAddress.Returns(IPAddress.Loopback);
@@ -169,6 +173,12 @@ public class WorldUpdateBenchmark : IDisposable
         }
 
         _world.Update(Tick(0.2)); // spawn entities
+        var spawned = _world.GetMapAt(0, 0)!.Entities.Count;
+        if (spawned != _mobAmount + _playerAmount)
+        {
+            // a setup that spawns nothing still runs and reports a fast, meaningless tick
+            throw new InvalidOperationException($"{spawned} entities on the map, expected {_mobAmount + _playerAmount}");
+        }
     }
 
     [Benchmark]
