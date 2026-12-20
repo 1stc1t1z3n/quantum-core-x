@@ -1164,8 +1164,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>
     /// Queues a copy of the player row (no I/O, safe in the tick). Also on every gold change, so the queue (FIFO)
     /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
-    /// crash. Code that moves value must take it first and give it after (see <see cref="Shop"/>).
+    /// crash. Code that moves value between an item and gold does it in one unit (<see cref="BeginWriteUnit"/>).
     /// </summary>
+    // ponytail: the tick snapshot and a handler's (shop unit) run on different threads until S1-01; a tick
+    // snapshot in the middle of a unit can be queued before it.
     private void SavePlayerSnapshot()
     {
         Player.PositionX = PositionX;

@@ -1,6 +1,6 @@
 # ADR-003 — Persistência write-behind
 
-Estado: **proposto** (dezembro 2026). Item S1-03; passo 2 do plano de migração do ADR-001.
+Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do plano de migração do ADR-001.
 
 ## Contexto
 
@@ -29,23 +29,43 @@ Estado: **proposto** (dezembro 2026). Item S1-03; passo 2 do plano de migração
    crash deixa na BD um **prefixo** das alterações: nunca uma alteração sem as anteriores. Assim não há
    dupe quando um item muda de dono entre lotes: a troca é a mesma linha (`Guid`) com outro dono; o drop
    apaga a linha e o pickup insere uma instância nova (S1-12), sempre depois do `DELETE`. O ouro não é um
-   item: cada mudança de ouro põe logo o snapshot do jogador na fila (`AddPoint`/`SetPoint`). Regra para quem
-   move valor: **tirar primeiro, dar depois**. Drop e depois pickup; na loja, pagar e depois receber o item
-   (`Shop.BuyAsync` passou a cobrar antes de pôr o item e devolve o ouro se não houver espaço). Um crash
-   entre os dois perde, nunca duplica. Repetir um lote (retry) dá o mesmo resultado: os
-   valores são absolutos e as chaves são o `Guid`/PID.
-6. **Falhas:** o lote falhado é repetido inteiro, com espera de 2 s a 30 s, sem largar nada (erro no log,
-   sem dados do jogador). Uma linha que nunca entra (restrição) bloqueia a fila: para o evitar, apagar um
-   personagem ou os seus itens espera primeiro que a fila se esvazie (`FlushAsync`).
+   item: cada mudança de ouro põe logo o snapshot do jogador na fila (`AddPoint`/`SetPoint`). Repetir um lote
+   (retry) dá o mesmo resultado: os valores são absolutos e as chaves são o `Guid`/PID.
+5a. **Unidade composta:** o que move valor entre o item e o ouro (compra e venda na loja) é **uma unidade**
+   (`WriteBehindQueue.BeginUnit`, em `Shop.BuyAsync`/`SellAsync`): as alterações feitas até ao fim do `using`,
+   também através de `await`, entram na fila juntas e o lote nunca as parte (o limite de 256 só corta entre
+   unidades, por isso um lote pode ter 257). Item e ouro entram na mesma transação ou nenhum: nem "perde",
+   nem "duplica". Mantém-se a regra do #43 "o ouro segue o item" para o estado em memória.
+5b. **Visível aos outros = BD primeiro:** o que outro jogador vê logo (um item no chão) só aparece depois do
+   commit. `DeleteItemAsync` e `SaveItemToDatabaseAsync` põem na fila e esperam pelo commit da sua alteração
+   (falham se for para a dead letter); o drop só põe o item no chão depois disso (#43). Dentro de uma
+   unidade só se juntam à unidade.
+5c. **Warp:** o core de destino lê o jogador da BD quando o client volta a ligar. O `Warp` põe o snapshot do
+   jogador na fila e espera pelo `FlushAsync` antes de enviar o pacote (na thread da ligação, fora do tick),
+   ou o destino carregava o ouro antigo (dupe do que foi largado ou pago).
+6. **Falhas (lote envenenado):** o lote falhado é repetido inteiro até 5 vezes, com espera a dobrar de 1 s
+   até 30 s. Depois, `SELECT 1` com 5 s de limite:
+   - **A BD responde:** o lote é partido nas suas unidades e cada uma é tentada sozinha. A que falha sozinha
+     com a BD a responder vai para a **dead letter**: log de erro com as alterações (ids, vnum, quantidade,
+     janela/posição, ouro, nível, posição; nada secreto), contador `WriteBehindDeadLetters` (meter
+     `QuantumCore:Persistence`). Os jogadores afetados são desligados (`PlayerDeadLettered`) e nada mais
+     dessa sessão é gravado (a memória tem a alteração recusada); o próximo login lê-os da BD
+     (`ForgetDeadLetter`). As outras unidades seguem.
+   - **A BD não responde:** está em baixo, não é veneno. O lote espera (backoff até 30 s) sem desligar
+     ninguém e sem largar nada.
+   Apagar um personagem ou os seus itens espera primeiro que a fila se esvazie (`FlushAsync`).
 7. **Ler o que se escreveu:** as leituras da BD nos repositórios (`GetItemIdsForPlayerAsync`, `GetItemAsync`,
    `GetPlayersAsync`, `GetPlayerAsync`) esperam primeiro pelo `FlushAsync`, que acaba quando tudo o que entrou
    antes está gravado. Sem alterações pendentes, não espera nada.
 8. **Jogador:** snapshot no tick a cada `Game:PlayerSnapshotSeconds` (30 s por omissão; sem I/O: só põe na
    fila) e a cada mudança de ouro. Ao sair,
    `SetPlayerAsync` põe na fila e espera pelo commit, como hoje (a transição entre cores não fica pior).
-9. **Cache:** o consumidor apaga as chaves (`item:{id}`, `player:{pid}`, `players:{conta}:{slot}`) **antes**
-   da transação e volta a escrevê-las **depois** do commit. Se o processo morrer pelo meio, a chave falta e a
-   leitura vai à BD: a cache nunca fica à frente nem atrás da BD. Os callers deixam de escrever `item:{id}`.
+9. **Cache (melhor esforço):** o consumidor apaga as chaves (`item:{id}`, `player:{pid}`,
+   `players:{conta}:{slot}`) **antes** da transação e volta a escrevê-las **depois** do commit. Se o processo
+   morrer pelo meio, a chave falta e a leitura vai à BD. Uma falha da cache é registada como aviso e nunca
+   repete nem desfaz o lote, nem para a fila: a BD é a verdade (#43). O `PlayerManager.SetPlayerAsync` deixou
+   de escrever a cache do jogador (fá-lo a fila depois do commit), por isso a cache nunca fica à frente da BD,
+   também numa alteração que foi para a dead letter.
 10. **Shutdown:** a fila é um `IHostedService` registado antes dos servidores, por isso para depois deles.
     O `StopAsync` fecha a entrada e espera que a fila se esvazie, até ao fim do tempo de shutdown do host.
     O que ficar (BD em baixo) é registado como crítico. `Dispose` sem `StopAsync` corta logo, como um crash.
@@ -64,11 +84,16 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 - Skills (`PlayerSkills.PersistAsync`), quickslots e guildas continuam com I/O direto (saem do tick com o S1-01).
 - Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot periódico;
   falta um snapshot de todos no `StopAsync` do `GameServer`.
-- Transição entre cores: o core de destino não espera pela fila do de origem (como hoje). Falta gravar
-  e esperar antes de enviar o `Warp`.
 - A lista `items:{pid}:{janela}` na cache continua a ser mantida pelos callers e com a chave errada (S1-20).
-- Um lote que nunca entra bloqueia a fila (ver 6). Se acontecer, partir o lote por chave e pôr de parte a
-  que falha.
+- `ponytail:` recusar logins e trocas acima de um limite de alterações pendentes (hoje só há o aviso).
+- O upsert também atualiza o `ItemId` (vnum), para o refine que muda o vnum da mesma instância.
+- `ponytail:` corrida entre o snapshot do tick e o do handler até ao S1-01 (os dois correm em threads
+  diferentes; um snapshot do tick a meio de uma unidade pode entrar antes dela).
+- `ponytail:` o `Warp().Wait()` passa a esperar também pela fila (BD lenta = warp lento); sai com o S1-02.
+- `ponytail:` o `Warp` esvazia a fila toda, não só a do jogador; flush por jogador se os warps esperarem demais.
+- `ponytail:` os movimentos no inventário (`SetPositionAsync`) esperam pelo commit, como no #43; passar para
+  `SaveItemAsync` (sem esperar) se a latência pesar.
+- O caso "BD em baixo" (espera sem desligar) não tem teste automático (SQLite não cai); o veneno tem.
 - Sem log de auditoria das trocas (agente `persistence-engineer`); vem com a troca entre jogadores.
 - Lote de 256 fixo no código.
 - O pipeline da cache (uma ida ao Redis por chave, duas vezes por lote).

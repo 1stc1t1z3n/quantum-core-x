@@ -491,7 +491,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Teleport(500, 500);
 
         (await DbGoldNowAsync()).Should().Be(990);
-        (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync()).Should().ContainSingle();
+        (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync(TestContext.Current.CancellationToken)).Should().ContainSingle();
     }
 
     // S1-36: ground items, like the original (item.cpp StartDestroyEvent/SetOwnership, char_item.cpp)

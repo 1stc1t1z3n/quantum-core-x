@@ -69,9 +69,10 @@ public class WriteBehindTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// 10 000 random changes (new item, trade, drop + pickup, destroy, gold) with the process killed half way: the
-    /// database is exactly the state after the first <c>Committed</c> changes (no dupe, no half batch), and no more
-    /// than one batch is lost while the database keeps up with the game (the producer never gets a batch ahead).
+    /// 10 000 random changes (new item, shop buy, trade, drop + pickup, destroy, gold) with the process killed half
+    /// way: the database is exactly the state after the first <c>Committed</c> changes (no dupe, no half batch, no
+    /// half shop deal), and no more than one batch is lost while the database keeps up with the game (the producer
+    /// never gets a batch ahead).
     /// </summary>
     [Fact]
     public async Task KilledHalfWay_KeepsACommittedPrefix_LosesAtMostOneBatchAsync()
@@ -82,14 +83,14 @@ public class WriteBehindTests : IAsyncLifetime
         var ops = RandomOps(initialItems, initialPlayers, 10_000);
 
         const int KILL_AT = 5_000;
-        for (var i = 0; i < KILL_AT; i++)
+        for (var i = 0; i < KILL_AT;)
         {
             while (_queue.Pending >= WriteBehindQueue.MAX_BATCH)
             {
                 await Task.Delay(1, ct);
             }
 
-            Apply(ops[i], _queue);
+            i += Apply(ops, i, _queue);
         }
 
         _queue.Dispose(); // the process dies
@@ -97,7 +98,8 @@ public class WriteBehindTests : IAsyncLifetime
 
         var committed = (int)_queue.Committed;
         committed.Should().BeGreaterThan(0);
-        (KILL_AT - committed).Should().BeLessThanOrEqualTo(WriteBehindQueue.MAX_BATCH);
+        (KILL_AT - committed).Should().BeLessThanOrEqualTo(WriteBehindQueue.MAX_BATCH + 1);
+        ops[committed - 1].JoinNext.Should().BeFalse("a shop deal (item and gold) is never split between batches");
 
         var expectedItems = new Dictionary<Guid, ItemInstance>(initialItems);
         var expectedGold = initialPlayers.ToDictionary(x => x.Key, x => x.Value.Gold);
@@ -164,10 +166,77 @@ public class WriteBehindTests : IAsyncLifetime
         (await _db.Items.CountAsync(x => x.ItemId == VNUM, TestContext.Current.CancellationToken)).Should().Be(2_000);
     }
 
+    /// <summary>
+    /// ADR-003: a unit the database refuses while it answers goes to the dead letter after 5 attempts; the changes
+    /// before and after it are committed, its player is reported (to disconnect) and its later saves are ignored.
+    /// </summary>
+    [Fact]
+    public async Task PoisonUnit_IsDeadLettered_TheOthersAreCommittedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
+        await _db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER poison BEFORE INSERT ON Items WHEN NEW.Count = 13 BEGIN SELECT RAISE(ABORT, 'poison'); END;",
+            ct);
+        var reported = new List<uint>();
+        _queue.PlayerDeadLettered += reported.Add;
+        var buyer = await _db.Players.AsNoTracking().SelectPlayerData().FirstAsync(x => x.Id == _players[1], ct);
+        var goldBefore = buyer.Gold;
+
+        _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[0], Count = 1 });
+        using (_queue.BeginUnit())
+        {
+            _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[1], Count = 13 });
+            buyer.Gold = goldBefore + 500;
+            _queue.SavePlayer(buyer);
+        }
+
+        _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[2], Count = 2 });
+        await _queue.FlushAsync();
+
+        (await ItemsAsync()).Values.Where(x => x.ItemId == VNUM).Select(x => (x.PlayerId, x.Count)).Should()
+            .BeEquivalentTo([(_players[0], (byte)1), (_players[2], (byte)2)]);
+        (await GoldAsync(_players[1])).Should().Be(goldBefore);
+        _queue.DeadLettered.Should().Be(1);
+        reported.Should().Equal(_players[1]);
+
+        buyer.Gold = 7; // the rest of that session is not saved...
+        _queue.SavePlayer(buyer);
+        await _queue.FlushAsync();
+        (await GoldAsync(_players[1])).Should().Be(goldBefore);
+
+        _queue.ForgetDeadLetter(_players[1]); // ...until it is loaded again
+        _queue.SavePlayer(buyer);
+        await _queue.FlushAsync();
+        (await GoldAsync(_players[1])).Should().Be(7);
+    }
+
+    private Task<uint> GoldAsync(uint playerId) => _db.Players.AsNoTracking().Where(x => x.Id == playerId)
+        .Select(x => x.Gold).SingleAsync(TestContext.Current.CancellationToken);
+
     private async Task<Dictionary<Guid, ItemInstance>> ItemsAsync() =>
         await _db.Items.AsNoTracking().SelectInstance().ToDictionaryAsync(x => x.Id, TestContext.Current.CancellationToken);
 
-    private sealed record Op(ItemInstance? Item, bool Delete, PlayerData? Player);
+    /// <summary>One change; <paramref name="JoinNext"/>: it and the next one are one unit (a shop deal)</summary>
+    private sealed record Op(ItemInstance? Item, bool Delete, PlayerData? Player, bool JoinNext = false);
+
+    /// <summary>Applies the change at <paramref name="i"/> (with the next one if they are a unit); returns how many</summary>
+    private static int Apply(List<Op> ops, int i, WriteBehindQueue queue)
+    {
+        if (!ops[i].JoinNext)
+        {
+            Apply(ops[i], queue);
+            return 1;
+        }
+
+        using (queue.BeginUnit())
+        {
+            Apply(ops[i], queue);
+            Apply(ops[i + 1], queue);
+        }
+
+        return 2;
+    }
 
     private static void Apply(Op op, WriteBehindQueue queue)
     {
@@ -201,7 +270,14 @@ public class WriteBehindTests : IAsyncLifetime
                 };
                 state[item.Id] = item;
                 live.Add(item.Id);
-                ops.Add(new Op(Copy(item), false, null));
+                var shop = roll == 0; // bought: the item and the gold paid in one unit
+                ops.Add(new Op(Copy(item), false, null, JoinNext: shop));
+                if (shop)
+                {
+                    var buyer = players[item.PlayerId].Clone();
+                    buyer.Gold = (uint)rng.Next(1_000_000);
+                    ops.Add(new Op(null, false, buyer));
+                }
             }
             else if (roll < 6) // trade or move: same instance, new owner/position
             {
@@ -238,6 +314,6 @@ public class WriteBehindTests : IAsyncLifetime
             }
         }
 
-        return ops.Take(count).ToList();
+        return ops; // may end one past count, so the last unit is whole
     }
 }

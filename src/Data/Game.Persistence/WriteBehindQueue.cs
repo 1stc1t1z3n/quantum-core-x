@@ -234,6 +234,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             return;
         }
 
+        // ponytail: only a warning; refuse logins and trades above a pending limit if the database falls behind
         if (pending / PENDING_WARNING != (pending - changes) / PENDING_WARNING)
         {
             _logger.LogWarning("Write-behind is {Pending} changes behind the database", pending);
@@ -602,7 +603,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     }
 
     /// <summary>Ends a <see cref="BeginUnit"/>: its changes are queued together</summary>
-    public readonly struct UnitScope : IDisposable
+    public readonly record struct UnitScope : IDisposable
     {
         private readonly WriteBehindQueue? _queue;
 
