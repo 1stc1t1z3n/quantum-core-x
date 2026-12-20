@@ -1,6 +1,8 @@
 ﻿using System.Net;
 using AwesomeAssertions;
+using Core.Persistence;
 using Game.Tests.Extensions;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -36,13 +38,17 @@ using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Core.Event;
+using QuantumCore.Tests;
+
+#pragma warning disable xUnit1026 // the provider of a theory is read by InitializeAsync (TestDatabases.CurrentProvider)
 
 namespace Game.Tests;
 
 /// <summary>
-/// Drop/pickup against a real <see cref="ItemRepository"/> (SQLite) and an in-memory cache.
+/// Drop/pickup against a real <see cref="ItemRepository"/> (SQLite) and an in-memory cache. The theories with a
+/// <see cref="DatabaseProvider"/> run on MySQL and PostgreSQL too (<see cref="TestDatabases.CurrentProvider"/>).
 /// </summary>
-public class ItemDropPersistenceTests : IAsyncLifetime
+public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
 {
     private const uint PLAYER_ID = 1;
     private const uint VNUM = 27001;
@@ -53,20 +59,21 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private const uint ADD_FIFTH = 70024, GREEN_ADD = 71152; // USE_ADD_ATTRIBUTE2; the add item up to level 40
     private const uint WEAPON_50 = 299; // a weapon for level 50
 
-    private readonly ServiceProvider _services;
-    private readonly AsyncServiceScope _scope;
-    private readonly GameDbContext _db;
-    private readonly PlayerEntity _player;
+    private ServiceProvider _services = null!;
+    private AsyncServiceScope _scope;
+    private GameDbContext _db = null!;
+    private PlayerEntity _player = null!;
     private readonly IGameConnection _connection = Substitute.For<IGameConnection>();
-    private readonly IItemManager _itemManager;
+    private readonly IItemManager _itemManager = CreateItemManager();
+    private readonly WriteFailures _writeFailures = new();
     private readonly FlakyRedisStore _serverCache = new(new InMemoryRedisStore());
     private readonly IWorld _world = Substitute.For<IWorld>();
     private readonly FakeTimeProvider _time = new();
-    private readonly ServerClock _clock;
-    private readonly EventSystem _events;
+    private ServerClock _clock = null!;
+    private EventSystem _events = null!;
     private uint _vid;
 
-    public ItemDropPersistenceTests()
+    private static IItemManager CreateItemManager()
     {
         var itemManager = Substitute.For<IItemManager, ILoadable>();
         itemManager.GetItem(Arg.Any<uint>()).Returns(call => call.Arg<uint>() switch
@@ -96,8 +103,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         });
         itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>())
             .Returns(call => new ItemInstance { ItemId = call.Arg<ItemData>().Id, Count = call.Arg<byte>() });
+        return itemManager;
+    }
 
-        _itemManager = itemManager;
+    private void Build(DatabaseProvider provider, string connectionString)
+    {
+        var itemManager = _itemManager;
         _services = new ServiceCollection()
             .AddCoreServices(new ConfigurationBuilder().Build())
             .AddGameServices()
@@ -108,8 +119,8 @@ public class ItemDropPersistenceTests : IAsyncLifetime
                 .AddQuantumCoreDefaults()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
-                    { "Database:Provider", "sqlite" },
-                    { "Database:ConnectionString", "Data Source=item_drop.db" },
+                    { "Database:Provider", provider.ToString() },
+                    { "Database:ConnectionString", connectionString },
                     { "Game:Drops:OwnershipSeconds", "7" }, // not the default (30), to see it is read
                 })
                 .Build())
@@ -123,6 +134,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
             .AddSingleton<EventSystem>()
             .Replace(new ServiceDescriptor(typeof(IWorld), _ => _world, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _time, ServiceLifetime.Singleton))
+            .AddSingleton<IInterceptor>(_writeFailures)
             .BuildServiceProvider();
         _world.GenerateVid().Returns(_ => ++_vid);
         _clock = new ServerClock(_time);
@@ -139,6 +151,10 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
+        var provider = TestDatabases.CurrentProvider;
+        Build(provider, provider == DatabaseProvider.SQLITE
+            ? "Data Source=item_drop.db"
+            : await databases.CreateAsync(provider));
         await _db.Database.EnsureDeletedAsync();
         await _db.Database.EnsureCreatedAsync(); // seeds player 1 ("Admin"), the owner used here
         Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1); // the dead-letter tests go through 5 attempts
@@ -146,6 +162,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        if (_services is null) return; // skipped before the database was built (no Docker)
         _player.Dispose();
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
@@ -217,9 +234,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await _player.QuickSlotBar.LoadAsync();
         _player.QuickSlotBar.Add(0, new QuickSlotData { Type = 1, Position = 3 });
         await _player.QuickSlotBar.PersistAsync();
-        await _db.Database.ExecuteSqlRawAsync(
-            "CREATE TRIGGER fail_quickslots BEFORE INSERT ON PlayerQuickSlots BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
-            ct);
+        await FailOnAsync("INSERT PlayerQuickSlots");
 
         _player.QuickSlotBar.Add(1, new QuickSlotData { Type = 1, Position = 4 });
         var persist = () => _player.QuickSlotBar.PersistAsync();
@@ -270,8 +285,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     // SEC-17: the map only removes the item on the next tick, so all 5 requests of one write see it.
-    [Fact]
-    public async Task PickupSameItemFiveTimes_CreditsOnce()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task PickupSameItemFiveTimes_CreditsOnce(DatabaseProvider provider)
     {
         _player.Map = Substitute.For<IMap>();
         var groundItem = Ground(new ItemInstance { ItemId = VNUM, Count = 200 }, 200);
@@ -531,8 +547,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
     // Review of #81: a partial sale the database refuses (dead letter) loses nothing: the row keeps the whole stack,
     // no gold, the player is disconnected and the cache does not hold the smaller stack for the next login.
-    [Fact]
-    public async Task ShopSellPartOfAStack_DatabaseFails_KeepsTheStackAndGold()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task ShopSellPartOfAStack_DatabaseFails_KeepsTheStackAndGold(DatabaseProvider provider)
     {
         _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
         var item = await GiveStackAsync(10);
@@ -582,8 +599,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
     // Review of #81: inside the shop's write unit nothing is cached ahead of the commit. Here the player is
     // dead-lettered first, so the purchase is discarded: before, its item stayed in the cache with no row.
-    [Fact]
-    public async Task ShopBuy_Discarded_LeavesNoItemInTheCache()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task ShopBuy_Discarded_LeavesNoItemInTheCache(DatabaseProvider provider)
     {
         var (shop, _) = OpenShopAtNpc();
         _player.SetPoint(EPoint.GOLD, 1000);
@@ -631,25 +649,31 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     // S1-42: a database that fails in the middle of a sale or a purchase leaves item and gold as they were.
-    private const string FAIL_DELETE =
-        "CREATE TRIGGER fail_items BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
-    private const string FAIL_INSERT =
-        "CREATE TRIGGER fail_items BEFORE INSERT ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+    private const string FAIL_DELETE = "DELETE Items";
+    private const string FAIL_INSERT = "INSERT Items";
 
-    private const string FAIL_UPDATE =
-        "CREATE TRIGGER fail_items BEFORE UPDATE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+    private const string FAIL_UPDATE = "UPDATE Items";
 
-    private Task<int> FailOnAsync(string trigger) =>
-        _db.Database.ExecuteSqlRawAsync(trigger, TestContext.Current.CancellationToken);
+    /// <summary>The database refuses this statement on this table from now on ("UPDATE Items"), on any provider</summary>
+    private Task FailOnAsync(string failure)
+    {
+        var parts = failure.Split(' ');
+        _writeFailures.On(parts[0], parts[1]);
+        return Task.CompletedTask;
+    }
 
-    private Task<int> StopFailingAsync() =>
-        _db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_items", TestContext.Current.CancellationToken);
+    private Task StopFailingAsync()
+    {
+        _writeFailures.Stop();
+        return Task.CompletedTask;
+    }
 
     // S1-03: with write-behind the sale is one unit (item and gold); the database refuses it while it answers, so
     // after 5 attempts it is a dead letter: neither is written, the player is disconnected (reloads from the
     // database) and nothing more of this session is saved.
-    [Fact]
-    public async Task ShopSell_DatabaseFails_KeepsItemAndGold()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task ShopSell_DatabaseFails_KeepsItemAndGold(DatabaseProvider provider)
     {
         _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
         var item = await GiveStackAsync(1);
@@ -758,8 +782,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await ReadItemsAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
     }
 
-    [Fact]
-    public async Task ShopBuy_DatabaseFails_KeepsGoldAndNoRow()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task ShopBuy_DatabaseFails_KeepsGoldAndNoRow(DatabaseProvider provider)
     {
         var (shop, _) = OpenShopAtNpc();
         _player.SetPoint(EPoint.GOLD, 1000);
@@ -1095,8 +1120,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
     // The pickup's row was refused (dead letter), so nothing was written: the item is still only on the ground
     // and must stay pickable (before, the claim stayed and the item was lost until it despawned).
-    [Fact]
-    public async Task Pickup_RefusedByTheDatabase_ItemStaysPickable()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task Pickup_RefusedByTheDatabase_ItemStaysPickable(DatabaseProvider provider)
     {
         var map = NewMap();
         _player.Map = map;
@@ -1113,14 +1139,14 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().BeEmpty();
     }
 
-    private const string FAIL_PLAYER_UPDATE =
-        "CREATE TRIGGER fail_items BEFORE UPDATE ON Players BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+    private const string FAIL_PLAYER_UPDATE = "UPDATE Players";
 
     // S1-62: the refused gold pickup put back the gold it read before the commit, so a gold change while the commit
     // was awaited (the tick, a sale on another thread until S1-01) was undone with it. Now only the picked up gold
     // goes back.
-    [Fact]
-    public async Task GoldPickup_Refused_TakesBackOnlyThePickedUpGold()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task GoldPickup_Refused_TakesBackOnlyThePickedUpGold(DatabaseProvider provider)
     {
         _player.Map = Substitute.For<IMap>();
         _player.SetPoint(EPoint.GOLD, 100);
@@ -1219,8 +1245,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Map.DidNotReceive().DespawnEntity(ground);
     }
 
-    [Fact]
-    public async Task DropWholeStack_DatabaseFails_KeepsItem()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task DropWholeStack_DatabaseFails_KeepsItem(DatabaseProvider provider)
     {
         var item = await GiveStackAsync(5);
         await FailOnAsync(FAIL_DELETE);
@@ -1232,8 +1259,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
     }
 
-    [Fact]
-    public async Task DropPartStack_DatabaseFails_KeepsCount()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task DropPartStack_DatabaseFails_KeepsCount(DatabaseProvider provider)
     {
         var item = await GiveStackAsync(5);
         await FailOnAsync(FAIL_UPDATE);
@@ -1528,6 +1556,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     {
         var (stone, weapon) = await GiveStoneAndWeaponAsync(stones);
         _player.RollInclusive = (_, _) => 1;
+        ArgumentNullException.ThrowIfNull(trigger);
         await FailOnAsync(trigger);
 
         await FluentActions.Awaiting(() => UseOnAsync(stone, weapon)).Should().ThrowAsync<DeadLetterException>();
@@ -1742,6 +1771,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         var (scroll, weapon) = await GiveScrollAndWeaponAsync(kind, count);
         var before = (ItemAttribute[])weapon.Attributes.Clone();
         _player.RollInclusive = (min, _) => min;
+        ArgumentNullException.ThrowIfNull(trigger);
         await FailOnAsync(trigger);
 
         await FluentActions.Awaiting(() => UseOnAsync(scroll, weapon)).Should().ThrowAsync<DeadLetterException>();

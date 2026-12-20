@@ -1,5 +1,6 @@
 ﻿using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -11,8 +12,8 @@ internal class SqliteGameDbContext : GameDbContext
     private readonly IOptionsSnapshot<DatabaseOptions> _options;
 
     public SqliteGameDbContext(IOptionsSnapshot<DatabaseOptions> options, ILoggerFactory loggerFactory,
-        IHostEnvironment hostEnvironment) :
-        base(loggerFactory, hostEnvironment)
+        IHostEnvironment hostEnvironment, IEnumerable<IInterceptor> interceptors) :
+        base(loggerFactory, hostEnvironment, interceptors)
     {
         _options = options;
     }
@@ -21,5 +22,6 @@ internal class SqliteGameDbContext : GameDbContext
     {
         var opts = _options.Get(HostingOptions.MODE_GAME);
         optionsBuilder.UseSqlite(opts.ConnectionString);
+        UseInterceptors(optionsBuilder);
     }
 }

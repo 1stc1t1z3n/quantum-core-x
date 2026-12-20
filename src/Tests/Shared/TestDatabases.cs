@@ -6,6 +6,7 @@ using QuantumCore.Tests;
 using Testcontainers.MySql;
 using Testcontainers.PostgreSql;
 using Xunit;
+using Xunit.v3;
 
 [assembly: AssemblyFixture(typeof(TestDatabases))]
 
@@ -25,6 +26,14 @@ public sealed class TestDatabases : IAsyncDisposable
 
     public static TheoryData<DatabaseProvider> All =>
         [DatabaseProvider.SQLITE, DatabaseProvider.MYSQL, DatabaseProvider.POSTGRESQL];
+
+    /// <summary>
+    /// The <see cref="DatabaseProvider"/> argument of the running theory, SQLite for a fact: lets a class that builds
+    /// its database before the test (InitializeAsync) run a few of its tests on every provider
+    /// </summary>
+    public static DatabaseProvider CurrentProvider =>
+        (TestContext.Current.Test as IXunitTest)?.TestMethodArguments.OfType<DatabaseProvider>()
+        .Select(x => (DatabaseProvider?)x).FirstOrDefault() ?? DatabaseProvider.SQLITE;
 
     private readonly SemaphoreSlim _lock = new(1, 1);
     private MySqlContainer? _mysql;

@@ -1,7 +1,9 @@
+using System.Data.Common;
 using AwesomeAssertions;
 using Core.Persistence;
 using Game.Tests.Extensions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -13,25 +15,32 @@ using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Extensions;
+using QuantumCore.Tests;
 
 #pragma warning disable CA5394 // seeded Random: deterministic test data
 #pragma warning disable VSTHRD003 // awaits the queue's own loop
+#pragma warning disable xUnit1026 // the provider of a theory is read by InitializeAsync (TestDatabases.CurrentProvider)
 
 namespace Game.Tests;
 
-/// <summary>S1-03 / ADR-003: write-behind of items and players on a real SQLite database</summary>
-public class WriteBehindTests : IAsyncLifetime
+/// <summary>
+/// S1-03 / ADR-003: write-behind of items and players on a real SQLite database; the theories with a
+/// <see cref="DatabaseProvider"/> on MySQL and PostgreSQL too
+/// </summary>
+public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
 {
     private const uint VNUM = 27001;
-    private readonly ServiceProvider _services;
-    private readonly WriteBehindQueue _queue;
-    private readonly AsyncServiceScope _scope;
-    private readonly GameDbContext _db;
+    private readonly WriteFailures _writeFailures = new();
+    private ServiceProvider _services = null!;
+    private WriteBehindQueue _queue = null!;
+    private AsyncServiceScope _scope;
+    private GameDbContext _db = null!;
     private uint[] _players = [];
 
-    public WriteBehindTests()
+    public async ValueTask InitializeAsync()
     {
-        var connectionString = $"Data Source={Guid.NewGuid()}.testdb;"; // once: options are built per scope
+        var provider = TestDatabases.CurrentProvider;
+        var connectionString = await databases.CreateAsync(provider); // once: options are built per scope
         _services = new ServiceCollection()
             .AddQuantumCoreTestLogger()
             .AddSingleton(Substitute.For<IHostEnvironment>())
@@ -40,16 +49,13 @@ public class WriteBehindTests : IAsyncLifetime
             .Configure<DatabaseOptions>(HostingOptions.MODE_GAME, opts =>
             {
                 opts.ConnectionString = connectionString;
-                opts.Provider = DatabaseProvider.SQLITE;
+                opts.Provider = provider;
             })
+            .AddSingleton<IInterceptor>(_writeFailures)
             .BuildServiceProvider();
         _queue = _services.GetRequiredService<WriteBehindQueue>();
         _scope = _services.CreateAsyncScope();
         _db = _scope.ServiceProvider.GetRequiredService<GameDbContext>();
-    }
-
-    public async ValueTask InitializeAsync()
-    {
         await _db.Database.MigrateAsync(TestContext.Current.CancellationToken);
         var repository = _scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
         for (var i = 0; i < 3; i++)
@@ -62,6 +68,7 @@ public class WriteBehindTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        if (_services is null) return; // skipped before the database was built (no Docker)
         _queue.Dispose();
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
@@ -116,8 +123,9 @@ public class WriteBehindTests : IAsyncLifetime
     }
 
     /// <summary>The callers' paths (SetAsync, DestroyAsync), each step in its own batch, then all in one</summary>
-    [Fact]
-    public async Task TradeDropPickup_AcrossBatchesOrInOne_NeverTwoRowsAsync()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task TradeDropPickup_AcrossBatchesOrInOne_NeverTwoRowsAsync(DatabaseProvider provider)
     {
         var cache = Substitute.For<ICacheManager>();
         var repository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
@@ -152,8 +160,9 @@ public class WriteBehindTests : IAsyncLifetime
         else rows.Should().ContainSingle().Which.PlayerId.Should().Be(owner.Value);
     }
 
-    [Fact]
-    public async Task StopAsync_WritesEverythingQueuedAsync()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task StopAsync_WritesEverythingQueuedAsync(DatabaseProvider provider)
     {
         for (var i = 0; i < 2_000; i++)
         {
@@ -170,14 +179,16 @@ public class WriteBehindTests : IAsyncLifetime
     /// ADR-003: a unit the database refuses while it answers goes to the dead letter after 5 attempts; the changes
     /// before and after it are committed, its player is reported (to disconnect) and its later saves are ignored.
     /// </summary>
-    [Fact]
-    public async Task PoisonUnit_IsDeadLettered_TheOthersAreCommittedAsync()
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task PoisonUnit_IsDeadLettered_TheOthersAreCommittedAsync(DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
         _queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
-        await _db.Database.ExecuteSqlRawAsync(
-            "CREATE TRIGGER poison BEFORE INSERT ON Items WHEN NEW.Count = 13 BEGIN SELECT RAISE(ABORT, 'poison'); END;",
-            ct);
+        // the poison: an insert of an item with count 13 (no other value written here is 13)
+        var insertItem = WriteFailures.Matches("INSERT", "Items");
+        _writeFailures.When(command => insertItem(command) &&
+            command.Parameters.Cast<DbParameter>().Any(x => x.Value is byte and 13));
         var reported = new List<uint>();
         _queue.PlayerDeadLettered += reported.Add;
         var buyer = await _db.Players.AsNoTracking().SelectPlayerData().FirstAsync(x => x.Id == _players[1], ct);
