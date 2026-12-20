@@ -13,8 +13,6 @@ namespace E2E;
 
 public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
 {
-    private const int MaxHits = 300;
-
     [Fact]
     public async Task AttackMonster_DealsDamageAndKillGivesExperienceAsync()
     {
@@ -29,7 +27,7 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
         await bot.SyncAsync(ct);
         dog.Health.Should().Be((int)dog.Proto.Hp - first.Damage);
 
-        await KillAsync(bot, dog, first.Damage, ct);
+        await KillAsync(bot, player, dog, first.Damage, ct);
 
         // the kill sends the new points; 15 XP of a level 1 dog at level 1
         var points = await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.EXPERIENCE] > 0,
@@ -76,7 +74,7 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
         await using var _ = bot;
         var player = server.Player("Necro");
         var dog = await SpawnDogNextToAsync(bot, player, ct);
-        await KillAsync(bot, dog, 0, ct);
+        await KillAsync(bot, player, dog, 0, ct);
         await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.EXPERIENCE] > 0,
             HeadlessClient.DefaultTimeout, ct);
         var experience = player.GetPoint(EPoint.EXPERIENCE);
@@ -170,16 +168,10 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
     }
 
     /// <summary>Hits until the damage adds up to the dog's HP, then waits for its death</summary>
-    private static async Task KillAsync(HeadlessClient bot, MonsterEntity dog, int damageSoFar,
+    private static async Task KillAsync(HeadlessClient bot, IPlayerEntity player, MonsterEntity dog, int damageSoFar,
         CancellationToken ct)
     {
-        for (var hits = 0; damageSoFar < dog.Proto.Hp; hits++)
-        {
-            hits.Should().BeLessThan(MaxHits);
-            damageSoFar += (await bot.AttackAsync(dog.Vid, ct)).Damage;
-        }
-
-        await bot.WaitForAsync<CharacterDead>(d => d.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+        await TestServer.KillAsync(bot, player, dog, ct, damageSoFar);
         dog.Dead.Should().BeTrue();
     }
 }

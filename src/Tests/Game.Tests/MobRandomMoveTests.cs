@@ -52,7 +52,23 @@ public class MobRandomMoveTests
         destinations.Should().Equal((594, 594));
     }
 
-    private static (SimpleBehaviour Ai, List<(int X, int Y)> Destinations) Mob(int x, int y, Random dice)
+    /// <summary>
+    /// A mob in a fight does not wander: the random step is for an idle mob with no target, as the original's
+    /// StateIdle. It wandered mid-fight every 10-20 s before, up to 700 units away from the one hitting it (whose hits
+    /// were then out of reach: the flaky E2E kills)
+    /// </summary>
+    [Fact]
+    public void AMobWithATarget_DoesNotWander()
+    {
+        var (ai, destinations) = Mob(100, 100, Dice(45), attackRange: 150, withTarget: true);
+
+        Tick(ai, 5)();
+
+        destinations.Should().BeEmpty("it stands next to its target, attacking");
+    }
+
+    private static (SimpleBehaviour Ai, List<(int X, int Y)> Destinations) Mob(int x, int y, Random dice,
+        int attackRange = 0, bool withTarget = false)
     {
         var map = Substitute.For<IMap>();
         map.IsPositionInside(Arg.Any<int>(), Arg.Any<int>())
@@ -67,9 +83,18 @@ public class MobRandomMoveTests
             .Do(c => destinations.Add((c.ArgAt<int>(0), c.ArgAt<int>(1))));
 
         var monsters = Substitute.For<IMonsterManager>();
-        monsters.GetMonster(Arg.Any<uint>()).Returns(new MonsterData());
+        monsters.GetMonster(Arg.Any<uint>()).Returns(new MonsterData { AttackRange = (ushort)attackRange });
         var ai = new SimpleBehaviour(monsters, dice);
         ai.Init(mob);
+        if (withTarget)
+        {
+            var target = Substitute.For<IEntity>(); // where the mob is: in its attack range
+            target.PositionX.Returns(x);
+            target.PositionY.Returns(y);
+            target.Map.Returns(map);
+            ai.Target = target;
+        }
+
         return (ai, destinations);
     }
 
