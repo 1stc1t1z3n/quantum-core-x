@@ -60,7 +60,7 @@ public class Map : IMap, IMovementTerrain
     private readonly IDropProvider _dropProvider;
 
     // tick thread only: at most one "entity failed" log a second, with the count of the ones it left out
-    private long _lastEntityErrorLog = long.MinValue;
+    private long _lastEntityErrorLog; // 0, not long.MinValue: now - MinValue overflows and nothing would be logged
     private int _suppressedEntityErrors;
     private readonly IServerBase _server;
     private readonly IServiceProvider _serviceProvider;
@@ -168,9 +168,19 @@ public class Map : IMap, IMovementTerrain
                 _events.CancelEvent(groundItem.OwnershipEventId);
             }
 
+            // each step on its own: a failed OnDespawn must not skip the Dispose (the player's scope), and the
+            // cleanup below still has to run, or the entity stays in the quad tree and nearby lists
             try
             {
                 entity.OnDespawn();
+            }
+            catch (Exception e)
+            {
+                LogEntityError(e, entity, "despawn");
+            }
+
+            try
+            {
                 if (entity is IDisposable dis)
                 {
                     dis.Dispose();
@@ -178,8 +188,7 @@ public class Map : IMap, IMovementTerrain
             }
             catch (Exception e)
             {
-                // the cleanup below still has to run, or the entity stays in the quad tree and nearby lists
-                LogEntityError(e, entity, "despawn");
+                LogEntityError(e, entity, "dispose");
             }
 
             // Remove this entity from all nearby entities

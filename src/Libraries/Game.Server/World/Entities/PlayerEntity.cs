@@ -1195,6 +1195,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         finally
         {
             _dbLock.Release();
+            // Dekker with Dispose (flag store, then count load in Wait(0), which has a lock-free fast path):
+            // without the barrier this load can pass the release and both sides miss the scope
+            Thread.MemoryBarrier();
             // Dispose ran while this save held the lock: it left the scope to us
             if (_disposeRequested) TryDisposeScope();
         }
@@ -1956,6 +1959,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             }
 
             _disposeRequested = true; // before the try, so a save releasing the lock now sees it
+            Thread.MemoryBarrier(); // store-load: the flag must be visible before Wait(0) reads the count
             TryDisposeScope();
         }
 
