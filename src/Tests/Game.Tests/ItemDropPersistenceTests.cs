@@ -1769,6 +1769,27 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
             .Should().Be(0, "the last look sent is without the sash");
     }
 
+    /// <summary>F2-04: the character select reads the sash's look from the player row (SashPart), saved on logout</summary>
+    [Fact]
+    public async Task EquipSash_TheCharacterSelectShowsIt()
+    {
+        var sash = new ItemInstance { ItemId = SASH, Count = 1 };
+        sash.Sockets[0] = 19;
+        (await _player.Inventory.PlaceItemAsync(sash)).Should().BeTrue();
+        var players = _scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
+        var account = (await _db.Players.AsNoTracking().SingleAsync(x => x.Id == PLAYER_ID, TestContext.Current.CancellationToken)).AccountId;
+
+        (await players.GetPlayersAsync(account)).Single(x => x.Id == PLAYER_ID).ToCharacter().SashPart
+            .Should().Be(0);
+
+        await UseAsync(sash);
+        await _player.OnDespawnAsync(); // the logout save
+        await Queue.FlushAsync();
+
+        (await players.GetPlayersAsync(account)).Single(x => x.Id == PLAYER_ID).ToCharacter().SashPart
+            .Should().Be(1004);
+    }
+
     [Fact]
     public async Task EquipSash_Written_LookAndBonus()
     {

@@ -16,7 +16,8 @@ public static class PlayerExtensions
 {
     private const uint SASH_PART_BASE = 85000; // the client adds it back
 
-    private static ushort SashPart(ItemInstance? sash) => sash is { ItemId: > SASH_PART_BASE and < SASH_PART_BASE + 1000 }
+    /// <summary>The sash's look (F2-04): vnum − 85000, + 1000 from 19 % (the bigger effect); 0 without a sash</summary>
+    public static ushort SashPart(ItemInstance? sash) => sash is { ItemId: > SASH_PART_BASE and < SASH_PART_BASE + 1000 }
         ? (ushort)(sash.ItemId - SASH_PART_BASE + (Math.Min(sash.Sockets[0], 20) >= 19 ? 1000 : 0))
         : (ushort)0;
 
