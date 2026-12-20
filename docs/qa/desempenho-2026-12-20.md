@@ -153,10 +153,14 @@ Respostas às perguntas para o S1-01:
 
 ## Itens propostos
 
-| ID proposto | Item | Dono sugerido |
-|---|---|---|
-| S1-44 | `InMemoryRedisStore` thread-safe (`ConcurrentDictionary` ou lock; inclui as listas e os subscritores): hoje 50 logins em simultâneo no `Single` corrompem o dicionário e todos os logins seguintes falham. Teste: N tarefas a escrever ao mesmo tempo | `persistence-engineer` |
-| S1-45 | `World.AddPlayer`/`_players` e `World.GenerateVid` chamados pelo `EnterGameHandler` fora do tick: dois `EnterGame` ao mesmo tempo corrompem o dicionário e podem repetir VIDs. Resolve-se com o S1-01; até lá, o teste de carga corre com `--concurrent-logins 1` | `server-core-engineer` (com o S1-01) |
+- `InMemoryRedisStore` não thread-safe: já tem correção no PR #42 (S1-45). Depois do merge, a corrida sem
+  `--concurrent-logins` deixa de falhar por aqui.
+- **Novo:** `World.AddPlayer`/`_players` e `World.GenerateVid` chamados pelo `EnterGameHandler` fora do tick:
+  dois `EnterGame` ao mesmo tempo corrompem o dicionário e podem repetir VIDs. O `producer` cria o item; dono
+  sugerido `server-core-engineer`, resolve-se com o S1-01. Até lá, a linha de base corre com
+  `--concurrent-logins 1`.
+- A repetição de 250 bots com o `main` novo fica para quando a máquina estiver acompanhada (são ~9 min de CPU
+  alta).
 
 ## Detalhe
 
