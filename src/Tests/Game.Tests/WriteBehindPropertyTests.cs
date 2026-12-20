@@ -67,7 +67,7 @@ namespace Game.Tests;
 /// A failure prints the CsCheck seed and the smallest sequence found. Replay with <c>CsCheck_Seed=...</c>; run the
 /// long mode (30 minutes, at the PC) with <c>QC_PROPERTY_LONG=1</c>.
 /// </summary>
-public sealed class WriteBehindPropertyTests : IAsyncLifetime
+public sealed partial class WriteBehindPropertyTests : IAsyncLifetime
 {
     private const uint PID = 1; // seeded by EnsureCreated
     private const uint SINGLE = 27001; // sold one by one: price 10, sell price 10
@@ -78,6 +78,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint NO_BOOK_DELAY = 71001; // USE_AFFECT: AFFECT_SKILL_NO_BOOK_DELAY (513) for 536870911 s
     private const uint NO_DEATH_PENALTY = 71004; // USE_AFFECT 511: nothing reads it yet
     private const uint PRISM = 71113; // a chat item link uses one up; REAL_TIME here, to have expired ones too
+    private const uint SOUL_STONE = 50513; // the grand master read (S1-111) uses one up
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
 
@@ -1124,6 +1125,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(NO_DEATH_PENALTY, 1, 10); // position 7: not in the generated operations
             Shop.AddItem(PRISM, 3, 10); // position 8: not in the generated operations
             Shop.AddItem(PRISM, 1, 10); // position 9: one prism, a stack of its own
+            Shop.AddItem(SOUL_STONE, 2, 10); // position 10: not in the generated operations
         }
 
         public ServiceProvider Services { get; }
@@ -1176,13 +1178,18 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             return experience;
         }
 
-        // the books' skill: a passive one, so any job in a skill group can read it
+        // the books' skill: a passive one, so any job in a skill group can read it; and a warrior skill of group A
+        // (the seeded player's) for the soul stone, which trains active skills only
         private static ISkillManager Leadership()
         {
             var skills = Substitute.For<ISkillManager>();
             skills.GetSkill(ESkill.LEADERSHIP).Returns(new SkillData
             {
                 Id = ESkill.LEADERSHIP, Type = ESkillCategoryType.PASSIVE_SKILLS, MaxLevel = 40,
+            });
+            skills.GetSkill(ESkill.THREE_WAY_CUT).Returns(new SkillData
+            {
+                Id = ESkill.THREE_WAY_CUT, Type = ESkillCategoryType.WARRIOR_SKILLS, MaxLevel = 40,
             });
             return skills;
         }
@@ -1208,7 +1215,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
             await db.Items.ExecuteDeleteAsync();
             await db.PlayerAffects.ExecuteDeleteAsync();
+            await db.PlayerSkills.ExecuteDeleteAsync();
             await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x
+                .SetProperty(p => p.GrandMasterNextReadTime, 0)
                 .SetProperty(p => p.Gold, START_GOLD)
                 .SetProperty(p => p.Experience, 10_000_000u) // a book read costs 20 000
                 .SetProperty(p => p.SkillGroup, (byte)ESkillGroup.BRANCH_A)); // else no book can be read

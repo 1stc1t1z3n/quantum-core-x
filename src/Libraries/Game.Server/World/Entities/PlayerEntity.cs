@@ -682,7 +682,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return default;
         }
 
-        return (T)Quests[id];
+        return Quests.TryGetValue(id, out var quest) ? (T)quest : default; // none if the quests were not loaded
     }
 
     private void Warp(Coordinates position) => Warp((int)position.X, (int)position.Y);

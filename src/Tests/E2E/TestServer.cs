@@ -71,6 +71,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
     public const uint SashClean = 85009;
 
+    /// <summary>The soul stone (S1-111), not in the seed either</summary>
+    public const uint SoulStone = 50513;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -81,6 +84,10 @@ public sealed class TestServer : IAsyncLifetime
     public const uint WildDogListedItem = 99_999;
 
     public const byte WildDogListedItemCount = 3;
+
+    // one warrior skill of group A (Three-Way Cut), for the soul stone: the columns ParserService reads
+    private const string SkillTable =
+        "1\tThreeWayCut\t1\t1\t40\t0\tNONE\t0\t0\t0\t0\t0\t0\t0\t\t\tNONE\t0\t0\t\t0\t0\tNORMAL\t1\t0\t0\t0\n";
 
     private const string MobDropItems = "Group\tDog\n{\n\tMob\t101\n\tType\tdrop\n\t1\t99999\t3\t0.0001\n}\n";
 
@@ -127,6 +134,7 @@ public sealed class TestServer : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "mob_drop_item.txt"), MobDropItems);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "item_attr.txt"), ItemAttr);
+        await File.WriteAllTextAsync(Path.Combine(_dataDir, "skilltable.txt"), SkillTable);
         foreach (var proto in new[] { "item_proto", "mob_proto" })
         {
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Seed", proto), Path.Combine(_dataDir, proto));
@@ -282,9 +290,14 @@ public sealed class TestServer : IAsyncLifetime
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
         };
 
+        private static readonly ItemData SoulStoneProto = new()
+        {
+            Id = SoulStone, Name = "Soul Stone", Size = 1, Type = (byte)EItemType.USE,
+        };
+
         public ItemData? GetItem(uint id) => id switch
         {
-            Prism => PrismProto,
+            Prism => PrismProto, SoulStone => SoulStoneProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto,

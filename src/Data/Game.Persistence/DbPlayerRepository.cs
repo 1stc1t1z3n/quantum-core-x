@@ -68,6 +68,7 @@ public class DbPlayerRepository : IDbPlayerRepository
             BodyPart = player.BodyPart,
             HairPart = player.HairPart,
             SashPart = player.SashPart,
+            GrandMasterNextReadTime = player.GrandMasterNextReadTime,
             GivenStatusPoints = player.GivenStatusPoints,
             AvailableStatusPoints = player.AvailableStatusPoints,
             AvailableSkillPoints = player.AvailableSkillPoints,
@@ -142,6 +143,7 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.BodyPart = data.BodyPart;
         entity.HairPart = data.HairPart;
         entity.SashPart = data.SashPart;
+        entity.GrandMasterNextReadTime = data.GrandMasterNextReadTime;
         // not the Name: it never changes after the create, and a copy cached before UniqueNamesIgnoreCase renamed
         // a duplicate would write the old name back and break the unique index
         entity.GivenStatusPoints = data.GivenStatusPoints;
