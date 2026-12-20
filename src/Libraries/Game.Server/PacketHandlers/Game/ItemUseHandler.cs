@@ -176,8 +176,8 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             }
 
             // Like the original, the book is used up whenever the checks pass, the read may still fail. One of the
-            // stack, written first: if the database refuses (dead letter) the book stays and nothing is read. The
-            // book affects the read uses up go in the same unit: a crash keeps both or neither.
+            // stack, the read (experience, skill row) and the book affects it uses up in one unit: a crash keeps all
+            // or none, and if the database refuses (dead letter) the book stays and nothing is read.
             if (player is not PlayerEntity entity || entity.Skills is not PlayerSkills skills ||
                 !skills.CanLearnSkillByBook(skill, out var learned))
             {
@@ -186,12 +186,26 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var usedUp = skills.AffectsUsedUpByRead(learned, currentTime);
+            uint spent = 0; // the experience the read takes: given back by difference, it may change during the commit
+            var before = (learned.Level, learned.MasterType, learned.ReadsRequired, learned.NextReadTime);
             await entity.UseOneAsync(item,
-                usedUp.Length == 0 ? null : [.. entity.AffectsToSave().Where(x => !usedUp.Contains(x.Type))]);
-            skills.ReadSkillBook(skill, learned, currentTime);
-
-            var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin, _skillsOptions.SkillBookDelayMax + 1);
-            skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
+                usedUp.Length == 0 ? null : [.. entity.AffectsToSave().Where(x => !usedUp.Contains(x.Type))],
+                () =>
+                {
+                    var experience = entity.Player.Experience;
+                    skills.ReadSkillBook(skill, learned, currentTime, useUpAffects: false);
+                    spent = experience - entity.Player.Experience;
+                    var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin,
+                        _skillsOptions.SkillBookDelayMax + 1);
+                    skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
+                    entity.SaveSkill(learned);
+                },
+                () =>
+                {
+                    entity.Player.Experience += spent;
+                    (learned.Level, learned.MasterType, learned.ReadsRequired, learned.NextReadTime) = before;
+                });
+            foreach (var type in usedUp) entity.RemoveAffects(type); // already saved without them, with the book
         }
         else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_AFFECT && player is PlayerEntity user &&
                  (uint)itemProto.Values[0] is PlayerSkills.AFFECT_SKILL_BOOK_BONUS or PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)
@@ -216,10 +230,10 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
         }
         else if (itemProto.Id == GIVE_STAT_RESET_COUNT && player is PlayerEntity resetter)
         {
-            // Like the original: one of the stack gives one /stat- (S2-06); written first, so a refusal (dead letter)
-            // keeps the item and gives nothing
-            await resetter.UseOneAsync(item);
-            resetter.AddPoint(EPoint.STAT_RESET_COUNT, 1);
+            // Like the original: one of the stack gives one /stat- (S2-06), in one unit with the player row: a crash
+            // keeps both or neither, and a refusal (dead letter) keeps the item and gives nothing
+            await resetter.UseOneAsync(item, effect: () => resetter.AddPoint(EPoint.STAT_RESET_COUNT, 1),
+                undo: () => resetter.AddPoint(EPoint.STAT_RESET_COUNT, -1));
             resetter.SendPoints();
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
