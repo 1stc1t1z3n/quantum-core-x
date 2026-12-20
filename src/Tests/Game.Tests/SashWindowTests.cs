@@ -371,4 +371,31 @@ public partial class ItemDropPersistenceTests
         Queue.DeadLettered.Should().Be(1);
         _connection.Received().Close();
     }
+
+    /// <summary>
+    /// Review of #139: a gold change while the refused combination waits for its commit (a pickup in the tick) stays;
+    /// only the price comes back. Before, the gold read before the charge was put back and the change was lost.
+    /// </summary>
+    [Fact]
+    public async Task Combine_Refused_GivesBackOnlyThePrice_AGoldChangeMeanwhileStays()
+    {
+        OpenSashWindow(combination: true);
+        var first = await GiveAsync(SASH_1, 1);
+        var second = await GiveAsync(SASH_1, 1);
+        _player.RollInclusive = (min, _) => min;
+        await AddBothAsync(first, second);
+        await FailOnAsync(FAIL_DELETE);
+        void GoldChangesMeanwhile(uint _) => _player.Player.Gold += 7;
+        Queue.PlayerDeadLettered += GoldChangesMeanwhile; // runs before the combination's commit fails
+        try
+        {
+            await FluentActions.Awaiting(() => SashAsync(SashAction.Refine)).Should().ThrowAsync<DeadLetterException>();
+        }
+        finally
+        {
+            Queue.PlayerDeadLettered -= GoldChangesMeanwhile;
+        }
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(1_000_007u, "1 000 000 − 100 000 + 7 + 100 000");
+    }
 }

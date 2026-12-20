@@ -444,7 +444,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ArgumentNullException.ThrowIfNull(used);
         ArgumentNullException.ThrowIfNull(target);
         var (oldSockets, oldAttributes, count) = (target.Sockets, target.Attributes, used.Count);
-        var (oldVnum, oldGold) = (target.ItemId, Player.Gold);
+        var oldVnum = target.ItemId;
+        uint charged = 0;
         try
         {
             using var unit = BeginWriteUnit();
@@ -461,13 +462,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 await _itemRepository.SaveItemToDatabaseAsync(used);
             }
 
-            if (gold != 0) AddPoint(EPoint.GOLD, -(int)gold);
+            if (gold != 0)
+            {
+                var before = Player.Gold;
+                AddPoint(EPoint.GOLD, -(int)gold);
+                charged = before - Player.Gold;
+            }
+
             await unit.CommitAsync();
         }
         catch
         {
             (target.Sockets, target.Attributes, used.Count, target.ItemId) = (oldSockets, oldAttributes, count, oldVnum);
-            Player.Gold = oldGold;
+            // Gives back only what was charged (like the refused gold pickup, S1-62): the gold may have changed while
+            // the commit was awaited, and that change stays
+            Player.Gold += charged;
             throw;
         }
 
