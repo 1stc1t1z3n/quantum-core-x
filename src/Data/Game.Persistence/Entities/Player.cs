@@ -40,6 +40,7 @@ public class Player
     [DefaultValue(0)] public required uint AvailableSkillPoints { get; set; }
     [DefaultValue(0)] public uint RandomHp { get; set; }
     [DefaultValue(0)] public uint RandomSp { get; set; }
+    [DefaultValue(0)] public int Alignment { get; set; }
     [DefaultValue(0)] public uint StatResetCount { get; set; }
 
 

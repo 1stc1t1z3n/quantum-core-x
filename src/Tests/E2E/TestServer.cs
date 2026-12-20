@@ -63,6 +63,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>A body armour and a body costume (F2-05) that the <c>item_proto</c> seed does not have</summary>
     public const uint Armour = 11010, BodyCostume = 41001, TimedCostume = 41002, Sash = 85004;
 
+    /// <summary>A bow and its arrows, not in the seed either: the archer of the E2E</summary>
+    public const uint Bow = 2000, Arrows = 8000;
+
     /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
     public const uint AddBonus = 71085;
 
@@ -74,6 +77,9 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
     public const uint StatReset = 70014;
+
+    /// <summary>Purple Potion (L), USE_ABILITY_UP: movement speed +40 for 600 s, not in the seed either</summary>
+    public const uint SpeedPotion = 27105;
 
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
@@ -209,6 +215,15 @@ public sealed class TestServer : IAsyncLifetime
         await listening;
     }
 
+    /// <summary>
+    /// S2-35: limits no test reaches (some send bursts a player never sends, 30 jumps back to back), so the limiter
+    /// still runs in every E2E; PacketLimitTests uses the defaults
+    /// </summary>
+    private static PacketLimitOptions Unlimited() => new()
+    {
+        PerSecond = 100_000, CloseAtPerSecond = 1_000_000, PerHeaderPerSecond = 100_000, Headers = []
+    };
+
     private IHost BuildHost(ushort authPort, ushort gamePort)
     {
         // console/file logs only from Error up (the player load logs hundreds of warnings); Logs keeps Information
@@ -224,6 +239,7 @@ public sealed class TestServer : IAsyncLifetime
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
             // and the refused TokenLogins of some tests count on it: a limit no test reaches, so the count still runs
             opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
@@ -231,12 +247,14 @@ public sealed class TestServer : IAsyncLifetime
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
             opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_AUTH, opts);
         });
         builder.Services.Configure<GameOptions>(opts =>
         {
             // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
             opts.Chat.FloodLinesPerWindow = 10_000;
+            opts.Chat.WhispersPerBurst = 10_000;
             GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
@@ -298,6 +316,24 @@ public sealed class TestServer : IAsyncLifetime
             Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
         };
 
+        private static readonly ItemData BowProto = new()
+        {
+            Id = Bow, Name = "Bow+0", Size = 2, Type = (byte)EItemType.WEAPON, Subtype = (byte)EWeaponType.BOW,
+            WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 15, 19, 0],
+        };
+
+        private static readonly ItemData ArrowsProto = new()
+        {
+            Id = Arrows, Name = "Arrow", Size = 1, Type = (byte)EItemType.WEAPON, Subtype = (byte)EWeaponType.ARROW,
+            WearFlags = (uint)EWearFlags.ARROW, Values = [0, 0, 0, 3, 0, 0],
+        };
+
+        private static readonly ItemData SpeedPotionProto = new()
+        {
+            Id = SpeedPotion, Name = "Purple Potion(L)", Size = 1, Type = (byte)EItemType.USE, Subtype = 7,
+            Values = [(int)EApplyType.MOV_SPEED, 600, 40, 0, 0, 0],
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -306,9 +342,11 @@ public sealed class TestServer : IAsyncLifetime
         public ItemData? GetItem(uint id) => id switch
         {
             Prism => PrismProto,
+            Bow => BowProto, Arrows => ArrowsProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
+            SpeedPotion => SpeedPotionProto,
             _ => items.GetItem(id),
         };
 

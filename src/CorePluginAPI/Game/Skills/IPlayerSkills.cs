@@ -1,4 +1,5 @@
 ﻿using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.API.Game.World;
 
 namespace QuantumCore.API.Game.Skills;
 
@@ -27,7 +28,8 @@ public interface IPlayerSkills
 
     /// <summary>
     /// Cast an active (non-passive) skill, paying its SP (or HP) cost. Using an active toggle skill switches it
-    /// off for free. Returns false if unavailable, on cooldown, unaffordable or if its buff would give nothing.
+    /// off for free. Returns false if unavailable, on cooldown, unaffordable, if its buff would give nothing or if
+    /// <paramref name="target"/> (the one the client aimed at, null for none) is too far for the skill.
     /// </summary>
-    bool UseActiveSkill(ESkill skillId);
+    bool UseActiveSkill(ESkill skillId, IEntity? target = null);
 }

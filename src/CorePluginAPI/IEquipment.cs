@@ -19,6 +19,9 @@ public interface IEquipment
     ItemInstance? Hair { get; }
     ItemInstance? CostumeWeapon { get; }
     ItemInstance? Sash { get; }
+
+    /// <summary>The worn arrows (slot 9, <see cref="EquipmentSlot.ARROW"/>) a bow shoots</summary>
+    ItemInstance? Arrow { get; }
     bool SetItem(ItemInstance item);
     bool SetItem(ItemInstance item, ushort position);
     ItemInstance? GetItem(EquipmentSlot slot);

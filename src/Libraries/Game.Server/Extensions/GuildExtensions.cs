@@ -10,8 +10,6 @@ public static class GuildExtensions
     {
         ArgumentNullException.ThrowIfNull(guild);
         ArgumentNullException.ThrowIfNull(invitee);
-        // TODO check if player has recently left any guild
-        // TODO check if player has recently dissolved any guild
         if (invitee.Player.GuildId is not null)
         {
             return EGuildJoinStatusCode.ALREADY_IN_ANY_GUILD;
@@ -25,14 +23,25 @@ public static class GuildExtensions
         return EGuildJoinStatusCode.SUCCESS;
     }
 
-    /// <summary>Message of the original when an invite is refused because of a penalty, else <c>null</c></summary>
-    public static string? GetInviteRefusal(this GuildJoinPenalty penalty)
+    /// <summary>
+    /// The original's VerifyGuildJoinableCondition, in its order, with its message (the same to the inviter and, on
+    /// accepting, to the invitee); <c>null</c> when the player may join.
+    /// </summary>
+    public const string GuildFullMessage = "[Guild] A guild já tem o número máximo de membros.";
+
+    // ponytail: no guild war yet, so no "at war" refusal (GERR_GUILD_IS_IN_WAR); add it here with the wars
+    public static string? GetJoinRefusal(this GuildData guild, IPlayerEntity invitee, GuildJoinPenalty penalty)
     {
         if (penalty.WithdrawDays > 0)
-            return $"[Guild] This player can be invited again after {penalty.WithdrawDays} day(s).";
+            return $"[Guild] Quem saiu de uma guild há menos de {penalty.WithdrawDays} dia(s) não pode ser convidado.";
         if (penalty.DisbandDays > 0)
-            return $"[Guild] After the rearrangement you can invite members again after {penalty.DisbandDays} days.";
-        return null;
+            return $"[Guild] Quem dissolveu uma guild há menos de {penalty.DisbandDays} dia(s) não pode ser convidado.";
+        return guild.CanJoinGuild(invitee) switch
+        {
+            EGuildJoinStatusCode.ALREADY_IN_ANY_GUILD => "[Guild] O outro jogador já pertence a outra guild.",
+            EGuildJoinStatusCode.GUILD_FULL => GuildFullMessage,
+            _ => null,
+        };
     }
 
     // TODO cache

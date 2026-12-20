@@ -21,6 +21,7 @@ public class Equipment : IEquipment
     public ItemInstance? Hair { get; private set; }
     public ItemInstance? CostumeWeapon { get; private set; }
     public ItemInstance? Sash { get; private set; }
+    public ItemInstance? Arrow { get; private set; }
 
     private long _offset;
 
@@ -76,6 +77,9 @@ public class Equipment : IEquipment
             case EquipmentSlot.COSTUME_SASH:
                 Sash = item;
                 return true;
+            case EquipmentSlot.ARROW:
+                Arrow = item;
+                return true;
         }
 
         return false;
@@ -109,6 +113,8 @@ public class Equipment : IEquipment
                 return CostumeWeapon;
             case EquipmentSlot.COSTUME_SASH:
                 return Sash;
+            case EquipmentSlot.ARROW:
+                return Arrow;
         }
 
         return null;
@@ -159,6 +165,9 @@ public class Equipment : IEquipment
                 return true;
             case EquipmentSlot.COSTUME_SASH:
                 Sash = null;
+                return true;
+            case EquipmentSlot.ARROW:
+                Arrow = null;
                 return true;
         }
 
@@ -227,6 +236,11 @@ public class Equipment : IEquipment
         {
             player.SendItem(Sash);
         }
+
+        if (Arrow is not null)
+        {
+            player.SendItem(Arrow);
+        }
     }
 
     public bool IsSuitable(IItemManager itemManager, ItemInstance item, ushort position)
@@ -259,6 +273,8 @@ public class Equipment : IEquipment
                 return (wearFlags & EWearFlags.EARRINGS) == EWearFlags.EARRINGS;
             case EquipmentSlot.SHIELD:
                 return (wearFlags & EWearFlags.SHIELD) == EWearFlags.SHIELD;
+            case EquipmentSlot.ARROW:
+                return (wearFlags & EWearFlags.ARROW) == EWearFlags.ARROW;
             case EquipmentSlot.COSTUME:
                 return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_BODY);
             case EquipmentSlot.HAIR:

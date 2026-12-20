@@ -24,16 +24,25 @@ public class SetCommand : ICommandHandler<SetCommandOptions>
             return Task.CompletedTask;
         }
 
+        var value = context.Arguments.Value;
+        if (type is not (SetCommandType.ALIGN or SetCommandType.ALIGNMENT) && value is < 0 or > uint.MaxValue)
+        {
+            context.Player.SendChatInfo("Value not valid");
+            return Task.CompletedTask;
+        }
+
         switch (type)
         {
             case SetCommandType.GOLD:
-                target.SetPoint(EPoint.GOLD, context.Arguments.Value);
+                target.SetPoint(EPoint.GOLD, (uint)value);
                 break;
             case SetCommandType.EXP:
-                target.SetPoint(EPoint.EXPERIENCE, context.Arguments.Value);
+                target.SetPoint(EPoint.EXPERIENCE, (uint)value);
                 break;
             case SetCommandType.ALIGN:
-                // TODO align not implemented yet
+            case SetCommandType.ALIGNMENT:
+                // like the original's /set <name> align <value>: the internal value, within the limits
+                target.AddAlignment((int)(AlignmentRules.Clamp(value) - (long)target.Alignment));
                 break;
         }
 
@@ -47,7 +56,7 @@ public class SetCommandOptions
 {
     [Value(0, Required = true)] public string Target { get; set; } = "";
     [Value(1, Required = true)] public string Type { get; set; } = "";
-    [Value(2, Required = true)] public uint Value { get; set; }
+    [Value(2, Required = true)] public long Value { get; set; }
 }
 
 public enum SetCommandType
@@ -55,5 +64,6 @@ public enum SetCommandType
     UNKNOWN = 0,
     GOLD = 1,
     EXP = 2,
-    ALIGN = 3
+    ALIGN = 3,
+    ALIGNMENT = 4 // the original takes both names
 }

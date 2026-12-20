@@ -11,6 +11,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
@@ -538,7 +539,7 @@ public class PlayerSkills : IPlayerSkills
         _player.AddAffect((uint)affectFlag, applyOn, value, 0, -1, 0, isPassive: true);
     }
 
-    public bool UseActiveSkill(ESkill skillId)
+    public bool UseActiveSkill(ESkill skillId, IEntity? target = null)
     {
         var proto = _skillManager.GetSkill(skillId);
         if (proto is null || proto.Type == ESkillCategoryType.PASSIVE_SKILLS) return false;
@@ -552,6 +553,11 @@ public class PlayerSkills : IPlayerSkills
         if ((proto.Flags & ESkillFlags.TOGGLE) != 0 && _player.RemoveAffects((uint)skillId)) return true;
 
         if (_cooldownExpiry.TryGetValue(skillId, out var expiry) && DateTimeOffset.UtcNow < expiry)
+            return false;
+
+        // S2-04, the original's ComputeSkill: a target too far refuses the skill, here before it is paid for
+        if (target is not null && target != _player && (proto.Flags & ESkillFlags.SELF_ONLY) == 0 &&
+            !_player.AcceptSkillTarget(proto, target))
             return false;
 
         var vars = BuildVariables(SkillFormula.ClassSkillK(level, proto.MaxLevel));

@@ -43,6 +43,7 @@ public static class QueryExtensions
             AvailableSkillPoints = x.AvailableSkillPoints,
             RandomHp = x.RandomHp,
             RandomSp = x.RandomSp,
+            Alignment = x.Alignment,
             StatResetCount = x.StatResetCount,
             Empire = x.Empire,
             GuildId = x.GuildId

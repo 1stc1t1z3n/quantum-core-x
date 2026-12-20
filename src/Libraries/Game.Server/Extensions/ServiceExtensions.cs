@@ -46,6 +46,10 @@ public static class ServiceExtensions
                            o.Chat.ShoutMinLevel >= 0,
                 "Game:Chat:FloodLinesPerWindow, ShoutCooldownSeconds and ShoutMinLevel cannot be negative")
             .Validate(o => Enum.IsDefined(o.Chat.FloodAction), "Game:Chat:FloodAction is Disconnect or Drop")
+            .Validate(o => o.Chat.WhispersPerBurst >= 0 && o.Chat.WhisperBurstSeconds > 0 &&
+                           Enum.IsDefined(o.Chat.WhisperFloodAction),
+                "Game:Chat:WhispersPerBurst cannot be negative, WhisperBurstSeconds must be above 0 and " +
+                "WhisperFloodAction is Disconnect or Drop")
             .Validate(o => o.Chat.WindowSeconds > 0 && o.Chat.DroppedMessagesToKick > 0,
                 "Game:Chat:WindowSeconds and Game:Chat:DroppedMessagesToKick must be above 0")
             .ValidateOnStart();

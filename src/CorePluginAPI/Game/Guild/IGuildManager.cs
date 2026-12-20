@@ -28,7 +28,10 @@ public interface IGuildManager
     Task ChangePermissionAsync(uint guildId, byte position, GuildRankPermissions permissions,
         CancellationToken token = default);
 
-    Task AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default);
+    /// <summary>Adds the member only while the guild has a free slot, counted with the write: two players taking the
+    /// last slot at once never both get in</summary>
+    /// <returns><c>false</c> if the guild is full or gone (nothing changed)</returns>
+    Task<bool> AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default);
     /// <summary>Removes the member and starts its withdraw penalty</summary>
     Task RemoveMemberAsync(uint playerId, CancellationToken token = default);
     Task<GuildJoinPenalty> GetJoinPenaltyAsync(uint playerId, CancellationToken token = default);
@@ -41,7 +44,10 @@ public interface IGuildManager
     /// <returns>Simple data of the updated guild to send to the clients</returns>
     Task<GuildData> AddExperienceAsync(uint spenderId, uint amount, CancellationToken token = default);
 
-    void TrackInvite(uint inviteeId, uint guildId, uint inviterId);
+    /// <summary>Keeps the invite for <see cref="GuildConstants.INVITE_TIMEOUT"/>, as the original's invite event</summary>
+    /// <returns><c>false</c> if this guild already has a live invite for the player (nothing changed)</returns>
+    bool TrackInvite(uint inviteeId, uint guildId, uint inviterId);
+    /// <summary>The live invite of this guild for the player; an expired one does not exist</summary>
     (bool Exists, uint InviterId) GetPendingInvite(uint inviteeId, uint guildId);
-    void ClearInvite(uint inviteeId);
+    void ClearInvite(uint inviteeId, uint guildId);
 }

@@ -1,6 +1,9 @@
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Tests;
 
 namespace Game.Tests;
@@ -8,7 +11,8 @@ namespace Game.Tests;
 /// <summary>
 /// S2-10 (SEC-38 of docs/qa/matriz-seguranca-e2e.md), as the original: the 10th chat line in 5 s closes the
 /// connection (CHAT_HACK); in the Drop mode the lines past it are only dropped and a flood that goes on closes it on
-/// the abuse counter; a shout needs level 15 and waits 15 s after the last
+/// the abuse counter; a shout needs level 15 and waits 15 s after the last; whispers have their own counter, the
+/// original's PMCounter: the 5th in a burst (each less than 1 s after the one before) closes the connection
 /// </summary>
 public class ChatFloodTests
 {
@@ -24,6 +28,9 @@ public class ChatFloodTests
         Defaults.FloodAction.Should().Be(ChatFloodAction.Disconnect);
         Defaults.ShoutCooldownSeconds.Should().Be(15);
         Defaults.ShoutMinLevel.Should().Be(15);
+        Defaults.WhispersPerBurst.Should().Be(4);
+        Defaults.WhisperBurstSeconds.Should().Be(1);
+        Defaults.WhisperFloodAction.Should().Be(ChatFloodAction.Disconnect);
     }
 
     [Fact]
@@ -116,6 +123,125 @@ public class ChatFloodTests
         Round(); // JIT
         Round().Should().Be(0);
         world.Connections[0].Closed.Should().BeFalse("drops short of the 100 that close it");
+    }
+
+    private static readonly Dictionary<string, string?> WhisperDropMode =
+        new() { ["Game:Chat:WhisperFloodAction"] = "Drop" };
+
+    /// <summary>Player 0 whispers to <paramref name="to"/> through the handler, as the client</summary>
+    private static Task WhisperAsync(TickWorld world, string to = "1") =>
+        new WhisperHandler(NullLogger<WhisperHandler>.Instance, world.Get<IItemManager>()).ExecuteAsync(
+            new GamePacketContext<WhisperIncoming>(new WhisperIncoming { NameTo = to, Message = "olá" },
+                world.Connections[0]), TestContext.Current.CancellationToken);
+
+    /// <summary>The whispers that reached player 1</summary>
+    private static int Received(TickWorld world) => world.Connections[1].Log!.Count(t => t == typeof(WhisperOutcoming));
+
+    [Fact]
+    public async Task FifthWhisperInABurst_ClosesTheConnectionAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+        world.Connections[1].Log = [];
+
+        for (var i = 0; i < Defaults.WhispersPerBurst; i++) await WhisperAsync(world);
+        world.Connections[0].Closed.Should().BeFalse();
+
+        await WhisperAsync(world);
+        world.Connections[0].Closed.Should().BeTrue("at once, as the original's PHASE_CLOSE");
+        await WhisperAsync(world);
+        Received(world).Should().Be(Defaults.WhispersPerBurst);
+    }
+
+    /// <summary>As the original, the burst goes on while each whisper comes less than 1 s after the one before</summary>
+    [Theory]
+    [InlineData(999, true)]
+    [InlineData(1000, false)]
+    public async Task Burst_EndsAfterAGapOf1SecondAsync(int gapMs, bool closed)
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+
+        for (var i = 0; i < 20 && !world.Connections[0].Closed; i++)
+        {
+            await WhisperAsync(world);
+            world.Tick(gapMs);
+        }
+
+        world.Connections[0].Closed.Should().Be(closed);
+    }
+
+    [Fact]
+    public async Task WhispersToOneself_DoNotCountAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+        world.Connections[1].Log = [];
+
+        for (var i = 0; i < 10; i++) await WhisperAsync(world, to: "0");
+        for (var i = 0; i < Defaults.WhispersPerBurst; i++) await WhisperAsync(world);
+
+        world.Connections[0].Closed.Should().BeFalse();
+        Received(world).Should().Be(Defaults.WhispersPerBurst);
+    }
+
+    [Fact]
+    public async Task WhispersToANameNotOnline_CountAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+
+        for (var i = 0; i <= Defaults.WhispersPerBurst; i++) await WhisperAsync(world, to: "ninguém");
+
+        world.Connections[0].Closed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ChatLinesAndWhispers_DoNotCountOnEachOtherAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+        var player = world.Players[0];
+
+        for (var i = 1; i < Defaults.FloodLinesPerWindow; i++) player.AllowChat();
+        for (var i = 0; i < Defaults.WhispersPerBurst; i++) await WhisperAsync(world);
+        world.Connections[0].Closed.Should().BeFalse("9 lines and 4 whispers");
+
+        world.Tick(Defaults.WindowSeconds * 1000);
+        for (var i = 0; i < Defaults.WhispersPerBurst; i++) await WhisperAsync(world);
+        world.Tick(Defaults.WhisperBurstSeconds * 1000);
+        for (var i = 1; i < Defaults.FloodLinesPerWindow; i++) player.AllowChat().Should().BeTrue();
+        world.Connections[0].Closed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WhisperDropMode_ThirtyInABurst_FourPass_NotClosedAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2, settings: WhisperDropMode);
+        world.Connections[1].Log = [];
+
+        for (var i = 0; i < 30; i++) await WhisperAsync(world);
+
+        Received(world).Should().Be(Defaults.WhispersPerBurst);
+        world.Connections[0].Closed.Should().BeFalse("dropped, not closed");
+    }
+
+    /// <summary>Rule 5: the check runs on every whisper, passed or dropped</summary>
+    [Fact]
+    public void WhisperCheck_AllocatesNothing()
+    {
+        using var world = new TickWorld(mobs: 0, players: 1, settings: WhisperDropMode);
+        var player = world.Players[0];
+
+        long Round()
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 6; i++)
+            {
+                if (player.AllowWhisper()) player.Whispered();
+            }
+
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
+
+        Round(); // JIT
+        Round().Should().Be(0);
+        world.Connections[0].Closed.Should().BeFalse();
     }
 
     [Fact]
