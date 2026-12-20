@@ -37,6 +37,7 @@ public static class QueryExtensions
             Stamina = x.Stamina,
             BodyPart = x.BodyPart,
             HairPart = x.HairPart,
+            SashPart = x.SashPart,
             GivenStatusPoints = x.GivenStatusPoints,
             AvailableStatusPoints = x.AvailableStatusPoints,
             AvailableSkillPoints = x.AvailableSkillPoints,

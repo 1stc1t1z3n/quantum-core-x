@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220024721_AddItemSocketsAndAttributes";
+    public override string LastMigrationId => "20261220085221_AddPlayerSashPart";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -473,6 +473,9 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<uint>("RandomSp")
                     .HasColumnType("INTEGER");
 
+                b.Property<uint>("SashPart")
+                    .HasColumnType("INTEGER");
+
                 b.Property<byte>("SkillGroup")
                     .HasColumnType("INTEGER");
 
@@ -520,6 +523,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                         PositionY = 272788,
                         RandomHp = 3920u,
                         RandomSp = 1960u,
+                        SashPart = 0u,
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,

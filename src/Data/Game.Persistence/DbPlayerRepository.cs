@@ -61,6 +61,7 @@ public class DbPlayerRepository : IDbPlayerRepository
             Stamina = player.Stamina,
             BodyPart = player.BodyPart,
             HairPart = player.HairPart,
+            SashPart = player.SashPart,
             GivenStatusPoints = player.GivenStatusPoints,
             AvailableStatusPoints = player.AvailableStatusPoints,
             AvailableSkillPoints = player.AvailableSkillPoints,
@@ -116,6 +117,7 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.Stamina = data.Stamina;
         entity.BodyPart = data.BodyPart;
         entity.HairPart = data.HairPart;
+        entity.SashPart = data.SashPart;
         entity.Name = data.Name;
         entity.GivenStatusPoints = data.GivenStatusPoints;
         entity.AvailableStatusPoints = data.AvailableStatusPoints;

@@ -373,10 +373,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ClampHpSp();
 
         // the look kept for the character select (and the hair one for the others, PlayerExtensions.Parts): the
-        // body costume over the armour, the hair costume's shape in VALUE3 of its proto (item.cpp ModifyPoints)
+        // body costume over the armour, the hair costume's shape in VALUE3 of its proto (item.cpp ModifyPoints) and
+        // the sash's look (F2-04)
         var equipment = Inventory.EquipmentWindow;
         Player.BodyPart = (equipment.Costume ?? equipment.Body)?.ItemId ?? 0;
         Player.HairPart = equipment.Hair is { } hair ? (uint)(_itemManager.GetItem(hair.ItemId)?.Values.ElementAtOrDefault(3) ?? 0) : 0;
+        Player.SashPart = PlayerExtensions.SashPart(equipment.Sash);
     }
 
     /// <summary>
