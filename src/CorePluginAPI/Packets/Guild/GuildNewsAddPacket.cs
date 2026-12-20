@@ -19,6 +19,7 @@ public partial class GuildNewsAddPacket : IPacketSerializable
 {
     public static byte Header => 0x50;
     public static byte? SubHeader => 0x05;
+    public static int SubHeaderOffset => 0;
     public static bool HasStaticSize => false;
     public static bool HasSequence => true;
 

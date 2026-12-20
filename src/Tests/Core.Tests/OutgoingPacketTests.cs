@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using AutoBogus;
 using AwesomeAssertions;
 using Bogus;
@@ -9,6 +9,7 @@ using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
 using QuantumCore.API.Packets.QuickBar;
+using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Shop;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Packets.General;
@@ -433,6 +434,45 @@ public class OutgoingPacketTests
         );
     }
 
+    /// <summary>
+    /// TPacketGCShop + DWORD vid + TPacketGCShopStart (40 x packet_shop_item), pack 1. packet_shop_item without
+    /// ENABLE_FULL_YANG and with ENABLE_CHEQUE_SYSTEM: DWORD vnum, DWORD price, DWORD cheque, BYTE count,
+    /// BYTE display_pos, long alSockets[3] (4 bytes each on the Win32 client), 7 x (BYTE type, short value) = 47.
+    /// The sizes come from the C++ structs, not from our classes, which the headless client shares.
+    /// </summary>
+    [Fact]
+    public void ShopOpen_HasTheSizesOfTheClientStructs()
+    {
+        const int shopItem = 4 + 4 + 4 + 1 + 1 + 3 * 4 + 7 * (1 + 2);
+        shopItem.Should().Be(47);
+        var open = new ShopOpen { Vid = 0x0A0B0C0D };
+        for (var i = 0; i < open.Items.Length; i++)
+        {
+            open.Items[i] = new ShopItem
+            {
+                Bonuses = [.. Enumerable.Range(0, 7).Select(_ => new ItemBonus())]
+            };
+        }
+
+        open.Items[1] = new ShopItem
+        {
+            ItemId = 0x11, Price = 0x22334455, Cheque = 0x66, Count = 3, Position = 1, Sockets = [7, 8, 9],
+            Bonuses = [.. Enumerable.Range(0, 7).Select(b => new ItemBonus { BonusId = (byte)b, Value = 0x0102 })]
+        };
+
+        var bytes = _serializer.Serialize(open);
+
+        bytes.Should().HaveCount(4 + 4 + 40 * shopItem);
+        bytes[..8].Should().Equal(0x26, 0x60, 0x07, 0x00, 0x0D, 0x0C, 0x0B, 0x0A); // size 1888, vid
+        bytes[(8 + shopItem)..(8 + 2 * shopItem)].Should().Equal(
+            0x11, 0, 0, 0, // vnum
+            0x55, 0x44, 0x33, 0x22, // price (DWORD)
+            0x66, 0, 0, 0, // cheque
+            3, 1, // count, display_pos
+            7, 0, 0, 0, 8, 0, 0, 0, 9, 0, 0, 0, // sockets
+            0, 2, 1, 1, 2, 1, 2, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1); // attributes
+    }
+
     [Fact]
     public void ShopOpen()
     {
@@ -468,6 +508,14 @@ public class OutgoingPacketTests
                         .Concat(BitConverter.GetBytes(bonus.Value))))
                 ))
         );
+    }
+
+    /// <summary>TPacketGCGuild + DWORD pid: the WORD before the subheader, like the other guild packets</summary>
+    [Fact]
+    public void GuildMemberAdd()
+    {
+        _serializer.Serialize(new GuildMemberAddPacket { PlayerId = 0x01020304 }).Should()
+            .Equal(0x4B, 0x00, 0x00, 0x04, 0x04, 0x03, 0x02, 0x01);
     }
 
     /// <summary>S2-17: TPacketGCShop, pack 1: <c>BYTE header; WORD size; BYTE subheader;</c>, size = 4</summary>

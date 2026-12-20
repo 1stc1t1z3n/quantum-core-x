@@ -30,6 +30,9 @@ public interface IPacketManager
     /// <returns></returns>
     bool IsSubPacketDefinition(in byte header);
 
+    /// <summary>Bytes between the header and the sub header of this header's sub packets (0 if right after it)</summary>
+    int GetSubHeaderOffset(in byte header);
+
     /// <summary>All registered packets, for tables built at startup</summary>
     IEnumerable<PacketInfo> Packets { get; }
 }
