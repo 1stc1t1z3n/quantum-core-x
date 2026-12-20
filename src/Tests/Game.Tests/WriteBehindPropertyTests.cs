@@ -761,9 +761,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         /// <summary>The process dies: the queue stops at once (no drain), the open transaction rolls back</summary>
         public async Task KillAsync()
         {
-            Queue.Dispose();
-            await Queue.Loop;
-            await DisposeAsync();
+            try
+            {
+                Queue.Dispose();
+                await Queue.Loop;
+            }
+            finally
+            {
+                await DisposeAsync(); // even when the loop throws: the dead world's services are not left behind
+            }
         }
 
         public async ValueTask DisposeAsync() => await Services.DisposeAsync();
