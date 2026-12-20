@@ -147,7 +147,7 @@ public class MonsterEntity : Entity
             Duration = MovementDuration
         };
 
-        foreach (var entity in _nearbyEntities)
+        foreach (var entity in NearbyEntities)
         {
             if (entity is PlayerEntity player)
             {
