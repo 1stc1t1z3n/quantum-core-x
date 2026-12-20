@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220130222_AddGrandMasterReads";
+    public override string LastMigrationId => "20261220150000_AddPlayerAlignment";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -394,6 +394,9 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("AccountId")
                     .HasColumnType("TEXT");
 
+                b.Property<int>("Alignment")
+                    .HasColumnType("INTEGER");
+
                 b.Property<uint>("AvailableSkillPoints")
                     .HasColumnType("INTEGER");
 
@@ -421,9 +424,6 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<uint>("Gold")
-                    .HasColumnType("INTEGER");
-
-                b.Property<int>("GrandMasterNextReadTime")
                     .HasColumnType("INTEGER");
 
                 b.Property<DateTime?>("GuildDisbandedAt")
@@ -507,6 +507,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     {
                         Id = 1u,
                         AccountId = new Guid("e34fd5ab-fb3b-428e-935b-7db5bd08a3e5"),
+                        Alignment = 0,
                         AvailableSkillPoints = 99u,
                         AvailableStatusPoints = 0u,
                         BodyPart = 0u,
@@ -516,7 +517,6 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                         Experience = 0u,
                         GivenStatusPoints = 0u,
                         Gold = 2000000000u,
-                        GrandMasterNextReadTime = 0,
                         HairPart = 0u,
                         Health = 99999L,
                         Ht = (byte)99,
@@ -596,9 +596,6 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT")
                     .HasDefaultValueSql("current_timestamp");
-
-                b.Property<uint>("GrandMasterReads")
-                    .HasColumnType("INTEGER");
 
                 b.Property<byte>("Level")
                     .HasColumnType("INTEGER");

@@ -25,6 +25,8 @@ public class GameOptions
 
     public BattleOptions Battle { get; set; } = new BattleOptions();
 
+    public ChatOptions Chat { get; set; } = new ChatOptions();
+
     /// <summary>
     /// Seconds between the snapshots of an online player (position, gold, level...) put in the write-behind
     /// queue (ADR-003). A crash loses at most this much of the player row; gold changes are saved at once.
@@ -75,6 +77,61 @@ public class BattleOptions
     /// fastest combo step × 100 / (3 × this + the attack speed). Higher is looser.
     /// </summary>
     public int SpeedHackLimitBonus { get; set; } = 80;
+}
+
+/// <summary>S2-10: the chat flood limits of each player</summary>
+public class ChatOptions
+{
+    /// <summary>
+    /// The chat line (normal or shout) that makes this many in <see cref="WindowSeconds"/> is a flood:
+    /// it and the next ones in the window are dropped, and <see cref="FloodAction"/> says what else happens. The
+    /// original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands do not count, as there. 0: no limit
+    /// </summary>
+    public int FloodLinesPerWindow { get; set; } = 10;
+
+    /// <summary>The window of <see cref="FloodLinesPerWindow"/>, in seconds (the original's 5)</summary>
+    public int WindowSeconds { get; set; } = 5;
+
+    public ChatFloodAction FloodAction { get; set; } = ChatFloodAction.Disconnect;
+
+    /// <summary>
+    /// With <see cref="ChatFloodAction.Drop"/>: the dropped lines count on the movement's abuse counter (S2-04),
+    /// each worth 1/this of what closes the connection, and the counter loses a correction's worth every 10 s. A
+    /// flood that goes on (a bot) closes it; a few seconds of one, a player holding Enter, does not.
+    /// </summary>
+    public int DroppedMessagesToKick { get; set; } = 100;
+
+    /// <summary>Seconds between two shouts of a player, the original's 15; one sooner is dropped, as there. 0: none</summary>
+    public int ShoutCooldownSeconds { get; set; } = 15;
+
+    /// <summary>Level a player needs to shout, the original's 15 (3 without a locale); below, its message. 0: any</summary>
+    public int ShoutMinLevel { get; set; } = 15;
+
+    /// <summary>
+    /// Whispers a player sends in a burst, each less than <see cref="WhisperBurstSeconds"/> after the one before;
+    /// the next is a flood and <see cref="WhisperFloodAction"/> says what happens. The original's PMCounter: 4
+    /// pass, the 5th closes. A whisper to oneself does not count, as there. 0: no limit
+    /// </summary>
+    public int WhispersPerBurst { get; set; } = 4;
+
+    /// <summary>The gap after a whisper that ends the burst of <see cref="WhispersPerBurst"/> (the original's 1 s)</summary>
+    public int WhisperBurstSeconds { get; set; } = 1;
+
+    /// <summary>What a whisper flood does: as <see cref="FloodAction"/>, with its own counter</summary>
+    public ChatFloodAction WhisperFloodAction { get; set; } = ChatFloodAction.Disconnect;
+}
+
+/// <summary>S2-10: what a chat flood does besides dropping the line</summary>
+public enum ChatFloodAction
+{
+    /// <summary>Closes the connection at the first flooding line, as the original (CHAT_HACK)</summary>
+    Disconnect,
+
+    /// <summary>
+    /// Only drops the lines and counts them as abuse (<see cref="ChatOptions.DroppedMessagesToKick"/>): an
+    /// alternative that does not throw out a player who types too fast
+    /// </summary>
+    Drop,
 }
 
 public class GuildOptions

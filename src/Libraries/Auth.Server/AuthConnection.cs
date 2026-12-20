@@ -19,6 +19,8 @@ public class AuthConnection : Connection, IAuthConnection
 {
     private readonly IServerBase _server;
 
+    public int LoginFailures { get; set; }
+
     public AuthConnection(IServerBase server, TcpClient client, ILogger<AuthConnection> logger,
         [FromKeyedServices(HostingOptions.MODE_AUTH)]
         IPacketReader packetReader, IOptionsMonitor<HostingOptions> hosting)

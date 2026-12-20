@@ -52,6 +52,12 @@ public sealed class PlayerData
 
     /// <summary>SP drawn at each level-up so far (saved, so the max SP is not drawn again on every load).</summary>
     public uint RandomSp { get; set; }
+
+    /// <summary>
+    /// Alignment (rank), the original's m_iRealAlignment: −200000 to 200000; the client shows a tenth of it and
+    /// picks the title and the name colour from that.
+    /// </summary>
+    public int Alignment { get; set; }
     public EEmpire Empire { get; set; }
     public byte Slot { get; set; }
     public uint AvailableSkillPoints { get; set; }

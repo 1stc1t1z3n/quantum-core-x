@@ -19,6 +19,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
@@ -74,6 +75,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
     public const uint StatReset = 70014;
 
+    /// <summary>Purple Potion (L), USE_ABILITY_UP: movement speed +40 for 600 s, not in the seed either</summary>
+    public const uint SpeedPotion = 27105;
+
     /// <summary>The soul stone (S1-111), not in the seed either</summary>
     public const uint SoulStone = 50513;
 
@@ -116,6 +120,9 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
+
+    /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
+    internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
@@ -213,6 +220,15 @@ public sealed class TestServer : IAsyncLifetime
         await listening;
     }
 
+    /// <summary>
+    /// S2-35: limits no test reaches (some send bursts a player never sends, 30 jumps back to back), so the limiter
+    /// still runs in every E2E; PacketLimitTests uses the defaults
+    /// </summary>
+    private static PacketLimitOptions Unlimited() => new()
+    {
+        PerSecond = 100_000, CloseAtPerSecond = 1_000_000, PerHeaderPerSecond = 100_000, Headers = []
+    };
+
     private IHost BuildHost(ushort authPort, ushort gamePort)
     {
         // console/file logs only from Error up (the player load logs hundreds of warnings); Logs keeps Information
@@ -226,13 +242,25 @@ public sealed class TestServer : IAsyncLifetime
         {
             opts.Port = gamePort;
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
+            // and the refused TokenLogins of some tests count on it: a limit no test reaches, so the count still runs
+            opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_AUTH, opts);
+        });
+        builder.Services.Configure<GameOptions>(opts =>
+        {
+            // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
+            opts.Chat.FloodLinesPerWindow = 10_000;
+            opts.Chat.WhispersPerBurst = 10_000;
+            GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
         var items = builder.Services.Single(x => x.ServiceType == typeof(IItemManager) && !x.IsKeyedService);
@@ -293,6 +321,12 @@ public sealed class TestServer : IAsyncLifetime
             Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
         };
 
+        private static readonly ItemData SpeedPotionProto = new()
+        {
+            Id = SpeedPotion, Name = "Purple Potion(L)", Size = 1, Type = (byte)EItemType.USE, Subtype = 7,
+            Values = [(int)EApplyType.MOV_SPEED, 600, 40, 0, 0, 0],
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -309,6 +343,7 @@ public sealed class TestServer : IAsyncLifetime
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
+            SpeedPotion => SpeedPotionProto,
             _ => items.GetItem(id),
         };
 

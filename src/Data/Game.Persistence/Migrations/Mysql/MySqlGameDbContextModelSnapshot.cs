@@ -16,7 +16,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220130230_AddGrandMasterReads";
+    public override string LastMigrationId => "20261220150002_AddPlayerAlignment";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -405,6 +405,9 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<Guid>("AccountId")
                     .HasColumnType("char(36)");
 
+                b.Property<int>("Alignment")
+                    .HasColumnType("int");
+
                 b.Property<uint>("AvailableSkillPoints")
                     .HasColumnType("int unsigned");
 
@@ -433,9 +436,6 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<uint>("Gold")
                     .HasColumnType("int unsigned");
-
-                b.Property<int>("GrandMasterNextReadTime")
-                    .HasColumnType("int");
 
                 b.Property<DateTime?>("GuildDisbandedAt")
                     .HasColumnType("datetime(6)");
@@ -518,6 +518,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                     {
                         Id = 1u,
                         AccountId = new Guid("e34fd5ab-fb3b-428e-935b-7db5bd08a3e5"),
+                        Alignment = 0,
                         AvailableSkillPoints = 99u,
                         AvailableStatusPoints = 0u,
                         BodyPart = 0u,
@@ -527,7 +528,6 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                         Experience = 0u,
                         GivenStatusPoints = 0u,
                         Gold = 2000000000u,
-                        GrandMasterNextReadTime = 0,
                         HairPart = 0u,
                         Health = 99999L,
                         Ht = (byte)99,
@@ -607,9 +607,6 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("datetime(6)")
                     .HasDefaultValueSql("(CAST(CURRENT_TIMESTAMP AS DATETIME(6)))");
-
-                b.Property<uint>("GrandMasterReads")
-                    .HasColumnType("int unsigned");
 
                 b.Property<byte>("Level")
                     .HasColumnType("tinyint unsigned");

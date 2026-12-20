@@ -1841,6 +1841,21 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
             .Should().Be(1004);
     }
 
+    /// <summary>The alignment (rank) is saved with the player, negative values too</summary>
+    [Fact]
+    public async Task Alignment_IsSavedOnLogout()
+    {
+        _player.AddAlignment(-123456 - _player.Alignment);
+
+        await _player.OnDespawnAsync(); // the logout save
+        await Queue.FlushAsync();
+
+        var players = _scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
+        var account = (await _db.Players.AsNoTracking().SingleAsync(x => x.Id == PLAYER_ID,
+            TestContext.Current.CancellationToken)).AccountId;
+        (await players.GetPlayersAsync(account)).Single(x => x.Id == PLAYER_ID).Alignment.Should().Be(-123456);
+    }
+
     [Fact]
     public async Task EquipSash_Written_LookAndBonus()
     {
@@ -2489,6 +2504,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         public ValueTask<string> FlushAllAsync() => inner.FlushAllAsync();
         public ValueTask DelAllAsync(string pattern) => inner.DelAllAsync(pattern);
         public ValueTask<long> IncrAsync(string key) => inner.IncrAsync(key);
+        public ValueTask<long> IncrAsync(string key, TimeSpan expiry) => inner.IncrAsync(key, expiry);
         public ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry) =>
             inner.ExpireIfEqualsAsync(key, value, expiry);
         public ValueTask<long> DelIfEqualsAsync(string key, object value) => inner.DelIfEqualsAsync(key, value);

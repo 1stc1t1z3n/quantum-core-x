@@ -5,20 +5,13 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace QuantumCore.Game.Persistence.Migrations.Postgresql;
 
 /// <inheritdoc />
-public partial class _20261220130239_AddGrandMasterReads : Migration
+public partial class _20261220150004_AddPlayerAlignment : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<long>(
-            name: "GrandMasterReads",
-            table: "PlayerSkills",
-            type: "bigint",
-            nullable: false,
-            defaultValue: 0L);
-
         migrationBuilder.AddColumn<int>(
-            name: "GrandMasterNextReadTime",
+            name: "Alignment",
             table: "Players",
             type: "integer",
             nullable: false,
@@ -28,7 +21,7 @@ public partial class _20261220130239_AddGrandMasterReads : Migration
             table: "Players",
             keyColumn: "Id",
             keyValue: 1L,
-            column: "GrandMasterNextReadTime",
+            column: "Alignment",
             value: 0);
     }
 
@@ -36,11 +29,7 @@ public partial class _20261220130239_AddGrandMasterReads : Migration
     protected override void Down(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.DropColumn(
-            name: "GrandMasterReads",
-            table: "PlayerSkills");
-
-        migrationBuilder.DropColumn(
-            name: "GrandMasterNextReadTime",
+            name: "Alignment",
             table: "Players");
     }
 }

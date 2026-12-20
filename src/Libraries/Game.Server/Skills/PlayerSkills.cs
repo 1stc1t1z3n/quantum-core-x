@@ -649,8 +649,7 @@ public class PlayerSkills : IPlayerSkills
         Odef = (double)_player.GetPoint(EPoint.DEFENCE_GRADE) - _player.GetPoint(EPoint.DEFENCE_BONUS),
         MaxHp = _player.GetPoint(EPoint.MAX_HP),
         MaxSp = _player.GetPoint(EPoint.MAX_SP),
-        // ponytail: the original uses the movement speed limit (only for MOV_SPEED skills), not the current speed
-        MaxV = _player.GetPoint(EPoint.MOVE_SPEED),
+        MaxV = _player.MovementSpeed, // the original's GetLimitPoint(POINT_MOV_SPEED)
         Chain = 0,
         HorseLevel = 0 // no horse levels yet
     };

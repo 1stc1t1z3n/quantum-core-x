@@ -35,7 +35,8 @@ public class PacketManager : IPacketManager
                 )
                 .ToArray() ?? [];
             var packetHandlerType = candidates.LastOrDefault();
-            var info = new PacketInfo(packetType, packetHandlerType, candidates.Length > 1 ? candidates[..^1] : null);
+            var info = new PacketInfo(packetType, packetHandlerType, candidates.Length > 1 ? candidates[..^1] : null)
+                { Header = header };
             infos.Add((header, subHeader), info);
             infosByType.Add(packetType, info);
             if (subHeader.HasValue)

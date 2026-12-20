@@ -219,6 +219,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private uint _attackLogVid;
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
+    private ServerTimestamp? _alignmentMinuteStart; // the minute of play the alignment has not counted yet
+
+    // S2-10: on the tick only (since #160 the chat and whisper handlers run there, one packet after the other)
+    private readonly ChatOptions _chat;
+    private readonly double _droppedChatScore;
+    private double _chatWindowStartMs = double.NegativeInfinity;
+    private int _chatInWindow;
+    private double _lastShoutMs = double.NegativeInfinity;
+    private double _lastWhisperMs = double.NegativeInfinity;
+    private int _whispersInBurst;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
     private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
@@ -307,6 +317,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _fastAttackScore = fastToKick > 0 ? MovementValidator.DisconnectScore / fastToKick : 0;
         _speedHackBonus = 3 * (battle?.SpeedHackLimitBonus ?? 80);
         _comboSpeeds = _scope.ServiceProvider.GetService<ComboSpeeds>();
+        _chat = _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Chat ?? new ChatOptions();
+        _droppedChatScore = MovementValidator.DisconnectScore / Math.Max(1, _chat.DroppedMessagesToKick);
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -649,10 +661,45 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var dealt = base.Damage(attacker, damageType, damage);
         if (!wasDead && Dead && attacker is IPlayerEntity killer)
         {
-            _pvp.Died(this, killer);
+            PunishMurder(killer, duel: _pvp.Died(this, killer));
         }
 
         return dealt;
+    }
+
+    /// <summary>
+    /// The original's CHARACTER::Dead for a player killed by a player: killing one of the same empire outside a
+    /// duel, who has no negative alignment, costs 20000, unless the roll spares it (32 %, or 19 % for a killer
+    /// with a negative alignment). In a party, the members near the killer (him included) share it.
+    /// </summary>
+    // ponytail: no guild war, arena, three-way war nor killer mode yet; each of them makes a death no murder
+    internal void PunishMurder(IPlayerEntity killer, bool duel)
+    {
+        if (!AlignmentRules.IsMurder(killer.Empire == Empire, duel, Alignment)) return;
+        if (AlignmentRules.Spared(RollInclusive(1, 100), killer.Alignment))
+        {
+            killer.SendChatInfo("Luck was with you: your rank did not fall.");
+            return;
+        }
+
+        var near = new List<IPlayerEntity>();
+        foreach (var member in killer.Party?.Members ?? [])
+        {
+            var online = _world.GetPlayerByPid(member.Id);
+            if (online is null || online.Map != killer.Map) continue;
+            if (MathUtils.DistanceApprox(online.PositionX - killer.PositionX, online.PositionY - killer.PositionY)
+                >= AlignmentRules.PartyRange) continue;
+            near.Add(online);
+        }
+
+        if (near.Count == 0)
+        {
+            killer.AddAlignment(AlignmentRules.MurderPenalty);
+            return;
+        }
+
+        var share = AlignmentRules.PartyShare(near.Count);
+        foreach (var member in near) member.AddAlignment(share);
     }
 
     public async Task ReloadPermissionsAsync()
@@ -815,6 +862,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         else action();
     }
 
+    private bool _closedForDroppedPackets;
+
+    /// <summary>
+    /// S2-35: a packet of this player was dropped over the packet limits (on its read loop): worth
+    /// <paramref name="points"/> on the abuse counter, which is the tick's. Allocates, but only for a dropped packet.
+    /// </summary>
+    internal void AddDroppedPacketAbuse(double points) => RunOnTheTick(() =>
+    {
+        // the drops queued before the close still come: one close, one log
+        if (_closedForDroppedPackets) return;
+        if (_movement.AddAbuse(Connection.Server.Clock.Elapsed.TotalMilliseconds, points))
+        {
+            _closedForDroppedPackets = true;
+            _logger.LogWarning("Closing the connection of {Name}: packets over the limit too often", Name);
+            CloseConnection();
+        }
+    });
+
     /// <summary>
     /// The rest of the connection's packets (items, chat and the commands, the entry into the game): on the tick
     /// (S1-60 step 3), see <see cref="SimulationThread.RunAsync"/>
@@ -844,6 +909,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Connection.Close();
         }
     }
+
+    /// <summary>Another client's sync (knockback) also moves the start of this client's movement check</summary>
+    internal override void Sync(int x, int y) => Place(x, y);
+
+    /// <summary>S2-08: refused syncs forgiven so far (the original's m_iSyncHackCount, never reset). Tick only.</summary>
+    internal int SyncHackCount { get; set; }
+
+    /// <summary>
+    /// S2-08: the time of this player's hits (<see cref="Entity.RecordHit"/>), from the injected TimeProvider and not
+    /// the connection's server clock, which test doubles of the connection do not have
+    /// </summary>
+    internal TimeSpan HitClock => _time.GetElapsedTime(0);
 
     private void Place(int x, int y)
     {
@@ -929,6 +1006,111 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 CloseConnection();
                 return false;
         }
+    }
+
+    /// <summary>
+    /// S2-10: false when this chat line reaches <see cref="ChatOptions.FloodLinesPerWindow"/>: dropped,
+    /// and with <see cref="ChatFloodAction.Disconnect"/> the connection closes (the original's CHAT_HACK), with
+    /// <see cref="ChatFloodAction.Drop"/> it counts on the movement's abuse counter. No allocation while it passes.
+    /// </summary>
+    internal bool AllowChat()
+    {
+        if (_chat.FloodLinesPerWindow <= 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _chatWindowStartMs >= _chat.WindowSeconds * 1000.0)
+        {
+            _chatWindowStartMs = now;
+            _chatInWindow = 0;
+        }
+
+        if (++_chatInWindow < _chat.FloodLinesPerWindow) return true;
+
+        if (_chat.FloodAction == ChatFloodAction.Disconnect)
+        {
+            if (_chatInWindow == _chat.FloodLinesPerWindow) // the lines already queued behind it close nothing more
+            {
+                _logger.LogWarning("Closing the connection of {Name}: chat flood, {Lines} lines in {Window} s", Name,
+                    _chatInWindow, _chat.WindowSeconds);
+                CloseConnection();
+            }
+
+            return false;
+        }
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Dropped a chat line of {Name}: {Lines} in {Window} s", Name, _chatInWindow,
+                _chat.WindowSeconds);
+        }
+
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: chat flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// S2-10: the original's shout checks, before the prisms: from <see cref="ChatOptions.ShoutMinLevel"/> (below,
+    /// its message), then <see cref="ChatOptions.ShoutCooldownSeconds"/> after the last shout (dropped silently)
+    /// </summary>
+    internal bool CanShout()
+    {
+        if (Player.Level < _chat.ShoutMinLevel)
+        {
+            this.SendChatInfo($"Precisas de ser nível {_chat.ShoutMinLevel} para poderes usar o Chamar.");
+            return false;
+        }
+
+        return Connection.Server.Clock.Elapsed.TotalMilliseconds - _lastShoutMs >= _chat.ShoutCooldownSeconds * 1000.0;
+    }
+
+    /// <summary>S2-10: a shout went out; the next waits for <see cref="ChatOptions.ShoutCooldownSeconds"/></summary>
+    internal void Shouted() => _lastShoutMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+
+    /// <summary>
+    /// The original's PMCounter, before anything else of a whisper: false when <see cref="ChatOptions.WhispersPerBurst"/>
+    /// went out in this burst (see <see cref="Whispered"/>). Dropped, and <see cref="ChatOptions.WhisperFloodAction"/>
+    /// closes the connection at once, as there, or counts it as abuse. No allocation while it passes.
+    /// </summary>
+    internal bool AllowWhisper()
+    {
+        if (_chat.WhispersPerBurst <= 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _lastWhisperMs >= _chat.WhisperBurstSeconds * 1000.0) _whispersInBurst = 0;
+        if (_whispersInBurst < _chat.WhispersPerBurst) return true;
+
+        if (_chat.WhisperFloodAction == ChatFloodAction.Disconnect)
+        {
+            if (_whispersInBurst++ == _chat.WhispersPerBurst) // the whispers already queued behind it close nothing more
+            {
+                _logger.LogWarning("Closing the connection of {Name}: whisper flood, {Whispers} in a burst", Name,
+                    _chat.WhispersPerBurst + 1);
+                CloseConnection();
+            }
+
+            return false;
+        }
+
+        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Dropped a whisper of {Name}", Name);
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: whisper flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>A whisper to another player went out: it counts on the burst, which goes on for 1 more gap</summary>
+    internal void Whispered()
+    {
+        _whispersInBurst++;
+        _lastWhisperMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
     }
 
     /// <summary>The original's reach of a player's normal hit (battle_melee_attack), the same for every weapon</summary>
@@ -1081,21 +1263,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // todo add defence bonus from quests
     }
 
+    // the speeds as the original's points, the whole sum (GetPoint reads it, the character window shows it); the
+    // byte properties get them limited, as its GetLimitPoint for the packets and the movement
+    private int _movementSpeedPoint = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
+    private int _attackSpeedPoint = PlayerConstants.DEFAULT_ATTACK_SPEED;
+
     private void CalculateMovement()
     {
-        MovementSpeed = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
-        float modifier = _equipmentBonus[(byte)EApplyType.MOV_SPEED];
-        var calculatedSpeed = MovementSpeed * (1 + modifier / 100);
-
-        MovementSpeed = (byte)Math.Min(calculatedSpeed, byte.MaxValue);
+        float modifier = GetBonus(EApplyType.MOV_SPEED); // equipment and affects (potions, skills)
+        _movementSpeedPoint = (int)(PlayerConstants.DEFAULT_MOVEMENT_SPEED * (1 + modifier / 100));
+        MovementSpeed = LimitPoint(_movementSpeedPoint, PLAYER_MOVEMENT_SPEED_LIMIT);
         _logger.LogDebug("Calculate Movement value for {Name}, result: {MovementSpeed}", Name, MovementSpeed);
     }
 
     private void CalculateAttackSpeed()
     {
-        AttackSpeed = PlayerConstants.DEFAULT_ATTACK_SPEED;
-        float modifier = _equipmentBonus[(byte)EApplyType.ATTACK_SPEED];
-        AttackSpeed = (byte)Math.Min(AttackSpeed * (1 + modifier / 100), byte.MaxValue);
+        float modifier = GetBonus(EApplyType.ATTACK_SPEED);
+        _attackSpeedPoint = (int)(PlayerConstants.DEFAULT_ATTACK_SPEED * (1 + modifier / 100));
+        AttackSpeed = LimitPoint(_attackSpeedPoint, PLAYER_ATTACK_SPEED_LIMIT);
     }
 
     public override void Die()
@@ -1336,6 +1521,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SavePlayerSnapshot();
         }
 
+        // the original counts the whole minutes at each save, with the position at that moment; here each whole
+        // minute on the tick, the rest carried to the next
+        _alignmentMinuteStart ??= ctx.Timestamp;
+        var minutes = (int)ctx.ElapsedSince(_alignmentMinuteStart.Value).TotalMinutes;
+        if (minutes > 0)
+        {
+            _alignmentMinuteStart = ctx.Clock.Advance(_alignmentMinuteStart.Value, TimeSpan.FromMinutes(minutes));
+            AddAlignment(AlignmentRules.PlayTime(minutes, Alignment,
+                HasUniqueItemEquipped(AlignmentRules.FasterByTimeItem), this.PositionIsAttr(EMapAttributes.NON_PVP)));
+        }
+
         RemoveExpired();
         if (ctx.ElapsedSince(_lastExpiryCheck) >= ExpiryCheckInterval)
         {
@@ -1546,6 +1742,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var item = _itemManager.GetItem(weapon.ItemId);
         if (item is null) return 0;
         return item.Values[5];
+    }
+
+    public int Alignment => Player.Alignment;
+
+    public void AddAlignment(int amount)
+    {
+        var before = Player.Alignment;
+        Player.Alignment = AlignmentRules.Clamp((long)before + amount);
+        if (before / 10 != Player.Alignment / 10)
+        {
+            this.SendCharacterUpdate();
+        }
     }
 
     public override void AddPoint(EPoint point, int value)
@@ -1785,10 +1993,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 return Player.Dx;
             case EPoint.IQ:
                 return Player.Iq;
-            case EPoint.ATTACK_SPEED:
-                return AttackSpeed;
+            case EPoint.ATTACK_SPEED: // the whole sum, as the original's GetPoint (a point is unsigned here)
+                return (uint)Math.Max(_attackSpeedPoint, 0);
             case EPoint.MOVE_SPEED:
-                return MovementSpeed;
+                return (uint)Math.Max(_movementSpeedPoint, 0);
             case EPoint.GOLD:
                 return Player.Gold;
             case EPoint.MIN_WEAPON_DAMAGE:
@@ -2715,12 +2923,34 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpCost = spCost
         });
 
-        // Recalculate defence if the affect modifies it
-        if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        AffectChanged(applyOn);
         if (!isPassive) SaveAffects();
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The original's ComputeAffect: the points the affect changes again, on add, end (expiry, SP out, death) and
+    /// removal. A new speed goes to this player and the ones around (UpdatePacket), so they see it run faster and the
+    /// movement check measures with it
+    /// </summary>
+    private void AffectChanged(EApplyType applyOn)
+    {
+        switch (applyOn)
+        {
+            case EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE:
+                CalculateDefence();
+                break;
+            case EApplyType.MOV_SPEED or EApplyType.ATTACK_SPEED:
+                var (movement, attack) = (MovementSpeed, AttackSpeed);
+                CalculateMovement();
+                CalculateAttackSpeed();
+                if (movement == MovementSpeed && attack == AttackSpeed) break;
+                this.SendCharacterUpdate();
+                this.SendPoints();
+                break;
+        }
+    }
 
     /// <summary>
     /// The saved affects back, once in the game: the original also waits for the game phase (LoadAffect), the
@@ -2843,7 +3073,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (affect.ExpiryEventId >= 0) _events.CancelEvent(affect.ExpiryEventId);
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
-        if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        AffectChanged(affect.ApplyOn);
         if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
     }
 

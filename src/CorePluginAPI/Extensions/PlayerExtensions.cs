@@ -153,6 +153,9 @@ public static class PlayerExtensions
             ];
         }
 
+        /// <summary>sAlignment of the original's packets: a tenth of the alignment (±20000 fits a short)</summary>
+        public short ShownAlignment() => (short)(player.Player.Alignment / 10);
+
         public void SendCharacterAdditional(IConnection connection)
         {
             ArgumentNullException.ThrowIfNull(connection);
@@ -163,6 +166,7 @@ public static class PlayerExtensions
                 Empire = player.Player.Empire,
                 Level = player.Player.Level,
                 GuildId = player.Player.GuildId ?? 0,
+                RankPoints = player.ShownAlignment(),
                 Parts = player.Parts()
             });
         }
@@ -176,6 +180,7 @@ public static class PlayerExtensions
                 MoveSpeed = player.MovementSpeed,
                 AttackSpeed = player.AttackSpeed,
                 GuildId = player.Player.GuildId ?? 0,
+                RankPoints = player.ShownAlignment(),
                 Level = player.Player.Level
             };
 
