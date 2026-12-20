@@ -44,7 +44,9 @@ public class GuildNewsAddHandler : IGamePacketHandler<GuildNewsAddPacket>
         }
 
         _logger.LogDebug("Received new guild news: {Value}", ctx.Packet.Message);
-        await _guildManager.CreateNewsAsync(guildId.Value, ctx.Packet.Message, player.Id, token);
+        var message = PlayerText.Clean(ctx.Packet.Message);
+        if (message.Length == 0) return; // as the original's AddComment: no empty news
+        await _guildManager.CreateNewsAsync(guildId.Value, message, player.Id, token);
         var news = await _guildManager.GetGuildNewsAsync(guildId.Value, token);
         ctx.Connection.SendGuildNews(news);
     }

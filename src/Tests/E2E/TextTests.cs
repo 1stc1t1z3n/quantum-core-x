@@ -30,6 +30,28 @@ public sealed class TextTests(TestServer server) : IClassFixture<TestServer>
                                                     m.Message == "Acentos: " + TEXT, HeadlessClient.DefaultTimeout, ct);
     }
 
+    /// <summary>A line break and a byte 1252 leaves unassigned (0x81) no longer reach the other players</summary>
+    [Fact]
+    public async Task Chat_AndWhisper_WithControlBytes_ArriveWithoutThemAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (from, _) = await server.EnterGameAsync("controlo1", "Controlo", ct);
+        await using var _ = from;
+        var (to, _) = await server.EnterGameAsync("controlo2", "Leitor", ct);
+        await using var __ = to;
+        const string Dirty = "linha\r\nnova\u0081 |cFFFF0000cor|r";
+        const string Clean = "linhanova |cFFFF0000cor|r";
+
+        await from.ChatAsync(Dirty, ct);
+        await from.SendAsync(new WhisperIncoming { NameTo = "Leitor", Message = "a\r\nb\u0081c" }, ct);
+
+        await from.WaitForAsync<ChatOutcoming>(m => m.MessageType == ChatMessageType.NORMAL &&
+                                                     m.Message == "Controlo: " + Clean, HeadlessClient.DefaultTimeout, ct);
+        var whisper = await to.WaitForAsync<WhisperOutcoming>(w => w.Type == WhisperType.CHAT,
+            HeadlessClient.DefaultTimeout, ct);
+        whisper.Message.Should().Be("abc");
+    }
+
     /// <summary>A whisper reaches its target written in other case (as the original's FindPC), accents intact</summary>
     [Fact]
     public async Task Whisper_WithAccents_AnyCaseOfTheNameAsync()

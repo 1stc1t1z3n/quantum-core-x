@@ -38,7 +38,7 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
         {
             Type = WhisperType.CHAT,
             NameFrom = sender.Name,
-            Message = ctx.Packet.Message
+            Message = PlayerText.Clean(ctx.Packet.Message)
         });
         _logger.LogDebug("Player sent a message to {Target}", ctx.Packet.NameTo);
 

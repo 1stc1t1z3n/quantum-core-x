@@ -36,7 +36,7 @@ public class GuildRenameRankHandler : IGamePacketHandler<GuildRenameRank>
         }
 
         var guildId = ctx.Connection.Player.Player.GuildId.Value;
-        await _guildManager.RenameRankAsync(guildId, ctx.Packet.Position, ctx.Packet.Name, token);
+        await _guildManager.RenameRankAsync(guildId, ctx.Packet.Position, PlayerText.Clean(ctx.Packet.Name), token);
         var ranks = await _guildManager.GetRanksAsync(guildId, token);
         ctx.Connection.SendGuildRanks(ranks);
     }

@@ -29,15 +29,18 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             return;
         }
 
+        var text = PlayerText.Clean(ctx.Packet.Message);
+        if (text.Length == 0) return; // only control characters: nothing to say
+
         if (ctx.Packet.MessageType == ChatMessageType.NORMAL)
         {
-            if (ctx.Packet.Message.StartsWith('/'))
+            if (text.StartsWith('/'))
             {
-                await _commandManager.HandleAsync(ctx.Connection, ctx.Packet.Message);
+                await _commandManager.HandleAsync(ctx.Connection, text);
             }
             else
             {
-                var message = ctx.Connection.Player.Name + ": " + ctx.Packet.Message;
+                var message = ctx.Connection.Player.Name + ": " + text;
 
                 _chatManager.Talk(ctx.Connection.Player, message);
             }
@@ -46,7 +49,7 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
         if (ctx.Packet.MessageType == ChatMessageType.SHOUT)
         {
             // todo check 15 seconds cooldown
-            var message = ctx.Connection.Player.Name + ": " + ctx.Packet.Message;
+            var message = ctx.Connection.Player.Name + ": " + text;
 
             await _chatManager.ShoutAsync(message);
         }
