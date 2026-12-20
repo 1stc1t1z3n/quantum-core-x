@@ -167,6 +167,43 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
     }
 
     /// <summary>
+    /// F2-17: an add bonus item used on a sword (ItemUseToItem) gives it a bonus from <c>item_attr.txt</c> and is used
+    /// up; wearing the sword then gives the bonus in CharacterPoints. The rolls are fixed on the server player: the
+    /// lowest (it works, level 1: 1 % critical).
+    /// </summary>
+    [Fact]
+    public async Task AddBonusOnASword_ThenWorn_ClientSeesTheBonusAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("abencoador", "Abencoador", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Abencoador");
+        player.RollInclusive = (min, _) => min;
+        await server.GiveItemAsync(player, TestServer.AddBonus);
+        var scroll = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.AddBonus,
+            HeadlessClient.DefaultTimeout, ct);
+        await server.GiveItemAsync(player, TestServer.Sword);
+        var sword = await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword, HeadlessClient.DefaultTimeout,
+            ct);
+        var before = player.GetPoint(EPoint.CRITICAL_PERCENTAGE);
+
+        await bot.SendAsync(new ItemUseToItem
+        {
+            SourceWindow = scroll.Window, SourcePosition = scroll.Position, TargetWindow = sword.Window,
+            TargetPosition = sword.Position,
+        }, ct);
+        await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword &&
+                                             i.Bonuses[0].BonusId == (byte)EApplyType.CRITICAL_PCT &&
+                                             i.Bonuses[0].Value == 1, HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<SetItem>(i => i.ItemId == 0 && i.Window == scroll.Window && i.Position == scroll.Position,
+            HeadlessClient.DefaultTimeout, ct); // the add item is used up
+
+        await bot.SendAsync(new ItemUse { Window = sword.Window, Position = sword.Position }, ct);
+        await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.CRITICAL_PERCENTAGE] == before + 1,
+            HeadlessClient.DefaultTimeout, ct);
+    }
+
+    /// <summary>
     /// S2-16: the drop packet carries the won field of the original client. A drop with won is ignored (won does not
     /// exist yet), a normal drop works, and the packets after each one are still read in step.
     /// </summary>

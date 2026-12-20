@@ -31,6 +31,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
@@ -48,6 +49,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private const uint WEAPON_A = 19;
     private const uint WEAPON_B = 29;
     private const uint STONE = 28030; // weapon stone, kind 3, 5 % penetration
+    private const uint ADD_BONUS = 71085, CHANGE_BONUS = 71084; // USE_ADD_ATTRIBUTE, USE_CHANGE_ATTRIBUTE
+    private const uint ADD_FIFTH = 70024, GREEN_ADD = 71152; // USE_ADD_ATTRIBUTE2; the add item up to level 40
+    private const uint WEAPON_50 = 299; // a weapon for level 50
 
     private readonly ServiceProvider _services;
     private readonly AsyncServiceScope _scope;
@@ -77,6 +81,16 @@ public class ItemDropPersistenceTests : IAsyncLifetime
                 Id = STONE, Size = 1, Type = (byte)EItemType.METIN, WearFlags = (uint)EWearFlags.WEAPON,
                 Values = [0, 0, 0, 0, 0, 3],
                 Applies = [new ItemApplyData { Type = (byte)EApplyType.PENETRATE_PCT, Value = 5 }],
+            },
+            ADD_BONUS or CHANGE_BONUS or ADD_FIFTH or GREEN_ADD => new ItemData
+            {
+                Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.USE,
+                Subtype = call.Arg<uint>() switch { CHANGE_BONUS => 18, ADD_FIFTH => 22, _ => 19 },
+            },
+            WEAPON_50 => new ItemData
+            {
+                Id = WEAPON_50, Size = 1, Type = (byte)EItemType.WEAPON, WearFlags = (uint)EWearFlags.WEAPON,
+                Limits = [new ItemLimitData { Type = (byte)ELimitType.LEVEL, Value = 50 }],
             },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -1337,7 +1351,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     {
         var (sourceWindow, sourcePosition) = _player.ToClientItemPosition(source.Window, source.Position);
         var (targetWindow, targetPosition) = _player.ToClientItemPosition(target.Window, target.Position);
-        return new ItemUseToItemHandler(_itemManager).ExecuteAsync(new GamePacketContext<ItemUseToItem>(
+        return new ItemUseToItemHandler(_itemManager, _services.GetRequiredService<ItemAttributeTables>()).ExecuteAsync(new GamePacketContext<ItemUseToItem>(
             new ItemUseToItem
             {
                 SourceWindow = sourceWindow, SourcePosition = sourcePosition, TargetWindow = targetWindow,
@@ -1445,6 +1459,193 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await UseAsync(weapon);
 
         _player.GetPoint(EPoint.PENETRATE_PERCENTAGE).Should().Be(5);
+    }
+
+    // F2-17: five weapon bonuses in the table (critical first: 1/2/3/5/10 % by level), none of the weapon's own
+    private async Task<(ItemInstance Scroll, ItemInstance Weapon)> GiveScrollAndWeaponAsync(uint scroll, byte count = 1,
+        int bonuses = 1, uint weaponId = WEAPON_A)
+    {
+        _services.GetRequiredService<ItemAttributeTables>().Normal = ItemAttributeTables.Parse(string.Join('\n',
+            "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0", "PENETRATE_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0",
+            "ATTACK_BONUS_HUMAN 10 1 2 3 5 10 5 0 0 0 0 0 0 0", "ATTACK_BONUS_ANIMAL 10 2 4 6 8 10 5 0 0 0 0 0 0 0",
+            "ATTACK_BONUS_ORC 10 2 4 6 8 10 5 0 0 0 0 0 0 0"));
+        var item = new ItemInstance { ItemId = scroll, Count = count };
+        (await _player.Inventory.PlaceItemAsync(item)).Should().BeTrue();
+        var weapon = new ItemInstance { ItemId = weaponId, Count = 1 };
+        for (var i = 0; i < bonuses; i++)
+        {
+            weapon.Attributes[i] = new ItemAttribute((byte)((int)EApplyType.MAX_HP + i), (short)(i == 0 ? 500 : 1));
+        }
+
+        (await _player.Inventory.PlaceItemAsync(weapon)).Should().BeTrue();
+        await Queue.FlushAsync();
+        return (item, weapon);
+    }
+
+    private static ItemAttribute[] Bonuses(Item row) =>
+    [
+        new(row.AttrType0, row.AttrValue0), new(row.AttrType1, row.AttrValue1), new(row.AttrType2, row.AttrValue2),
+        new(row.AttrType3, row.AttrValue3), new(row.AttrType4, row.AttrValue4), new(row.AttrType5, row.AttrValue5),
+        new(row.AttrType6, row.AttrValue6),
+    ];
+
+    /// <summary>
+    /// F2-17: an add bonus item on a weapon with one bonus: 80 % (roll 1) it works, level 1-2 by the next roll
+    /// (40/50/10: roll 41 is level 2, 2 % critical), the item used up, all in the database
+    /// </summary>
+    [Fact]
+    public async Task AddBonus_Works_SecondBonusInTheDatabase()
+    {
+        var (scroll, weapon) = await GiveScrollAndWeaponAsync(ADD_BONUS);
+        var rolls = new System.Collections.Generic.Queue<int>([1, 41, 1]);
+        _player.RollInclusive = (_, _) => rolls.Dequeue();
+
+        await UseOnAsync(scroll, weapon);
+
+        var expected = new ItemAttribute[7];
+        expected[0] = new ItemAttribute((byte)EApplyType.MAX_HP, 500);
+        expected[1] = new ItemAttribute((byte)EApplyType.CRITICAL_PCT, 2);
+        weapon.Attributes.Should().Equal(expected);
+        Bonuses(await RowAsync(weapon)).Should().Equal(expected);
+        (await RowOrNullAsync(scroll)).Should().BeNull();
+        _player.Inventory.Items.Should().NotContain(scroll);
+    }
+
+    /// <summary>
+    /// F2-17: the rules of the add and change items, as the original's UseItemEx: the add item works up to 4 bonuses at
+    /// 100/80/60/50 %, the fifth only with the other item (30 %); a refused use keeps the item, a failed roll uses it;
+    /// the change item needs a bonus to change and keeps their number; the green ones only up to level 40
+    /// </summary>
+    [Theory]
+    [InlineData(ADD_BONUS, 0, 100, true, 1)]
+    [InlineData(ADD_BONUS, 1, 80, true, 2)]
+    [InlineData(ADD_BONUS, 1, 81, true, 1)]
+    [InlineData(ADD_BONUS, 2, 60, true, 3)]
+    [InlineData(ADD_BONUS, 2, 61, true, 2)]
+    [InlineData(ADD_BONUS, 3, 50, true, 4)]
+    [InlineData(ADD_BONUS, 3, 51, true, 3)]
+    [InlineData(ADD_BONUS, 4, 1, false, 4)]
+    [InlineData(ADD_FIFTH, 3, 1, false, 3)]
+    [InlineData(ADD_FIFTH, 4, 30, true, 5)]
+    [InlineData(ADD_FIFTH, 4, 31, true, 4)]
+    [InlineData(ADD_FIFTH, 5, 1, false, 5)]
+    [InlineData(CHANGE_BONUS, 0, 1, false, 0)]
+    [InlineData(CHANGE_BONUS, 3, 1, true, 3)]
+    [InlineData(CHANGE_BONUS, 5, 100, true, 5)]
+    [InlineData(GREEN_ADD, 1, 1, true, 2)]
+    public async Task BonusItem_AsTheOriginal(uint kind, int bonuses, int roll, bool usedUp, int after)
+    {
+        var (scroll, weapon) = await GiveScrollAndWeaponAsync(kind, bonuses: bonuses);
+        _player.RollInclusive = (min, max) => Math.Clamp(roll, min, max);
+
+        await UseOnAsync(scroll, weapon);
+
+        ItemBonuses.Count(weapon.Attributes).Should().Be(after);
+        weapon.Attributes[..after].Select(x => x.Type).Should().OnlyHaveUniqueItems();
+        ItemBonuses.Count(Bonuses(await RowAsync(weapon))).Should().Be(after);
+        ((await RowOrNullAsync(scroll)) is null).Should().Be(usedUp);
+    }
+
+    public enum Forged { OtherWindow, Position65535, TheSameItem }
+
+    /// <summary>
+    /// F2-17 (rule 3, review of #103): forged ItemUseToItem packets are refused and nothing changes, in memory, in the
+    /// database or on the client: the used item from another window, a target at position 65535, the item used on
+    /// itself; for a stone and for the add and change bonus items, with rolls that would all work
+    /// </summary>
+    [Theory]
+    [InlineData(Forged.OtherWindow, STONE)]
+    [InlineData(Forged.Position65535, STONE)]
+    [InlineData(Forged.TheSameItem, STONE)]
+    [InlineData(Forged.OtherWindow, ADD_BONUS)]
+    [InlineData(Forged.Position65535, ADD_BONUS)]
+    [InlineData(Forged.TheSameItem, ADD_BONUS)]
+    [InlineData(Forged.OtherWindow, CHANGE_BONUS)]
+    [InlineData(Forged.Position65535, CHANGE_BONUS)]
+    [InlineData(Forged.TheSameItem, CHANGE_BONUS)]
+    public async Task ForgedUseOnItem_Refused_NothingChanges(Forged forged, uint kind)
+    {
+        var (used, target) = kind == STONE ? await GiveStoneAndWeaponAsync() : await GiveScrollAndWeaponAsync(kind);
+        var (sockets, bonuses) = ((int[])target.Sockets.Clone(), (ItemAttribute[])target.Attributes.Clone());
+        _player.RollInclusive = (min, _) => min;
+        var (usedWindow, usedPosition) = _player.ToClientItemPosition(used.Window, used.Position);
+        var (targetWindow, targetPosition) = _player.ToClientItemPosition(target.Window, target.Position);
+        var packet = new ItemUseToItem
+        {
+            SourceWindow = forged == Forged.OtherWindow ? WindowType.EQUIPMENT : usedWindow,
+            SourcePosition = usedPosition, TargetWindow = targetWindow,
+            TargetPosition = forged switch
+            {
+                Forged.Position65535 => ushort.MaxValue, Forged.TheSameItem => usedPosition, _ => targetPosition,
+            },
+        };
+        _connection.ClearReceivedCalls();
+
+        await new ItemUseToItemHandler(_itemManager, _services.GetRequiredService<ItemAttributeTables>())
+            .ExecuteAsync(new GamePacketContext<ItemUseToItem>(packet, _connection), TestContext.Current.CancellationToken);
+
+        target.Sockets.Should().Equal(sockets);
+        target.Attributes.Should().Equal(bonuses);
+        used.Count.Should().Be(1);
+        _player.Inventory.GetItem((ushort)used.Position).Should().BeSameAs(used);
+        _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<SetItem>().Should().BeEmpty();
+        Sockets(await RowAsync(target)).Should().Equal(sockets);
+        Bonuses(await RowAsync(target)).Should().Equal(bonuses);
+        (await RowAsync(used)).Count.Should().Be(1);
+    }
+
+    /// <summary>F2-17: the green add item refuses a weapon for level 50, and stays</summary>
+    [Fact]
+    public async Task GreenAddItem_OnALevel50Weapon_Refused()
+    {
+        var (scroll, weapon) = await GiveScrollAndWeaponAsync(GREEN_ADD, weaponId: WEAPON_50);
+        _player.RollInclusive = (min, _) => min;
+
+        await UseOnAsync(scroll, weapon);
+
+        ItemBonuses.Count(weapon.Attributes).Should().Be(1);
+        (await RowAsync(scroll)).Count.Should().Be(1);
+    }
+
+    /// <summary>F2-17: roll 81 of 80 % fails: the item is used up all the same, the weapon unchanged</summary>
+    [Fact]
+    public async Task AddBonus_Fails_UsedUpNothingAdded()
+    {
+        var (scroll, weapon) = await GiveScrollAndWeaponAsync(ADD_BONUS, count: 2);
+        _player.RollInclusive = (_, _) => 81;
+
+        await UseOnAsync(scroll, weapon);
+
+        weapon.Attributes[1].Should().Be(default(ItemAttribute));
+        Bonuses(await RowAsync(weapon))[1].Should().Be(default(ItemAttribute));
+        (await RowAsync(scroll)).Count.Should().Be(1);
+    }
+
+    /// <summary>
+    /// F2-17: the database refuses the unit: no new bonus and the add or change item still there (memory and
+    /// database), whichever row the database refuses
+    /// </summary>
+    [Theory]
+    [InlineData(FAIL_UPDATE, ADD_BONUS, 1)]
+    [InlineData(FAIL_DELETE, ADD_BONUS, 1)]
+    [InlineData(FAIL_UPDATE, ADD_BONUS, 3)]
+    [InlineData(FAIL_UPDATE, CHANGE_BONUS, 1)]
+    [InlineData(FAIL_DELETE, CHANGE_BONUS, 1)]
+    public async Task BonusItem_RefusedByTheDatabase_NoBonusItemKept(string trigger, uint kind, byte count)
+    {
+        var (scroll, weapon) = await GiveScrollAndWeaponAsync(kind, count);
+        var before = (ItemAttribute[])weapon.Attributes.Clone();
+        _player.RollInclusive = (min, _) => min;
+        await FailOnAsync(trigger);
+
+        await FluentActions.Awaiting(() => UseOnAsync(scroll, weapon)).Should().ThrowAsync<DeadLetterException>();
+
+        weapon.Attributes.Should().Equal(before);
+        scroll.Count.Should().Be(count);
+        _player.Inventory.GetItem((ushort)scroll.Position).Should().BeSameAs(scroll);
+        await StopFailingAsync();
+        Bonuses(await RowAsync(weapon)).Should().Equal(before);
+        (await RowAsync(scroll)).Count.Should().Be(count);
     }
 
     private async Task<ItemInstance> GiveBonusWeaponAsync()
