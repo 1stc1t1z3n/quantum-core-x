@@ -363,10 +363,10 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         var first = await server.GiveItemAsync(player, TestServer.Sash, s => s.Sockets[0] = 11);
         var second = await server.GiveItemAsync(player, TestServer.Sash, s => s.Sockets[0] = 11);
         var gold = player.GetPoint(EPoint.GOLD);
-        player.AddPoint(EPoint.GOLD, 600_000);
+        await server.OnTheTickAsync(() => player.AddPoint(EPoint.GOLD, 600_000));
         player.RollInclusive = (min, max) => min == 1 ? 1 : max; // success, the highest absorption
 
-        player.SashWindow.Open(player, npc, combination: true);
+        await server.OnTheTickAsync(() => player.SashWindow.Open(player, npc, combination: true));
         await bot.WaitForAsync<SashReply>(r => r.Event == SashEvent.Open && r.Combination == 1,
             HeadlessClient.DefaultTimeout, ct);
         foreach (var (item, slot) in new[] { (first, (byte)0), (second, (byte)1) })

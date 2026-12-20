@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using QuantumCore.Game.World.Entities;
 namespace QuantumCore.Game;
 
@@ -31,5 +32,127 @@ internal sealed class SimulationThread
 
     public void Enter() => Volatile.Write(ref _id, Environment.CurrentManagedThreadId);
 
-    public void Exit() => Volatile.Write(ref _id, 0);
+    /// <summary>The tick stopped: what was posted to it and not run yet runs here, or its awaiters would wait forever</summary>
+    public void Exit()
+    {
+        Volatile.Write(ref _id, 0);
+        RunPostedHere();
+    }
+
+    private readonly TickSynchronizationContext _context;
+
+    public SimulationThread() => _context = new TickSynchronizationContext(this);
+
+    /// <summary>
+    /// S1-60 step 3: runs async work (a packet handler, a logout) on the tick. Its synchronous parts run on the tick
+    /// thread; at each await it lets the tick go, and it comes back to the tick after (a synchronization context
+    /// for this work only: the tick itself has none). Nothing blocks the tick (rule 2), and the world is only
+    /// touched there (rule 1). With no tick running it runs where it is called, as before.
+    /// ponytail: a few objects per call (closures, the completion); for the rare packets, not for movement or
+    /// combat, which go through the player's inbox
+    /// </summary>
+    public Task RunAsync(Func<Task> work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        if (!IsRunning) return work();
+        if (IsCurrent) return RunHereAsync(work);
+
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Post(() =>
+        {
+            Task task;
+            try
+            {
+                task = RunHereAsync(work);
+            }
+            catch (Exception e)
+            {
+                task = Task.FromException(e);
+            }
+
+            _ = task.ContinueWith(static (t, d) => ((TaskCompletionSource)d!).TrySetFromTask(t), done,
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        });
+        return done.Task;
+    }
+
+    /// <summary>
+    /// Debug builds: throws when the tick runs and this is another thread. On the paths only the tick may take
+    /// (spawn, despawn, placement, the inboxes): a race found by a test instead of a corrupted world in production.
+    /// </summary>
+    [Conditional("DEBUG")]
+    public void AssertTick([System.Runtime.CompilerServices.CallerMemberName] string what = "")
+    {
+        if (IsRunning && !IsCurrent)
+        {
+            throw new InvalidOperationException(
+                $"{what} ran on thread {Environment.CurrentManagedThreadId}, not on the tick ({Volatile.Read(ref _id)})");
+        }
+    }
+
+    private Task RunHereAsync(Func<Task> work)
+    {
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(_context);
+        try
+        {
+            return work();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    private void Post(Action action)
+    {
+        Posted.Enqueue(action);
+        // the tick stopped between the check and the enqueue: nobody else drains it now
+        if (!IsRunning) RunPostedHere();
+    }
+
+    private void RunPostedHere()
+    {
+        while (Posted.TryDequeue(out var action))
+        {
+            try
+            {
+                action();
+            }
+#pragma warning disable CA1031 // the tick's own drain (World) logs these; here, after it stopped, none is left to
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+            }
+        }
+    }
+
+    /// <summary>Brings the continuations of <see cref="RunAsync"/>'s work back to the tick</summary>
+    private sealed class TickSynchronizationContext(SimulationThread tick) : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            if (!tick.IsRunning)
+            {
+                ThreadPool.UnsafeQueueUserWorkItem(static s => s.d(s.state), (d, state), preferLocal: false);
+                return;
+            }
+
+            tick.Post(() =>
+            {
+                var previous = Current;
+                SetSynchronizationContext(this);
+                try
+                {
+                    d(state);
+                }
+                finally
+                {
+                    SetSynchronizationContext(previous);
+                }
+            });
+        }
+
+        public override SynchronizationContext CreateCopy() => this;
+    }
 }
