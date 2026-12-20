@@ -1,12 +1,17 @@
 # Roadmap — QuantumCore PT
 
-Última revisão: 19 dez. 2026 (com a investigação ao upstream e ao open-mt2). Dono: `producer` (com o `tech-lead` e o `game-designer`).
+Última revisão: 20 dez. 2026 (estados do Sprint 1; antes, 19 dez. 2026, com a investigação ao upstream e ao open-mt2). Dono: `producer` (com o `tech-lead` e o `game-designer`).
 
 ## 1. Onde estamos
 
-- Fork do quantum-core-x atualizado com o upstream (branch `merge/upstream-2026-12`): build
-  com `-warnaserror` e 240/240 testes verdes, incluindo Testcontainers (19 dez. 2026).
-  Falta CI no fork (S0-03) e o merge para `main` (S0-07).
+- Fork do quantum-core-x atualizado com o upstream e no `main` desde 19 dez. 2026 (S0-01, S0-07), com CI
+  em cada PR (S0-03).
+- Linha de base de carga (S0-06, `docs/qa/desempenho-2026-12-20.md`): 50/100/250 bots sem
+  desligamentos, tick p99 de 27 ms com 250 bots, mas o **período** do tick passa dos 50 ms a partir de
+  100 bots. O tick já corre numa thread dedicada (S1-01 passo 1); a medição depois disso é o S1-59.
+- Sprint 1 (20 dez. 2026): a maior parte das correções de segurança e de estabilidade está no `main`
+  (validação de movimento, limites de pacotes, itens no chão, sessão, guildas, lojas). Falta o essencial
+  do ADR-001: fila de entrada e handlers no tick (S1-60) e write-behind (S1-03, em revisão).
 - O que já existe: login/auth, seleção de personagem, mapas e spawns, movimento, combate básico,
   skills e affects, itens/inventário/equipamento, lojas de NPC, drops e pickup, party, whisper,
   guildas, PvP por comando, quests simples, comandos de GM, métricas (Prometheus/OpenTelemetry),

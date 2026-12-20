@@ -75,6 +75,9 @@ Windows, `Task.Delay`, `System.Threading.Timer` e `PeriodicTimer` têm a resolu�
   No nosso caso só toca a rede e a persistência, porque o tick não faz `await`. Veredicto: **experimentar no
   Sprint 2**, num PR que só mexe no `Directory.Build.props` e corre o LoadTest antes e depois (alocação/s,
   GC). Volta-se atrás com `<UseRuntimeAsync>false</UseRuntimeAsync>`.
+  *Nota do `producer` (20 dez. 2026): este parágrafo usa dois interruptores diferentes,
+  `<Features>runtime-async=on</Features>` para ligar e `<UseRuntimeAsync>` para desligar. O S2-15 confirma
+  qual o SDK do `global.json` aceita e usa o mesmo nos dois sentidos.*
 
 ### 2. GC (S0-06, S2-02)
 
@@ -281,7 +284,8 @@ O que isto implica:
 A seguir a estes: runtime async (Sprint 2, S), métricas por item (ao passar) e o `PartitionedRateLimiter` no
 S2-09.
 
-Itens novos para o `producer` (o `tech-scout` não mexe no BACKLOG):
+Itens novos para o `producer` (o `tech-scout` não mexe no BACKLOG). No BACKLOG: S1-46 (GC), S1-47 (Redis),
+S2-15 (runtime async) e S1-48 (CsCheck, o 5.º do top 5):
 
 | Título | Dono | Est. | Critério de aceitação |
 |---|---|---|---|
