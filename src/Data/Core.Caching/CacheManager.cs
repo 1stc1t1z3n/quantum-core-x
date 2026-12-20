@@ -35,4 +35,7 @@ public sealed class CacheManager : ICacheManager
     public ValueTask<string> FlushAllAsync() => _defaultRedisStore.FlushAllAsync();
     public ValueTask DelAllAsync(string pattern) => _defaultRedisStore.DelAllAsync(pattern);
     public ValueTask<long> IncrAsync(string key) => _defaultRedisStore.IncrAsync(key);
+    public ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry) =>
+        _defaultRedisStore.ExpireIfEqualsAsync(key, value, expiry);
+    public ValueTask<long> DelIfEqualsAsync(string key, object value) => _defaultRedisStore.DelIfEqualsAsync(key, value);
 }

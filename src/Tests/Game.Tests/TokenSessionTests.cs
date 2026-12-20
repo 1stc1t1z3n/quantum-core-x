@@ -140,15 +140,33 @@ public sealed class TokenSessionTests : IAsyncLifetime
         world.DespawnPlayerAsync(player).Returns(save.Task);
         first.Player = player;
         first.Phase = EPhase.GAME;
-        await _shared.ExpireAsync(AccountTokenKey, TimeSpan.FromMilliseconds(200)); // the last pong was long ago
+        await _shared.ExpireAsync(AccountTokenKey, TimeSpan.FromSeconds(1)); // the last pong was long ago
 
         var close = first.EndAsync(expected: false);
-        await Task.Delay(500, ct);
+        await Task.Delay(TimeSpan.FromSeconds(2), ct);
 
         (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1, "auth answers ALREADY while the logout saves");
         save.SetResult();
         await close;
         (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0, "after the save auth accepts a new login");
+    }
+
+    // The key expires and auth issues it again for a new login between the old session's check and its delete:
+    // deleting the new session's key let a third login in with the second still in the game (a dupe)
+    [Fact]
+    public async Task EndSession_KeyReissuedRightAfterTheCheck_KeepsTheNewSessionsKeyAsync()
+    {
+        await IssueTokenAsync(KEY);
+        var first = await NewConnectionAsync();
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        await _shared.SetAsync(AccountTokenKey, NEW_KEY);
+#pragma warning disable CA2012 // handed to NSubstitute, not awaited twice
+        _sharedSpy.GetAsync<uint>(AccountTokenKey).Returns(ValueTask.FromResult(KEY)); // a GET just before the swap
+#pragma warning restore CA2012
+
+        await first.EndAsync(expected: false);
+
+        (await _shared.GetAsync<uint>(AccountTokenKey)).Should().Be(NEW_KEY);
     }
 
     [Fact]
@@ -382,6 +400,10 @@ public sealed class TokenSessionTests : IAsyncLifetime
         spy.ExpireAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
             .Returns(c => real.ExpireAsync(c.ArgAt<string>(0), c.ArgAt<TimeSpan>(1)));
         spy.DelAsync(Arg.Any<string>()).Returns(c => real.DelAsync(c.Arg<string>()));
+        spy.ExpireIfEqualsAsync(Arg.Any<string>(), Arg.Any<object>(), Arg.Any<TimeSpan>())
+            .Returns(c => real.ExpireIfEqualsAsync(c.ArgAt<string>(0), c.ArgAt<object>(1), c.ArgAt<TimeSpan>(2)));
+        spy.DelIfEqualsAsync(Arg.Any<string>(), Arg.Any<object>())
+            .Returns(c => real.DelIfEqualsAsync(c.ArgAt<string>(0), c.ArgAt<object>(1)));
         spy.PersistAsync(Arg.Any<string>()).Returns(c => real.PersistAsync(c.Arg<string>()));
         spy.DelAllAsync(Arg.Any<string>()).Returns(c => real.DelAllAsync(c.Arg<string>()));
         return spy;

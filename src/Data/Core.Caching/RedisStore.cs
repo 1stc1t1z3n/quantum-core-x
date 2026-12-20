@@ -82,6 +82,19 @@ public sealed class RedisStore : IRedisStore, IDisposable
 
     public async ValueTask<long> IncrAsync(string key) => await _db.StringIncrementAsync(key);
 
+    private const string EXPIRE_IF_EQUALS =
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end return 0";
+
+    private const string DEL_IF_EQUALS =
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+
+    public async ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry) =>
+        (long)await _db.ScriptEvaluateAsync(EXPIRE_IF_EQUALS, [key],
+            [Serialize(value), (long)expiry.TotalMilliseconds]);
+
+    public async ValueTask<long> DelIfEqualsAsync(string key, object value) =>
+        (long)await _db.ScriptEvaluateAsync(DEL_IF_EQUALS, [key], [Serialize(value)]);
+
     public void Dispose()
     {
         _connection.Dispose();

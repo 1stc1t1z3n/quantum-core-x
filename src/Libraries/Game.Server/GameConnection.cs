@@ -129,11 +129,8 @@ public class GameConnection : Connection, IGameConnection
 
         // ponytail: a save longer than this (database down) opens the window again, and a core that dies while
         // saving locks the account for as long; a renewing lease if either ever matters
-        var accountTokenKey = $"account:token:{accountId}";
-        if (await _cacheManager.Shared.GetAsync<uint>(accountTokenKey) == SessionKey)
-        {
-            await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.FiveMinutes);
-        }
+        // compare-and-expire in one step: a key that expired and was issued again for a new login is not ours
+        await _cacheManager.Shared.ExpireIfEqualsAsync($"account:token:{accountId}", SessionKey, ExpiresIn.FiveMinutes);
     }
 
     /// <summary>
@@ -147,25 +144,21 @@ public class GameConnection : Connection, IGameConnection
             return;
         }
 
+        // Compare and act in one step: the key may have expired and been issued again for a new login (another
+        // session), and deleting that one let a third login in with the second still in the game: a dupe
         var accountTokenKey = $"account:token:{accountId}";
-        // Auth may already have dropped this session and issued a new key: leave that one alone
-        // ponytail: get-then-act is not atomic; a Lua compare-and-delete if this race ever shows up
-        if (await _cacheManager.Shared.GetAsync<uint>(accountTokenKey) != SessionKey)
-        {
-            return;
-        }
-
         var selectedPlayerKey = $"account:{accountId}:game:select:selected-player";
         if (WarpPending)
         {
             // The destination core may already own the session with this same key: never recreate token:{key}
             // here (a second connection could take it), only make sure nothing outlives a missed reconnect.
-            await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.ThirtySeconds);
-            await _cacheManager.Server.ExpireAsync(selectedPlayerKey, ExpiresIn.ThirtySeconds);
+            if (await _cacheManager.Shared.ExpireIfEqualsAsync(accountTokenKey, SessionKey, ExpiresIn.ThirtySeconds) == 1)
+            {
+                await _cacheManager.Server.ExpireAsync(selectedPlayerKey, ExpiresIn.ThirtySeconds);
+            }
         }
-        else
+        else if (await _cacheManager.Shared.DelIfEqualsAsync(accountTokenKey, SessionKey) == 1)
         {
-            await _cacheManager.Shared.DelAsync(accountTokenKey);
             await _cacheManager.Server.DelAsync(selectedPlayerKey);
         }
     }
