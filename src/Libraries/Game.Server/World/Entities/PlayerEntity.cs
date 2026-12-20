@@ -202,6 +202,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private readonly TimeSpan _snapshotInterval;
     private readonly double _refusedAttackScore;
+    private readonly int _attackAbuseMargin;
     private ServerTimestamp? _lastSnapshot;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
@@ -273,9 +274,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
         _snapshotInterval = TimeSpan.FromSeconds(Math.Max(1,
             _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.PlayerSnapshotSeconds ?? 30));
-        _refusedAttackScore = MovementValidator.DisconnectScore /
-                              (_scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Battle
-                                  .RefusedAttacksToKick ?? 10);
+        var battle = _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Battle;
+        _refusedAttackScore = MovementValidator.DisconnectScore / (battle?.RefusedAttacksToKick ?? 10);
+        _attackAbuseMargin = battle?.AttackAbuseMargin ?? 500;
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -872,25 +873,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>
     /// S2-04: false if <paramref name="victim"/> is out of reach of a normal hit from where the server has this
-    /// player now (the moves before the attack already ran on the tick). A refused hit does nothing and counts on the
-    /// movement's abuse counter (<see cref="BattleOptions.RefusedAttacksToKick"/>). Squared distances, no
-    /// allocation: this runs on every hit (rule 5).
+    /// player now (the moves before the attack already ran on the tick), measured as the original, with its
+    /// DISTANCE_APPROX. A refused hit does nothing; past the reach by more than
+    /// <see cref="BattleOptions.AttackAbuseMargin"/> it also counts on the movement's abuse counter
+    /// (<see cref="BattleOptions.RefusedAttacksToKick"/>). Integers only, no allocation: this runs on every hit (rule 5).
     /// </summary>
     internal bool AcceptAttackTarget(IEntity victim)
     {
-        // as the original's DISTANCE_APPROX, the limit is inclusive; exact distance, not its 4 % approximation
-        long dx = victim.PositionX - PositionX;
-        long dy = victim.PositionY - PositionY;
-        long reach = MeleeReach(victim);
-        if (dx * dx + dy * dy <= reach * reach) return true;
+        // the original's battle_melee_attack skips this for a building; there are none yet
+        var distance = MathUtils.DistanceApprox(victim.PositionX - PositionX, victim.PositionY - PositionY);
+        var reach = MeleeReach(victim);
+        if (distance <= reach) return true;
 
         if (_logger.IsEnabled(LogLevel.Debug))
         {
-            _logger.LogDebug("Attack of {Name} on {Vid} refused: {Distance:0} units away, reach {Reach}", Name,
-                victim.Vid, Math.Sqrt(dx * dx + dy * dy), reach);
+            _logger.LogDebug("Attack of {Name} on {Vid} refused: {Distance} units away, reach {Reach}", Name,
+                victim.Vid, distance, reach);
         }
 
-        if (_movement.AddAbuse(Connection.Server.Clock.Elapsed.TotalMilliseconds, _refusedAttackScore))
+        if (distance > reach + _attackAbuseMargin &&
+            _movement.AddAbuse(Connection.Server.Clock.Elapsed.TotalMilliseconds, _refusedAttackScore))
         {
             _logger.LogWarning("Closing the connection of {Name}: attacks out of reach too often", Name);
             CloseConnection();

@@ -11,6 +11,19 @@ public static class MathUtils
     }
 
     /// <summary>
+    /// The original's DISTANCE_APPROX: 246/256 of the longer axis plus 102/256 of the shorter, in integers. Up to 4 %
+    /// off the real distance (longer on the axes and at 45 degrees, shorter at about 22.5); the original's limits
+    /// are measured with it, so a check that must accept what the original accepted uses it too.
+    /// </summary>
+    public static long DistanceApprox(long dx, long dy)
+    {
+        dx = Math.Abs(dx);
+        dy = Math.Abs(dy);
+        var (max, min) = dx < dy ? (dy, dx) : (dx, dy);
+        return (max * 246 + min * 102) >> 8;
+    }
+
+    /// <summary>
     /// Returns the rotation in degrees
     /// </summary>
     public static double Rotation(double x, double y)

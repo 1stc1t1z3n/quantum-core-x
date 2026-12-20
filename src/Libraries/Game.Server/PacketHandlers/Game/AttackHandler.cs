@@ -44,8 +44,10 @@ public class AttackHandler : IGamePacketHandler<Attack>
         }
 
         // S2-04, in the original's order (battle_is_attackable, then the distance): a dead target is not an abuse,
-        // and both stay out of the attack broadcast
-        if (entity.Dead || (attacker is PlayerEntity hitter && !hitter.AcceptAttackTarget(entity)))
+        // and both stay out of the attack broadcast. Only a normal hit: a skill's (SkillMotion != 0, one packet per
+        // splash victim) goes through the original's ComputeSkill, without the 300
+        if (entity.Dead || (ctx.Packet.SkillMotion == 0 && attacker is PlayerEntity hitter &&
+                            !hitter.AcceptAttackTarget(entity)))
         {
             return;
         }

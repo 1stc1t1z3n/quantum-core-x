@@ -50,11 +50,17 @@ public class BattleOptions
     public int ElementApplyCap { get; set; } = 20;
 
     /// <summary>
-    /// S2-04: refused attacks (a target out of reach) that close the connection, on the movement's abuse counter: each
-    /// is worth 1/this of what closes it, and the counter loses a correction's worth every 10 s. The original only
-    /// drops such a hit, so a client that sends a few of them (a target that ran off) never gets near this.
+    /// S2-04: refused attacks far out of reach (past <see cref="AttackAbuseMargin"/>) that close the connection, on
+    /// the movement's abuse counter: each is worth 1/this of what closes it, and the counter loses a correction's
+    /// worth every 10 s.
     /// </summary>
     public int RefusedAttacksToKick { get; set; } = 10;
+
+    /// <summary>
+    /// S2-04: how far past the reach of a normal hit a refused hit starts to count as abuse. Closer, it is only
+    /// dropped, as the original's VICTIM_FAR: a target that ran off while the client lags lands there.
+    /// </summary>
+    public int AttackAbuseMargin { get; set; } = 500;
 }
 
 public class GuildOptions

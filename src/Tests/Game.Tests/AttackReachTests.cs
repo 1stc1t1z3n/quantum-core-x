@@ -7,8 +7,10 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
+using QuantumCore.Core.Utils;
 using QuantumCore.Game;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Services;
@@ -51,12 +53,18 @@ public class AttackReachTests
         PlayerEntity.MeleeReach(world.Players[0]).Should().Be(PlayerEntity.MELEE_REACH).And.Be(300);
     }
 
+    /// <summary>
+    /// Measured with the original's DISTANCE_APPROX, so the same hits land: up to 313 on the axes and 312.5 at 45
+    /// degrees, but only about 288 at 22.5
+    /// </summary>
     [Theory]
-    [InlineData(300, 0, true)] // exactly at the reach
-    [InlineData(301, 0, false)] // one unit past it
-    [InlineData(0, -300, true)]
-    [InlineData(212, 212, true)] // 299.8
-    [InlineData(213, 213, false)] // 301.2
+    [InlineData(313, 0, true)] // approx 300: the last one in
+    [InlineData(314, 0, false)] // approx 301
+    [InlineData(0, -313, true)]
+    [InlineData(221, 221, true)] // 312.5 real, approx 300
+    [InlineData(222, 222, false)] // approx 301
+    [InlineData(268, 111, false)] // 290 real at 22.5 degrees, approx 301: the original refuses it too
+    [InlineData(260, 108, true)] // 281.5 real, approx 293
     public void Hit_AtAndPastTheReach(int dx, int dy, bool lands)
     {
         using var world = new TickWorld(mobs: 1, players: 1);
@@ -166,6 +174,56 @@ public class AttackReachTests
         }
 
         mob.Health.Should().Be(health);
+        world.Connections[0].Closed.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(300, 0, 288)]
+    [InlineData(-300, 0, 288)]
+    [InlineData(0, 300, 288)]
+    [InlineData(300, 300, 407)]
+    [InlineData(-3_000_000, 1_000_000, 3_281_250)] // no overflow over a whole map
+    public void DistanceApprox_AsTheOriginal(int dx, int dy, long expected)
+    {
+        MathUtils.DistanceApprox(dx, dy).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// Refused close to the reach (up to Game:Battle:AttackAbuseMargin past it, 500) the hit is only dropped, as the
+    /// original's VICTIM_FAR: a target that ran off while the client lags. Past that it counts.
+    /// </summary>
+    [Theory]
+    [InlineData(600, false)]
+    [InlineData(833, false)] // approx 800: reach + margin, still only dropped
+    [InlineData(834, true)] // approx 801
+    public void RefusedHits_CountOnlyPastTheMargin(int dx, bool closes)
+    {
+        using var world = new TickWorld(mobs: 1, players: 1);
+        var (player, mob) = Fighters(world);
+        mob.PositionX = player.PositionX + dx;
+        var health = mob.Health;
+
+        for (var i = 0; i < 10; i++) Hit(world, player, mob);
+
+        mob.Health.Should().Be(health);
+        world.Connections[0].Closed.Should().Be(closes);
+    }
+
+    /// <summary>
+    /// A skill's hit (SkillMotion != 0: the client sends one per splash victim) is not a normal hit: no 300 and no
+    /// abuse, as the original's ComputeSkill path; the skills' own reach is another item
+    /// </summary>
+    [Fact]
+    public void SkillHits_NotCheckedAgainstTheNormalReach()
+    {
+        using var world = new TickWorld(mobs: 1, players: 1);
+        var (player, mob) = Fighters(world);
+        mob.PositionX = player.PositionX + 2000;
+
+        var skillHit = new Attack { Vid = mob.Vid, SkillMotion = ESkill.THREE_WAY_CUT };
+        for (var i = 0; i < 20; i++) Hit(world, player, skillHit);
+
         world.Connections[0].Closed.Should().BeFalse();
     }
 
