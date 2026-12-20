@@ -4,8 +4,11 @@ using System.Text;
 using BinarySerialization;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Types;
 
 namespace QuantumCore.Game;
@@ -17,6 +20,7 @@ internal sealed class ItemManager : IItemManager, ILoadable
 {
     private readonly ILogger<ItemManager> _logger;
     private readonly IFileProvider _fileProvider;
+    private readonly IOptions<GameOptions> _options;
     private ImmutableArray<ItemData> _items;
 
     static ItemManager()
@@ -24,10 +28,11 @@ internal sealed class ItemManager : IItemManager, ILoadable
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); // register korean locale
     }
 
-    public ItemManager(ILogger<ItemManager> logger, IFileProvider fileProvider)
+    public ItemManager(ILogger<ItemManager> logger, IFileProvider fileProvider, IOptions<GameOptions> options)
     {
         _logger = logger;
         _fileProvider = fileProvider;
+        _options = options;
     }
 
     /// <summary>
@@ -109,7 +114,45 @@ internal sealed class ItemManager : IItemManager, ILoadable
             WearFlags = proto.WearFlags,
             MagicItemPercentage = proto.MagicItemPercentage
         }).ToImmutableArray();
+        WarnElementAppliesAboveCap(_logger, _items, _options.Value.Battle.ElementApplyCap);
     }
+
+    /// <summary>
+    /// One warning per proto whose highest element apply (attack bonus against an element or element resistance)
+    /// is above the cap: the server computes every element bonus from the protos, so an absurd value in the data
+    /// is the risk (docs/design/sistemas-do-client.md, section 1)
+    /// </summary>
+    internal static void WarnElementAppliesAboveCap(ILogger logger, IEnumerable<ItemData> items, int cap)
+    {
+        if (!logger.IsEnabled(LogLevel.Warning))
+        {
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            ItemApplyData? highest = null;
+            foreach (var apply in item.Applies)
+            {
+                if (IsElementApply((EApplyType)apply.Type) && apply.Value > (uint)cap &&
+                    (highest is null || apply.Value > highest.Value))
+                {
+                    highest = apply;
+                }
+            }
+
+            if (highest is not null)
+            {
+                logger.LogWarning(
+                    "Item proto {Id} ({Name}) has {Apply} {Value}, above the element cap {Cap} " +
+                    "(Game:Battle:ElementApplyCap)", item.Id, item.Name, (EApplyType)highest.Type, highest.Value, cap);
+            }
+        }
+    }
+
+    private static bool IsElementApply(EApplyType type) => type is EApplyType.RESIST_FIRE or EApplyType.RESIST_ELEC
+        or EApplyType.RESIST_WIND or EApplyType.RESIST_ICE or EApplyType.RESIST_EARTH or EApplyType.RESIST_DARK
+        or (>= EApplyType.ATTACK_BONUS_ELEC and <= EApplyType.ATTACK_BONUS_DARK);
 
     /// <summary>
     /// Create an instance for the given item definition.
