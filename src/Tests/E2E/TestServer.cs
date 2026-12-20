@@ -270,15 +270,26 @@ public sealed class TestServer : IAsyncLifetime
         {
             _logs.Dispose();
 
-            // pooled SQLite connections keep database.db open on Windows
-            SqliteConnection.ClearAllPools();
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                Directory.Delete(_dataDir, true);
-            }
-            catch (IOException)
-            {
-                // best effort: a leftover temp folder is not worth failing the run
+                // pooled SQLite connections keep database.db open on Windows
+                SqliteConnection.ClearAllPools();
+                try
+                {
+                    Directory.Delete(_dataDir, true);
+                    break;
+                }
+                catch (IOException) when (attempt < 50)
+                {
+                    // ponytail: something still has database.db open after the host stopped (not a pooled
+                    // connection: ClearAllPools, Pooling=False and a GC do not release it); retry for up to 5 s
+                    await Task.Delay(100);
+                }
+                catch (IOException)
+                {
+                    // best effort: a leftover temp folder is not worth failing the run
+                    break;
+                }
             }
         }
     }
