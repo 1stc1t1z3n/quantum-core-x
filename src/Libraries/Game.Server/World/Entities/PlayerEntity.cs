@@ -1648,6 +1648,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             case EPoint.STATUS_POINTS:
                 Player.AvailableStatusPoints += (uint)value;
                 break;
+            case EPoint.STAT_RESET_COUNT:
+                Player.StatResetCount = (uint)Math.Max(0, Player.StatResetCount + value);
+                break;
             case EPoint.SKILL:
                 Player.AvailableSkillPoints += (uint)value;
                 break;
@@ -1809,6 +1812,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     GetBonus(EApplyType.DEF_GRADE_BONUS) + GetBonus(EApplyType.DEF_GRADE));
             case EPoint.STATUS_POINTS:
                 return Player.AvailableStatusPoints;
+            case EPoint.STAT_RESET_COUNT:
+                return Player.StatResetCount;
             case EPoint.PLAY_TIME:
                 return (uint)TimeSpan.FromMilliseconds(Player.PlayTime).TotalMinutes;
             case EPoint.SKILL:
@@ -2778,6 +2783,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     internal static bool KeptOnDeath(uint type) =>
         type is AFFECT_BLOCK_CHAT or AFFECT_WAR_FLAG or AFFECT_REVIVE_INVISIBLE or >= 500 and < 600;
+
+    /// <summary>Turned into a monster (the polymorph affect): status points do not move then (S2-06)</summary>
+    internal bool IsPolymorphed => _activeAffects.Exists(a => a.Type == AFFECT_POLYMORPH);
 
     /// <summary>The original's UseSkill gate: no skill stunned (CanMove: AFF_STUN) or polymorphed; dead, the server
     /// checks too instead of trusting the client</summary>

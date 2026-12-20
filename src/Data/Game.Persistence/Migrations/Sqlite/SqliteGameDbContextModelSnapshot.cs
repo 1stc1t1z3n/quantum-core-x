@@ -485,6 +485,9 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("Stamina")
                     .HasColumnType("INTEGER");
 
+                b.Property<uint>("StatResetCount")
+                    .HasColumnType("INTEGER");
+
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT")
@@ -527,6 +530,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,
+                        StatResetCount = 0u,
                         UpdatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified)
                     });
             });
