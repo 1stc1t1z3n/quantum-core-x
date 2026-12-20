@@ -64,9 +64,6 @@ internal sealed class MovementValidator
     /// <summary>Movement the budget can hold, in ms at the nominal speed: covers latency spikes</summary>
     public const double BurstMs = 3000;
 
-    /// <summary>Budget when the character spawns or is placed by the server, in ms at the nominal speed</summary>
-    public const double InitialBudgetMs = 1000;
-
     /// <summary>One-off overdraft of the budget, in map units, for rounding of the reported positions</summary>
     public const double Slack = 250;
 
@@ -74,13 +71,16 @@ internal sealed class MovementValidator
     public const double PathSampleDistance = 25;
 
     /// <summary>
-    /// Blocked length a path may cross, in map units. Two reports 300 ms apart are joined by a straight line,
-    /// which cuts the corner the client walked around; a wall is thicker than this
+    /// Blocked length a path may cross, in map units (one 50-unit cell). Two reports 300 ms apart are joined by a
+    /// straight line, which cuts the corner the client walked around; a wall of two cells or more is refused
     /// </summary>
-    public const double MaxBlockedRun = 100;
+    public const double MaxBlockedRun = 50;
 
-    /// <summary>After a correction, refused packets in this window are dropped without counting (in ms)</summary>
-    public const double GraceMs = 1000;
+    /// <summary>
+    /// After a correction, refused packets in this window are dropped without counting (in ms): the packets the
+    /// client sent before the correction reached it, with a round trip of up to about 2 s
+    /// </summary>
+    public const double GraceMs = 2000;
 
     /// <summary>The abuse counter loses one point per this many ms</summary>
     public const double ScoreDecayMs = 10_000;
@@ -133,8 +133,9 @@ internal sealed class MovementValidator
         var burst = unitsPerMs * BurstMs;
         if (!_started)
         {
+            // starts full: a character that just spawned or was placed has been standing still
             _started = true;
-            _budget = unitsPerMs * InitialBudgetMs;
+            _budget = burst;
         }
         else if (nowMs > _lastMs)
         {

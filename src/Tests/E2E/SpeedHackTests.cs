@@ -1,9 +1,7 @@
 using System.Diagnostics;
 using AwesomeAssertions;
-using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Players;
-using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
@@ -25,10 +23,9 @@ public sealed class SpeedHackTests(TestServer server) : IClassFixture<TestServer
     public async Task Sec27_ShortJumps_ArePutBackThenDisconnectedAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        var (bot, character) = await server.EnterNewCharacterAsync("veloz", "Veloz", ct);
-        await using var _ = bot;
-        var player = (PlayerEntity)server.Services.GetRequiredService<IWorld>().GetPlayers()
-            .Single(p => p.Player.Id == character.Id);
+        var (bot, _) = await server.EnterGameAsync("veloz", "Veloz", ct);
+        await using var __ = bot;
+        var player = (PlayerEntity)server.Player("Veloz");
         var (startX, startY) = (player.PositionX, player.PositionY);
         var stopwatch = Stopwatch.StartNew();
 
@@ -47,7 +44,7 @@ public sealed class SpeedHackTests(TestServer server) : IClassFixture<TestServer
         server.Logs.Should().Contain(l => l.Contains("Movement of Veloz") && l.Contains("refused (TooFast"));
         // no further than the speed allows in the elapsed time (no animation data: the fallback speed)
         var speed = Entity.RunSpeedPerMs(PlayerEntity.FALLBACK_RUN_ANIMATION_SPEED, player.MovementSpeed);
-        var allowed = speed * (MovementValidator.InitialBudgetMs + elapsedMs * MovementValidator.RateMargin) +
+        var allowed = speed * (MovementValidator.BurstMs + elapsedMs * MovementValidator.RateMargin) +
                       MovementValidator.Slack;
         (player.PositionX - startX).Should().BeLessThanOrEqualTo((int)allowed).And.BeLessThan(30 * Jump);
         player.PositionY.Should().Be(startY);

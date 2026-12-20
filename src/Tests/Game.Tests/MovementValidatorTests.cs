@@ -78,10 +78,10 @@ public class MovementValidatorTests
         verdicts.Should().Contain(MovementVerdict.Corrected);
         verdicts.Should().NotContain(MovementVerdict.Disconnect);
         violations[0].Should().Be(MovementViolation.TooFast);
-        // no further than the speed allows: the starting budget, the refills of the elapsed time and the slack
-        var allowed = DefaultSpeed * (MovementValidator.InitialBudgetMs + now * MovementValidator.RateMargin) +
+        // no further than the speed allows: the full starting budget, the refills of the elapsed time and the slack
+        var allowed = DefaultSpeed * (MovementValidator.BurstMs + now * MovementValidator.RateMargin) +
                       MovementValidator.Slack;
-        (validator.AnchorX - StartX).Should().BeLessThanOrEqualTo((int)allowed).And.BeLessThan(30 * 180 / 2);
+        (validator.AnchorX - StartX).Should().BeLessThanOrEqualTo((int)allowed).And.BeLessThan(30 * 180);
         validator.AnchorY.Should().Be(StartY);
     }
 
@@ -102,8 +102,8 @@ public class MovementValidatorTests
         verdict.Should().Be(MovementVerdict.Disconnect);
         // about one correction per grace period; the counter decays a little between them
         corrections.Should().BeInRange((int)MovementValidator.DisconnectScore - 1,
-            (int)MovementValidator.DisconnectScore);
-        now.Should().BeLessThan(10_000, "a cheater does not keep playing for long");
+            (int)MovementValidator.DisconnectScore + 1);
+        now.Should().BeLessThan(15_000, "a cheater does not keep playing for long");
     }
 
     [Fact]
@@ -127,9 +127,9 @@ public class MovementValidatorTests
 
         // the client sent these before it got the correction
         validator.Check(StartX + 3100, StartY, 1100, DefaultSpeed, null).Should().Be(MovementVerdict.Ignored);
-        validator.Check(StartX + 3200, StartY, 1900, DefaultSpeed, null).Should().Be(MovementVerdict.Ignored);
+        validator.Check(StartX + 3200, StartY, 2900, DefaultSpeed, null).Should().Be(MovementVerdict.Ignored);
         // then it moves on from where it was put back
-        validator.Check(StartX + 100, StartY, 2000, DefaultSpeed, null).Should().Be(MovementVerdict.Accepted);
+        validator.Check(StartX + 100, StartY, 3000, DefaultSpeed, null).Should().Be(MovementVerdict.Accepted);
     }
 
     [Fact]
@@ -160,6 +160,31 @@ public class MovementValidatorTests
         validator.Check(StartX + 99, StartY, 3000, DefaultSpeed, terrain).Should().Be(MovementVerdict.Accepted);
         validator.Check(StartX + 99, StartY + 200, 3300, DefaultSpeed, terrain).Should()
             .Be(MovementVerdict.Accepted);
+    }
+
+    [Fact]
+    public void ThinWall_TwoCellsThick_IsRefused()
+    {
+        var terrain = new Wall(StartX + 100, StartX + 200);
+        var validator = new MovementValidator(StartX, StartY);
+
+        validator.Check(StartX + 300, StartY, 1000, DefaultSpeed, terrain).Should().Be(MovementVerdict.Corrected);
+        validator.LastViolation.Should().Be(MovementViolation.Blocked);
+    }
+
+    [Fact]
+    public void HighRoundTrip_PacketsSentBeforeTheCorrectionDoNotCount()
+    {
+        // 1.5 s round trip, sustained: the client keeps sending from where it was for 1.5 s after the correction
+        var validator = new MovementValidator(StartX, StartY);
+        validator.Check(StartX + 3000, StartY, 1000, DefaultSpeed, null).Should().Be(MovementVerdict.Corrected);
+
+        for (var ms = 1100; ms <= 2500; ms += 100)
+        {
+            validator.Check(StartX + 3000 + ms, StartY, ms, DefaultSpeed, null).Should().Be(MovementVerdict.Ignored);
+        }
+
+        validator.Check(StartX + 100, StartY, 2600, DefaultSpeed, null).Should().Be(MovementVerdict.Accepted);
     }
 
     [Fact]
