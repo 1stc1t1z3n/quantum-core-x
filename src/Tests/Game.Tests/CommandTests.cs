@@ -262,16 +262,9 @@ public class CommandTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        // Disposing the write-behind does not drain it nor wait for its consumer (as if the process died), so a
-        // batch still being written kept commands.db open and the next test could not delete it: drain it first
-        if (_services.GetService<WriteBehindQueue>() is { } writeBehind)
-        {
-            await writeBehind.StopAsync(TestContext.Current.CancellationToken);
-        }
-
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
-        await _services.DisposeAsync();
+        await _services.DisposeDrainedAsync();
     }
 
     [Fact]

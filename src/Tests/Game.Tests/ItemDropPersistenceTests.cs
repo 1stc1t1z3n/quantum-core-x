@@ -114,7 +114,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Dispose();
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
-        await _services.DisposeAsync();
+        await _services.DisposeDrainedAsync();
     }
 
     private async Task<ItemInstance> GiveStackAsync(byte count)
