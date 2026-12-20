@@ -333,6 +333,32 @@ public class OriginalPacketSizeTests
         ReadsBack(packet, bytes);
     }
 
+    // TPacketGCFlyTargeting (HEADER_GC_FLY_TARGETING): header, DWORD dwShooterVID, DWORD dwTargetVID, long x, long y
+    [Fact]
+    public void Projectile_Is17()
+    {
+        var packet = new ProjectilePacket { Shooter = 0xA0000001, Target = 0xB0000002, TargetX = 12345, TargetY = -6789 };
+        var bytes = Serialize(packet, 17, header: 0x47, sequence: false);
+
+        U32(bytes, 1).Should().Be(0xA0000001);
+        U32(bytes, 5).Should().Be(0xB0000002);
+        I32(bytes, 9).Should().Be(12345);
+        I32(bytes, 13).Should().Be(-6789);
+    }
+
+    // TPacketGCFlyTargeting (HEADER_GC_ADD_FLY_TARGETING): header, DWORD dwShooterVID, DWORD dwTargetVID, long x, long y
+    [Fact]
+    public void AddProjectile_Is17()
+    {
+        var packet = new AddProjectilePacket { Shooter = 0xA0000003, Target = 0, TargetX = 23456, TargetY = -7890 };
+        var bytes = Serialize(packet, 17, header: 0x45, sequence: false);
+
+        U32(bytes, 1).Should().Be(0xA0000003);
+        U32(bytes, 5).Should().Be(0);
+        I32(bytes, 9).Should().Be(23456);
+        I32(bytes, 13).Should().Be(-7890);
+    }
+
     // TPacketCGShoot: header, BYTE bType
     [Fact]
     public void Shoot_Is2()

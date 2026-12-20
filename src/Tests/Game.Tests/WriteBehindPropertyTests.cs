@@ -18,6 +18,7 @@ using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Skills;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -77,6 +78,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint BOOK = 50401; // a Leadership skill book, sold by 5 at 50, never sold back
     private const uint NO_BOOK_DELAY = 71001; // USE_AFFECT: AFFECT_SKILL_NO_BOOK_DELAY (513) for 536870911 s
     private const uint NO_DEATH_PENALTY = 71004; // USE_AFFECT 511: nothing reads it yet
+    private const uint STAT_RESET = 70014; // gives one /stat- (S2-06); the handler knows it by its vnum
     private const uint PRISM = 71113; // a chat item link uses one up; REAL_TIME here, to have expired ones too
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
@@ -551,6 +553,155 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
         await world.FailItemsAsync(false);
         player.Dispose();
+    }
+
+    // A book read and its book used up in one unit: a crash right after the use (no logout save) keeps the read too.
+    // The skill row and the experience were saved only at the logout, so the crash kept the book used up and lost the
+    // read (and its wait)
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task SkillBook_ThenCrash_TheReadIsKeptWithTheBook(DatabaseProvider provider)
+    {
+        _provider.Should().Be(provider);
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        var book = player.Inventory.Items.Single(x => x.ItemId == BOOK);
+
+        await world.UseAsync(player, book);
+
+        var skill = (Skill)player.Skills[ESkill.LEADERSHIP]!;
+        var read = (skill.Level, skill.ReadsRequired, skill.NextReadTime, player.GetPoint(EPoint.EXPERIENCE));
+        skill.NextReadTime.Should().BePositive("the read sets the wait");
+        var next = await CrashAndLoginAsync(player);
+        (await _world!.DatabaseStateAsync()).Should().Contain($"{BOOK}x4@");
+        var saved = (Skill)next.Skills[ESkill.LEADERSHIP]!;
+        (saved.Level, saved.ReadsRequired, saved.NextReadTime, next.GetPoint(EPoint.EXPERIENCE)).Should().Be(read);
+        next.Dispose();
+    }
+
+    // The stat reset item (70014) and its /stat- in one unit: a crash right after the use keeps both. The count was
+    // saved only with the next player save, so the crash kept the item used up and lost the reset
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task StatResetItem_ThenCrash_TheResetIsKeptWithTheItem(DatabaseProvider provider)
+    {
+        _provider.Should().Be(provider);
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 10, 1);
+        await world.Queue.FlushAsync();
+        var item = player.Inventory.Items.Single(x => x.ItemId == STAT_RESET);
+
+        await world.UseAsync(player, item);
+
+        player.Inventory.Items.Should().NotContain(item);
+        player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1u);
+        var next = await CrashAndLoginAsync(player);
+        (await _world!.DatabaseStateAsync()).Should().NotContain($"{STAT_RESET}x");
+        next.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1u);
+        next.Dispose();
+    }
+
+    // Refused by the database, the stat reset item stays and no reset is given (the undo of its effect)
+    [Fact]
+    public async Task StatResetItemRefused_TheItemStays_NoReset()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 10, 1);
+        await world.Queue.FlushAsync();
+        var item = player.Inventory.Items.Single(x => x.ItemId == STAT_RESET);
+        await world.FailItemsAsync(true);
+
+        await FluentActions.Awaiting(() => world.UseAsync(player, item)).Should().ThrowAsync<DeadLetterException>();
+
+        player.Inventory.Items.Should().Contain(item);
+        player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(0u);
+        await world.FailItemsAsync(false);
+        (await world.DatabaseStateAsync()).Should().Contain($"{STAT_RESET}x1@");
+        player.Dispose();
+    }
+
+    // Review of #181: the player has its skill's row twice (no unique index on player and skill; the logout save
+    // takes the first). The book's skill row in the unit took them as a dictionary, threw, and every read was a
+    // dead letter
+    [Fact]
+    public async Task SkillBook_TheSkillRowTwice_TheReadIsWritten()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        await using (var scope = world.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            for (var i = 0; i < 2; i++)
+            {
+                db.PlayerSkills.Add(new QuantumCore.Game.Persistence.Entities.PlayerSkill
+                {
+                    Id = Guid.NewGuid(), PlayerId = PID, SkillId = (uint)ESkill.LEADERSHIP, ReadsRequired = 0,
+                    MasterType = ESkillMasterType.NORMAL, Level = 0, NextReadTime = 0, CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow,
+                });
+            }
+
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        var deadLettered = world.Queue.DeadLettered;
+
+        await world.UseAsync(player, player.Inventory.Items.Single(x => x.ItemId == BOOK));
+
+        world.Queue.DeadLettered.Should().Be(deadLettered);
+        (await world.DatabaseStateAsync()).Should().Contain($"{BOOK}x4@");
+        player.Dispose();
+    }
+
+    // Review of #181: the logout save while the book's unit is being refused. Its flush waits for that unit; the
+    // skills, written directly (not filtered by the dead letter), saved the refused read from memory
+    [Fact]
+    public async Task SkillBookRefused_DuringTheLogoutSave_TheReadIsNotSaved()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        await world.FailItemsAsync(true);
+
+        var use = world.UseAsync(player, player.Inventory.Items.Single(x => x.ItemId == BOOK)); // in its commit
+        await player.OnDespawnAsync();
+        await FluentActions.Awaiting(() => use).Should().ThrowAsync<DeadLetterException>();
+
+        await world.FailItemsAsync(false);
+        await world.Queue.FlushAsync();
+        await using var scope = world.Services.CreateAsyncScope();
+        (await scope.ServiceProvider.GetRequiredService<GameDbContext>().PlayerSkills
+            .AnyAsync(x => x.PlayerId == PID && x.NextReadTime > 0, TestContext.Current.CancellationToken))
+            .Should().BeFalse("the read was refused");
+        player.Dispose();
+    }
+
+    /// <summary>The process dies with the player in game (no logout save), and it logs in again from the database</summary>
+    private async Task<PlayerEntity> CrashAndLoginAsync(PlayerEntity player)
+    {
+        player.Dispose();
+        try
+        {
+            await _world!.KillAsync();
+        }
+        finally
+        {
+            _world = CreateWorld();
+        }
+
+        return await _world.LoginAsync();
     }
 
     /// <summary>The player leaves as the game does it: saved (OnDespawnAsync), then out of the map (OnDespawn)</summary>
@@ -1128,6 +1279,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(NO_DEATH_PENALTY, 1, 10); // position 7: not in the generated operations
             Shop.AddItem(PRISM, 3, 10); // position 8: not in the generated operations
             Shop.AddItem(PRISM, 1, 10); // position 9: one prism, a stack of its own
+            Shop.AddItem(STAT_RESET, 1, 10); // position 10: not in the generated operations
         }
 
         public ServiceProvider Services { get; }
@@ -1212,8 +1364,10 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
             await db.Items.ExecuteDeleteAsync();
             await db.PlayerAffects.ExecuteDeleteAsync();
+            await db.PlayerSkills.ExecuteDeleteAsync(); // a read writes the skill row: the next sample can read again
             await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x
                 .SetProperty(p => p.Gold, START_GOLD)
+                .SetProperty(p => p.StatResetCount, 0u)
                 .SetProperty(p => p.Experience, 10_000_000u) // a book read costs 20 000
                 .SetProperty(p => p.SkillGroup, (byte)ESkillGroup.BRANCH_A)); // else no book can be read
             foreach (var ground in Ground(Map)) Map.DespawnEntity(ground);

@@ -1844,6 +1844,44 @@ public class CommandTests : IAsyncLifetime
         player.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(5, "passive skills are points in the original");
     }
 
+    // S2-04, the original's ComputeSkill: a target from TargetRange + 50 on refuses the skill, here before its cost
+    [Theory]
+    [InlineData(349, true)]
+    [InlineData(350, false)]
+    public void UseActiveSkill_TargetPastItsRange_FailsWithoutCost(int distance, bool used)
+    {
+        var proto = PrepareBerserk();
+        proto.Flags = 0;
+        proto.TargetRange = 300;
+        _player.Mana = 500;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY, At(distance)).Should().Be(used);
+
+        (_player.Mana < 500).Should().Be(used);
+        (AttackSpeedBonus > 0).Should().Be(used);
+    }
+
+    [Theory]
+    [InlineData(true, 300)] // the skill is on the player: no target to reach
+    [InlineData(false, 0)] // any distance, as the original's 0
+    public void UseActiveSkill_SelfOnlyOrNoRange_IgnoresTheTarget(bool selfOnly, int range)
+    {
+        var proto = PrepareBerserk();
+        proto.Flags = selfOnly ? ESkillFlags.SELF_ONLY : 0;
+        proto.TargetRange = range;
+        _player.Mana = 5000;
+
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY, At(5000)).Should().BeTrue();
+    }
+
+    private IEntity At(int distance)
+    {
+        var target = Substitute.For<IEntity>();
+        target.PositionX.Returns(_player.PositionX + distance);
+        target.PositionY.Returns(_player.PositionY);
+        return target;
+    }
+
     /// <summary>
     /// As the original's ComputeAffect: Berserk and a speed potion change the speeds, which go out (CharacterUpdate)
     /// when the affect starts, when it runs out and when the player dies
