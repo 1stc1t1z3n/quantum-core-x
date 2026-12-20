@@ -22,6 +22,9 @@ internal class FieldData
     public ITypeSymbol SemanticType { get; set; } = null!;
     public SyntaxNode SyntaxNode { get; set; } = null!;
     public string? SizeFieldName { get; set; }
+
+    /// <summary>A size field that holds the element count of its array, not the packet size</summary>
+    public bool IsCount { get; set; }
     public bool IsCustom { get; set; }
     public bool IsRecordParameter { get; set; }
     public bool IsReadonly { get; set; }

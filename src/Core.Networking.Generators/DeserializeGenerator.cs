@@ -68,14 +68,16 @@ internal class DeserializeGenerator
 
             // packets dynamic strings will send their size in an early field but this field is the size of the whole
             // packet not just the dynamic field's size
-            var isDynamicSizeField = fieldsCopy.Any(x => x.SizeFieldName == field.Name);
+            // a count field (IsCount) already is the element count: nothing to subtract or divide
+            var isDynamicSizeField = fieldsCopy.Any(x => x.SizeFieldName == field.Name) && !field.IsCount;
             // + 1 for strings only: null terminator is included in the wire size but not in .Length
             // byte arrays have no null terminator, so no +1
             var dynamicField = fieldsCopy.FirstOrDefault(x => x.SizeFieldName == field.Name);
             var nullTermOffset = dynamicField is {IsArray: false, SemanticType.Name: "String"} ? 1 : 0;
             var staticSizeString = isDynamicSizeField ? $" - {typeStaticSize + nullTermOffset}" : "";
             string? elementCount = null;
-            if (dynamicField is {IsArray: true, SemanticType: IArrayTypeSymbol {ElementType.Name: not "Byte"} arr})
+            if (isDynamicSizeField &&
+                dynamicField is {IsArray: true, SemanticType: IArrayTypeSymbol {ElementType.Name: not "Byte"} arr})
             {
                 // The size is the whole packet's (header included), so the elements are what is left after the
                 // static part, divided by the element size. Checked before subtracting (a uint size would wrap) and
@@ -92,6 +94,16 @@ internal class DeserializeGenerator
                     $"({count} - {wireStaticSize}) % {dynamicField.ElementSize} != 0) throw new InvalidDataException(" +
                     $"\"{type.Identifier.Text}: size is not a whole number of {arr.ElementType.Name}\");\n" +
                     $"{indentPrefix}{count} = ({count} - {wireStaticSize}) / {dynamicField.ElementSize};";
+            }
+            else if (field.IsCount && dynamicField is {IsArray: true} countedArray)
+            {
+                // the count comes from the wire too: no more elements than fit in the read buffer
+                line = $"(int)({line})";
+                var count = GetVariableNameForExpression(field.Name);
+                elementCount =
+                    $"{indentPrefix}if ({count} < 0 || {count} > NetworkingConstants.BufferSize / " +
+                    $"{countedArray.ElementSize}) throw new InvalidDataException(\"{type.Identifier.Text}: " +
+                    $"count does not fit in a packet\");";
             }
 
             sb.Append($"{indentPrefix}var {GetVariableNameForExpression(field.Name)} = {line}{staticSizeString}");

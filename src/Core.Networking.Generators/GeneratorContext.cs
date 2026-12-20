@@ -51,8 +51,12 @@ internal class GeneratorContext
                 }
 
                 var arrayLength = GetArrayLength(x);
-                return BuildFieldData(type, x.Type, x.Identifier, ref fieldIndex, arrayLength, orderStr, false,
+                var field = BuildFieldData(type, x.Type, x.Identifier, ref fieldIndex, arrayLength, orderStr, false,
                     x is { ExpressionBody: not null }, stringLengthAttr);
+                field.IsCount = fieldAttrArgs?.Any(par => par.NameEquals?.Name.Identifier.Text == "IsCount" &&
+                                                          par.Expression.IsKind(SyntaxKind.TrueLiteralExpression)) ??
+                                false;
+                return field;
             })
         );
 

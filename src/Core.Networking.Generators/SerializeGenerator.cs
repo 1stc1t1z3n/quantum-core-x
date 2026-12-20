@@ -39,7 +39,7 @@ internal class SerializeGenerator
                 // that is what the deserializer subtracts its static size from - while
                 // GetSize() has to include it so the whole packet gets written.
                 var sizeExpression = hasSequence ? "(this.GetSize() - 1)" : "this.GetSize()";
-                var fieldExpression = fields.Any(x => x.SizeFieldName == field.Name)
+                var fieldExpression = fields.Any(x => x.SizeFieldName == field.Name) && !field.IsCount
                     ? sizeExpression
                     : $"this.{field.Name}";
 
