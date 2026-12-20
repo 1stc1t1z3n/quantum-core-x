@@ -302,6 +302,18 @@ public sealed class TokenSessionTests : IAsyncLifetime
         _events.Count.Should().Be(before);
     }
 
+    [Fact]
+    public async Task S1_34_HandshakeFinishingAfterClose_SchedulesNoPingAsync()
+    {
+        // the connection can close on another thread just as the handshake finishes
+        var before = _events.Count;
+        var connection = await NewConnectionAsync();
+        connection.Close(false);
+        connection.FinishHandshake();
+
+        _events.Count.Should().Be(before);
+    }
+
     private async Task<bool> LoginAsync(TestGameConnection connection, uint key)
     {
         await _handler.ExecuteAsync(new GamePacketContext<TokenLogin>

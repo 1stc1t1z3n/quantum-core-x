@@ -1,6 +1,4 @@
-﻿// using Prometheus; // TODO
-
-using QuantumCore.API.Core.Timekeeping;
+﻿using QuantumCore.API.Core.Timekeeping;
 
 namespace QuantumCore.Core.Event;
 
@@ -17,7 +15,7 @@ public sealed class EventSystem
 
     private readonly List<long> _remove = new();
 
-    /// <summary>Number of events still scheduled</summary>
+    /// <summary>Number of events still scheduled (the game server's "Events" gauge)</summary>
     public int Count
     {
         get
@@ -28,8 +26,6 @@ public sealed class EventSystem
             }
         }
     }
-
-    // private static readonly Gauge EventsGauge = Metrics.CreateGauge("events", "Currently queued events");
 
     /// <summary>
     /// Updates all pending events and call them if needed.
@@ -65,8 +61,6 @@ public sealed class EventSystem
             }
 
             _remove.Clear();
-
-            // EventsGauge.Set(PendingEvents.Count);
         }
     }
 
