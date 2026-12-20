@@ -20,7 +20,10 @@ public class World : IWorld
     private uint _vid;
     private readonly Grid<IMap> _world = new(0, 0);
     private readonly Dictionary<string, IMap> _maps = new();
+    // ponytail: EnterGame/logout still run on the connection threads (S1-53), so _players is guarded by a short
+    // lock and the VID is an Interlocked counter; S1-60 moves the handlers into the tick and the lock can go
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _playersLock = new();
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
 
@@ -333,13 +336,12 @@ public class World : IWorld
 
     public uint GenerateVid()
     {
-        return ++_vid;
+        return Interlocked.Increment(ref _vid);
     }
 
     private void AddPlayer(IPlayerEntity e)
     {
-        if (!_players.TryAdd(e.Name, e))
-            _players[e.Name] = e;
+        lock (_playersLock) _players[e.Name] = e;
     }
 
     /// <summary>
@@ -348,9 +350,12 @@ public class World : IWorld
     /// </summary>
     private bool TryRemovePlayer(IPlayerEntity e)
     {
-        if (!_players.TryGetValue(e.Name, out var current) || current != e) return false;
-        _players.Remove(e.Name);
-        return true;
+        lock (_playersLock)
+        {
+            if (!_players.TryGetValue(e.Name, out var current) || current != e) return false;
+            _players.Remove(e.Name);
+            return true;
+        }
     }
 
     /// <summary>
@@ -377,21 +382,21 @@ public class World : IWorld
             return null;
         }
 
-        return _players.TryGetValue(playerName, out var player) ? player : null;
+        lock (_playersLock) return _players.TryGetValue(playerName, out var player) ? player : null;
     }
 
     public IList<IPlayerEntity> GetPlayers()
     {
-        return _players.Values.ToList();
+        lock (_playersLock) return _players.Values.ToList();
     }
 
     public IPlayerEntity? GetPlayerById(uint playerId)
     {
-        return _players.Values.FirstOrDefault(x => x.Vid == playerId);
+        lock (_playersLock) return _players.Values.FirstOrDefault(x => x.Vid == playerId);
     }
 
     public IPlayerEntity? GetPlayerByPid(uint pid)
     {
-        return _players.Values.FirstOrDefault(x => x.Player.Id == pid);
+        lock (_playersLock) return _players.Values.FirstOrDefault(x => x.Player.Id == pid);
     }
 }
