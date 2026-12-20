@@ -102,11 +102,13 @@ public class GrandMasterQuest : Quest
             }
         }
 
-        // The answers took time: the stone, the skill and the wait are checked again before anything changes
+        // The answers took time: the stone, the skill, the wait and the alignment's cost (kills, play time, /set)
+        // are checked again before anything changes
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var waiting = Waiting(player, now);
         if (!Usable(player, stone) || skills[skillId]?.Level != level || !skills.GrandMasterSkills().Contains(skillId) ||
-            (waiting && !player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)))
+            (waiting && !player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)) ||
+            Alignment.Cost(player, level) != cost)
         {
             Text("You cannot train with this soul stone now.");
             Done();

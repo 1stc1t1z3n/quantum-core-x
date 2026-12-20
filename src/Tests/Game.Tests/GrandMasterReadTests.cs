@@ -62,7 +62,8 @@ public sealed partial class WriteBehindPropertyTests
         }
 
         if (typed is not null) (player.CurrentQuest as QuantumCore.Game.Quest.Quest)?.Input(typed);
-        return reading;
+        // a dialog left waiting (an answer it did not get) fails the test instead of hanging it
+        return reading.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
     }
 
     // the skill (first in the list), then "Train"
@@ -260,6 +261,27 @@ public sealed partial class WriteBehindPropertyTests
             player.CurrentQuest.Should().BeNull(because);
             player.Dispose();
         }
+    }
+
+    // The alignment changed while the dialog waited (kills, play time, /set): the cost is checked again with the
+    // stone, so a cost that changed (here: now negative, doubled) ends the dialog with nothing used or charged
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task GrandMaster_AlignmentChangedDuringTheDialog_NothingIsReadOrCharged(DatabaseProvider provider)
+    {
+        var (player, stone) = await SoulStonesAsync(ESkillLevel.GRAND_MASTER_G1, alignment: 20000);
+        player.Random = Rolls(2);
+        var reading = new GrandMasterQuest(new QuestState(), player).UseSoulStoneAsync(stone);
+        player.CurrentQuest!.Answer(0); // the skill: costs 1000, no confirmation
+        player.Player.Alignment = -10;
+
+        player.CurrentQuest!.Answer(0); // "Train"
+        await reading.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        player.Alignment.Should().Be(-10);
+        stone.Count.Should().Be(2);
+        (Trained(player).Level, Trained(player).GrandMasterReads).Should().Be((ESkillLevel.GRAND_MASTER_G1, 0u));
+        player.Dispose();
     }
 
     // G10's success is perfect master (40), which no stone trains any more
