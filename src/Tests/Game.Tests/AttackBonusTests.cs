@@ -20,7 +20,7 @@ namespace Game.Tests;
 
 /// <summary>
 /// F2-03: <see cref="Entity.CalculateAttackBonus"/> against the original's CalcAttBonus (battle.cpp), which the spec
-/// follows in everything (docs/design/sistemas-do-client.md, section 1, Hélder's decision). Every step is <c>attack += attack Ã— bonus / 100</c> on the value so
+/// follows in everything (docs/design/sistemas-do-client.md, section 1, Hélder's decision). Every step is <c>attack += attack × bonus / 100</c> on the value so
 /// far, truncated; the expected values are worked out by hand in each case.
 /// </summary>
 public class AttackBonusTests
@@ -64,7 +64,7 @@ public class AttackBonusTests
             [10], 1000, 1100 },
         { "earth", ERaceFlags.ATTACK_EARTH, [EPoint.ATTACK_BONUS_EARTH], [10], 1000, 1100 },
         { "dark", ERaceFlags.ATTACK_DARK, [EPoint.ATTACK_BONUS_DARK], [10], 1000, 1100 },
-        // 999 Ã— 7 / 100 = 69.93 â†’ 69: 1068; 1068 Ã— 3 / 100 = 32.04 â†’ 32: 1100
+        // 999 × 7 / 100 = 69.93 → 69: 1068; 1068 × 3 / 100 = 32.04 → 32: 1100
         { "truncated per step", ELEC, [EPoint.ATTACK_BONUS_ELEC, EPoint.ATTACK_BONUS_MONSTER], [7, 3], 999, 1100 },
         // no limit in the calculation, as the original: 30 % (above the 20 % of Game:Battle:ElementApplyCap, which only
         // warns at the start about an item_proto) still gives 1000 + 300
@@ -95,7 +95,7 @@ public class AttackBonusTests
         player[EPoint.ATTACK_BONUS_STONE] = 20;
         player[EPoint.ATTACK_BONUS_BOSS] = 50;
 
-        // 1000 â†’ 1100 â†’ 1320; a stone is never a boss here, as the original's IsBoss() && !IsStone()
+        // 1000 → 1100 → 1320; a stone is never a boss here, as the original's IsBoss() && !IsStone()
         player.CalculateAttackBonus(Fighter.Monster(0, stone: true, boss: true), 1000).Should().Be(1320);
         player.CalculateAttackBonus(Fighter.Monster(0, boss: true), 1000).Should().Be(1650);
         player.CalculateAttackBonus(Fighter.Monster(0), 1000).Should().Be(1100);
@@ -115,7 +115,7 @@ public class AttackBonusTests
         victim[EPoint.RESIST_SURA] = 90; // the attacker is a warrior: not this one
         victim[EPoint.RESIST_ELECTRIC] = 50;
 
-        // 1000 â†’ 1100 (human) â†’ 1320 (sura) â†’ 1320 âˆ’ 132 = 1188 (resistance to warriors)
+        // 1000 → 1100 (human) → 1320 (sura) → 1320 − 132 = 1188 (resistance to warriors)
         attacker.CalculateAttackBonus(victim, 1000).Should().Be(1188);
     }
 
@@ -131,7 +131,7 @@ public class AttackBonusTests
         var victim = Fighter.Player(job);
         victim[resist] = 25;
 
-        // 1000 â†’ 1200 â†’ 1200 âˆ’ 300 = 900
+        // 1000 → 1200 → 1200 − 300 = 900
         attacker.CalculateAttackBonus(victim, 1000).Should().Be(900);
     }
 
@@ -143,7 +143,7 @@ public class AttackBonusTests
     }
 
     [Theory]
-    [InlineData(ERaceFlags.ATTACK_FIRE, 850)] // 1000 âˆ’ 1000 Ã— 30 Ã— 50 / 10000 = 850: 0.3 % a point
+    [InlineData(ERaceFlags.ATTACK_FIRE, 850)] // 1000 − 1000 × 30 × 50 / 10000 = 850: 0.3 % a point
     [InlineData(ERaceFlags.ATTACK_ELEC | ERaceFlags.ATTACK_FIRE, 1000)] // lightning first: its resistance is 0
     [InlineData(ERaceFlags.ANIMAL, 1000)] // no element
     public void MonsterAgainstPlayer_ResistancePerElement(ERaceFlags race, int expected)
@@ -165,7 +165,7 @@ public class AttackBonusTests
         var victim = Fighter.Player(EPlayerClass.WARRIOR);
         victim[resist] = 10;
 
-        // 1000 Ã— 30 Ã— 10 / 10000 = 30
+        // 1000 × 30 × 10 / 10000 = 30
         Fighter.Monster(race).CalculateAttackBonus(victim, 1000).Should().Be(970);
     }
 
@@ -240,8 +240,8 @@ public class AttackBonusTests
     }
 
     [Theory]
-    [InlineData(ESkillFlags.WIND, 700)] // 1000 Ã— (100 âˆ’ 30) / 100
-    [InlineData(ESkillFlags.WIND | ESkillFlags.FIRE, 350)] // 700 Ã— (100 âˆ’ 50) / 100
+    [InlineData(ESkillFlags.WIND, 700)] // 1000 × (100 − 30) / 100
+    [InlineData(ESkillFlags.WIND | ESkillFlags.FIRE, 350)] // 700 × (100 − 50) / 100
     [InlineData(ESkillFlags.ELEC, 900)]
     [InlineData(ESkillFlags.ATTACK, 1000)]
     public void Skill_AgainstMonster_LosesItsResistance(ESkillFlags flags, int expected)

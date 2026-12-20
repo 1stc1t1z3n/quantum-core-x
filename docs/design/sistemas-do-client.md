@@ -265,7 +265,7 @@ arredondado a meio e, se o original era positivo, nunca abaixo de 1):
 - Cada bónus guardado na sash × absorção %.
 - Os applies do proto da própria sash não contam.
 
-**Limpeza.** Um item de uso do subtipo "detachment" com VALUE0 = 7 (no Ulthar, vnum 25100), usado
+**Limpeza.** Um item de uso do subtipo "detachment" com VALUE0 = 7 (no Ulthar, vnum 85009, subtipo `USE_DETACHMENT`), usado
 sobre a sash, apaga os 7 bónus e o item absorvido; gasta 1 pergaminho. A absorção % mantém-se.
 
 **Bloqueios.** Com a janela aberta não se mexe em itens (sem troca, loja, armazém), não se abre a
