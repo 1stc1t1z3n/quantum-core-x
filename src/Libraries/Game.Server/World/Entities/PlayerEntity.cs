@@ -1334,7 +1334,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>
     /// Takes <paramref name="count"/> (less than the stack) from a stack: the database first, so a refused write
-    /// throws with the stack as it was; the cache follows the stored row.
+    /// throws with the stack as it was. Called inside a write unit (the sale), where the save does not wait for the
+    /// commit: the cache entry is removed, not written, so a refused unit (dead letter) cannot leave the smaller
+    /// stack in the cache for the next login while the database has the whole one.
     /// </summary>
     internal async Task TakeFromStackAsync(ItemInstance item, byte count)
     {
@@ -1351,7 +1353,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         this.SendItem(item);
-        await item.CacheAsync(_cacheManager);
+        await ForgetCachedItemAsync(item);
+    }
+
+    /// <summary>
+    /// Inside a write unit the save does not wait for the commit, and a refused or discarded unit (dead letter)
+    /// never touches the cache: so code in a unit removes the item's cache entry instead of writing it. A miss reads
+    /// the database; the queue caches the row after the commit.
+    /// </summary>
+    internal async Task ForgetCachedItemAsync(ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        await _cacheManager.Server.DelAsync("item:" + item.Id);
     }
 
     public async Task PickupAsync(IGroundItem groundItem)

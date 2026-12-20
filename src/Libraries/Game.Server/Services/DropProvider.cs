@@ -328,7 +328,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         if (doubleChance > 0 && Roll(1, 100) <= doubleChance)
             multiplier *= 2;
 
-        var drops = new List<GoldDrop>();
+        var drops = new List<GoldDrop>(35); // at most 35 piles (a boss)
 
         void Add(long amount, int offsetX, int offsetY)
         {

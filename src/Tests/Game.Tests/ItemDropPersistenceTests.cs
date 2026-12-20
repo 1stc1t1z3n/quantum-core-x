@@ -441,6 +441,81 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await DbGoldAsync()).Should().Be(1078);
     }
 
+    // Review of #81: a partial sale the database refuses (dead letter) loses nothing: the row keeps the whole stack,
+    // no gold, the player is disconnected and the cache does not hold the smaller stack for the next login.
+    [Fact]
+    public async Task ShopSellPartOfAStack_DatabaseFails_KeepsTheStackAndGold()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
+        var item = await GiveStackAsync(10);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+        await FailOnAsync(FAIL_UPDATE);
+
+        await shop.SellAsync(_player, (byte)item.Position, 4);
+
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(10);
+        (await DbGoldAsync()).Should().Be(100);
+        Queue.DeadLettered.Should().Be(1);
+        _connection.Received().Close();
+        (await _serverCache.ExistsAsync("item:" + item.Id)).Should().Be(0, "the next login reads the database");
+    }
+
+    // Review of #81: the same partial sale when the player was dead-lettered before, so the queue discards it
+    // without touching the cache. Before, the smaller stack stayed cached and the next login loaded it (4 lost).
+    [Fact]
+    public async Task ShopSellPartOfAStack_Discarded_NextLoginHasTheWholeStack()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
+        var item = await GiveStackAsync(10);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+        await FailOnAsync(FAIL_INSERT);
+        await shop.BuyAsync(_player, 0, 1); // refused: the player is dead-lettered
+        await Queue.FlushAsync();
+        Queue.DeadLettered.Should().Be(1);
+        await StopFailingAsync();
+
+        await shop.SellAsync(_player, (byte)item.Position, 4); // discarded
+        await Queue.FlushAsync();
+        await _player.OnDespawnAsync();
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.LoadAsync();
+
+        again.Inventory.Items.Should().ContainSingle(x => x.Id == item.Id).Which.Count.Should().Be(10);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(10);
+        (await DbGoldAsync()).Should().Be(100);
+    }
+
+    // Review of #81: inside the shop's write unit nothing is cached ahead of the commit. Here the player is
+    // dead-lettered first, so the purchase is discarded: before, its item stayed in the cache with no row.
+    [Fact]
+    public async Task ShopBuy_Discarded_LeavesNoItemInTheCache()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        (await DbGoldAsync()).Should().Be(1000);
+        await FailOnAsync(FAIL_INSERT);
+        await shop.BuyAsync(_player, 0, 1);
+        await Queue.FlushAsync();
+        Queue.DeadLettered.Should().Be(1);
+        await StopFailingAsync();
+
+        await shop.BuyAsync(_player, 0, 1); // discarded: the player is dead-lettered
+        await Queue.FlushAsync();
+
+        (await RowsAsync()).Should().BeEmpty();
+        foreach (var item in _player.Inventory.Items)
+        {
+            (await _serverCache.ExistsAsync("item:" + item.Id)).Should().Be(0);
+        }
+    }
+
     // Rule 3: a sale that would take the player to the original's GOLD_MAX (2,000,000,000) is refused.
     [Fact]
     public async Task ShopSell_AtTheGoldLimit_IsRefused()

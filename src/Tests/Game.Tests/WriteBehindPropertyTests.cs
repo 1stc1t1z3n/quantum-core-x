@@ -100,7 +100,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     // Operations; indexes are taken modulo what there is, so a shrunk sequence stays valid
     private abstract record Op;
     private sealed record Buy(byte Position) : Op;
-    private sealed record Sell(int Index) : Op;
+    private sealed record Sell(int Index, byte Count) : Op;
     private sealed record Drop(int Index, byte Count) : Op;
     private sealed record DropGold(uint Amount) : Op;
     private sealed record Pickup(int Index) : Op;
@@ -112,7 +112,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
     private static Gen<Op> GameOp => Gen.Frequency<Op>(
         (4, Gen.Byte[0, 1].Select(x => (Op)new Buy(x))),
-        (3, Gen.Int[0, 30].Select(x => (Op)new Sell(x))),
+        (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
         (4, Gen.Int[0, 30].Select(x => (Op)new Pickup(x))),
@@ -264,7 +264,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 await world.Shop.BuyAsync(session, buy.Position, 1);
                 break;
             case Sell sell when Item(sell.Index) is { } item:
-                await world.Shop.SellAsync(session, (byte)item.Position);
+                await world.Shop.SellAsync(session, (byte)item.Position, sell.Count);
                 break;
             case Drop drop when Item(drop.Index) is { } item:
                 await session.DropItemAsync(item, drop.Count);

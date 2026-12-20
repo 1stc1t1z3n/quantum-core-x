@@ -178,6 +178,7 @@ public class Shop : IShop
                 p.AddPoint(EPoint.GOLD, -(int)item.Price);
                 p.SendPoints();
                 p.SendItem(playerItem);
+                await p.ForgetCachedItemAsync(playerItem); // PlaceItemAsync cached it ahead of the commit
             }
         }
 
