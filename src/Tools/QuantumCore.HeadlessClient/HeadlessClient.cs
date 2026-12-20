@@ -50,10 +50,15 @@ public sealed class HeadlessClient : IAsyncDisposable
     private PacketConnection? _game;
     private int _syncs;
     private TimeSpan? _lastAttack;
+    private bool _attackUnconfirmed; // a hit sent without a reply (SendAsync): SyncAsync confirms it
 
     /// <summary>
     /// Least time between two <see cref="Attack"/> packets, as a player at a combo's pace: the server refuses hits
     /// faster than its limit (S2-04, 294 ms bare-handed at the default attack speed). Zero sends them at once.
+    /// Counted from when the bot knows the server ran the last hit (its <see cref="DamageInfo"/>, or a
+    /// <see cref="SyncAsync"/>), not from when it sent it: the server times each hit when the tick runs it, and a
+    /// hit that waited longer for the tick than the next one left less than this between them (the first hit of a
+    /// process, while it compiles the combat code: 285 ms of 400, 1 run in 30).
     /// </summary>
     public TimeSpan AttackInterval { get; set; } = TimeSpan.FromMilliseconds(400);
 
@@ -93,9 +98,12 @@ public sealed class HeadlessClient : IAsyncDisposable
     /// <param name="username">Test account</param>
     /// <param name="password">Test account password (never logged)</param>
     /// <param name="timeout">Timeout for each step; defaults to <see cref="DefaultTimeout"/></param>
+    /// <param name="clientVersion">Sent before the login, as a client of ours does (S2-26); null logs in as an
+    /// original client, which sends none</param>
     /// <param name="cancellationToken"></param>
     public static async Task<HeadlessClient> ConnectAsync(IPEndPoint auth, IPEndPoint? game, string username,
-        string password, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        string password, TimeSpan? timeout = null, System.Version? clientVersion = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(auth);
         ArgumentNullException.ThrowIfNull(username);
@@ -104,7 +112,7 @@ public sealed class HeadlessClient : IAsyncDisposable
         try
         {
             await client.LoginAsync(auth, game ?? new IPEndPoint(auth.Address, DefaultGamePort), password,
-                cancellationToken);
+                clientVersion, cancellationToken);
             return client;
         }
         catch
@@ -115,7 +123,7 @@ public sealed class HeadlessClient : IAsyncDisposable
     }
 
     private async Task LoginAsync(IPEndPoint authEndpoint, IPEndPoint gameEndpoint, string password,
-        CancellationToken cancellationToken)
+        System.Version? clientVersion, CancellationToken cancellationToken)
     {
         // The client sends a 128-bit XTEA key with the login. Our server reads and ignores it: no traffic is
         // encrypted (see the PR of S0-04), so the key only fills the field like the real client does.
@@ -126,13 +134,26 @@ public sealed class HeadlessClient : IAsyncDisposable
         await using (var auth = await ConnectAsync("auth", authEndpoint, MODE_AUTH, cancellationToken))
         {
             await auth.WaitForAsync<GcPhase>(p => p.Phase == EPhase.AUTH, _timeout, cancellationToken);
+            if (clientVersion is not null)
+            {
+                await auth.SendAsync(new ClientVersion
+                {
+                    Major = (ushort)clientVersion.Major, Minor = (ushort)clientVersion.Minor,
+                    Patch = (ushort)Math.Max(0, clientVersion.Build)
+                }, cancellationToken);
+            }
+
             await auth.SendAsync(new LoginRequest { Username = Username, Password = password, EncryptKey = xteaKey },
                 cancellationToken);
             var reply = await auth.WaitForAsync<object>(p => p is LoginSuccess or LoginFailed,
                 _timeout, cancellationToken);
             if (reply is LoginFailed failed)
             {
-                throw new InvalidOperationException($"Login of {Username} failed: {failed.Status}");
+                // S2-26: the server sends the least version it takes before the LoginFailed, on the same connection
+                var min = PacketLog.Where(e => e is { Sent: false, Connection: "auth" })
+                    .Select(e => e.Packet).OfType<MinClientVersion>().LastOrDefault();
+                var needs = min is null ? "" : $" (the server needs version {min.Major}.{min.Minor}.{min.Patch})";
+                throw new InvalidOperationException($"Login of {Username} failed: {failed.Status}{needs}");
             }
 
             token = ((LoginSuccess)reply).Key;
@@ -218,7 +239,10 @@ public sealed class HeadlessClient : IAsyncDisposable
     {
         await PaceAttackAsync(cancellationToken);
         await Game.SendAsync(new Attack { Vid = vid, Time = (uint)_clock.ElapsedMilliseconds }, cancellationToken);
-        return await Game.WaitForAsync<DamageInfo>(d => d.Vid == vid, _timeout, cancellationToken);
+        var damage = await Game.WaitForAsync<DamageInfo>(d => d.Vid == vid, _timeout, cancellationToken);
+        _lastAttack = _clock.Elapsed; // the server ran it, and the hits sent before it, before this
+        _attackUnconfirmed = false;
+        return damage;
     }
 
     private async Task PaceAttackAsync(CancellationToken cancellationToken)
@@ -246,13 +270,23 @@ public sealed class HeadlessClient : IAsyncDisposable
         await ChatAsync(line, cancellationToken);
         await Game.WaitForAsync<ChatOutcoming>(m => m.Message.EndsWith(": " + line, StringComparison.Ordinal),
             _timeout, cancellationToken);
+        if (_attackUnconfirmed)
+        {
+            _attackUnconfirmed = false;
+            _lastAttack = _clock.Elapsed; // the server ran the hits sent before the line
+        }
     }
 
     /// <summary>Sends any client packet on the game connection; a normal hit (<see cref="Attack"/>) at <see cref="AttackInterval"/></summary>
     public async Task SendAsync<T>(T packet, CancellationToken cancellationToken = default)
         where T : IPacketSerializable
     {
-        if (packet is Attack { SkillMotion: 0 }) await PaceAttackAsync(cancellationToken); // the server paces only these
+        if (packet is Attack { SkillMotion: 0 })
+        {
+            await PaceAttackAsync(cancellationToken); // the server paces only these
+            _attackUnconfirmed = true;
+        }
+
         await Game.SendAsync(packet, cancellationToken);
     }
 
