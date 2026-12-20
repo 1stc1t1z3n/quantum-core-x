@@ -54,7 +54,6 @@ public class GuildManager : IGuildManager
     public async Task<GuildData?> GetGuildForPlayerAsync(uint playerId, CancellationToken token = default)
     {
         return await _db.Guilds
-            .AsSplitQuery()
             .Where(x => x.Members.Any(m => m.PlayerId == playerId))
             .SelectData()
             .FirstOrDefaultAsync(token);
