@@ -99,7 +99,10 @@ public sealed class TestServer : IAsyncLifetime
             await SingleHost.MigrateAsync(_host.Services, cts.Token);
             try
             {
+                // auth binds its port inside StartAsync; the game port only opens in GameServer.ExecuteAsync,
+                // after the world is loaded, so a taken game port shows up while waiting for it
                 await _host.StartAsync(cts.Token);
+                await WaitForGameListeningAsync(cts.Token);
                 break;
             }
             catch (SocketException e) when (e.SocketErrorCode == SocketError.AddressAlreadyInUse && attempt < 3)
@@ -117,10 +120,14 @@ public sealed class TestServer : IAsyncLifetime
             }
         }
 
-        // The game port accepts sockets before the world is loaded, but only puts connections into the
-        // login phase from this log line on (GameServer.ExecuteAsync). If ExecuteAsync fails first, show why.
-        var gameServer = (BackgroundService)_host.Services.GetRequiredService<IGameServer>();
-        var listening = _logs.WaitForGameListeningAsync(cts.Token);
+        StartupTime = stopwatch.Elapsed;
+    }
+
+    /// <summary>Until the game server logs that it listens; if ExecuteAsync fails first, rethrows why</summary>
+    private async Task WaitForGameListeningAsync(CancellationToken cancellationToken)
+    {
+        var gameServer = (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
+        var listening = _logs.WaitForGameListeningAsync(cancellationToken);
         var first = await Task.WhenAny(listening, gameServer.ExecuteTask ?? listening);
         if (first != listening)
         {
@@ -131,7 +138,6 @@ public sealed class TestServer : IAsyncLifetime
         }
 
         await listening;
-        StartupTime = stopwatch.Elapsed;
     }
 
     private IHost BuildHost(ushort authPort, ushort gamePort)
@@ -323,7 +329,8 @@ public sealed class TestServer : IAsyncLifetime
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
-                if (category == typeof(GameServer).FullName && message == "Start listening for connections...")
+                if (category == typeof(GameServer).FullName &&
+                    message.StartsWith("Start listening for connections", StringComparison.Ordinal))
                 {
                     provider._gameListening.TrySetResult();
                 }
