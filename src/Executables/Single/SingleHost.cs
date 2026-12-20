@@ -70,14 +70,16 @@ public static class SingleHost
     }
 
     /// <summary>Creates or updates the SQLite database of both servers</summary>
-    public static async Task MigrateAsync(IServiceProvider services)
+    public static async Task MigrateAsync(IServiceProvider services, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(services);
         using var serviceScope = services.CreateScope();
         var gameDb = serviceScope.ServiceProvider.GetRequiredService<GameDbContext>();
         var accountDb = serviceScope.ServiceProvider.GetRequiredService<AuthDbContext>();
-        await gameDb.Database.MigrateAsync();
-        await gameDb.RevokeSeedOperatorOutsideDevelopmentAsync();
-        await accountDb.Database.MigrateAsync();
+        await gameDb.Database.MigrateAsync(cancellationToken);
+        await gameDb.RevokeSeedOperatorOutsideDevelopmentAsync(cancellationToken);
+        await accountDb.Database.MigrateAsync(cancellationToken);
+        await accountDb.LockSeedAccountOutsideDevelopmentAsync(
+            serviceScope.ServiceProvider.GetRequiredService<IHostEnvironment>(), cancellationToken);
     }
 }

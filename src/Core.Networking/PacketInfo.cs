@@ -15,13 +15,17 @@ public readonly record struct PacketInfo
     public Type PacketType { get; }
     public Type? PacketHandlerType { get; }
 
-    public PacketInfo(Type packetType, Type? packetHandlerType = null)
+    /// <summary>Other handlers of this packet that <see cref="PacketHandlerType"/> replaced (a plugin), in order</summary>
+    public IReadOnlyList<Type> ReplacedHandlerTypes { get; }
+
+    public PacketInfo(Type packetType, Type? packetHandlerType = null, IReadOnlyList<Type>? replacedHandlerTypes = null)
     {
         ArgumentNullException.ThrowIfNull(packetType);
         if (!packetType.IsAssignableTo(typeof(IPacketSerializable)))
             throw new ArgumentException($"Type must implement {nameof(IPacketSerializable)}", nameof(packetType));
         PacketType = packetType;
         PacketHandlerType = packetHandlerType;
+        ReplacedHandlerTypes = replacedHandlerTypes ?? [];
         HasStaticSize = (bool)packetType.GetProperty(nameof(IPacketSerializable.HasStaticSize))!.GetValue(null)!;
         HasSequence = (bool)packetType.GetProperty(nameof(IPacketSerializable.HasSequence))!.GetValue(null)!;
 

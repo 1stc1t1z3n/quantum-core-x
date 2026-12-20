@@ -436,7 +436,7 @@ public class PlayerSkills : IPlayerSkills
 
         if (!_player.Player.SkillGroup.IsDefined()) return false;
 
-        return (int)proto.Type - 1 == (byte)_player.Player.PlayerClass;
+        return (int)proto.Type - 1 == JobIndex;
     }
 
     private ESkillLevel GetSkillLevel(ESkill skillId)
@@ -459,7 +459,7 @@ public class PlayerSkills : IPlayerSkills
         {
             for (var i = 0; i < SKILL_COUNT; i++)
             {
-                if (SkillList[(int)_player.Player.PlayerClass, (byte)skillGroup - 1, i] == skillId)
+                if (SkillList[JobIndex, (byte)skillGroup - 1, i] == skillId)
                 {
                     return true;
                 }
@@ -797,6 +797,9 @@ public class PlayerSkills : IPlayerSkills
     /// A new character has no skill group yet (UNKNOWN = 0, which IsDefined() accepts), and SkillList is
     /// indexed with SkillGroup - 1
     /// </summary>
+    /// <summary>The job without gender (0..3): what <see cref="SkillList"/> and skill types are indexed by.</summary>
+    private int JobIndex => (int)_player.Player.PlayerClass.GetClass();
+
     private bool HasSkillGroup => _player.Player.SkillGroup is ESkillGroup.BRANCH_A or ESkillGroup.BRANCH_B;
 
     private void AssignDefaultActiveSkills()
@@ -805,7 +808,7 @@ public class PlayerSkills : IPlayerSkills
 
         for (var i = 0; i < SKILL_COUNT; i++)
         {
-            var skill = SkillList[(int)_player.Player.PlayerClass.GetClass(), (byte)_player.Player.SkillGroup - 1, i];
+            var skill = SkillList[JobIndex, (byte)_player.Player.SkillGroup - 1, i];
             if (skill == 0) continue;
 
             _skills[skill] = new Skill
