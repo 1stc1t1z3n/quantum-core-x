@@ -24,7 +24,8 @@ public class ProtocolPacketsTests
     {
         ProtocolPackets.Auth(EDirection.INCOMING).Concat(ProtocolPackets.Auth(EDirection.OUTGOING)).Distinct()
             .Should().BeEquivalentTo([
-                typeof(LoginRequest), typeof(LoginSuccess), typeof(LoginFailed), typeof(GcHandshake), typeof(GcPhase)
+                typeof(LoginRequest), typeof(LoginSuccess), typeof(LoginFailed), typeof(GcHandshake), typeof(GcPhase),
+                typeof(ClientVersion), typeof(MinClientVersion)
             ]);
     }
 
