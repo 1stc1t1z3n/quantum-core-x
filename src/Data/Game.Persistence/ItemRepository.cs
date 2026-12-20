@@ -22,12 +22,12 @@ public class ItemRepository : IItemRepository
         _writeBehind = writeBehind;
     }
 
-    public async Task<IEnumerable<Guid>> GetItemIdsForPlayerAsync(uint playerId, WindowType window)
+    public async Task<IReadOnlyList<ItemInstance>> GetItemsForPlayerAsync(uint playerId, WindowType window)
     {
         await _writeBehind.FlushAsync();
         return await _db.Items
             .Where(x => x.PlayerId == playerId && x.Window == (byte)window)
-            .Select(x => x.Id)
+            .SelectInstance()
             .ToArrayAsync();
     }
 

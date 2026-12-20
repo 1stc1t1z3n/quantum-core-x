@@ -180,25 +180,6 @@ public static class ItemExtensions
 
             return item;
         }
-
-        /// <summary>
-        /// The items of a player's window: which ones from the database (the source of truth), each from its cache
-        /// entry if it has one. There is no cached list of ids: login rebuilt it from the database every time, so it
-        /// was only written (S1-79).
-        /// </summary>
-        public async IAsyncEnumerable<ItemInstance> GetItemsAsync(ICacheManager cacheManager, uint player,
-            WindowType window)
-        {
-            ArgumentNullException.ThrowIfNull(cacheManager);
-            foreach (var id in await repository.GetItemIdsForPlayerAsync(player, window))
-            {
-                var item = await GetItemAsync(repository, cacheManager, id);
-                if (item is not null)
-                {
-                    yield return item;
-                }
-            }
-        }
     }
 
     extension(ItemInstance item)

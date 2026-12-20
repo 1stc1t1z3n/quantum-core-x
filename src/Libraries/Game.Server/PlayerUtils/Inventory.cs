@@ -200,7 +200,8 @@ public class Inventory : IInventory
         _items.Clear();
 
         var pageSize = _width * _height;
-        await foreach (var item in _itemRepository.GetItemsAsync(_cacheManager, Owner, Window))
+        // one query for the database rows, never item:{id}: an entry left behind by a crash would win over them
+        foreach (var item in await _itemRepository.GetItemsForPlayerAsync(Owner, Window))
         {
             // Calculate page
             var page = item.Position / pageSize;
