@@ -154,7 +154,7 @@ public class TickAllocationTests
     }
 
     /// <summary>The protos from a dictionary: a substitute would allocate on every call</summary>
-    private sealed class Protos(params ItemData[] protos) : IItemManager
+    internal sealed class Protos(params ItemData[] protos) : IItemManager
     {
         private readonly Dictionary<uint, ItemData> _byId = protos.ToDictionary(p => p.Id);
         public ItemData? GetItem(uint id) => _byId.GetValueOrDefault(id);

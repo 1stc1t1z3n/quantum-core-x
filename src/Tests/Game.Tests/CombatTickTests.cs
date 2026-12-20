@@ -21,7 +21,8 @@ public class CombatTickTests
     [Fact]
     public void AttacksFromManyConnections_LoseNoDamage()
     {
-        using var world = new TickWorld(mobs: 1, players: PLAYERS);
+        // the hits come with no game time between them: no pace check (S2-04)
+        using var world = new TickWorld(mobs: 1, players: PLAYERS, unpacedAttacks: true);
         var mob = world.AnyMonster;
         mob.Health = 1_000_000_000;
         NextTo(mob, world.Players[0]); // within reach of every player (S2-04): they all stand at the same spot
