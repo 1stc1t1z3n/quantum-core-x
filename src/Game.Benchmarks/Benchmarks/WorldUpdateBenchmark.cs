@@ -2,9 +2,12 @@
 using BenchmarkDotNet.Attributes;
 using Core.Persistence.Extensions;
 using Game.Caching.Extensions;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -20,6 +23,7 @@ using QuantumCore.Caching.Extensions;
 using QuantumCore.Extensions;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
@@ -28,7 +32,7 @@ using QuantumCore.Core.Event;
 namespace Game.Benchmarks.Benchmarks;
 
 [MemoryDiagnoser]
-[MediumRunJob]
+// no job attribute: the command line picks it (--job short), otherwise BenchmarkDotNet's default job
 #pragma warning disable CA1063 // implement IDisposable correctly - not requried here
 public class WorldUpdateBenchmark : IDisposable
 {
@@ -41,12 +45,17 @@ public class WorldUpdateBenchmark : IDisposable
     private ServerClock _clock = null!;
     private GameServer _server = null!;
     private static readonly string[] returnThis = ["maps:test_map"];
+    private readonly string _dbFile = Path.Combine(Path.GetTempPath(), $"qc-bench-{Guid.NewGuid():N}.db");
 
     [GlobalSetup]
     public void GlobalSetup()
     {
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>())
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // the players' periodic save goes through the write-behind queue, off the tick
+                { "Database:Provider", "sqlite" }, { "Database:ConnectionString", $"Data Source={_dbFile}" },
+            })
             .Build();
         var services = new ServiceCollection()
             .AddLogging()
@@ -118,7 +127,20 @@ public class WorldUpdateBenchmark : IDisposable
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .AddSingleton<EventSystem>()
+            .AddSingleton<IFileProvider>(new NullFileProvider()) // no game data: ItemManager & co. find no files
+            .AddSingleton(Substitute.For<IHostEnvironment>())
+            .AddSingleton(provider =>
+            {
+                var server = Substitute.For<IServerBase>(); // the maps take their clock from it
+                server.Clock.Returns(provider.GetRequiredService<ServerClock>());
+                return server;
+            })
             .BuildServiceProvider();
+        using (var scope = services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<GameDbContext>().Database.EnsureCreated();
+        }
+
         _clock = services.GetRequiredService<ServerClock>();
         _world = ActivatorUtilities.CreateInstance<World>(services);
         _server = ActivatorUtilities
@@ -163,5 +185,10 @@ public class WorldUpdateBenchmark : IDisposable
         return new TickContext(_clock, delta, now);
     }
 
-    public void Dispose() => _server.Dispose();
+    public void Dispose()
+    {
+        _server.Dispose();
+        SqliteConnection.ClearAllPools();
+        File.Delete(_dbFile);
+    }
 }
