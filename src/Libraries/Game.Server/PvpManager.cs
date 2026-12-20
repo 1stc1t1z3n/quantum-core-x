@@ -134,12 +134,12 @@ public sealed class PvpManager
 
     /// <summary>
     /// A player died. Killed by the duel partner during a fight: the partner wins, the duel waits for the
-    /// loser's revenge (/pvp again).
+    /// loser's revenge (/pvp again). True for a death in a duel, like CPVPManager::Dead (no murder, no alignment).
     /// </summary>
-    public void Died(IPlayerEntity victim, IPlayerEntity? killer)
+    public bool Died(IPlayerEntity victim, IPlayerEntity? killer)
     {
         ArgumentNullException.ThrowIfNull(victim);
-        if (killer is null) return;
+        if (killer is null) return false;
 
         Duel duel;
         (byte, bool) state;
@@ -147,7 +147,7 @@ public sealed class PvpManager
         {
             if (!_duels.TryGetValue(Key(victim.Player.Id, killer.Player.Id), out var found) || !found.IsFight)
             {
-                return;
+                return false;
             }
 
             duel = found;
@@ -159,6 +159,7 @@ public sealed class PvpManager
         }
 
         Broadcast(duel, state);
+        return true;
     }
 
     /// <summary>

@@ -75,6 +75,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
     public const uint StatReset = 70014;
 
+    /// <summary>Purple Potion (L), USE_ABILITY_UP: movement speed +40 for 600 s, not in the seed either</summary>
+    public const uint SpeedPotion = 27105;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -248,6 +251,7 @@ public sealed class TestServer : IAsyncLifetime
         {
             // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
             opts.Chat.FloodLinesPerWindow = 10_000;
+            opts.Chat.WhispersPerBurst = 10_000;
             GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
@@ -309,6 +313,12 @@ public sealed class TestServer : IAsyncLifetime
             Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
         };
 
+        private static readonly ItemData SpeedPotionProto = new()
+        {
+            Id = SpeedPotion, Name = "Purple Potion(L)", Size = 1, Type = (byte)EItemType.USE, Subtype = 7,
+            Values = [(int)EApplyType.MOV_SPEED, 600, 40, 0, 0, 0],
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -320,6 +330,7 @@ public sealed class TestServer : IAsyncLifetime
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
+            SpeedPotion => SpeedPotionProto,
             _ => items.GetItem(id),
         };
 

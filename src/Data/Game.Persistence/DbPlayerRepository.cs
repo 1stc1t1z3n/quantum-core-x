@@ -73,6 +73,7 @@ public class DbPlayerRepository : IDbPlayerRepository
             AvailableSkillPoints = player.AvailableSkillPoints,
             RandomHp = player.RandomHp,
             RandomSp = player.RandomSp,
+            Alignment = player.Alignment,
             StatResetCount = player.StatResetCount,
             Empire = player.Empire,
             CreatedAt = DateTime.UtcNow,
@@ -150,6 +151,7 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.AvailableSkillPoints = data.AvailableSkillPoints;
         entity.RandomHp = data.RandomHp;
         entity.RandomSp = data.RandomSp;
+        entity.Alignment = data.Alignment;
         entity.StatResetCount = data.StatResetCount;
     }
 

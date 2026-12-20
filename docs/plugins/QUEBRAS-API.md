@@ -38,6 +38,13 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## #177: alinhamento (rank)
+
+- Membros novos no `IPlayerEntity`: `Alignment` (`int`, o valor interno, entre −200000 e 200000) e
+  `AddAlignment(int amount)`. Quem implementa a interface tem de os acrescentar.
+- Propriedade nova `PlayerData.Alignment` (`int`).
+- Extensão nova `PlayerExtensions.ShownAlignment()`, que devolve o valor que o client vê (um décimo do interno).
+
 ## #169 (S1-10): expiração do convite de grupo
 
 - O `TryAddPendingInvite` ganhou o `out long invite`, que identifica o convite. O `IPartyManager` ganhou o
