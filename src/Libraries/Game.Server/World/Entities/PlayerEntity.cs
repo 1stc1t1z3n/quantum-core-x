@@ -3276,6 +3276,37 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _writeBehind?.SaveAffects(Player.Id, affects);
     }
 
+    /// <summary>
+    /// The original's chat block (AFFECT_BLOCK_CHAT, a GM's punishment): true while it lasts, after telling the
+    /// player, as the original's Chat (SendBlockChatInfo, with the time left) and Whisper (only that it is blocked)
+    /// </summary>
+    internal bool IsChatBlocked(bool withTimeLeft)
+    {
+        var block = _activeAffects.Find(a => a.Type == AFFECT_BLOCK_CHAT);
+        if (block is null) return false;
+
+        var left = !withTimeLeft || block.Duration <= 0 ? 0
+            : _events.Remaining(block.ExpiryEventId) is { } time ? (int)Math.Ceiling(time.TotalSeconds) : 0;
+        this.SendChatInfo(ChatBlockMessage(left));
+        return true;
+    }
+
+    /// <summary>The original's SendBlockChatInfo, with its PT texts (locale_string_PT)</summary>
+    internal static string ChatBlockMessage(int seconds)
+    {
+        if (seconds <= 0) return "O teu Chat está bloqueado.";
+
+        int hours = seconds / 3600, minutes = seconds % 3600 / 60;
+        seconds %= 60;
+        return (hours, minutes) switch
+        {
+            (> 0, > 0) => $"Faltam {hours} horas, {minutes} minutos e {seconds} segundos para o bloqueio de chat passar.",
+            (> 0, _) => $"Faltam {hours} horas e {seconds} segundos para o teu bloqueio de chat passar.",
+            (_, > 0) => $"Faltam {minutes} minutos e {seconds} segundos para o teu bloqueio de chat passar.",
+            _ => $"Faltam {seconds} segundos para o bloqueio do chat acabar.",
+        };
+    }
+
     /// <summary>The original's FindAffect: an affect of this type, on <paramref name="applyOn"/> if given</summary>
     internal bool HasAffect(uint type, EApplyType? applyOn = null) =>
         _activeAffects.Exists(a => a.Type == type && (applyOn is null || a.ApplyOn == applyOn));
