@@ -3,10 +3,12 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Core.Packets;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using Xunit;
 using Client = QuantumCore.HeadlessClient.HeadlessClient;
@@ -179,6 +181,64 @@ public sealed class FloodLimitTests
         Whispers(listener).Should().BeLessThanOrEqualTo(2 * chat.WhispersPerBurst);
         server.Logs.Should().Contain(m => m.Contains("Closing the connection of Murmura: whisper flood"));
         server.Logs.Should().NotContain(m => m.Contains("chat flood"));
+    }
+
+    /// <summary>
+    /// The original's chat block (AFFECT_BLOCK_CHAT): no line, shout or whisper goes out, each refused with the
+    /// original's message; the blocked whispers do not count on the PMCounter
+    /// </summary>
+    [Fact]
+    public async Task ChatBlock_RefusesLinesShoutsAndWhispers_WithTheOriginalsMessagesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer
+        {
+            GameSettings = opts => opts.Chat.WhispersPerBurst = new ChatOptions().WhispersPerBurst,
+        };
+        await server.InitializeAsync();
+        var (bot, _) = await server.EnterGameAsync("calar", "Calado", ct);
+        await using var __ = bot;
+        var (listener, _) = await server.EnterGameAsync("ouvir2", "Ouve", ct);
+        await using var ___ = listener;
+        var player = (PlayerEntity)server.Player("Calado");
+        player.Player.Level = 15;
+        await server.OnTheTickAsync(() => player.AddAffect(PlayerEntity.AFFECT_BLOCK_CHAT, EApplyType.NONE, 0, 0,
+            600, 0, evenIfZero: true));
+        var whisper = new WhisperIncoming { NameTo = "Ouve", Message = "psst" };
+
+        // 600 s: "Faltam 10 minutos e 0 segundos" or a second less, as the original's SendBlockChatInfo
+        Task TimeLeftAsync() => bot.WaitForAsync<ChatOutcoming>(m => m.MessageType == ChatMessageType.INFO &&
+            (m.Message.StartsWith("Faltam 10 minutos e 0 ", StringComparison.Ordinal) ||
+             m.Message.StartsWith("Faltam 9 minutos e 59 ", StringComparison.Ordinal)) &&
+            m.Message.EndsWith("segundos para o teu bloqueio de chat passar.", StringComparison.Ordinal),
+            Client.DefaultTimeout, ct);
+
+        await bot.ChatAsync("olá", ct);
+        await TimeLeftAsync();
+        await ShoutAsync(bot, ct);
+        await TimeLeftAsync();
+        for (var i = 0; i < 10; i++) await bot.SendAsync(whisper, ct);
+        for (var i = 0; i < 10; i++)
+        {
+            await bot.WaitForAsync<ChatOutcoming>(m => m.MessageType == ChatMessageType.INFO &&
+                                                       m.Message == "O teu Chat está bloqueado.", Client.DefaultTimeout,
+                ct);
+        }
+
+        await listener.SyncAsync(ct);
+        Whispers(listener).Should().Be(0);
+        Received(listener, ChatMessageType.NORMAL, "Calado:").Should().Be(0);
+        Received(listener, ChatMessageType.SHOUT, "Calado:").Should().Be(0);
+
+        await server.OnTheTickAsync(() => player.RemoveAffects(PlayerEntity.AFFECT_BLOCK_CHAT));
+        for (var i = 0; i < new ChatOptions().WhispersPerBurst; i++) await bot.SendAsync(whisper, ct);
+        // the blocked ones did not count: the 4 of a burst go out (the bots' sync lines look alike, so no sync here)
+        for (var i = 0; i < new ChatOptions().WhispersPerBurst; i++)
+        {
+            await listener.WaitForAsync<WhisperOutcoming>(w => w.Type == WhisperType.CHAT, Client.DefaultTimeout, ct);
+        }
+
+        server.Logs.Should().NotContain(m => m.Contains("whisper flood"));
     }
 
     private static int Whispers(Client bot) =>
