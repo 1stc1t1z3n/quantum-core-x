@@ -25,14 +25,16 @@ public class PacketManager : IPacketManager
             var (header, subHeader) = GetHeaders(packetType);
 
             // last or default so it can be overriden via plugins - last one is chosen
-            var packetHandlerType = packetHandlerTypes?
-                .LastOrDefault(x =>
+            var candidates = packetHandlerTypes?
+                .Where(x =>
                     x is { IsAbstract: false, IsInterface: false } &&
                     x
                         .GetInterfaces()
                         .Any(i => i.IsGenericType && i.GenericTypeArguments.First() == packetType)
-                );
-            var info = new PacketInfo(packetType, packetHandlerType);
+                )
+                .ToArray() ?? [];
+            var packetHandlerType = candidates.LastOrDefault();
+            var info = new PacketInfo(packetType, packetHandlerType, candidates.Length > 1 ? candidates[..^1] : null);
             infos.Add((header, subHeader), info);
             infosByType.Add(packetType, info);
             if (subHeader.HasValue)

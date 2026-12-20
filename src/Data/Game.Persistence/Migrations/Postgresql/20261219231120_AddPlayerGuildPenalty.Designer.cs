@@ -13,7 +13,7 @@ namespace QuantumCore.Game.Persistence.Migrations.Postgresql;
 
 [DbContext(typeof(PostgresqlGameDbContext))]
 [Migration("20261219231120_AddPlayerGuildPenalty")]
-partial class _20261219231120_AddPlayerGuildPenalty
+partial class AddPlayerGuildPenalty
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
