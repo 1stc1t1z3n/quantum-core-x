@@ -110,7 +110,7 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
 
     /// <summary>
     /// S2-04, part 2: a second hit on the same dog sent at once after the first (a speed hack) does nothing; at a
-    /// player's pace (the bot's 400 ms, over the 294 ms of a bare-handed hit) the next one lands
+    /// player's pace (the bot's AttackInterval, over the 294 ms of a bare-handed hit) the next one lands
     /// </summary>
     [Fact]
     public async Task AttackTooFast_SecondHitDoesNothingAsync()
@@ -123,13 +123,41 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
 
         var first = await bot.AttackAsync(dog.Vid, ct);
         first.Damage.Should().BePositive();
+        var pace = bot.AttackInterval;
         bot.AttackInterval = TimeSpan.Zero;
         await bot.SendAsync(new Attack { Vid = dog.Vid }, ct);
         await bot.SyncAsync(ct);
         dog.Health.Should().Be((int)dog.Proto.Hp - first.Damage, "the second hit came too soon");
 
-        bot.AttackInterval = TimeSpan.FromMilliseconds(400);
+        bot.AttackInterval = pace;
         (await bot.AttackAsync(dog.Vid, ct)).Damage.Should().BePositive("at a player's pace");
+    }
+
+    /// <summary>
+    /// The bot paces its hits from the server's reply, not from its own send: the server times a hit when the tick
+    /// runs it, so a hit the tick ran late (here held 300 ms; in CI the first hit of a process, while the combat code
+    /// compiles) made the next one, sent 400 ms after the first, look too fast (CI of #171 and #176)
+    /// </summary>
+    [Fact]
+    public async Task AttackAfterAHitTheTickRanLate_LandsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("atrasado", "Atrasado", ct);
+        await using var _ = bot;
+        var dog = await SpawnDogNextToAsync(bot, server.Player("Atrasado"), ct);
+
+        var holding = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = server.OnTheTickAsync(() =>
+        {
+            holding.SetResult();
+            Thread.Sleep(300); // the tick runs nothing else meanwhile, the hit below included
+        });
+        await holding.Task;
+        var first = bot.AttackAsync(dog.Vid, ct);
+        await held;
+        (await first).Damage.Should().BePositive();
+
+        (await bot.AttackAsync(dog.Vid, ct)).Damage.Should().BePositive("the bot waited from the first hit's reply");
     }
 
     private async Task<MonsterEntity> SpawnDogNextToAsync(HeadlessClient bot, IPlayerEntity player,
