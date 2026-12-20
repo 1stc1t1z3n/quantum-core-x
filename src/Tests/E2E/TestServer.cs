@@ -51,6 +51,14 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Item of the <c>item_proto</c> seed: Sword+0, one per slot</summary>
     public const uint Sword = 10;
 
+    /// <summary>
+    /// <c>mob_drop_item.txt</c>: the dog's drop group (3 swords), with a chance so low that kills practically never
+    /// drop it; the target board (F2-15) lists it all the same
+    /// </summary>
+    public const byte WildDogSwordCount = 3;
+
+    private const string MobDropItems = "Group\tDog\n{\n\tMob\t101\n\tType\tdrop\n\t1\t10\t3\t0.0001\n}\n";
+
     /// <summary>Needed XP per level in the <c>exp.csv</c> seed (level 1 needs 300)</summary>
     private const string ExperienceTable = "300\n800\n1500\n2500\n4300\n";
 
@@ -81,9 +89,11 @@ public sealed class TestServer : IAsyncLifetime
         // - one local map over the SHINSOO start (without atlasinfo.txt the default atlas puts this map elsewhere
         //   and a new player never joins the world);
         // - the one-entry protos that Game.Tests reads (Fixtures/), linked into Seed/ by E2E.csproj;
-        // - an experience table, without which kills give no XP.
+        // - an experience table, without which kills give no XP;
+        // - one drop group for the dog (target info).
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "atlasinfo.txt"), $"{MapName} 409600 896000 4 5\n");
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
+        await File.WriteAllTextAsync(Path.Combine(_dataDir, "mob_drop_item.txt"), MobDropItems);
         foreach (var proto in new[] { "item_proto", "mob_proto" })
         {
             File.Copy(Path.Combine(AppContext.BaseDirectory, "Seed", proto), Path.Combine(_dataDir, proto));
