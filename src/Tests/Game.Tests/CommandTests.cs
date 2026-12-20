@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using AutoBogus;
 using AwesomeAssertions;
+using CsCheck;
 using AwesomeAssertions.Equivalency;
 using Bogus;
 using Game.Tests.Extensions;
@@ -1201,6 +1202,105 @@ public class CommandTests : IAsyncLifetime
 
         player.ClearAffects();
         player.GetAffectBonus(EApplyType.STR).Should().Be(0);
+    }
+
+    private abstract record AffectOp;
+    private sealed record AddOp(uint Type, EApplyType ApplyOn, int Value, int Duration, bool Sp, bool Passive) : AffectOp;
+    private sealed record RemoveOneOp(uint Type, EApplyType ApplyOn) : AffectOp;
+    private sealed record RemoveTypeOp(uint Type) : AffectOp;
+    private sealed record AdvanceOp(int Seconds) : AffectOp;
+    private sealed record SpOp(bool Empty) : AffectOp;
+    private sealed record ClearPassiveOp : AffectOp;
+    private sealed record ClearAllOp : AffectOp;
+
+    private static readonly EApplyType[] AffectApplies = [EApplyType.STR, EApplyType.MAX_HP, EApplyType.ATTACK_SPEED];
+
+    private static Gen<AffectOp> AffectOpGen
+    {
+        get
+        {
+            var type = Gen.UInt[1, 3];
+            var applyOn = Gen.Int[0, AffectApplies.Length - 1].Select(i => AffectApplies[i]);
+            return Gen.Frequency<AffectOp>(
+                (6, Gen.Select(type, applyOn, Gen.Int[-5, 5], Gen.Int[0, 3], Gen.Bool, Gen.Bool,
+                    (t, a, v, d, sp, passive) => (AffectOp)new AddOp(t, a, v, d, sp, passive))),
+                (2, Gen.Select(type, applyOn, (t, a) => (AffectOp)new RemoveOneOp(t, a))),
+                (2, type.Select(t => (AffectOp)new RemoveTypeOp(t))),
+                (3, Gen.Int[1, 4].Select(n => (AffectOp)new AdvanceOp(n))),
+                (1, Gen.Bool.Select(e => (AffectOp)new SpOp(e))),
+                (1, Gen.Const<AffectOp>(new ClearPassiveOp())),
+                (1, Gen.Const<AffectOp>(new ClearAllOp())));
+        }
+    }
+
+    private sealed class ModelAffect(AddOp add)
+    {
+        public AddOp Add { get; } = add;
+        public int SecondsLeft { get; set; } = add.Duration > 0 ? add.Duration : int.MaxValue;
+    }
+
+    [Fact]
+    public void GetAffectBonus_MatchesAModelOfTheAffects()
+    {
+        // the cached sum per apply type against a model of the list: add/replace, both removes, the expiry and the
+        // SP drain (events), and both clears. The SP is either plenty or none, so the model needs no drain order.
+        var player = (PlayerEntity)_player;
+        var events = _services.GetRequiredService<EventSystem>();
+        AffectOpGen.Array[1, 30].Sample(ops =>
+        {
+            player.ClearAffects();
+            player.Mana = 1_000_000;
+            var model = new List<ModelAffect>();
+            var hasSp = true;
+            foreach (var op in ops)
+            {
+                switch (op)
+                {
+                    case AddOp add:
+                        player.AddAffect(add.Type, add.ApplyOn, add.Value, 0, add.Duration, add.Sp ? 1 : 0,
+                            add.Passive);
+                        if (add.Value == 0) break;
+                        model.RemoveAll(m => m.Add.Type == add.Type && m.Add.ApplyOn == add.ApplyOn);
+                        model.Add(new ModelAffect(add));
+                        break;
+                    case RemoveOneOp one:
+                        player.RemoveAffect(one.Type, one.ApplyOn);
+                        model.RemoveAll(m => m.Add.Type == one.Type && m.Add.ApplyOn == one.ApplyOn);
+                        break;
+                    case RemoveTypeOp byType:
+                        player.RemoveAffects(byType.Type);
+                        model.RemoveAll(m => m.Add.Type == byType.Type && !m.Add.Passive);
+                        break;
+                    case AdvanceOp advance:
+                        for (var s = 0; s < advance.Seconds; s++)
+                        {
+                            events.Update(Tick(1000));
+                            model.RemoveAll(m => (m.Add.Sp && !hasSp) || --m.SecondsLeft == 0);
+                        }
+
+                        break;
+                    case SpOp sp:
+                        hasSp = !sp.Empty;
+                        player.Mana = hasSp ? 1_000_000 : 0;
+                        break;
+                    case ClearPassiveOp:
+                        player.ClearPassiveAffects();
+                        model.RemoveAll(m => m.Add.Passive);
+                        break;
+                    case ClearAllOp:
+                        player.ClearAffects();
+                        model.Clear();
+                        break;
+                }
+
+                foreach (var applyOn in AffectApplies)
+                {
+                    player.GetAffectBonus(applyOn).Should().Be(
+                        model.Where(m => m.Add.ApplyOn == applyOn).Sum(m => m.Add.Value), $"{applyOn} after {op}");
+                }
+            }
+        }, iter: 500, threads: 1, print: ops => string.Join(" ", ops.Select(x => x.ToString())));
+        player.ClearAffects();
     }
 
     [Fact]
