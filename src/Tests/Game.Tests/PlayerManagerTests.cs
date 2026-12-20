@@ -127,6 +127,22 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     }
 
     [Fact]
+    public async Task RandomHpAndSpAreSavedAsync()
+    {
+        var accountId = Guid.NewGuid();
+        await _cachePlayer.SetTempEmpireAsync(accountId, EEmpire.CHUNJO);
+        var player = await _playerManager.CreateAsync(accountId, "Testificate", 0, 1);
+        player.RandomHp = 123;
+        player.RandomSp = 45;
+
+        await _dbPlayerRepository.SetPlayerAsync(player);
+
+        var dbPlayer = await _dbPlayerRepository.GetPlayerAsync(player.Id);
+        dbPlayer!.RandomHp.Should().Be(123);
+        dbPlayer.RandomSp.Should().Be(45);
+    }
+
+    [Fact]
     public async Task IsNameInUseOtherAccountAsync()
     {
         var accountId = Guid.NewGuid();
@@ -155,7 +171,8 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     [Fact]
     public async Task GetPlayer_OnlyInDb_CreatesCacheAsync()
     {
-        var playerId = (uint)RandomNumberGenerator.GetInt32(0, 100);
+        // Fixed and unique in this class: the DB is shared by its tests, and 0 would let the DB generate the id
+        const uint playerId = 401;
         await _dbPlayerRepository.CreateAsync(new PlayerData
         {
             Id = playerId, Name = "1234", AccountId = new Guid("AB79A4E3-21E3-4A7A-AB84-C9A94C3DC041")
@@ -208,8 +225,8 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     [Fact]
     public async Task GetPlayerByAccountIdAndSlot_OnlyInDb_CreatesCacheAsync()
     {
-        // 0 would let the DB generate its own id
-        var playerId = (uint)RandomNumberGenerator.GetInt32(1, 100);
+        // Fixed and unique in this class: the DB is shared by its tests, and 0 would let the DB generate the id
+        const uint playerId = 402;
         var accountId = Guid.NewGuid();
         await _dbPlayerRepository.CreateAsync(new PlayerData { AccountId = accountId, Id = playerId, Name = "1234" });
         var player = await _playerManager.GetPlayerAsync(accountId, 0);
@@ -222,10 +239,29 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             .Contain($"players:{accountId}:0");
     }
 
+    // ADR-003 (review of #39): character select reads the database, so a stale cache brings no rollback or dupe
+    [Fact]
+    public async Task GetPlayerByAccountIdAndSlot_StaleCache_ReadsTheDatabaseAsync()
+    {
+        var accountId = Guid.NewGuid();
+        await _cachePlayer.SetTempEmpireAsync(accountId, EEmpire.CHUNJO);
+        var player = await _playerManager.CreateAsync(accountId, "Stale", 0, 0);
+        player.Gold = 500;
+        await _dbPlayerRepository.SetPlayerAsync(player);
+        var stale = player.Clone();
+        stale.Gold = 99_999;
+        await _cachePlayer.SetPlayerAsync(stale);
+
+        var selected = await _playerManager.GetPlayerAsync(accountId, 0);
+
+        selected!.Gold.Should().Be(500);
+    }
+
     [Fact]
     public async Task GetPlayerById_NotFoundAsync()
     {
-        var output = await _playerManager.GetPlayerAsync((uint)RandomNumberGenerator.GetInt32(0, 100));
+        // No test of this class creates this id (the DB is shared by them)
+        var output = await _playerManager.GetPlayerAsync(999);
 
         output.Should().BeNull();
     }

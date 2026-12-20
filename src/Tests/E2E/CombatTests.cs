@@ -38,11 +38,10 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
     }
 
     /// <summary>
-    /// A dead monster stays on the map for 5 s (MonsterEntity.Update). Hitting it then must not give the XP again:
-    /// today <c>Entity.Damage</c> adds the experience every time the HP is at or below 0, and only <c>Die</c>
-    /// checks <c>Dead</c>.
+    /// A dead monster stays on the map for 5 s (MonsterEntity.Update). Hitting it then must not give the XP again
+    /// (S1-44: <c>Entity.Damage</c> ignores dead entities).
     /// </summary>
-    [Fact(Skip = "Known failure: hitting a dead monster gives its XP again (Entity.Damage), see the S1-04 PR")]
+    [Fact]
     public async Task AttackDeadMonster_GivesNoExperienceAgainAsync()
     {
         var ct = TestContext.Current.CancellationToken;

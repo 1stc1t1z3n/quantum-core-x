@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace QuantumCore.Networking;
@@ -12,15 +11,15 @@ public class PacketReader : IPacketReader
 {
     private readonly ILogger<PacketReader> _logger;
     private readonly IPacketManager _packetManager;
-    private readonly IHostEnvironment _env;
     private readonly int _bufferSize;
+    private long _unreadableCount;
+    private long _unreadableLastLog;
 
     public PacketReader([ServiceKey] string serviceKey, ILogger<PacketReader> logger, IConfiguration configuration,
-        IServiceProvider serviceProvider, IHostEnvironment env)
+        IServiceProvider serviceProvider)
     {
         _logger = logger;
         _packetManager = serviceProvider.GetRequiredKeyedService<IPacketManager>(serviceKey);
-        _env = env;
         _bufferSize = configuration.GetValue<int?>("BufferSize") ?? 4096;
         _logger.LogDebug("Using buffer size {BufferSize}", _bufferSize);
     }
@@ -74,17 +73,10 @@ public class PacketReader : IPacketReader
 
             if (!_packetManager.TryGetPacketInfo(header, subHeader, out var packetInfo))
             {
-                var headerString = header.ToString("X2");
-                var subHeaderString = subHeader is not null ? $"|0x{subHeader.Value:X2}" : "";
-                if (_env.IsDevelopment())
-                {
-                    var bytes = await GetAsMuchDataAsPossibleAsync(stream);
-                    // Only the size: the bytes after an unknown header may hold a login packet (password)
-                    _logger.LogDebug("Received unknown header: 0x{Header:X2}{SubHeader}. Payload: {Length} bytes",
-                        header, subHeaderString, bytes.Length);
-                }
-
-                throw new NotImplementedException($"Received unknown header 0x{headerString}{subHeaderString}");
+                // Without the packet's size there is no way to find the next header: the connection ends, like
+                // the original (UNKNOWN HEADER closes the descriptor). Never the payload: it may hold a password.
+                LogUnreadable("unknown header", header, subHeader);
+                break;
             }
 
             // read full packet from stream
@@ -98,6 +90,9 @@ public class PacketReader : IPacketReader
                 }
                 else if (_logger.IsEnabled(LogLevel.Debug))
                 {
+                    // Serialize leaves the gaps of fixed-size fields untouched, and the pooled buffer can hold an
+                    // earlier packet of another connection (a password): clear it first, as Connection does
+                    Array.Clear(buffer, 0, packet.GetSize());
                     packet.Serialize(buffer);
                     var bytes = string.Join("", buffer[..packet.GetSize()].Select(x => x.ToString("X2")));
                     _logger.LogDebug(" IN: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
@@ -106,12 +101,12 @@ public class PacketReader : IPacketReader
 #pragma warning restore VSTHRD103
                 }
             }
-            catch (ArgumentOutOfRangeException e)
+            catch (InvalidDataException)
             {
-                throw new InvalidOperationException(
-                    $"Buffer size {NetworkingConstants.BufferSize} is to small for package 0x{header:X2}. " +
-                    $"You can increase the global buffer size by adjusting {nameof(NetworkingConstants)}.{nameof(NetworkingConstants.BufferSize)}",
-                    e);
+                // a declared size above the packet buffer (NetworkingConstants.BufferSize) or below the fixed part:
+                // nothing more is read from the client, so memory stays bounded, and the connection ends
+                LogUnreadable("invalid size", header, subHeader);
+                break;
             }
             catch (ObjectDisposedException)
             {
@@ -149,23 +144,17 @@ public class PacketReader : IPacketReader
         ArrayPool<byte>.Shared.Return(buffer);
     }
 
-    /// <summary>
-    /// Tries to read as many bytes as possible in 1s
-    /// </summary>
-    private static async Task<byte[]> GetAsMuchDataAsPossibleAsync(Stream stream)
+    /// <summary>At most one warning a second for all connections, so a bot reconnecting in a loop cannot flood
+    /// the log; the count says how many there were.</summary>
+    private void LogUnreadable(string reason, byte header, byte? subHeader)
     {
-        var bytes = new byte[1024];
-        var waiter = Task.Delay(1000);
-        var totalRead = 0;
-        while (waiter.Status != TaskStatus.RanToCompletion)
-        {
-            // read one at a time or timeout
-            var readTask = stream.ReadExactlyAsync(bytes, totalRead, 1).AsTask();
-            await Task.WhenAny(waiter, readTask);
-            totalRead++;
-        }
+        var count = Interlocked.Increment(ref _unreadableCount);
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref _unreadableLastLog);
+        if (now - last < 1000 || Interlocked.CompareExchange(ref _unreadableLastLog, now, last) != last) return;
 
-        Array.Resize(ref bytes, totalRead);
-        return bytes;
+        _logger.LogWarning(
+            "Closing connection: {Reason} 0x{Header:X2}{SubHeader} ({Count} unreadable packets since start)",
+            reason, header, subHeader is { } sub ? $"|0x{sub:X2}" : "", count);
     }
 }

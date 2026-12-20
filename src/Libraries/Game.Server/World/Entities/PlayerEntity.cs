@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
@@ -17,6 +18,7 @@ using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Event;
+using QuantumCore.Core.Utils;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.Extensions;
@@ -151,8 +153,22 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const int MANA_REGEN_INTERVAL = 3 * 1000;
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
+
+    // ponytail: our limit, a fixed 1 s window. The original has none for items (gold only if the quest flag
+    // gold_drop_limit_time is set); the Ulthar source allows 4 item drops a second and disconnects after that.
+    // Items and gold count together, and a refused drop changes nothing. Per-item cooldowns if this ever bites.
+    private const int MAX_DROPS_PER_SECOND = 4;
+    private readonly TimeProvider _time;
+    private long _dropWindowStart;
+    private int _dropsInWindow;
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
+
+    private readonly TimeSpan _snapshotInterval;
+    private ServerTimestamp? _lastSnapshot;
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
+    private readonly WriteBehindQueue? _writeBehind;
+    private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
     private readonly IItemManager _itemManager;
     private readonly IJobManager _jobManager;
@@ -165,13 +181,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly ILogger<PlayerEntity> _logger;
     private readonly IServiceScope _scope;
     private readonly IItemRepository _itemRepository;
+    private readonly MovementValidator _movement;
+
+    /// <summary>
+    /// Run animation speed (map units per s) for the movement check when the server has no animation data
+    /// (S1-05). Generous on purpose: without data the real speed is unknown.
+    /// </summary>
+    internal const double FALLBACK_RUN_ANIMATION_SPEED = 600;
     private bool _isDisposed;
 
     public PlayerEntity(PlayerData player, IGameConnection connection, IItemManager itemManager,
         IJobManager jobManager,
         IExperienceManager experienceManager, IAnimationManager animationManager,
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
-        IServiceProvider serviceProvider, EventSystem events, PvpManager pvp)
+        IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
         : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
@@ -186,17 +209,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _world = world;
         _events = events;
         _logger = logger;
+        _time = time;
         _pvp = pvp;
         _scope = serviceProvider.CreateScope();
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
+        _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
+        _snapshotInterval = TimeSpan.FromSeconds(Math.Max(1,
+            _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.PlayerSnapshotSeconds ?? 30));
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
         Inventory.OnSlotChanged += Inventory_OnSlotChanged;
         Player = player;
+        if (_writeBehind is not null)
+        {
+            _writeBehind.PlayerDeadLettered += OnDeadLettered;
+        }
         Empire = player.Empire;
         PositionX = player.PositionX;
         PositionY = player.PositionY;
+        _movement = new MovementValidator(PositionX, PositionY);
         QuickSlotBar = ActivatorUtilities.CreateInstance<QuickSlotBar>(_scope.ServiceProvider, this);
         Skills = ActivatorUtilities.CreateInstance<PlayerSkills>(_scope.ServiceProvider, this);
 
@@ -207,34 +239,48 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Groups = new List<Guid>();
     }
 
-    private static uint GetMaxSp(IJobManager jobManager, EPlayerClassGendered playerClass, byte level, uint point)
-    {
-        var info = jobManager.Get(playerClass);
-        if (info is null)
-        {
-            return 0;
-        }
+    /// <summary>Random integer between min and max, both inclusive. Tests replace it to make draws fixed.</summary>
+    internal Func<int, int, int> RollInclusive { get; set; } = (min, max) => CoreRandom.GenerateInt32(min, max + 1);
 
-        return info.StartSp + info.SpPerIq * point + info.SpPerLevel * level;
+    /// <summary>
+    /// Max HP/SP as the original: start value + the per-level draws kept on the character + HT (IQ) times the
+    /// job's HP per HT (SP per IQ). Nothing is drawn here, so recalculating never changes the result.
+    /// </summary>
+    public void RecalculateMaxHpSp()
+    {
+        var job = _jobManager.Get(Player.PlayerClass);
+        if (job is null) return;
+
+        Player.MaxHp = job.StartHp + Player.RandomHp + job.HpPerHt * Player.Ht;
+        Player.MaxSp = job.StartSp + Player.RandomSp + job.SpPerIq * Player.Iq;
+
+        if (Health > Player.MaxHp) Health = Player.MaxHp;
+        if (Mana > Player.MaxSp) Mana = Player.MaxSp;
     }
 
-    private static uint GetMaxHp(IJobManager jobManager, EPlayerClassGendered playerClass, byte level, uint point)
+    /// <summary>One per-level HP/SP draw from the job's range.</summary>
+    private (uint Hp, uint Sp) RollLevelGain()
     {
-        var info = jobManager.Get(playerClass);
-        if (info is null)
-        {
-            return 0;
-        }
+        var job = _jobManager.Get(Player.PlayerClass);
+        if (job is null) return (0, 0);
 
-        return info.StartHp + info.HpPerHt * point + info.HpPerLevel * level;
+        return ((uint)RollInclusive((int)job.HpPerLevelMin, (int)job.HpPerLevelMax),
+            (uint)RollInclusive((int)job.SpPerLevelMin, (int)job.SpPerLevelMax));
     }
 
     public async Task LoadAsync()
     {
+        if (_writeBehind is not null)
+        {
+            // Loaded from the database again, so saved again; first what an old dead-lettered session still had
+            // queued is discarded (it would be written on top of this load otherwise)
+            await _writeBehind.FlushAsync();
+            _writeBehind.ForgetDeadLetter(Player.Id);
+        }
+
         await Inventory.LoadAsync();
         await QuickSlotBar.LoadAsync();
-        Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
-        Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
+        RecalculateMaxHpSp();
         Health = (int)GetPoint(EPoint.MAX_HP); // todo: cache hp of player
         Mana = (int)GetPoint(EPoint.MAX_SP);
         await LoadPermGroupsAsync();
@@ -314,7 +360,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // Reissue the session key, send the Warp, then persist the new position and remove from world.
         // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
         // and the save should not race with that reconnect (old position).
-        // TODO(S1-02): make Warp async / move persistence to write-behind and drop this blocking wait.
+        // TODO(S1-02): make Warp async and drop this blocking wait.
+        // ponytail: it now also waits for the write-behind queue (FlushAsync above), so a slow database stalls
+        // this thread for the warp; goes away with S1-02.
 #pragma warning disable VSTHRD002
         WarpAsync(packet).Wait();
 #pragma warning restore VSTHRD002
@@ -323,6 +371,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private async Task WarpAsync(Warp packet)
     {
         await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
+        // The destination core reads this player from the database as soon as the client reconnects: commit
+        // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
+        // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
+        SavePlayerSnapshot();
+        if (_writeBehind is not null)
+        {
+            // not on the caller's context: Warp blocks it until this completes
+            await _writeBehind.FlushAsync().ConfigureAwait(false);
+        }
+
         Connection.Send(packet);
         await _world.DespawnPlayerAsync(this);
     }
@@ -356,6 +414,73 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Reset movement info
         Stop();
+        _movement.Reset(x, y);
+    }
+
+    /// <summary>
+    /// S1-05: checks a position the client reports in <c>CharacterMove</c> (speed, step length, walls and map
+    /// limits). False if it was refused: then the character is put back where it was, or the connection is
+    /// closed after repeated corrections, and the packet must not be used nor sent to the players around.
+    /// </summary>
+    internal bool AcceptClientPosition(int x, int y)
+    {
+        var speed = GetRunSpeedPerMs() ?? RunSpeedPerMs(FALLBACK_RUN_ANIMATION_SPEED, MovementSpeed);
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        var verdict = _movement.Check(x, y, now, speed, Map as IMovementTerrain);
+        switch (verdict)
+        {
+            case MovementVerdict.Accepted:
+                return true;
+            case MovementVerdict.Ignored:
+                if (_logger.IsEnabled(LogLevel.Debug))
+                {
+                    _logger.LogDebug("Dropped movement of {Name} to ({X}, {Y}) sent before its correction", Name, x,
+                        y);
+                }
+
+                return false;
+            case MovementVerdict.Corrected:
+                if (_logger.IsEnabled(LogLevel.Warning))
+                {
+                    _logger.LogWarning(
+                        "Movement of {Name} to ({X}, {Y}) refused ({Violation}: {Distance:0} of {Allowed:0} units), " +
+                        "put back at ({AnchorX}, {AnchorY})", Name, x, y, _movement.LastViolation,
+                        _movement.LastDistance, _movement.LastAllowed, _movement.AnchorX, _movement.AnchorY);
+                }
+
+                PutBack(_movement.AnchorX, _movement.AnchorY);
+                return false;
+            default:
+                _logger.LogWarning("Closing the connection of {Name}: movement refused too often ({Violation})", Name,
+                    _movement.LastViolation);
+                Connection.Close();
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Puts the character back at a position and shows it again there to itself and to the players around, like
+    /// the original's <c>Show</c> (a client ignores move packets about its own character)
+    /// </summary>
+    private void PutBack(int x, int y)
+    {
+        Stop();
+        PositionX = x;
+        PositionY = y;
+
+        var remove = new RemoveCharacter { Vid = Vid };
+        Connection.Send(remove);
+        ShowEntity(Connection);
+        foreach (var entity in NearbyEntities)
+        {
+            if (entity is PlayerEntity player)
+            {
+                player.Connection.Send(remove);
+                ShowEntity(player.Connection);
+            }
+
+            entity.ShowEntity(Connection);
+        }
     }
 
     private void CalculateDefence()
@@ -583,6 +708,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         Player.Level = (byte)(Player.Level + level);
 
+        // Each level-up draws its HP/SP gain once and keeps it; the level-up also refills HP and SP
+        for (var i = 0; i < level; i++)
+        {
+            var (hp, sp) = RollLevelGain();
+            Player.RandomHp += hp;
+            Player.RandomSp += sp;
+        }
+
+        RecalculateMaxHpSp();
+        Health = Player.MaxHp;
+        Mana = Player.MaxSp;
+
         if (Player.Level >= PlayerSkills.MINIMUM_LEVEL && (byte)Player.SkillGroup == 0)
         {
             this.SendChatInfo("You can now choose your skill path! Open the Skill window (K) and pick Group 1 or Group 2.");
@@ -627,6 +764,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (Map is null) return; // We don't have a map yet so we aren't spawned
 
         base.Update(ctx);
+
+        _lastSnapshot ??= ctx.Timestamp;
+        if (ctx.ElapsedSince(_lastSnapshot.Value) >= _snapshotInterval)
+        {
+            _lastSnapshot = ctx.Timestamp;
+            SavePlayerSnapshot();
+        }
 
         var hpOrSpChanged = false;
 
@@ -761,6 +905,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             case EPoint.GOLD:
                 var gold = Player.Gold + value;
                 Player.Gold = (uint)Math.Min(uint.MaxValue, Math.Max(0, gold));
+                SavePlayerSnapshot();
                 break;
             case EPoint.ST:
                 Player.St += (byte)value;
@@ -770,9 +915,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 break;
             case EPoint.HT:
                 Player.Ht += (byte)value;
+                RecalculateMaxHpSp();
                 break;
             case EPoint.IQ:
                 Player.Iq += (byte)value;
+                RecalculateMaxHpSp();
                 break;
             case EPoint.HP:
                 if (value <= 0)
@@ -865,18 +1012,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     RecalculateStatusPoints();
                 }
 
-                Player.MaxHp = GetMaxHp(_jobManager, Player.PlayerClass, Player.Level, Player.Ht);
-                Player.MaxSp = GetMaxSp(_jobManager, Player.PlayerClass, Player.Level, Player.Iq);
-
-                if (Health > Player.MaxHp)
-                {
-                    Health = (int)Player.MaxHp;
-                }
-
-                if (Mana > Player.MaxSp)
-                {
-                    Mana = (int)Player.MaxSp;
-                }
+                // Setting the level (GM) redraws the gain like the original's point reset:
+                // one draw times the levels above 1
+                var (hp, sp) = RollLevelGain();
+                Player.RandomHp = (uint)(Player.Level - 1) * hp;
+                Player.RandomSp = (uint)(Player.Level - 1) * sp;
+                RecalculateMaxHpSp();
 
                 this.SendCharacterUpdate();
                 break;
@@ -886,6 +1027,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 break;
             case EPoint.GOLD:
                 Player.Gold = value;
+                SavePlayerSnapshot();
                 break;
             case EPoint.PLAY_TIME:
                 Player.PlayTime = value;
@@ -1017,6 +1159,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task PersistAsync()
     {
+        if (_deadLettered)
+        {
+            return; // memory has a change the database refused; the next login reads the database
+        }
+
         await _dbLock.WaitAsync();
         try
         {
@@ -1035,6 +1182,39 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             _dbLock.Release();
         }
     }
+
+    /// <summary>
+    /// Queues a copy of the player row (no I/O, safe in the tick). Also on every gold change, so the queue (FIFO)
+    /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
+    /// crash. Code that moves value between an item and gold does it in one unit (<see cref="BeginWriteUnit"/>).
+    /// </summary>
+    // ponytail: the tick snapshot and a handler's (shop unit) run on different threads until S1-01; a tick
+    // snapshot in the middle of a unit can be queued before it.
+    private void SavePlayerSnapshot()
+    {
+        if (_deadLettered)
+        {
+            return; // see PersistAsync
+        }
+
+        Player.PositionX = PositionX;
+        Player.PositionY = PositionY;
+        _writeBehind?.SavePlayer(Player);
+    }
+
+    // The database refused a change of this player (ADR-003): the next login reads it from the database again
+    private void OnDeadLettered(uint playerId)
+    {
+        if (playerId == Player.Id)
+        {
+            _deadLettered = true;
+            _logger.LogError("Disconnecting player {PlayerId}: a change of it could not be saved", playerId);
+            Connection.Close();
+        }
+    }
+
+    /// <summary>Changes until the scope is disposed reach the database together (see <see cref="Shop"/>)</summary>
+    internal WriteBehindQueue.UnitScope BeginWriteUnit() => _writeBehind?.BeginUnit() ?? default;
 
     protected override void OnNewNearbyEntity(IEntity entity)
     {
@@ -1061,35 +1241,70 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             count = item.Count; // like the original: 0 drops the whole stack, never a 0-count item
         }
 
+        if (!TryTakeDrop())
+        {
+            return;
+        }
+
         if (item.Count == count)
         {
-            RemoveItem(item);
-            this.SendRemoveItem(item.Window, (ushort)item.Position);
-            // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
-            await item.DestroyAsync(_cacheManager, _itemRepository);
-            // Its row is gone, so the ground item is a new unsaved instance (like the partial drop below):
-            // pickup inserts it again instead of updating a row that no longer exists.
-            item.Id = Guid.Empty;
+            // Like DestroyItemAsync: the database first (if it throws, nothing changed); once the row is gone the
+            // item is on the ground, even if the cache cleanup throws.
+            var removed = false;
+            try
+            {
+                // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
+                await _itemRepository.DeleteItemAsync(item);
+                RemoveItem(item);
+                this.SendRemoveItem(item.Window, (ushort)item.Position);
+                removed = true;
+                await item.DestroyAsync(_cacheManager);
+            }
+            finally
+            {
+                if (removed)
+                {
+                    // Its row is gone, so the ground item is a new unsaved instance (like the partial drop below):
+                    // pickup inserts it again instead of updating a row that no longer exists.
+                    item.Id = Guid.Empty;
+                    (Map as Map)?.AddGroundItem(item, PositionX, PositionY);
+                }
+            }
+
         }
         else
         {
             item.Count -= count;
-            await item.PersistAsync(_itemRepository);
+            try
+            {
+                await _itemRepository.SaveItemToDatabaseAsync(item);
+            }
+            catch
+            {
+                item.Count += count; // nothing was written: the stack stays as it was
+                throw;
+            }
 
             this.SendItem(item);
 
-            var proto = _itemManager.GetItem(item.ItemId);
-            if (proto is null)
+            try
             {
-                _logger.LogCritical("Failed to find proto {ProtoId} for instanced item {ItemId}",
-                    item.ItemId, item.Id);
-                return;
+                var proto = _itemManager.GetItem(item.ItemId);
+                if (proto is null)
+                {
+                    _logger.LogCritical("Failed to find proto {ProtoId} for instanced item {ItemId}",
+                        item.ItemId, item.Id);
+                    return;
+                }
+
+                (Map as Map)?.AddGroundItem(_itemManager.CreateItem(proto, count), PositionX, PositionY);
             }
-
-            item = _itemManager.CreateItem(proto, count);
+            finally
+            {
+                // the row is stored: the cache follows it, and its failure never undoes the drop
+                await item.CacheAsync(_cacheManager);
+            }
         }
-
-        (Map as Map)?.AddGroundItem(item, PositionX, PositionY);
     }
 
     public async Task PickupAsync(IGroundItem groundItem)
@@ -1102,7 +1317,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // Ownership applies to gold too.
+        // Ownership applies to gold too. While it lasts only the owner picks the item up.
+        // ponytail: the original hands an item picked up by a party member to its owner (PickupItem,
+        // FFindOwnership). That writes the owner's inventory and DbContext from this connection's thread, so it
+        // waits for the single simulation thread (S1-01, ADR-001); until then the member waits for the ownership
+        // to end.
         if (!string.IsNullOrEmpty(groundItem.OwnerName) && !string.Equals(groundItem.OwnerName, Name))
         {
             this.SendChatInfo("This item is not yours");
@@ -1141,6 +1360,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Map.DespawnEntity(groundItem);
     }
 
+    /// <summary>At most <see cref="MAX_DROPS_PER_SECOND"/> drops (items and gold) per second</summary>
+    private bool TryTakeDrop()
+    {
+        var now = _time.GetTimestamp();
+        if (_time.GetElapsedTime(_dropWindowStart, now) >= TimeSpan.FromSeconds(1))
+        {
+            _dropWindowStart = now;
+            _dropsInWindow = 0;
+        }
+
+        if (_dropsInWindow >= MAX_DROPS_PER_SECOND)
+        {
+            this.SendChatInfo("You cannot drop items that fast");
+            return false;
+        }
+
+        _dropsInWindow++;
+        return true;
+    }
+
     public void DropGold(uint amount)
     {
         var proto = _itemManager.GetItem(1);
@@ -1151,19 +1390,21 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // todo prevent crashing the server with dropping gold too often ;)
-
         if (amount > GetPoint(EPoint.GOLD))
         {
             return; // We can't drop more gold than we have ^^
+        }
+
+        if (!TryTakeDrop())
+        {
+            return;
         }
 
         SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
         this.SendPoints();
 
         var item = _itemManager.CreateItem(proto); // count will be overwritten as it's gold
-        (Map as Map)?.AddGroundItem(item, PositionX, PositionY,
-            amount); // todo add method to IMap interface when we have an item interface...
+        (Map as Map)?.AddGroundItem(item, PositionX, PositionY, amount, lifetime: GroundItem.GoldDropLifetime);
     }
 
     /// <summary>
@@ -1328,13 +1569,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> DestroyItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        // The database first (login loads the inventory from it): if it throws, nothing changed. Once the row is
+        // gone the item leaves the inventory too, even if the cache cleanup below throws.
+        await _itemRepository.DeleteItemAsync(item);
         RemoveItem(item);
-        if (!await item.DestroyAsync(_cacheManager, _itemRepository))
-        {
-            return false;
-        }
-
         this.SendRemoveItem(item.Window, (ushort)item.Position);
+        await item.DestroyAsync(_cacheManager);
         return true;
     }
 
@@ -1617,6 +1857,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (disposing)
         {
+            if (_writeBehind is not null)
+            {
+                _writeBehind.PlayerDeadLettered -= OnDeadLettered;
+            }
+
             _dbLock.Dispose();
             _scope.Dispose();
         }
