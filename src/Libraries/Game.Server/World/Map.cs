@@ -153,6 +153,11 @@ public class Map : IMap
         while (_pendingRemovals.TryDequeue(out var entity))
         {
             _entities.Remove(entity);
+            if (entity is GroundItem groundItem)
+            {
+                _events.CancelEvent(groundItem.DestroyEventId);
+                _events.CancelEvent(groundItem.OwnershipEventId);
+            }
 
             entity.OnDespawn();
             if (entity is IDisposable dis)
@@ -424,12 +429,31 @@ public class Map : IMap
     /// <param name="y">Position Y</param>
     /// <param name="amount">Only used for gold as we have a higher limit here</param>
     /// <param name="ownerName"></param>
-    public void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null)
+    public void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null,
+        TimeSpan? lifetime = null)
     {
         var groundItem = new GroundItem(_animationManager, _world.GenerateVid(), item, amount, ownerName)
         {
             PositionX = x, PositionY = y
         };
+
+        // Claimed by a pickup in progress: wait for it (the item leaves the map and the timer is cancelled), or
+        // for the claim to be released (no space) and destroy it then.
+        groundItem.DestroyEventId = _events.EnqueueEvent(() =>
+        {
+            if (!groundItem.TryClaim()) return TimeSpan.FromSeconds(1);
+            DespawnEntity(groundItem);
+            return TimeSpan.Zero;
+        }, lifetime ?? GroundItem.Lifetime);
+
+        if (!string.IsNullOrEmpty(ownerName))
+        {
+            groundItem.OwnershipEventId = _events.EnqueueEvent(() =>
+            {
+                groundItem.ClearOwnership();
+                return TimeSpan.Zero;
+            }, GroundItem.OwnershipTime);
+        }
 
         SpawnEntity(groundItem);
     }

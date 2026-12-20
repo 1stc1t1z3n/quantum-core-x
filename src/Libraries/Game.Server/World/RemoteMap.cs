@@ -57,7 +57,8 @@ public class RemoteMap : IMap
     {
     }
 
-    public void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null)
+    public void AddGroundItem(ItemInstance item, int x, int y, uint amount = 0, string? ownerName = null,
+        TimeSpan? lifetime = null)
     {
         throw new NotImplementedException();
     }

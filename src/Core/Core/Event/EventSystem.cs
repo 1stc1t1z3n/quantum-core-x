@@ -17,6 +17,15 @@ public sealed class EventSystem
 
     private readonly List<long> _remove = new();
 
+    /// <summary>Events still pending</summary>
+    public int Count
+    {
+        get
+        {
+            lock (_lock) return _pendingEvents.Count;
+        }
+    }
+
     // private static readonly Gauge EventsGauge = Metrics.CreateGauge("events", "Currently queued events");
 
     /// <summary>

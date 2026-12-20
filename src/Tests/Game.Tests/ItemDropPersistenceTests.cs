@@ -1,4 +1,4 @@
-using AwesomeAssertions;
+﻿using AwesomeAssertions;
 using Game.Tests.Extensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -7,9 +7,12 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
+using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -24,6 +27,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Core.Event;
@@ -44,6 +48,11 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private readonly PlayerEntity _player;
     private readonly IGameConnection _connection = Substitute.For<IGameConnection>();
     private readonly IItemManager _itemManager;
+    private readonly IWorld _world = Substitute.For<IWorld>();
+    private readonly FakeTimeProvider _time = new();
+    private readonly ServerClock _clock;
+    private readonly EventSystem _events;
+    private uint _vid;
 
     public ItemDropPersistenceTests()
     {
@@ -75,7 +84,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
             .Replace(new ServiceDescriptor(typeof(IFileProvider), _ => Substitute.For<IFileProvider>(),
                 ServiceLifetime.Singleton))
             .AddSingleton<EventSystem>()
+            .Replace(new ServiceDescriptor(typeof(IWorld), _ => _world, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _time, ServiceLifetime.Singleton))
             .BuildServiceProvider();
+        _world.GenerateVid().Returns(_ => ++_vid);
+        _clock = new ServerClock(_time);
+        _events = _services.GetRequiredService<EventSystem>();
 
         _scope = _services.CreateAsyncScope();
         _db = _scope.ServiceProvider.GetRequiredService<GameDbContext>();
@@ -370,5 +384,152 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await shop.SellAsync(_player, (byte)item.Position);
 
         _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
+    }
+
+    // S1-36: ground items, like the original (item.cpp StartDestroyEvent/SetOwnership, char_item.cpp)
+
+    private Map NewMap() => new(Substitute.For<IMonsterManager>(), Substitute.For<IAnimationManager>(),
+        Substitute.For<ICacheManager>(), _world, NullLogger.Instance, Substitute.For<ISpawnPointProvider>(),
+        Substitute.For<IMapAttributeProvider>(), Substitute.For<IDropProvider>(), Substitute.For<IServerBase>(),
+        "test", new Coordinates(), 1, 1, null, _services);
+
+    /// <summary>Advances the clock, runs the timed events, then the map (like the game loop)</summary>
+    private void Tick(Map map, TimeSpan delta)
+    {
+        _time.Advance(delta);
+        var ctx = new TickContext(_clock, delta, _clock.Now);
+        _events.Update(ctx);
+        map.Update(ctx);
+    }
+
+    private static GroundItem[] GroundItems(Map map) => [.. map.Entities.OfType<GroundItem>()];
+
+    private PlayerEntity OtherPlayer(uint id, string name, Map map)
+    {
+        var other = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = id, Name = name, Empire = EEmpire.CHUNJO }, Substitute.For<IGameConnection>());
+        other.Map = map;
+        return other;
+    }
+
+    [Fact]
+    public async Task DroppedItem_DisappearsAfterFiveMinutes()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        await _player.DropItemAsync(await GiveStackAsync(1), 1);
+
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(299));
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void DroppedGold_DisappearsAfterTwoAndAHalfMinutes()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        _player.SetPoint(EPoint.GOLD, 100);
+        _player.DropGold(10);
+
+        Tick(map, TimeSpan.FromSeconds(149));
+        GroundItems(map).Should().ContainSingle();
+        Tick(map, TimeSpan.FromSeconds(1));
+        GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task MonsterDrop_OwnershipEndsAfterTenSeconds_ThenAnyoneCanPickIt()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        map.SpawnEntity(_player);
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Killer");
+        Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Single();
+
+        await _player.PickupAsync(ground);
+        _player.Inventory.Items.Should().BeEmpty("the killer owns it for 10 s");
+
+        Tick(map, TimeSpan.FromSeconds(10));
+        ground.OwnerName.Should().BeNull();
+        _connection.Received().Send(Arg.Is<ItemOwnership>(o => o.Vid == ground.Vid && o.Player == ""));
+
+        await _player.PickupAsync(ground);
+        _player.Inventory.Items.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task PickedUpItem_CancelsItsTimers()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        var before = _events.Count;
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
+        Tick(map, TimeSpan.Zero);
+        _events.Count.Should().Be(before + 2, "a lifetime and an ownership timer per owned drop");
+
+        await _player.PickupAsync(GroundItems(map).Single());
+        Tick(map, TimeSpan.Zero);
+
+        GroundItems(map).Should().BeEmpty();
+        _events.Count.Should().Be(before);
+    }
+
+    [Fact]
+    public async Task PartyMember_PicksUpTheOwnersItem_ItGoesToTheOwner()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        using var friend = OtherPlayer(2, "Friend", map);
+        var party = _services.GetRequiredService<IPartyManager>().Join(PLAYER_ID, "Dropper", 2, "Friend", out _)!;
+        _player.SetParty(party);
+        friend.SetParty(party);
+        _world.GetPlayer("Dropper").Returns(_player);
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
+        Tick(map, TimeSpan.Zero);
+
+        await friend.PickupAsync(GroundItems(map).Single());
+
+        _player.Inventory.Items.Should().ContainSingle(i => i.ItemId == VNUM);
+        friend.Inventory.Items.Should().BeEmpty();
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task NotInTheOwnersParty_CannotPickUp()
+    {
+        var map = NewMap();
+        using var stranger = OtherPlayer(2, "Stranger", map);
+        _world.GetPlayer("Dropper").Returns(_player);
+        map.AddGroundItem(new ItemInstance { ItemId = VNUM, Count = 1 }, 0, 0, 1, "Dropper");
+        Tick(map, TimeSpan.Zero);
+
+        await stranger.PickupAsync(GroundItems(map).Single());
+
+        stranger.Inventory.Items.Should().BeEmpty();
+        _player.Inventory.Items.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Drops_AtMostFourPerSecond()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        _player.SetPoint(EPoint.GOLD, 100);
+
+        for (var i = 0; i < 10; i++) _player.DropGold(1);
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().HaveCount(4);
+        _player.GetPoint(EPoint.GOLD).Should().Be(96, "a refused drop keeps the gold");
+
+        Tick(map, TimeSpan.FromSeconds(1));
+        _player.DropGold(1);
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().HaveCount(5);
     }
 }

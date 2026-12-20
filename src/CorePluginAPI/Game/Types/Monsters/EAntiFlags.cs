@@ -10,6 +10,7 @@ public enum EAntiFlags
     SURA = (1 << 4),
     SHAMAN = (1 << 5),
     DROP = (1 << 7),
+    GIVE = (1 << 13),
     SELL = (1 << 8),
     SAFEBOX = (1 << 17),
 }
