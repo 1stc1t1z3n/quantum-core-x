@@ -62,7 +62,8 @@ internal static class LoopbackContainers
     {
         var parts = owner.Split('/');
         if (parts.Length != 3 || parts[0] != Environment.MachineName ||
-            !int.TryParse(parts[1], CultureInfo.InvariantCulture, out var pid))
+            !int.TryParse(parts[1], CultureInfo.InvariantCulture, out var pid) ||
+            !long.TryParse(parts[2], CultureInfo.InvariantCulture, out var started))
         {
             return false;
         }
@@ -70,7 +71,9 @@ internal static class LoopbackContainers
         try
         {
             using var process = Process.GetProcessById(pid);
-            return OwnerOf(process) != owner; // the pid was reused
+            // the pid was reused. Not an exact match: on Linux StartTime is computed from the uptime on each read
+            // and moves by milliseconds, so a live process would look reused and lose its containers
+            return Math.Abs(StartOf(process) - started) > TimeSpan.TicksPerSecond;
         }
         catch (ArgumentException)
         {
@@ -82,8 +85,9 @@ internal static class LoopbackContainers
         }
     }
 
-    private static string OwnerOf(Process process) =>
-        $"{Environment.MachineName}/{process.Id}/{process.StartTime.ToUniversalTime().Ticks}";
+    private static string OwnerOf(Process process) => $"{Environment.MachineName}/{process.Id}/{StartOf(process)}";
+
+    private static long StartOf(Process process) => process.StartTime.ToUniversalTime().Ticks;
 
     // the builder methods and ProcessExit cannot await; on the thread pool there is no context to deadlock on
 #pragma warning disable VSTHRD002
