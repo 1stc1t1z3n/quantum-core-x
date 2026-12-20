@@ -33,6 +33,8 @@ public class ServeTests
 
             var dog = await bot.WaitForAsync<SpawnCharacter>(s => s.CharacterType == EEntityType.MONSTER,
                 Client.DefaultTimeout, ct);
+            // the shop opens from 1000 units at most, and the dogs spawn up to 1500 from the start
+            await bot.MoveToAsync(dog.PositionX + 100, dog.PositionY, ct);
             await bot.SendAsync(new ClickNpc { Vid = dog.Vid }, ct);
             var open = await bot.WaitForAsync<ShopOpen>(s => s.Vid == dog.Vid, Client.DefaultTimeout, ct);
             var offer = open.Items.First(i => i is { ItemId: not 0 });

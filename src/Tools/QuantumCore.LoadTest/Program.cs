@@ -439,7 +439,8 @@ namespace QuantumCore.LoadTest
         private static async Task ShopAsync(Bot bot, Random rng, CancellationToken ct)
         {
             var client = bot.Client!;
-            var vid = bot.Monsters.Keys.ElementAt(rng.Next(bot.Monsters.Count));
+            var (vid, (x, y)) = bot.Monsters.ElementAt(rng.Next(bot.Monsters.Count));
+            await MoveAsync(bot, x + 100, y, ct); // the shop opens from 1000 units at most
             var start = Stopwatch.GetTimestamp();
             await client.SendAsync(new ClickNpc { Vid = vid }, ct);
             ShopOpen open;
