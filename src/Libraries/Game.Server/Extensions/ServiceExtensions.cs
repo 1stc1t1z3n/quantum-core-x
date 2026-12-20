@@ -45,6 +45,7 @@ public static class ServiceExtensions
         });
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
+        services.AddSingleton<PvpManager>();
         services.AddSingleton<EventSystem>();
         services.AddLoadable<IAnimationManager, AnimationManager>();
         services.AddLoadable<IChatManager, ChatManager>();
