@@ -19,15 +19,18 @@ namespace Game.Tests;
 /// <summary>
 /// S1-111: the soul stone's grand master read, as the original's quest training_grandmaster_skill and
 /// LearnGrandMasterSkill (the rules), with the stone used up atomically (the world of these tests: the database of
-/// each provider). The alignment it costs in the original is not in the server yet (GrandMasterQuest.Alignment).
+/// each provider), and the alignment it costs (GrandMasterQuest.Alignment).
 /// </summary>
 public sealed partial class WriteBehindPropertyTests
 {
     private const ESkill TRAINED = ESkill.THREE_WAY_CUT; // warrior, group A: the seeded player's
 
-    /// <summary>Logged in with a stack of two soul stones and the skill at this level</summary>
+    /// <summary>
+    /// Logged in with a stack of two soul stones and the skill at this level, and an alignment above any cost (no
+    /// typed confirmation), unless given (internal units)
+    /// </summary>
     private async Task<(PlayerEntity Player, ItemInstance Stone)> SoulStonesAsync(ESkillLevel level,
-        uint readsBefore = 0)
+        uint readsBefore = 0, int alignment = 200000)
     {
         var world = _world!;
         await world.ResetAsync();
@@ -36,6 +39,7 @@ public sealed partial class WriteBehindPropertyTests
         await world.Queue.FlushAsync();
         player.Skills.SetLevel(TRAINED, level);
         Trained(player).GrandMasterReads = readsBefore;
+        player.Player.Alignment = alignment;
         return (player, player.Inventory.Items.Single(x => x.ItemId == SOUL_STONE));
     }
 
@@ -43,9 +47,13 @@ public sealed partial class WriteBehindPropertyTests
 
     /// <summary>
     /// Uses the stone and answers the dialog as the client does: the read waits for each answer (a choice: 0 is
-    /// the first option). An answer the dialog no longer asks for is not sent.
+    /// the first option), then the text typed, if the dialog asks for it. An answer the dialog no longer asks for is
+    /// not sent.
     /// </summary>
-    private static Task TrainAsync(PlayerEntity player, ItemInstance stone, params byte[] answers)
+    private static Task TrainAsync(PlayerEntity player, ItemInstance stone, params byte[] answers) =>
+        TrainAsync(player, stone, null, answers);
+
+    private static Task TrainAsync(PlayerEntity player, ItemInstance stone, string? typed, params byte[] answers)
     {
         var reading = new GrandMasterQuest(new QuestState(), player).UseSoulStoneAsync(stone);
         foreach (var answer in answers)
@@ -53,6 +61,7 @@ public sealed partial class WriteBehindPropertyTests
             player.CurrentQuest?.Answer(answer);
         }
 
+        if (typed is not null) (player.CurrentQuest as QuantumCore.Game.Quest.Quest)?.Input(typed);
         return reading;
     }
 
@@ -86,6 +95,7 @@ public sealed partial class WriteBehindPropertyTests
         var next = await world.LoginAsync();
         ((Skill)next.Skills[TRAINED]!).GrandMasterReads.Should().Be(1);
         next.Player.GrandMasterNextReadTime.Should().Be(wait);
+        next.Alignment.Should().Be(200000 - 3330, "a failed G1 read costs number(1000 / 3, 1000 / 2): the lowest, 333");
         next.Skills[TRAINED]!.Level.Should().Be(ESkillLevel.GRAND_MASTER_G1);
         next.Dispose();
     }
@@ -212,9 +222,44 @@ public sealed partial class WriteBehindPropertyTests
         (Trained(player).Level, Trained(player).GrandMasterReads, player.Player.GrandMasterNextReadTime)
             .Should().Be((ESkillLevel.GRAND_MASTER_G1, 0u, 0));
         player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+        player.Alignment.Should().Be(200000, "the success's cost is given back with the refused unit");
         await world.FailItemsAsync(false);
         (await world.DatabaseStateAsync()).Should().Contain($"{SOUL_STONE}x2@");
         player.Dispose();
+    }
+
+    // The original's alignment rules, at G1 (need 1000, in the quest's units: internal / 10): refused under
+    // -19000 + need; negative doubles the cost; from 0 to need the player types the word first (no spaces, any
+    // case), anything else ends the dialog; a success costs need, a failure number(need / 3, need / 2)
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task GrandMaster_Alignment_RefusesDoublesConfirmsAndCharges(DatabaseProvider provider)
+    {
+        (int Alignment, int Roll, string? Typed, bool Read, int After)[] cases =
+        [
+            (-180010, 2, null, false, -180010), // -18001 < -18000: refused
+            (-180000, 1, null, true, -180000 - 6660), // negative: need 2000, a failure costs number(666, 1000)
+            (-10, 2, null, true, -10 - 20000), // negative: a success costs the doubled need
+            (20000, 2, null, true, 20000 - 10000), // 2000 >= need: no confirmation, a success costs 1000
+            (10000, 1, null, true, 10000 - 3330), // exactly need: no confirmation
+            (5000, 2, " Tr ain ", true, 5000 - 10000), // 500 < need: confirmed, and it goes negative
+            (5000, 2, "nope", false, 5000),
+            (0, 2, "", false, 0), // 0 asks too: an empty box ends it
+        ];
+        foreach (var (alignment, roll, typed, read, after) in cases)
+        {
+            var (player, stone) = await SoulStonesAsync(ESkillLevel.GRAND_MASTER_G1, alignment: alignment);
+            player.Random = Rolls(roll);
+
+            await TrainAsync(player, stone, typed, Train);
+
+            var because = $"alignment {alignment}, typed {typed}";
+            player.Alignment.Should().Be(after, because);
+            stone.Count.Should().Be(read ? (byte)1 : (byte)2, because);
+            Trained(player).GrandMasterReads.Should().Be(read ? 1u : 0u, because);
+            player.CurrentQuest.Should().BeNull(because);
+            player.Dispose();
+        }
     }
 
     // G10's success is perfect master (40), which no stone trains any more

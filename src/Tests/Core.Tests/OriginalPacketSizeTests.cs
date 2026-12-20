@@ -167,6 +167,18 @@ public class OriginalPacketSizeTests
         ReadsBack(packet, bytes);
     }
 
+    // TPacketCGQuestInputString: header (HEADER_CG_QUEST_INPUT_STRING 30), char msg[64 + 1]; the text, zero padded
+    [Fact]
+    public void QuestInputString_Is66()
+    {
+        var packet = new QuestInputString { Message = "train" };
+        var bytes = Serialize(packet, 66, header: 0x1E, sequence: true);
+
+        bytes[1..6].Should().Equal("train"u8.ToArray());
+        bytes[6..66].Should().AllBeEquivalentTo((byte)0, "the rest of msg[65] is zero");
+        ReadsBack(packet, bytes);
+    }
+
     // TPacketCGPartyInviteAnswer: header, DWORD leader_vid, BYTE accept
     [Fact]
     public void PartyInviteAnswer_Is6()
