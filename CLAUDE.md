@@ -38,7 +38,7 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 6. **Testes obrigatórios:** cada correção de bug traz um teste que falhava antes; cada
    funcionalidade de jogo traz um cenário E2E headless (`docs/plan/TESTES-HEADLESS.md`).
 7. **Estilo do upstream:** sufixo `Async` em métodos assíncronos, `ArgumentNullException.ThrowIfNull`
-   em APIs públicas, pacotes em `CorePluginAPI/Packets` (namespace `QuantumCore.API.Packets`),
+   em APIs públicas, pacotes em `src/Libraries/QuantumCore.Protocol/Packets` (namespace `QuantumCore.API.Packets`),
    helpers de envio em `CorePluginAPI/Extensions/PlayerExtensions.cs`.
 8. **Logs:** nada de `JsonSerializer.Serialize` ou formatação cara em logs sem
    `logger.IsEnabled(...)`. Nunca registar passwords, tokens ou chaves.

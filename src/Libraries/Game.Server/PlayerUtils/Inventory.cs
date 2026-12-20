@@ -328,18 +328,33 @@ public class Inventory : IInventory
         return false;
     }
 
-    /// <summary>Puts an item back at its own position, in memory only: the database already has it there</summary>
+    /// <summary>
+    /// Puts an item back at its own position, in memory only: the database already has it there. If another item
+    /// took that slot meanwhile (a GM give while the refused write waited, S1-80), the first free slot, also in
+    /// memory only: this comes after a dead letter or a stopped queue, so the session writes nothing more and the
+    /// next login loads the database's slot. False only with no free slot at all.
+    /// </summary>
     internal bool PutBack(ItemInstance item)
     {
         var pageSize = _width * _height;
         var page = item.Position / pageSize;
-        if (page >= _pages.Length || !_pages[page].Place(item, item.Position - page * pageSize))
+        if (page < _pages.Length && _pages[page].Place(item, item.Position - page * pageSize))
         {
-            return false;
+            _items.Add(item);
+            return true;
         }
 
-        _items.Add(item);
-        return true;
+        for (var i = 0; i < _pages.Length; i++)
+        {
+            var position = _pages[i].Place(item);
+            if (position == -1) continue;
+
+            item.Position = (uint)(position + i * pageSize);
+            _items.Add(item);
+            return true;
+        }
+
+        return false;
     }
 
     private bool IsStoredAt(ItemInstance item, uint position) =>

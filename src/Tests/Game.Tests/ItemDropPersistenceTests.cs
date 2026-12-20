@@ -29,6 +29,7 @@ using QuantumCore.Caching;
 using QuantumCore.Caching.InMemory;
 using QuantumCore.Extensions;
 using QuantumCore.Game;
+using QuantumCore.Game.Commands;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
@@ -1494,6 +1495,56 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         ClientShouldSee(WeaponSlot, 0);
     }
 
+    /// <summary>
+    /// S1-80: a GM gives an item while a move of the player waits for its commit, and the database refuses the move.
+    /// The given item takes the first free slot, the one the move left, so the moved item cannot go back there:
+    /// it still ends in memory (another free slot) and in the database (its old slot); the given one, queued after
+    /// the refused move, in neither.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task GmGivesIntoTheSlotOfARefusedMove_MovedItemInMemoryAndDatabase_GivenOneInNeither(
+        DatabaseProvider provider)
+    {
+        const uint given = VNUM + 1;
+        var moved = await GiveAsync(VNUM);
+        var from = moved.Position;
+        await FailOnAsync(FAIL_UPDATE);
+
+        var move = new ItemMoveHandler(NullLogger<ItemMoveHandler>.Instance).ExecuteAsync(
+            new GamePacketContext<ItemMove>(new ItemMove
+            {
+                FromWindow = WindowType.INVENTORY, FromPosition = (ushort)from, ToWindow = WindowType.INVENTORY,
+                ToPosition = (ushort)(from + 5),
+            }, _connection), TestContext.Current.CancellationToken);
+        _player.Inventory.GetItem((ushort)from).Should().BeNull("the move waits for its commit");
+        // the given item is discarded after the refused move: that discard's cache cleanup waits until the move has
+        // ended, so it is still in that slot when the move goes back (without this the order is up to the thread
+        // pool). Only after the dead letter: a batch of both evicts before its transaction, and the move waits for it
+        _serverCache.HoldDel = key => Queue.DeadLettered > 0 && key.StartsWith("item:", StringComparison.Ordinal) &&
+                                      key != "item:" + moved.Id
+            ? move
+            : Task.CompletedTask;
+        var give = new GiveItemCommand(_itemManager, _scope.ServiceProvider.GetRequiredService<IItemRepository>(),
+                _world)
+            .ExecuteAsync(new CommandContext<GiveCommandOptions>(_player, new GiveCommandOptions { ItemId = given }));
+
+#pragma warning disable VSTHRD003 // both started above, on purpose one while the other waits
+        await FluentActions.Awaiting(() => move).Should().ThrowAsync<DeadLetterException>();
+        await FluentActions.Awaiting(() => give).Should().ThrowAsync<DeadLetterException>();
+#pragma warning restore VSTHRD003
+        _serverCache.HoldDel = null;
+
+        _player.Inventory.Items.Should().ContainSingle().Which.Should().BeSameAs(moved);
+        _player.Inventory.GetItem((ushort)moved.Position).Should().BeSameAs(moved);
+        (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(moved.Id);
+        (await RowAsync(moved)).Position.Should().Be(from);
+        (await _db.Items.AsNoTracking().AnyAsync(x => x.ItemId == given, TestContext.Current.CancellationToken))
+            .Should().BeFalse();
+        ClientShouldSee(moved.Position, VNUM);
+        Queue.DeadLettered.Should().Be(1);
+    }
+
     /// <summary>Taking a weapon off when the database refuses: still worn</summary>
     [Fact]
     public async Task Unequip_RefusedByTheDatabase_StillWorn()
@@ -2395,13 +2446,14 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
     /// <summary>
     /// The in-memory store, but <see cref="SetAsync"/> throws for the keys <see cref="FailSet"/> picks and waits for
-    /// the task <see cref="HoldSet"/> returns.
+    /// the task <see cref="HoldSet"/> returns (<see cref="DelAsync"/> likewise, with FailDel and HoldDel).
     /// </summary>
     private sealed class FlakyRedisStore(IRedisStore inner) : IRedisStore
     {
         public Func<string, bool>? FailSet { get; set; }
         public Func<string, bool>? FailDel { get; set; }
         public Func<string, Task>? HoldSet { get; set; }
+        public Func<string, Task>? HoldDel { get; set; }
 
         /// <summary>FailSet throws at the call instead of returning a failed task, like a store that is not async</summary>
         public bool ThrowAtCall { get; set; }
@@ -2426,7 +2478,18 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         public IRedisListWrapper<T> CreateList<T>(string name) => inner.CreateList<T>(name);
         public ValueTask<long> DelAsync(string key) => FailDel?.Invoke(key) == true
             ? ValueTask.FromException<long>(new InvalidOperationException("simulated cache failure"))
-            : inner.DelAsync(key);
+            : HoldDel is { } hold
+                ? HeldDelAsync(hold(key), key)
+                : inner.DelAsync(key);
+
+        private async ValueTask<long> HeldDelAsync(Task hold, string key)
+        {
+#pragma warning disable VSTHRD003 // a task of the test that holds this delete
+            await hold;
+#pragma warning restore VSTHRD003
+            return await inner.DelAsync(key);
+        }
+
         public ValueTask<T> GetAsync<T>(string key) => inner.GetAsync<T>(key);
         public ValueTask<long> ExistsAsync(string key) => inner.ExistsAsync(key);
         public ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => inner.ExpireAsync(key, seconds);
