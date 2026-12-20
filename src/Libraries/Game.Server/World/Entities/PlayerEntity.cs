@@ -127,6 +127,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         [EPoint.SKILL_DEFEND_BONUS]       = EApplyType.SKILL_DEFEND_BONUS,
         [EPoint.NORMAL_HIT_DEFEND_BONUS]  = EApplyType.NORMAL_HIT_DEFEND_BONUS,
         [EPoint.ATTACK_BONUS_HUMAN]       = EApplyType.ATTACK_BONUS_HUMAN,
+        [EPoint.ATTACK_BONUS_ANIMAL]      = EApplyType.ATTACK_BONUS_ANIMAL,
+        [EPoint.ATTACK_BONUS_ORC]         = EApplyType.ATTACK_BONUS_ORC,
+        [EPoint.ATTACK_BONUS_ESOTERICS]   = EApplyType.ATTACK_BONUS_MILGYO,
+        [EPoint.ATTACK_BONUS_UNDEAD]      = EApplyType.ATTACK_BONUS_UNDEAD,
+        [EPoint.ATTACK_BONUS_DEVIL]       = EApplyType.ATTACK_BONUS_DEVIL,
         [EPoint.ATTACK_BONUS_WARRIOR]     = EApplyType.ATTACK_BONUS_WARRIOR,
         [EPoint.ATTACK_BONUS_ASSASSIN]    = EApplyType.ATTACK_BONUS_ASSASSIN,
         [EPoint.ATTACK_BONUS_SURA]        = EApplyType.ATTACK_BONUS_SURA,
@@ -142,6 +147,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         [EPoint.MALL_ITEM_BONUS]          = EApplyType.MALL_ITEM_BONUS,
         [EPoint.MALL_GOLD_BONUS]          = EApplyType.MALL_GOLD_BONUS,
     };
+
+    // Bonuses of the worn items (proto applies + the item's own bonuses), by EApplyType. Rebuilt from the
+    // equipment window on every slot change (OnSlotChanged), never summed and subtracted: an undone move
+    // (UndoMoves) undoes its bonuses too, and nothing is recalculated in the tick.
+    private readonly int[] _equipmentBonus = new int[byte.MaxValue + 1];
 
     // Client slot model: 4 inventory pages (4 * 45 = 180), then equipment slots.
     private const ushort CLIENT_INVENTORY_PAGE_COUNT = 4;
@@ -260,8 +270,57 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Player.MaxHp = job.StartHp + Player.RandomHp + job.HpPerHt * Player.Ht;
         Player.MaxSp = job.StartSp + Player.RandomSp + job.SpPerIq * Player.Iq;
 
-        if (Health > Player.MaxHp) Health = Player.MaxHp;
-        if (Mana > Player.MaxSp) Mana = Player.MaxSp;
+        ClampHpSp();
+    }
+
+    private void ClampHpSp()
+    {
+        if (Health > GetPoint(EPoint.MAX_HP)) Health = GetPoint(EPoint.MAX_HP);
+        if (Mana > GetPoint(EPoint.MAX_SP)) Mana = GetPoint(EPoint.MAX_SP);
+    }
+
+    /// <summary>
+    /// Max HP/SP as the original (CHARACTER::PointChange POINT_MAX_HP/SP): the real value, plus its percentage
+    /// bonus (at most 3500 HP / 800 SP), plus the flat bonus.
+    /// </summary>
+    private uint MaxWithBonus(uint real, EApplyType flat, EApplyType percent, long percentCap)
+    {
+        var add = Math.Min(percentCap, real * (long)GetBonus(percent) / 100) + GetBonus(flat);
+        return (uint)Math.Max(0, real + add);
+    }
+
+    /// <summary>Equipment bonus plus affect bonus for one apply type</summary>
+    internal int GetBonus(EApplyType applyOn) => _equipmentBonus[(byte)applyOn] + GetAffectBonus(applyOn);
+
+    /// <summary>
+    /// Full recalculation of <see cref="_equipmentBonus"/> from what is worn now (CItem::ModifyPoints), then of the
+    /// points that read the equipment (defence, speeds)
+    /// </summary>
+    private void RecalculateEquipmentBonus()
+    {
+        Array.Clear(_equipmentBonus);
+        foreach (var slot in Enum.GetValues<EquipmentSlot>())
+        {
+            var item = Inventory.EquipmentWindow.GetItem(slot);
+            if (item is null) continue;
+            foreach (var apply in _itemManager.GetItem(item.ItemId)?.Applies ?? [])
+            {
+                _equipmentBonus[apply.Type] += (int)apply.Value;
+            }
+
+            foreach (var bonus in item.Attributes)
+            {
+                _equipmentBonus[bonus.Type] += bonus.Value;
+            }
+        }
+
+        // APPLY_SKILL packs a skill vnum and a value (not a sum), and APPLY_NONE is nothing: neither is a bonus here
+        _equipmentBonus[(byte)EApplyType.NONE] = 0;
+        _equipmentBonus[(byte)EApplyType.SKILL] = 0;
+        CalculateDefence();
+        CalculateMovement();
+        CalculateAttackSpeed();
+        ClampHpSp();
     }
 
     /// <summary>One per-level HP/SP draw from the job's range.</summary>
@@ -517,17 +576,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void CalculateMovement()
     {
         MovementSpeed = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
-        float modifier = 0;
-        foreach (var slot in Enum.GetValues<EquipmentSlot>())
-        {
-            var item = Inventory.EquipmentWindow.GetItem(slot);
-            if (item is null) continue;
-            var proto = _itemManager.GetItem(item.ItemId);
-            if (proto is null || !proto.IsType(EItemType.ARMOR)) continue;
-
-            modifier += proto.GetApplyValue(EApplyType.MOV_SPEED);
-        }
-
+        float modifier = _equipmentBonus[(byte)EApplyType.MOV_SPEED];
         var calculatedSpeed = MovementSpeed * (1 + modifier / 100);
 
         MovementSpeed = (byte)Math.Min(calculatedSpeed, byte.MaxValue);
@@ -537,17 +586,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void CalculateAttackSpeed()
     {
         AttackSpeed = PlayerConstants.DEFAULT_ATTACK_SPEED;
-        float modifier = 0;
-        foreach (var slot in Enum.GetValues<EquipmentSlot>())
-        {
-            var item = Inventory.EquipmentWindow.GetItem(slot);
-            if (item is null) continue;
-            var proto = _itemManager.GetItem(item.ItemId);
-            if (proto is null) continue;
-
-            modifier += proto.GetApplyValue(EApplyType.ATTACK_SPEED);
-        }
-
+        float modifier = _equipmentBonus[(byte)EApplyType.ATTACK_SPEED];
         AttackSpeed = (byte)Math.Min(AttackSpeed * (1 + modifier / 100), byte.MaxValue);
     }
 
@@ -730,8 +769,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         RecalculateMaxHpSp();
-        Health = Player.MaxHp;
-        Mana = Player.MaxSp;
+        Health = GetPoint(EPoint.MAX_HP);
+        Mana = GetPoint(EPoint.MAX_SP);
 
         if (Player.Level >= PlayerSkills.MINIMUM_LEVEL && (byte)Player.SkillGroup == 0)
         {
@@ -903,8 +942,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                         GetPoint(EPoint.NEEDED_EXPERIENCE));
                     if (partialLevelUps > 0)
                     {
-                        Health = Player.MaxHp;
-                        Mana = Player.MaxSp;
+                        Health = GetPoint(EPoint.MAX_HP);
+                        Mana = GetPoint(EPoint.MAX_SP);
                         for (var i = 0; i < partialLevelUps; i++)
                         {
                             RecalculateStatusPoints();
@@ -1056,6 +1095,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private void Inventory_OnSlotChanged(object? sender, SlotChangedEventArgs args)
     {
+        RecalculateEquipmentBonus();
         switch (args.Slot)
         {
             case EquipmentSlot.WEAPON:
@@ -1112,9 +1152,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             case EPoint.SP:
                 return (uint)Mana;
             case EPoint.MAX_HP:
-                return Player.MaxHp;
+                return MaxWithBonus(Player.MaxHp, EApplyType.MAX_HP, EApplyType.MAX_HP_PCT, 3500);
             case EPoint.MAX_SP:
-                return Player.MaxSp;
+                return MaxWithBonus(Player.MaxSp, EApplyType.MAX_SP, EApplyType.MAX_SP_PCT, 800);
             case EPoint.ST:
                 return Player.St;
             case EPoint.HT:
@@ -1139,11 +1179,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 return Player.MaxAttackDamage;
             case EPoint.ATTACK_GRADE:
                 return (uint)(GetPoint(EPoint.LEVEL) + GetPoint(EPoint.ST) * 2
-                    + Math.Max(0, GetAffectBonus(EApplyType.ATT_GRADE_BONUS)));
+                    + Math.Max(0, GetBonus(EApplyType.ATT_GRADE_BONUS)));
             case EPoint.DEFENCE:
             case EPoint.DEFENCE_GRADE:
                 return _defence + (uint)Math.Max(0,
-                    GetAffectBonus(EApplyType.DEF_GRADE_BONUS) + GetAffectBonus(EApplyType.DEF_GRADE));
+                    GetBonus(EApplyType.DEF_GRADE_BONUS) + GetBonus(EApplyType.DEF_GRADE));
             case EPoint.STATUS_POINTS:
                 return Player.AvailableStatusPoints;
             case EPoint.PLAY_TIME:
@@ -1157,7 +1197,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             default:
                 if (_pointToApply.TryGetValue(point, out var applyType))
                 {
-                    var bonus = GetAffectBonus(applyType);
+                    var bonus = GetBonus(applyType);
                     return bonus > 0 ? (uint)bonus : 0;
                 }
 
@@ -1718,9 +1758,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 {
                     // Equipment
                     Inventory.RemoveEquipment(item);
-                    CalculateDefence();
-                    CalculateMovement();
-                    CalculateAttackSpeed();
                     this.SendCharacterUpdate();
                     this.SendPoints();
                 }
@@ -1797,9 +1834,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             }
         }
 
-        CalculateDefence();
-        CalculateMovement();
-        CalculateAttackSpeed();
         foreach (var (_, from, to) in moves)
         {
             if (to != from)
@@ -1830,9 +1864,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     {
                         Inventory.SetEquipment(item, position);
                         await item.SetAsync(_cacheManager, Player.Id, window, position, _itemRepository);
-                        CalculateDefence();
-                        CalculateMovement();
-                        CalculateAttackSpeed();
                         this.SendCharacterUpdate();
                         this.SendPoints();
                     }

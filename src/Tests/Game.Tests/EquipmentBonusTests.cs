@@ -1,0 +1,226 @@
+using AwesomeAssertions;
+using CsCheck;
+using Game.Tests.Extensions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using NSubstitute;
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.Extensions;
+using QuantumCore.Game.Extensions;
+using QuantumCore.Game.World.Entities;
+
+namespace Game.Tests;
+
+/// <summary>
+/// F2-02: the bonuses of the worn items (proto applies and the item's own bonuses) in the points, as the original
+/// (item.cpp CItem::ModifyPoints, char.cpp ApplyPoint, PointChange of POINT_MAX_HP/SP, ComputeBattlePoints).
+/// Memory only: <see cref="QuantumCore.API.IInventory.SetEquipment"/> and RemoveEquipment, the paths the equip
+/// handlers and the undo of a refused move (UndoMoves) go through.
+/// </summary>
+public sealed class EquipmentBonusTests : IAsyncDisposable
+{
+    private const uint WEAPON = 10;
+    private const uint ARMOR = 11010;
+    private const uint HELMET = 12010;
+    private const uint SHOES = 15010;
+    private const uint NECKLACE = 16010;
+
+    private static readonly Dictionary<uint, ItemData> Protos = new()
+    {
+        // Sword: 10-20 damage + 5, and 10 % attack speed
+        [WEAPON] = Proto(WEAPON, EItemType.WEAPON, EWearFlags.WEAPON, [0, 0, 0, 10, 20, 5],
+            (EApplyType.ATTACK_SPEED, 10)),
+        // Body armour: defence 40, +2 per refine level (value 5), and 10 % movement speed
+        [ARMOR] = Proto(ARMOR, EItemType.ARMOR, EWearFlags.BODY, [0, 40, 0, 0, 0, 2], (EApplyType.MOV_SPEED, 10)),
+        [HELMET] = Proto(HELMET, EItemType.ARMOR, EWearFlags.HEAD, [0, 10, 0, 0, 0, 0], (EApplyType.MAX_HP, 100)),
+        [SHOES] = Proto(SHOES, EItemType.ARMOR, EWearFlags.SHOES, [0, 5, 0, 0, 0, 0], (EApplyType.DODGE, 5)),
+        [NECKLACE] = Proto(NECKLACE, EItemType.ARMOR, EWearFlags.NECKLACE, [0, 0, 0, 0, 0, 0],
+            (EApplyType.MAX_SP, 50), (EApplyType.CRITICAL_PCT, 3)),
+    };
+
+    private readonly ServiceProvider _services;
+    private readonly PlayerEntity _player;
+    private readonly IItemManager _items = Substitute.For<IItemManager, ILoadable>();
+
+    public EquipmentBonusTests()
+    {
+        _items.GetItem(Arg.Any<uint>()).Returns(call => Protos.GetValueOrDefault(call.Arg<uint>()));
+        _services = new ServiceCollection()
+            .AddCoreServices(new ConfigurationBuilder().Build())
+            .AddGameServices()
+            .AddSingleton(Substitute.For<IServerBase>())
+            .AddQuantumCoreTestLogger()
+            .AddSingleton(Substitute.For<IHostEnvironment>())
+            .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
+                .AddQuantumCoreDefaults()
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    { "Database:Provider", "sqlite" },
+                    { "Database:ConnectionString", "Data Source=equipment_bonus.db" },
+                })
+                .Build())
+            .Replace(new ServiceDescriptor(typeof(IItemManager), _ => _items, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(IFileProvider), _ => Substitute.For<IFileProvider>(),
+                ServiceLifetime.Singleton))
+            .BuildServiceProvider();
+
+        // MaxHp/MaxSp are the real values (start + draws + HT/IQ), what RecalculateMaxHpSp keeps on the character
+        _player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData
+            {
+                Id = 1, Name = "Wearer", Level = 10, St = 20, Ht = 10, Dx = 15, Iq = 5, MaxHp = 1000, MaxSp = 200,
+                Empire = EEmpire.CHUNJO,
+            }, Substitute.For<IGameConnection>());
+        // LoadAsync calculates the defence; without the database, wearing and taking off an item does it
+        var any = Piece(SHOES);
+        Wear(any);
+        TakeOff(any);
+        _player.Health = 1; // below every max: the clamp on unequip never changes it
+        _player.Mana = 1;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _player.Dispose();
+        await _services.DisposeDrainedAsync();
+    }
+
+    private static ItemData Proto(uint id, EItemType type, EWearFlags wear, int[] values,
+        params (EApplyType Type, uint Value)[] applies) => new()
+    {
+        Id = id, Size = 1, Type = (byte)type, WearFlags = (uint)wear, Values = values,
+        Applies = [.. applies.Select(a => new ItemApplyData { Type = (byte)a.Type, Value = a.Value })],
+    };
+
+    private static ItemInstance Piece(uint vnum, params (EApplyType Type, short Value)[] bonuses)
+    {
+        var attributes = new ItemAttribute[ItemInstance.ATTRIBUTE_COUNT];
+        for (var i = 0; i < bonuses.Length; i++) attributes[i] = new ItemAttribute((byte)bonuses[i].Type, bonuses[i].Value);
+        return new ItemInstance { Id = Guid.NewGuid(), ItemId = vnum, Count = 1, Attributes = attributes };
+    }
+
+    private void Wear(ItemInstance item)
+    {
+        item.Position = (uint)_player.Inventory.EquipmentWindow.GetWearPosition(_items, item.ItemId);
+        _player.Inventory.SetEquipment(item, (ushort)item.Position);
+    }
+
+    private void TakeOff(ItemInstance item) => _player.Inventory.RemoveEquipment(item);
+
+    private uint[] AllPoints() => [.. Enum.GetValues<EPoint>().Select(_player.GetPoint)];
+
+    private uint this[EPoint point] => _player.GetPoint(point);
+
+    /// <summary>
+    /// A sword with +30 attack, +500 HP and 10 % critical among its bonuses, and a body armour with 10 % HP, +20
+    /// defence and 15 % sword resistance. Worked out by hand from the original:
+    /// <list type="bullet">
+    /// <item>ATT_GRADE = level + 2 × ST + ATT_GRADE_BONUS = 10 + 40 + 30 = 80 (50 without the sword)</item>
+    /// <item>MAX_HP = real + min(3500, real × 10 / 100) + 500 = 1000 + 100 + 500 = 1600</item>
+    /// <item>DEF_GRADE = level + ⌊0.8 × HT⌋ + armour value1 + 2 × value5 + DEF_GRADE_BONUS = 10 + 8 + 40 + 4 + 20
+    /// = 82 (18 without the armour)</item>
+    /// <item>speeds: the sword's 10 % attack speed is 100 → 110; the armour's 10 % movement speed is 150 → 165</item>
+    /// </list>
+    /// </summary>
+    [Fact]
+    public void SwordAndArmourWithBonuses_PointsAsTheOriginal()
+    {
+        (this[EPoint.ATTACK_GRADE], this[EPoint.MAX_HP], this[EPoint.DEFENCE_GRADE]).Should().Be((50u, 1000u, 18u));
+
+        Wear(Piece(WEAPON, (EApplyType.ATT_GRADE_BONUS, 30), (EApplyType.MAX_HP, 500), (EApplyType.CRITICAL_PCT, 10)));
+        Wear(Piece(ARMOR, (EApplyType.MAX_HP_PCT, 10), (EApplyType.DEF_GRADE_BONUS, 20),
+            (EApplyType.RESIST_SWORD, 15)));
+
+        this[EPoint.ATTACK_GRADE].Should().Be(80);
+        this[EPoint.MAX_HP].Should().Be(1600);
+        this[EPoint.DEFENCE_GRADE].Should().Be(82);
+        this[EPoint.CRITICAL_PERCENTAGE].Should().Be(10);
+        this[EPoint.RESIST_SWORD].Should().Be(15);
+        this[EPoint.ATTACK_SPEED].Should().Be(110);
+        this[EPoint.MOVE_SPEED].Should().Be(165);
+        (this[EPoint.MIN_WEAPON_DAMAGE], this[EPoint.MAX_WEAPON_DAMAGE]).Should().Be((15u, 25u));
+    }
+
+    /// <summary>The percentage of max HP/SP adds at most 3500 HP and 800 SP (PointChange POINT_MAX_HP/SP)</summary>
+    [Fact]
+    public void MaxHpAndSpPercentage_Capped()
+    {
+        _player.Player.MaxHp = 40_000;
+        _player.Player.MaxSp = 10_000;
+
+        Wear(Piece(ARMOR, (EApplyType.MAX_HP_PCT, 10), (EApplyType.MAX_SP_PCT, 10)));
+
+        this[EPoint.MAX_HP].Should().Be(40_000 + 3500, "10 % of 40000 is 4000, capped at 3500");
+        this[EPoint.MAX_SP].Should().Be(10_000 + 800, "10 % of 10000 is 1000, capped at 800");
+    }
+
+    /// <summary>Taking off an item with max HP leaves HP at most at the new max</summary>
+    [Fact]
+    public void TakingOffMaxHp_ClampsHp()
+    {
+        var helmet = Piece(HELMET);
+        Wear(helmet);
+        _player.Health = this[EPoint.MAX_HP];
+        _player.Health.Should().Be(1100);
+
+        TakeOff(helmet);
+
+        _player.Health.Should().Be(1000);
+    }
+
+    /// <summary>
+    /// The engine recalculates from the worn items, never adds and subtracts: equipping and taking off the five items
+    /// any number of times, in any order, gives at each step the points of that set of worn items, and with nothing
+    /// worn the base points (all of them, as sent in CharacterPoints).
+    /// </summary>
+    [Fact]
+    public void EquipAndTakeOff_AnyOrder_BackToTheBasePoints()
+    {
+        var bonusTypes = new[]
+        {
+            EApplyType.MAX_HP, EApplyType.MAX_HP_PCT, EApplyType.MAX_SP, EApplyType.ATT_GRADE_BONUS,
+            EApplyType.DEF_GRADE_BONUS, EApplyType.CRITICAL_PCT, EApplyType.PENETRATE_PCT, EApplyType.ATTACK_SPEED,
+            EApplyType.MOV_SPEED, EApplyType.RESIST_FIRE, EApplyType.ATTACK_BONUS_ORC, EApplyType.SKILL,
+        };
+        var genBonus = Gen.Select(Gen.Int[0, bonusTypes.Length - 1], Gen.Short[0, 50],
+            (t, v) => (bonusTypes[t], v));
+        var genItems = Gen.Select(genBonus.Array[0, 3], genBonus.Array[0, 3], genBonus.Array[0, 3],
+            genBonus.Array[0, 3], genBonus.Array[0, 3],
+            (a, b, c, d, e) => new[] { Piece(WEAPON, a), Piece(ARMOR, b), Piece(HELMET, c), Piece(SHOES, d),
+                Piece(NECKLACE, e) });
+
+        var baseline = AllPoints();
+        Gen.Select(genItems, Gen.Int[0, 4].Array[1, 40]).Sample((items, toggles) =>
+        {
+            var worn = new bool[items.Length];
+            var pointsBySet = new Dictionary<int, uint[]> { [0] = baseline };
+            foreach (var i in toggles)
+            {
+                if (worn[i]) TakeOff(items[i]);
+                else Wear(items[i]);
+                worn[i] = !worn[i];
+
+                // the same worn set always gives the same points, whatever came before
+                var set = Enumerable.Range(0, items.Length).Where(x => worn[x]).Sum(x => 1 << x);
+                var now = AllPoints();
+                if (pointsBySet.TryGetValue(set, out var before)) now.Should().Equal(before);
+                else pointsBySet[set] = now;
+            }
+
+            for (var i = 0; i < items.Length; i++)
+            {
+                if (worn[i]) TakeOff(items[i]);
+            }
+
+            AllPoints().Should().Equal(baseline);
+        }, iter: 200, threads: 1); // one player for all the samples
+    }
+}
