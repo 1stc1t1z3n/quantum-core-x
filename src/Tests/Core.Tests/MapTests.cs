@@ -255,7 +255,7 @@ public class MapTests
         var leaving = Substitute.For<IEntity, IDisposable>();
         leaving.Vid.Returns(2u);
         ((IDisposable)leaving).When(x => x.Dispose()).Do(_ => throw new InvalidOperationException("dispose"));
-        leaving.NearbyEntities.Returns([neighbour]);
+        leaving.NearbyEntities.Returns(new NearbyEntityList([neighbour]));
         _map.SpawnEntity(neighbour);
         _map.SpawnEntity(leaving);
         _map.Update(Tick(10));

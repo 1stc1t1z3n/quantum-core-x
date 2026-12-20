@@ -47,7 +47,7 @@ public interface IEntity
     void ForEachNearbyEntity(Action<IEntity> action);
     void ShowEntity(IConnection connection);
     void HideEntity(IConnection connection);
-    IReadOnlyCollection<IEntity> NearbyEntities { get; }
+    NearbyEntityList NearbyEntities { get; }
     byte MovementSpeed { get; set; }
     byte AttackSpeed { get; set; }
 
