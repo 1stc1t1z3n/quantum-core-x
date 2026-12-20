@@ -36,7 +36,11 @@ public static class ServiceExtensions
         services.AddGameCommands();
         services.AddQuantumCoreDatabase(HostingOptions.MODE_GAME);
         services.AddOptions<AuthOptions>().BindConfiguration("Auth");
-        services.AddOptions<GameOptions>().BindConfiguration("Game");
+        services.AddOptions<GameOptions>().BindConfiguration("Game")
+            .Validate(o => o.Drops.Delta.IsValid,
+                $"Game:Drops:Delta:Boss and Game:Drops:Delta:Normal need {DeltaChances.Size} entries each " +
+                "(level difference -15 to +15), or none for the original tables")
+            .ValidateOnStart();
         services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting");
         services.AddHttpClient("", (provider, http) =>
         {

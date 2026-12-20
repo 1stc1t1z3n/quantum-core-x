@@ -1,6 +1,8 @@
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets.Shop;
 using QuantumCore.Core.Utils;
@@ -176,6 +178,7 @@ public class Shop : IShop
                 p.AddPoint(EPoint.GOLD, -(int)item.Price);
                 p.SendPoints();
                 p.SendItem(playerItem);
+                await p.ForgetCachedItemAsync(playerItem); // PlaceItemAsync cached it ahead of the commit
             }
         }
 
@@ -185,7 +188,29 @@ public class Shop : IShop
         }
     }
 
-    public async Task SellAsync(IPlayerEntity player, byte position)
+    /// <summary>Most gold a player can hold (the original's GOLD_MAX); a sale that would reach it is refused</summary>
+    internal const long MaxGold = 2_000_000_000;
+
+    private const uint ITEM_FLAG_COUNT_PER_1GOLD = 1 << 3; // the original's ITEM_FLAG_COUNT_PER_1GOLD
+    private const int SELL_PRICE_DIVISOR = 5;
+    private const int SELL_TAX_PERCENT = 3;
+
+    /// <summary>
+    /// What the NPC pays, like the original's CShopManager::Sell: the price per unit (<c>item_proto</c>
+    /// shop_buy_price) times the count, a fifth of it, less 3% tax. Items with COUNT_PER_1GOLD pay 1 gold per
+    /// that many units instead.
+    /// </summary>
+    internal static long SellPrice(ItemData proto, byte count)
+    {
+        ArgumentNullException.ThrowIfNull(proto);
+        long price = (proto.Flags & ITEM_FLAG_COUNT_PER_1GOLD) != 0
+            ? (proto.SellPrice == 0 ? count : count / proto.SellPrice)
+            : (long)proto.SellPrice * count;
+        price /= SELL_PRICE_DIVISOR;
+        return price - price * SELL_TAX_PERCENT / 100;
+    }
+
+    public async Task SellAsync(IPlayerEntity player, byte position, byte count = 0)
     {
         if (player is not PlayerEntity p || !IsNearShopKeeper(p))
         {
@@ -199,24 +224,43 @@ public class Shop : IShop
         }
 
         var proto = _itemManager.GetItem(item.ItemId);
-        if (proto is null)
+        if (proto is null || (proto.AntiFlags & (uint)EAntiFlags.SELL) != 0)
         {
             return;
         }
 
-        // Gold follows the item: paid exactly when it left the inventory (its row is gone), also when the cache
-        // cleanup after the delete threw. A failed database delete leaves both as they were. One write-behind
-        // unit, like BuyAsync.
+        var stack = item.Count;
+        var sold = count == 0 || count > stack ? stack : count;
+        var price = SellPrice(proto, sold);
+        if (p.GetPoint(EPoint.GOLD) + price >= MaxGold)
+        {
+            p.SendChatInfo("You cannot sell: you would have more than 2,000,000,000 gold");
+            return;
+        }
+
+        // Gold follows the item: paid exactly when the sold units left the inventory (the row is gone or holds
+        // the rest), also when the cache step after the database write threw. A failed database write leaves both
+        // as they were. One write-behind unit, like BuyAsync.
         using var unit = p.BeginWriteUnit();
         try
         {
-            await p.DestroyItemAsync(item);
+            if (sold == stack)
+            {
+                await p.DestroyItemAsync(item);
+            }
+            else
+            {
+                await p.TakeFromStackAsync(item, sold);
+            }
         }
         finally
         {
-            if (!ReferenceEquals(p.Inventory.GetItem(position), item))
+            var paid = sold == stack
+                ? !ReferenceEquals(p.Inventory.GetItem(position), item)
+                : item.Count == stack - sold;
+            if (paid)
             {
-                p.AddPoint(EPoint.GOLD, (int)proto.SellPrice);
+                p.AddPoint(EPoint.GOLD, (int)price); // below MaxGold, so it fits an int
                 p.SendPoints();
             }
         }

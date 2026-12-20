@@ -120,7 +120,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     // Operations; indexes are taken modulo what there is, so a shrunk sequence stays valid
     private abstract record Op;
     private sealed record Buy(byte Position) : Op;
-    private sealed record Sell(int Index) : Op;
+    private sealed record Sell(int Index, byte Count) : Op;
     private sealed record Drop(int Index, byte Count) : Op;
     private sealed record DropGold(uint Amount) : Op;
     private sealed record Pickup(int Index) : Op;
@@ -134,7 +134,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
     private static Gen<Op> GameOp => Gen.Frequency<Op>(
         (4, Gen.Byte[0, 1].Select(x => (Op)new Buy(x))),
-        (3, Gen.Int[0, 30].Select(x => (Op)new Sell(x))),
+        (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
         (4, Gen.Int[0, 30].Select(x => (Op)new Pickup(x))),
@@ -321,7 +321,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 await world.Shop.BuyAsync(session, buy.Position, 1);
                 break;
             case Sell sell when Item(sell.Index) is { } item:
-                await world.Shop.SellAsync(session, (byte)item.Position);
+                await world.Shop.SellAsync(session, (byte)item.Position, sell.Count);
                 break;
             case Drop drop when Item(drop.Index) is { } item:
                 await session.DropItemAsync(item, drop.Count);
@@ -405,7 +405,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 Buy { Position: 0 } => new[] { (0L, 0L, 0L), (-10L, 1L, 0L) },
                 Buy => [(0L, 0L, 0L), (-50L, 0L, 5L)],
-                Sell => [(0L, 0L, 0L), (10L, -1L, 0L), .. Enumerable.Range(1, 5).Select(c => (50L, 0L, -(long)c))],
+                // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
+                Sell => [(0L, 0L, 0L), (2L, -1L, 0L), (10L, 0L, -1L), (20L, 0L, -2L), (30L, 0L, -3L), (39L, 0L, -4L),
+                    (49L, 0L, -5L)],
                 _ => [(0L, 0L, 0L)],
             };
             allowed.Should().Contain(delta, "{0} moves value only as the shop prices it ({1} -> {2})", op, before, this);

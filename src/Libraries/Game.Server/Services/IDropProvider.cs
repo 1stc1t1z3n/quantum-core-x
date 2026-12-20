@@ -10,6 +10,9 @@ public record struct CommonDropEntry(byte MinLevel, byte MaxLevel, uint ItemProt
 
 public record struct EtcItemDropEntry(uint ItemProtoId, float Multiplier);
 
+/// <summary>A pile of monster gold (item 1 with <paramref name="Amount"/>), placed this far from the monster</summary>
+public record struct GoldDrop(ItemInstance Item, uint Amount, int OffsetX, int OffsetY);
+
 public interface IDropProvider
 {
     MonsterItemGroup? GetMonsterDropsForMob(uint monsterProtoId);
@@ -35,4 +38,7 @@ public interface IDropProvider
 
     ImmutableArray<ItemInstance> CalculateEtcDropItems(MonsterEntity monster, int delta, int range);
     ImmutableArray<ItemInstance> CalculateMetinDropItems(MonsterEntity monsterEntity, int delta, int range);
+
+    /// <summary>The gold a kill drops (the original's RewardGold): none, or one or more piles</summary>
+    ImmutableArray<GoldDrop> CalculateGoldDrops(IPlayerEntity player, MonsterEntity monster);
 }
