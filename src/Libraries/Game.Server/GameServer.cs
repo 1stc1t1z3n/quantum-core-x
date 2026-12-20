@@ -18,6 +18,10 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 {
     public static readonly Meter Meter = new Meter("QuantumCore:Game");
     private readonly Histogram<double> _serverTimes = Meter.CreateHistogram<double>("TickTime", "ms");
+
+    /// <summary>Time spent in the fixed updates of one tick, without the sleep (Tools/QuantumCore.LoadTest)</summary>
+    private readonly Histogram<double> _tickDuration =
+        Meter.CreateHistogram<double>("TickDuration", "ms", "Time spent in the fixed updates of one tick");
     private readonly ILogger<GameServer> _logger;
     private readonly ICommandManager _commandManager;
     private readonly IWorld _world;
@@ -133,6 +137,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         }
 
         var stepCount = 0;
+        var updateStart = Clock.Now;
 
         // Catch-up loop: may run multiple fixed updates if we fell behind
         while (_accumulatedElapsedTime >= _targetElapsedTime)
@@ -145,6 +150,8 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
             //_logger.LogDebug($"Update... ({stepCount})");
             Update(new TickContext(Clock, _targetElapsedTime, stepTimestamp));
         }
+
+        _tickDuration.Record(Clock.ElapsedBetween(updateStart, Clock.Now).TotalMilliseconds);
 
         // todo detect lags
     }
