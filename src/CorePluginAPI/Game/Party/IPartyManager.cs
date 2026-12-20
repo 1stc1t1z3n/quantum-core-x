@@ -20,6 +20,13 @@ public interface IPartyManager
     /// <summary>False when the same invite is still pending (it expires after 10 s).</summary>
     bool TryAddPendingInvite(uint inviteeId, uint leaderId);
 
+    /// <summary>
+    /// The invite's timer: drops the invite once it is 10 s old, like the original's party_invite_event. Returns
+    /// <see cref="TimeSpan.Zero"/> when it was dropped now, the time it still has when it is younger, or null when
+    /// it is gone (answered, or a player logged out).
+    /// </summary>
+    TimeSpan? ExpireInvite(uint inviteeId, uint leaderId);
+
     /// <summary>Removes the invite; true only if it existed and had not expired.</summary>
     bool TakePendingInvite(uint inviteeId, uint leaderId);
 

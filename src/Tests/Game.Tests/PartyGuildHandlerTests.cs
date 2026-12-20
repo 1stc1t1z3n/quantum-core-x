@@ -8,10 +8,12 @@ using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Guild;
+using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
+using QuantumCore.Core.Event;
 using QuantumCore.Game;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Commands.Guild;
@@ -25,11 +27,24 @@ public class PartyGuildHandlerTests
     private readonly IWorld _world = Substitute.For<IWorld>();
     private readonly FakeTimeProvider _time = new();
     private readonly PartyManager _parties;
+    private readonly EventSystem _events = new();
+    private readonly ServerClock _clock;
 
     public PartyGuildHandlerTests()
     {
         _parties = new PartyManager(_time);
+        _clock = new ServerClock(_time);
     }
+
+    /// <summary>Time passes and the tick runs the timed events</summary>
+    private void Wait(TimeSpan time)
+    {
+        _time.Advance(time);
+        _events.Update(new TickContext(_clock, time, _clock.Now));
+    }
+
+    private static void Told(IPlayerEntity player, string message, int times = 1) =>
+        player.Connection.Received(times).Send(Arg.Is<ChatOutcoming>(c => c.Message == message));
 
     // Pid (database id) and Vid (entity id) deliberately differ: party code must look players up by Pid.
     private IPlayerEntity Player(uint pid, uint vid, EEmpire empire = EEmpire.SHINSOO, uint? guildId = null,
@@ -66,7 +81,7 @@ public class PartyGuildHandlerTests
     }
 
     private Task InviteAsync(IPlayerEntity from, IPlayerEntity to) =>
-        new PartyInviteHandler(_parties).ExecuteAsync(
+        new PartyInviteHandler(_parties, _events).ExecuteAsync(
             new GamePacketContext<PartyInviteRequest>(new PartyInviteRequest { Vid = to.Vid }, from.Connection),
             TestContext.Current.CancellationToken);
 
@@ -115,6 +130,7 @@ public class PartyGuildHandlerTests
 
         ShouldNotHaveBeenInvited(target);
         _parties.TakePendingInvite(2, 1).Should().BeFalse();
+        Told(leader, "<Grupo> Não podes formar um grupo com jogadores de outro reino.");
     }
 
     [Theory]
@@ -201,6 +217,59 @@ public class PartyGuildHandlerTests
     }
 
     [Fact]
+    public async Task Invite_UnansweredFor10Seconds_LeaderIsToldItWasDeclinedAsync()
+    {
+        // The original's party_invite_event: PartyInviteDeny after 10 s
+        const string declined = "<Grupo> p2 recusou o convite para o grupo.";
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+
+        Wait(TimeSpan.FromSeconds(9));
+        Told(leader, declined, times: 0);
+        Wait(TimeSpan.FromSeconds(1));
+        Told(leader, declined);
+
+        await AnswerAsync(invitee, leader);
+        _parties.GetPartyByMemberId(2).Should().BeNull();
+        Wait(PartyManager.InviteTimeout);
+        Told(leader, declined);
+    }
+
+    [Fact]
+    public async Task Invite_Answered_TheTimerSaysNothingAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+        await AnswerAsync(invitee, leader);
+
+        Wait(PartyManager.InviteTimeout);
+
+        Told(leader, "<Grupo> p2 recusou o convite para o grupo.", times: 0);
+        Told(leader, "<Grupo> p2 entrou no grupo.", times: 0); // the party was created: no "joined" line, as the original
+        _parties.GetPartyByMemberId(2).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Invite_SentAgainAfterExpiry_TheOldTimerLeavesTheNewOneAsync()
+    {
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        await InviteAsync(leader, invitee);
+        _time.Advance(PartyManager.InviteTimeout); // expired before its timer ran
+        await InviteAsync(leader, invitee);
+        invitee.Connection.Received(2).Send(Arg.Any<PartyInvite>());
+
+        _time.Advance(TimeSpan.FromSeconds(1));
+        _events.Update(new TickContext(_clock, PartyManager.InviteTimeout, _clock.Now)); // both timers run
+
+        Told(leader, "<Grupo> p2 recusou o convite para o grupo.", times: 0);
+        await AnswerAsync(invitee, leader);
+        _parties.GetPartyByMemberId(2).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Accept_Within10Seconds_JoinsAsync()
     {
         var leader = Player(pid: 1, vid: 11);
@@ -267,6 +336,7 @@ public class PartyGuildHandlerTests
             _parties.GetPartyByMemberId(p.Player.Id).Should().BeNull();
             p.Received().SetParty(null);
             p.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == p.Player.Id));
+            Told(p, "<Grupo> O grupo foi desfeito.");
         }
     }
 
@@ -285,6 +355,7 @@ public class PartyGuildHandlerTests
         b.Received().SetParty(null);
         leader.Connection.Received().Send(Arg.Is<PartyRemove>(r => r.Pid == 3));
         leader.DidNotReceive().SetParty(null);
+        Told(b, "<Grupo> Saíste do grupo.");
     }
 
     [Fact]

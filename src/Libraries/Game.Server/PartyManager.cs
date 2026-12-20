@@ -16,8 +16,8 @@ public class PartyManager : IPartyManager
     private readonly Lock _lock = new();
     private readonly Dictionary<uint, PartyData> _memberIndex = new();
 
-    // No timer per invite: the timestamp is checked when the answer arrives, and the entries are dropped on
-    // answer, on re-invite after expiry, or when either player logs out.
+    // The timestamp decides: an answer after 10 s is ignored even if the invite's timer (ExpireInvite) has not run
+    // yet. Entries are dropped by that timer, on answer, on re-invite after expiry, or when either player logs out.
     private readonly Dictionary<(uint Invitee, uint Leader), long> _pendingInvites = new();
 
     public PartyManager(TimeProvider time)
@@ -82,6 +82,18 @@ public class PartyManager : IPartyManager
             if (_pendingInvites.TryGetValue((inviteeId, leaderId), out var since) && !Expired(since)) return false;
             _pendingInvites[(inviteeId, leaderId)] = _time.GetTimestamp();
             return true;
+        }
+    }
+
+    public TimeSpan? ExpireInvite(uint inviteeId, uint leaderId)
+    {
+        lock (_lock)
+        {
+            if (!_pendingInvites.TryGetValue((inviteeId, leaderId), out var since)) return null;
+            var left = InviteTimeout - _time.GetElapsedTime(since);
+            if (left > TimeSpan.Zero) return left;
+            _pendingInvites.Remove((inviteeId, leaderId));
+            return TimeSpan.Zero;
         }
     }
 
