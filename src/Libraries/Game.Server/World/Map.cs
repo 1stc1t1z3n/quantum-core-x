@@ -88,6 +88,7 @@ public class Map : IMap, IMovementTerrain
         _server = server;
         _serviceProvider = serviceProvider;
         _random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
+        Simulation = serviceProvider.GetService<SimulationThread>();
         _events = serviceProvider.GetRequiredService<EventSystem>();
         _ownershipTime = TimeSpan.FromSeconds(Math.Max(0,
             (serviceProvider.GetService<IOptions<GameOptions>>()?.Value.Drops ?? new DropOptions()).OwnershipSeconds));
@@ -110,6 +111,9 @@ public class Map : IMap, IMovementTerrain
             (int)(height * MAP_UNIT), 20);
         GameServer.Meter.CreateObservableGauge($"Map:{name}:EntityCount", () => Entities.Count);
     }
+
+    /// <summary>The tick of this map's entities, for the debug checks (<see cref="SimulationThread.AssertTick"/>)</summary>
+    internal SimulationThread? Simulation { get; }
 
     public async Task InitializeAsync()
     {

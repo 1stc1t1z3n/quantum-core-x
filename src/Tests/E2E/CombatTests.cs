@@ -108,6 +108,30 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
         far.Health.Should().Be((int)far.Proto.Hp);
     }
 
+    /// <summary>
+    /// S2-04, part 2: a second hit on the same dog sent at once after the first (a speed hack) does nothing; at a
+    /// player's pace (the bot's 400 ms, over the 294 ms of a bare-handed hit) the next one lands
+    /// </summary>
+    [Fact]
+    public async Task AttackTooFast_SecondHitDoesNothingAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("rapido", "Rapido", ct);
+        await using var _ = bot;
+        var player = server.Player("Rapido");
+        var dog = await SpawnDogNextToAsync(bot, player, ct);
+
+        var first = await bot.AttackAsync(dog.Vid, ct);
+        first.Damage.Should().BePositive();
+        bot.AttackInterval = TimeSpan.Zero;
+        await bot.SendAsync(new Attack { Vid = dog.Vid }, ct);
+        await bot.SyncAsync(ct);
+        dog.Health.Should().Be((int)dog.Proto.Hp - first.Damage, "the second hit came too soon");
+
+        bot.AttackInterval = TimeSpan.FromMilliseconds(400);
+        (await bot.AttackAsync(dog.Vid, ct)).Damage.Should().BePositive("at a player's pace");
+    }
+
     private async Task<MonsterEntity> SpawnDogNextToAsync(HeadlessClient bot, IPlayerEntity player,
         CancellationToken ct, int distance = 100)
     {

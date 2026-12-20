@@ -41,15 +41,22 @@ public sealed class MonsterGoldTests(TestServer server) : IClassFixture<TestServ
 
         await bot.WaitForAsync<CharacterDead>(d => d.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
         var pile = await bot.WaitForAsync<GroundItemAdd>(g => g.ItemId == Gold, HeadlessClient.DefaultTimeout, ct);
-        await bot.SyncAsync(ct); // every pile is announced by now
+        // The piles are announced by the tick of the kill. A chat line is no barrier for that (chat is handled off
+        // the tick, S1-60: its answer could come back halfway through the piles); the answer to a TargetChange comes
+        // from a later tick, after every pile.
+        await bot.SendAsync(new TargetChange { TargetVid = dog.Vid }, ct);
+        await bot.WaitForAsync<SetTarget>(t => t.TargetVid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
         var piles = bot.PacketLog.Select(p => p.Packet).OfType<GroundItemAdd>().Count(g => g.ItemId == Gold);
         piles.Should().BeInRange(25, 35);
 
         // the piles spread up to ~640 units around the dog, the pickup reaches 300: stand on this one (the bot
         // does not move, so the tick does not write its position meanwhile)
         var entity = (PlayerEntity)player;
-        entity.PositionX = pile.PositionX;
-        entity.PositionY = pile.PositionY;
+        await server.OnTheTickAsync(() =>
+        {
+            entity.PositionX = pile.PositionX;
+            entity.PositionY = pile.PositionY;
+        });
         var before = player.GetPoint(EPoint.GOLD);
         await bot.SendAsync(new ItemPickup { Vid = pile.Vid }, ct);
         await bot.WaitForAsync<GroundItemRemove>(g => g.Vid == pile.Vid, HeadlessClient.DefaultTimeout, ct);

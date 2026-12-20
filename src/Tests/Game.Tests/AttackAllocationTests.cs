@@ -24,7 +24,7 @@ public class AttackAllocationTests
     [Fact]
     public void AHitAllocatesOnlyItsPackets()
     {
-        using var world = new TickWorld(mobs: 1, players: 10);
+        using var world = new TickWorld(mobs: 1, players: 10, unpacedAttacks: true); // hits with no time between
         var mob = world.AnyMonster;
         mob.Health = long.MaxValue / 2; // never dies
         var attacker = world.Players[0];
@@ -54,7 +54,7 @@ public class AttackAllocationTests
     [Fact]
     public void TheDamageTrace_GoesOnlyToAPlayerWhoAskedForIt()
     {
-        using var world = new TickWorld(mobs: 1, players: 2);
+        using var world = new TickWorld(mobs: 1, players: 2, unpacedAttacks: true);
         var mob = world.AnyMonster;
         mob.Health = long.MaxValue / 2;
         var attacker = world.Players[0];

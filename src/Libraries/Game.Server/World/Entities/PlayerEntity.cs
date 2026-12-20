@@ -184,6 +184,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // and a save that starts after Dispose must still be able to take it and see the scope is gone.
 #pragma warning disable CA2213 // see above: never disposed on purpose
     private readonly SemaphoreSlim _dbLock = new(1, 1);
+
+    // Held while the session's play time is counted: a warp and the close of the connection can count at once
+    // (the warp runs on the thread pool since S1-60), and both read the same start before either moved it, so the
+    // session was counted twice. Never disposed, like _dbLock.
+    private readonly SemaphoreSlim _playTimeLock = new(1, 1);
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
@@ -205,6 +210,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly TimeSpan _snapshotInterval;
     private readonly double _refusedAttackScore;
     private readonly int _attackAbuseMargin;
+    private readonly double _fastAttackScore; // 0: only logged (Game:Battle:FastAttacksToKick = 0)
+    private int _fastAttacks;
+    private readonly int _speedHackBonus;
+    private readonly ComboSpeeds? _comboSpeeds;
+
+    // S2-04, the original's m_kAttackLog: the last target hit and when (ms of the server clock)
+    private uint _attackLogVid;
+    private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
@@ -217,6 +230,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
     private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
+    // read at login, put on at EnterGame (RestoreAffects); until then nothing saves the affects over them
+    private AffectData[]? _loadedAffects;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
     private readonly IItemManager _itemManager;
     private readonly IJobManager _jobManager;
@@ -240,6 +255,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>Sends this player the trace of every hit it deals or takes (<c>/debug_damage</c> toggles it)</summary>
     internal bool DebugDamage { get; set; }
+
+    /// <summary>
+    /// Tick only: the logout (World.DespawnPlayerAsync) began. This entity never enters the world again (a new login
+    /// makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no connection.
+    /// </summary>
+    internal bool LeftTheGame { get; set; }
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -282,6 +303,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var battle = _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Battle;
         _refusedAttackScore = MovementValidator.DisconnectScore / (battle?.RefusedAttacksToKick ?? 10);
         _attackAbuseMargin = battle?.AttackAbuseMargin ?? 500;
+        var fastToKick = battle?.FastAttacksToKick ?? 50;
+        _fastAttackScore = fastToKick > 0 ? MovementValidator.DisconnectScore / fastToKick : 0;
+        _speedHackBonus = 3 * (battle?.SpeedHackLimitBonus ?? 80);
+        _comboSpeeds = _scope.ServiceProvider.GetService<ComboSpeeds>();
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -511,37 +536,65 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// before the client and the cache follow. A refusal leaves the item as it was and throws
     /// <see cref="DeadLetterException"/>, so the caller does nothing either.
     /// </summary>
-    internal async Task UseOneAsync(ItemInstance used)
+    /// <param name="affects">the affects as they will be once the item did its work (an affect added or used up),
+    /// written in the same unit: a crash never keeps the item's use without its affect, nor the other way</param>
+    internal Task UseOneAsync(ItemInstance used, AffectData[]? affects = null) => UseAsync([(used, 1)], affects);
+
+    /// <summary>
+    /// <see cref="UseOneAsync"/> for several uses of several stacks (prisms for chat links): every row in one write
+    /// unit, so the database gets all or nothing; a refusal puts every count back and throws
+    /// <see cref="DeadLetterException"/>. Client and cache follow only after the commit.
+    /// </summary>
+    /// <param name="affects">as in <see cref="UseOneAsync"/>: written in the same unit</param>
+    internal async Task UseAsync(IReadOnlyList<(ItemInstance Item, byte Uses)> uses, AffectData[]? affects = null)
     {
-        ArgumentNullException.ThrowIfNull(used);
-        var count = used.Count;
+        ArgumentNullException.ThrowIfNull(uses);
+        var counts = new byte[uses.Count];
+        for (var i = 0; i < uses.Count; i++)
+        {
+            ArgumentOutOfRangeException.ThrowIfZero(uses[i].Uses);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(uses[i].Uses, uses[i].Item.Count);
+            counts[i] = uses[i].Item.Count;
+        }
+
         try
         {
-            if (count == 1)
+            using var unit = BeginWriteUnit();
+            foreach (var (item, use) in uses)
             {
-                await _itemRepository.DeleteItemAsync(used);
+                if (item.Count == use)
+                {
+                    await _itemRepository.DeleteItemAsync(item); // in the unit: queued, committed with it below
+                }
+                else
+                {
+                    item.Count -= use;
+                    await _itemRepository.SaveItemToDatabaseAsync(item);
+                }
             }
-            else
-            {
-                used.Count--;
-                await _itemRepository.SaveItemToDatabaseAsync(used);
-            }
+
+            if (affects is not null) QueueAffects(affects);
+            await unit.CommitAsync();
         }
         catch
         {
-            used.Count = count;
+            for (var i = 0; i < uses.Count; i++) uses[i].Item.Count = counts[i];
             throw;
         }
 
-        if (count == 1)
+        for (var i = 0; i < uses.Count; i++)
         {
-            RemoveItem(used);
-            this.SendRemoveItem(used.Window, (ushort)used.Position);
-            await used.DestroyAsync(_cacheManager);
-        }
-        else
-        {
-            this.SendItem(used);
+            var used = uses[i].Item;
+            if (counts[i] == uses[i].Uses)
+            {
+                RemoveItem(used);
+                this.SendRemoveItem(used.Window, (ushort)used.Position);
+                await used.DestroyAsync(_cacheManager);
+            }
+            else
+            {
+                this.SendItem(used);
+            }
         }
     }
 
@@ -557,6 +610,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task LoadAsync()
     {
+        _loadedAffects = []; // until the read below: nothing saves the affects over what the database has
         if (_writeBehind is not null)
         {
             // Loaded from the database again, so saved again; first what an old dead-lettered session still had
@@ -573,6 +627,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Mana = (int)GetPoint(EPoint.MAX_SP);
         await LoadPermGroupsAsync();
         await Skills.LoadAsync();
+        // after the flush above: what the last session saved (the logout or the warp) is committed
+        var players = _scope.ServiceProvider.GetService<IDbPlayerRepository>();
+        _loadedAffects = players is null ? [] : await players.GetAffectsAsync(Player.Id) ?? [];
         var guildManager = _scope.ServiceProvider.GetRequiredService<IGuildManager>();
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
         Player.GuildId = Guild?.Id;
@@ -674,7 +731,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpOffTheTickAsync(Warp packet)
     {
-        await Task.Yield(); // the tick has no synchronization context: this leaves it for the thread pool
+        // Lets the tick go on. From a handler or a command (SimulationThread.RunAsync) the rest comes back to the tick
+        // between its awaits; from work posted bare (no synchronization context) it goes on on the thread pool
+        await Task.Yield();
         try
         {
             await WarpAsync(packet).ConfigureAwait(false);
@@ -695,6 +754,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
         // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
         SavePlayerSnapshot();
+        SaveAffects(); // with the time left now: the destination puts them on again
         if (_writeBehind is not null)
         {
             // not on the caller's context: Warp blocks it until this completes
@@ -755,6 +815,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         else action();
     }
 
+    /// <summary>
+    /// The rest of the connection's packets (items, chat and the commands, the entry into the game): on the tick
+    /// (S1-60 step 3), see <see cref="SimulationThread.RunAsync"/>
+    /// </summary>
+    internal Task RunOnTheTickAsync(Func<Task> work) => _simulation is null ? work() : _simulation.RunAsync(work);
+
     /// <summary>The player's connection only (one producer): false if its queue is full</summary>
     internal bool QueueForTheTick(in PlayerInbox.Item item)
     {
@@ -781,6 +847,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private void Place(int x, int y)
     {
+        _simulation?.AssertTick();
         PositionX = x;
         PositionY = y;
 
@@ -795,6 +862,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal void DrainInbox(TickPacketHandlers handlers)
     {
+        _simulation?.AssertTick();
         Inbox.Unschedule();
         while (Inbox.TryDequeue(out var item))
         {
@@ -907,6 +975,64 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
+    /// S2-04: the shortest time between two hits on the same target, in ms, as the original's GET_ATTACK_SPEED: the
+    /// fastest combo step of the race and the weapon worn (<see cref="ComboSpeeds"/>; 1000 bare-handed) × 100 /
+    /// (3 × <see cref="BattleOptions.SpeedHackLimitBonus"/> (240) + the attack speed), halved with a dagger: the 240
+    /// leaves legit combos a wide margin. No horses yet, so never the original's +50 when riding.
+    /// </summary>
+    internal int AttackInterval()
+    {
+        var weapon = Inventory.EquipmentWindow.Weapon;
+        var proto = weapon is null ? null : _itemManager.GetItem(weapon.ItemId);
+        var combo = proto is not null && proto.IsType(EItemType.WEAPON)
+            ? _comboSpeeds?.Fastest(Player.PlayerClass, (EWeaponType)proto.Subtype) ?? ComboSpeeds.Unloaded
+            : 1000;
+        var interval = combo * 100 / (_speedHackBonus + AttackSpeed);
+        return proto?.Subtype == (byte)EWeaponType.DAGGER ? interval / 2 : interval;
+    }
+
+    /// <summary>
+    /// S2-04, the original's IS_SPEED_HACK: true (the hit is refused) if this player hits the same target again, or a
+    /// target it was the last to hit, sooner than <see cref="AttackInterval"/>. A refused hit counts on the movement's
+    /// abuse counter (<see cref="BattleOptions.FastAttacksToKick"/>). No allocation: this runs on every hit (rule 5).
+    /// </summary>
+    internal bool IsSpeedHack(IEntity victim)
+    {
+        var target = (Entity)victim;
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        var limit = AttackInterval();
+        var fast = _attackLogVid == target.Vid && now - _attackLogMs < limit;
+        _attackLogVid = target.Vid;
+        _attackLogMs = now;
+        // the original's second check, skipped when the first refused: it also catches two targets in turns
+        fast = fast || target.AttackedByPid == Player.Id && now - target.AttackedAtMs < limit;
+        target.AttackedByPid = Player.Id;
+        target.AttackedAtMs = now;
+        if (!fast) return false;
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Attack of {Name} on {Vid} refused: faster than {Limit} ms", Name, target.Vid, limit);
+        }
+
+        if (_fastAttackScore == 0)
+        {
+            // as the original's European locales: the speed hack log, no kick
+            if (++_fastAttacks % 50 == 0)
+            {
+                _logger.LogWarning("{Name} sent {Count} attacks too fast", Name, _fastAttacks);
+            }
+        }
+        else if (_movement.AddAbuse(now, _fastAttackScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: attacks too fast too often", Name);
+            CloseConnection();
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Puts the character back at a position and shows it again there to itself and to the players around, like
     /// the original's <c>Show</c> (a client ignores move packets about its own character)
     /// </summary>
@@ -982,6 +1108,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
         SashWindow.Close(this);
         base.Die();
+        ClearAffectsOnDeath();
 
         var dead = new CharacterDead { Vid = Vid };
         foreach (var entity in NearbyEntities)
@@ -1729,6 +1856,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Player.PositionY = PositionY;
 
             await Skills.PersistAsync();
+            // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
+            // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
+            SaveAffects();
 
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
             await playerManager.SetPlayerAsync(Player);
@@ -2158,17 +2288,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task CalculatePlayedTimeAsync()
     {
-        var key = $"player:{Player.Id}:loggedInTime";
-        var startSessionElapsed = TimeSpan.FromMilliseconds(
-            await _cacheManager.Server.GetAsync<long>(key)
-        );
-        var currentElapsed = Connection.Server.Clock.Elapsed;
-        var totalSessionTime = currentElapsed - startSessionElapsed;
-        if (totalSessionTime <= TimeSpan.Zero) return;
+        await _playTimeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var key = $"player:{Player.Id}:loggedInTime";
+            var startSessionElapsed = TimeSpan.FromMilliseconds(
+                await _cacheManager.Server.GetAsync<long>(key)
+            );
+            var currentElapsed = Connection.Server.Clock.Elapsed;
+            var totalSessionTime = currentElapsed - startSessionElapsed;
+            if (totalSessionTime <= TimeSpan.Zero) return;
 
-        AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
-        // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what came after
-        await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
+            AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
+            // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what
+            // came after
+            await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
+        }
+        finally
+        {
+            _playTimeLock.Release();
+        }
     }
 
     public ItemInstance? GetItem(WindowType window, ushort position)
@@ -2513,6 +2652,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public void AddAffect(uint type, EApplyType applyOn, int value, uint flag, int duration, int spCost,
         bool isPassive = false, bool evenIfZero = false)
     {
+        AssertTheTick();
         if (value == 0 && !evenIfZero) return;
 
         // Replace existing affect with same type+applyOn
@@ -2528,20 +2668,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var affect = new ActiveAffect
         {
             Type = type, ApplyOn = applyOn, Value = value, Flag = flag,
-            SpCost = spCost, IsPassive = isPassive
+            SpCost = spCost, IsPassive = isPassive, Duration = duration,
         };
 
         if (spCost > 0)
         {
             // An affect with an SP cost drains it every second and ends when the SP runs out or the time is up
-            var secondsLeft = duration > 0 ? duration : int.MaxValue;
+            affect.SecondsLeft = duration > 0 ? duration : int.MaxValue;
             affect.ExpiryEventId = _events.EnqueueEvent(() =>
             {
                 if (Mana >= spCost)
                 {
                     Mana -= spCost;
                     this.SendPoints();
-                    if (--secondsLeft > 0) return OneSecond;
+                    if (--affect.SecondsLeft > 0) return OneSecond;
                 }
 
                 RemoveAffect(affect);
@@ -2572,9 +2712,90 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Recalculate defence if the affect modifies it
         if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        if (!isPassive) SaveAffects();
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The saved affects back, once in the game: the original also waits for the game phase (LoadAffect), the
+    /// client drops them while it loads. Their time goes on from what was left: it counts while online only.
+    /// </summary>
+    public void RestoreAffects()
+    {
+        if (_loadedAffects is not { } saved) return;
+        foreach (var a in saved)
+        {
+            AddAffect(a.Type, (EApplyType)a.ApplyOn, a.Value, a.Flag, a.Duration, a.SpCost, evenIfZero: true);
+        }
+
+        _loadedAffects = null; // from now on every change is saved
+    }
+
+    /// <summary>
+    /// The affects as the original saves them (SaveAffect): not the passive skills (set again at login), nor the
+    /// ones it never saves (IS_NO_SAVE_AFFECT: the war flag, the revive invisibility, premium) nor Muyeong, which its
+    /// load drops. Each with the seconds it has left.
+    /// </summary>
+    internal List<AffectData> AffectsToSave()
+    {
+        var rows = new List<AffectData>();
+        foreach (var a in _activeAffects)
+        {
+            if (a.IsPassive || a.Type is AFFECT_REVIVE_INVISIBLE or AFFECT_WAR_FLAG or (uint)ESkill.FLAME_SPIRIT ||
+                a.Type is >= AFFECT_PREMIUM_START and <= AFFECT_PREMIUM_END)
+            {
+                continue;
+            }
+
+            var left = a.Duration <= 0 ? 0
+                : a.SpCost > 0 ? a.SecondsLeft
+                : _events.Remaining(a.ExpiryEventId) is { } time ? Math.Max(1, (int)Math.Ceiling(time.TotalSeconds)) : 1;
+            rows.Add(new AffectData(a.Type, (byte)a.ApplyOn, a.Value, a.Flag, left, a.SpCost));
+        }
+
+        return rows;
+    }
+
+    private const uint AFFECT_REVIVE_INVISIBLE = 215, AFFECT_WAR_FLAG = 222; // the original's affect.h
+    private const uint AFFECT_PREMIUM_START = 500, AFFECT_PREMIUM_END = 509;
+    internal const uint AFFECT_STUN = 210, AFFECT_POLYMORPH = 220, AFFECT_BLOCK_CHAT = 223;
+
+    /// <summary>
+    /// The original's ClearAffect at death: every affect goes (skill buffs, potions, poison, stun, polymorph, quest
+    /// affects) but the chat block, 500 to 599 (premium, the books, auto potions...) and the ones it never saves (the
+    /// war flag, the revive invisibility). Passive skills are points there, not affects: they stay.
+    /// </summary>
+    private void ClearAffectsOnDeath()
+    {
+        for (var i = _activeAffects.Count - 1; i >= 0; i--)
+        {
+            var a = _activeAffects[i];
+            if (a.IsPassive || KeptOnDeath(a.Type)) continue;
+            RemoveAffect(a); // tells the client and saves, as the original sends each AffectRemove
+        }
+    }
+
+    internal static bool KeptOnDeath(uint type) =>
+        type is AFFECT_BLOCK_CHAT or AFFECT_WAR_FLAG or AFFECT_REVIVE_INVISIBLE or >= 500 and < 600;
+
+    /// <summary>The original's UseSkill gate: no skill stunned (CanMove: AFF_STUN) or polymorphed; dead, the server
+    /// checks too instead of trusting the client</summary>
+    internal bool CannotUseSkills =>
+        Dead || _activeAffects.Exists(a => a.Type is AFFECT_STUN or AFFECT_POLYMORPH ||
+                                           ((EAffectFlags)a.Flag & EAffectFlags.STUN) != 0);
+
+    /// <summary>Queues the affects as they are now (no I/O: also from the tick, when one ends)</summary>
+    // ponytail: the whole set on every change (a list and an array, 1 DELETE + N INSERT per player and batch, coalesced);
+    // write only what changed if profiling ever shows the buffs of a fight here
+    private void SaveAffects() => QueueAffects([.. AffectsToSave()]);
+
+    private void QueueAffects(AffectData[] affects)
+    {
+        // not before RestoreAffects: an empty list would delete what the last session saved
+        if (_deadLettered || _loadedAffects is not null) return;
+        _writeBehind?.SaveAffects(Player.Id, affects);
+    }
 
     /// <summary>The original's FindAffect: an affect of this type, on <paramref name="applyOn"/> if given</summary>
     internal bool HasAffect(uint type, EApplyType? applyOn = null) =>
@@ -2607,6 +2828,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>Remove this affect instance (not another one with the same type, such as a passive).</summary>
     private void RemoveAffect(ActiveAffect affect)
     {
+        AssertTheTick();
         if (!_activeAffects.Remove(affect)) return;
         _affectBonus[(byte)affect.ApplyOn] -= affect.Value;
 
@@ -2614,6 +2836,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
     }
 
     /// <summary>

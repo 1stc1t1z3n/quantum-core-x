@@ -5,6 +5,7 @@ using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Extensions;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Loading;
 
@@ -45,8 +46,10 @@ public class EnterGameHandler : IGamePacketHandler<EnterGame>
 
         player.ShowEntity(ctx.Connection);
         _world.SpawnEntity(player);
+        if (player is QuantumCore.Game.World.Entities.PlayerEntity { LeftTheGame: true }) return; // logged out meanwhile
 
         player.SendInventory();
         player.Skills.Send();
+        (player as PlayerEntity)?.RestoreAffects();
     }
 }

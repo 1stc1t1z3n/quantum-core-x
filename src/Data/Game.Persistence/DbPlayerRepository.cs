@@ -113,6 +113,14 @@ public class DbPlayerRepository : IDbPlayerRepository
         await _writeBehind.FlushAsync();
     }
 
+    public async Task<AffectData[]> GetAffectsAsync(uint playerId)
+    {
+        return await _db.PlayerAffects.AsNoTracking()
+            .Where(x => x.PlayerId == playerId)
+            .Select(x => new AffectData(x.Type, x.ApplyOn, x.Value, x.Flag, x.Duration, x.SpCost))
+            .ToArrayAsync();
+    }
+
     internal static void CopyTo(PlayerData data, Player entity)
     {
         entity.Empire = data.Empire;

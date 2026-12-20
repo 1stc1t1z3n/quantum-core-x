@@ -61,6 +61,20 @@ public class BattleOptions
     /// dropped, as the original's VICTIM_FAR: a target that ran off while the client lags lands there.
     /// </summary>
     public int AttackAbuseMargin { get; set; } = 500;
+
+    /// <summary>
+    /// S2-04: hits refused as too fast (the original's IS_SPEED_HACK) that close the connection, on the movement's
+    /// abuse counter: each is worth 1/this of what closes it. 50, as the original's SPEEDHACK_LIMIT_COUNT (50 in a
+    /// minute); here the counter loses a correction's worth every 10 s instead of starting over every minute.
+    /// 0: never closes it, only logs a warning every 50 such hits, as the original's European locales.
+    /// </summary>
+    public int FastAttacksToKick { get; set; } = 50;
+
+    /// <summary>
+    /// S2-04: the original's SPEEDHACK_LIMIT_BONUS (80, a setting there too): the limit between two hits is the
+    /// fastest combo step × 100 / (3 × this + the attack speed). Higher is looser.
+    /// </summary>
+    public int SpeedHackLimitBonus { get; set; } = 80;
 }
 
 public class GuildOptions

@@ -48,6 +48,13 @@ public sealed class HeadlessClient : IAsyncDisposable
     private readonly TimeSpan _timeout;
     private PacketConnection? _game;
     private int _syncs;
+    private TimeSpan? _lastAttack;
+
+    /// <summary>
+    /// Least time between two <see cref="Attack"/> packets, as a player at a combo's pace: the server refuses hits
+    /// faster than its limit (S2-04, 294 ms bare-handed at the default attack speed). Zero sends them at once.
+    /// </summary>
+    public TimeSpan AttackInterval { get; set; } = TimeSpan.FromMilliseconds(400);
 
     public string Username { get; }
 
@@ -208,8 +215,16 @@ public sealed class HeadlessClient : IAsyncDisposable
     /// <summary>Normal attack on <paramref name="vid"/>; returns the <see cref="DamageInfo"/> of that hit</summary>
     public async Task<DamageInfo> AttackAsync(uint vid, CancellationToken cancellationToken = default)
     {
+        await PaceAttackAsync(cancellationToken);
         await Game.SendAsync(new Attack { Vid = vid, Time = (uint)_clock.ElapsedMilliseconds }, cancellationToken);
         return await Game.WaitForAsync<DamageInfo>(d => d.Vid == vid, _timeout, cancellationToken);
+    }
+
+    private async Task PaceAttackAsync(CancellationToken cancellationToken)
+    {
+        var wait = _lastAttack + AttackInterval - _clock.Elapsed;
+        if (wait > TimeSpan.Zero) await Task.Delay(wait.Value, cancellationToken);
+        _lastAttack = _clock.Elapsed;
     }
 
     /// <summary>Says <paramref name="message"/> in normal chat (or runs it, if it starts with '/')</summary>
@@ -232,10 +247,12 @@ public sealed class HeadlessClient : IAsyncDisposable
             _timeout, cancellationToken);
     }
 
-    /// <summary>Sends any client packet on the game connection</summary>
-    public Task SendAsync<T>(T packet, CancellationToken cancellationToken = default) where T : IPacketSerializable
+    /// <summary>Sends any client packet on the game connection; a normal hit (<see cref="Attack"/>) at <see cref="AttackInterval"/></summary>
+    public async Task SendAsync<T>(T packet, CancellationToken cancellationToken = default)
+        where T : IPacketSerializable
     {
-        return Game.SendAsync(packet, cancellationToken);
+        if (packet is Attack { SkillMotion: 0 }) await PaceAttackAsync(cancellationToken); // the server paces only these
+        await Game.SendAsync(packet, cancellationToken);
     }
 
     /// <inheritdoc cref="PacketConnection.WaitForAsync{T}"/>

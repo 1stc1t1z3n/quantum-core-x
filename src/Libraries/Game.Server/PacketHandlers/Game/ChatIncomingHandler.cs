@@ -1,8 +1,10 @@
 ﻿using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -11,13 +13,24 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
     private readonly ICommandManager _commandManager;
     private readonly IChatManager _chatManager;
     private readonly ILogger<ChatIncomingHandler> _logger;
+    private readonly IItemManager _itemManager;
 
     public ChatIncomingHandler(ICommandManager commandManager, IChatManager chatManager,
-        ILogger<ChatIncomingHandler> logger)
+        ILogger<ChatIncomingHandler> logger, IItemManager itemManager)
     {
         _commandManager = commandManager;
         _chatManager = chatManager;
         _logger = logger;
+        _itemManager = itemManager;
+    }
+
+    /// <summary>The original's ProcessTextTag, after the commands: colour needs a link, a link a prism</summary>
+    private async Task<bool> PaidAsync(IPlayerEntity player, string text)
+    {
+        if (player is not PlayerEntity entity || await ChatTags.PayAsync(entity, text)) return true;
+
+        player.SendChatInfo(ChatTags.Needed(_itemManager));
+        return false;
     }
 
     public async Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default)
@@ -30,7 +43,7 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
         }
 
         var text = PlayerText.Clean(ctx.Packet.Message);
-        if (text.Length == 0) return; // only control characters: nothing to say
+        if (string.IsNullOrWhiteSpace(text)) return; // only control characters (or spaces): nothing to say
 
         if (ctx.Packet.MessageType == ChatMessageType.NORMAL)
         {
@@ -38,7 +51,7 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             {
                 await _commandManager.HandleAsync(ctx.Connection, text);
             }
-            else
+            else if (await PaidAsync(ctx.Connection.Player, text))
             {
                 var message = ctx.Connection.Player.Name + ": " + text;
 
@@ -46,7 +59,7 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             }
         }
 
-        if (ctx.Packet.MessageType == ChatMessageType.SHOUT)
+        if (ctx.Packet.MessageType == ChatMessageType.SHOUT && await PaidAsync(ctx.Connection.Player, text))
         {
             // todo check 15 seconds cooldown
             var message = ctx.Connection.Player.Name + ": " + text;

@@ -66,19 +66,27 @@ internal sealed class TickWorld : IDisposable
     /// <param name="players">Players among them</param>
     /// <param name="affectsPerPlayer">Endless affects on each player (what GetPoint and GetBonus walk)</param>
     /// <param name="items">The protos instead of the real ItemManager (which finds no files here)</param>
-    public TickWorld(int mobs, int players, int affectsPerPlayer = 0, IItemManager? items = null)
+    /// <param name="unpacedAttacks">
+    /// No limit on how fast a player hits (S2-04): for tests that hit with no game time between the hits
+    /// </param>
+    /// <param name="settings">More configuration, such as Game:Battle options</param>
+    /// <param name="data">The game data instead of none (nothing is loaded from it but what the test loads)</param>
+    public TickWorld(int mobs, int players, int affectsPerPlayer = 0, IItemManager? items = null,
+        bool unpacedAttacks = false, IReadOnlyDictionary<string, string?>? settings = null, IFileProvider? data = null)
     {
         _db.Open();
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                // the players' periodic save goes through the write-behind queue, off the tick
-                { "Database:Provider", "sqlite" }, { "Database:ConnectionString", _db.ConnectionString },
-                // the benchmarks squeeze game time (PlayerMove: 100 ms per op), so the 30 s snapshot saved every player
-                // every 300 ops and measured the database (another thread, counted by the memory diagnoser), not the tick
-                { "Game:PlayerSnapshotSeconds", "86400" },
-            })
-            .Build();
+        var values = new Dictionary<string, string?>
+        {
+            // the players' periodic save goes through the write-behind queue, off the tick
+            { "Database:Provider", "sqlite" }, { "Database:ConnectionString", _db.ConnectionString },
+            // the benchmarks squeeze game time (PlayerMove: 100 ms per op), so the 30 s snapshot saved every player
+            // every 300 ops and measured the database (another thread, counted by the memory diagnoser), not the tick
+            { "Game:PlayerSnapshotSeconds", "86400" },
+        };
+        // the pace's limit is the motion × 100 / (3 × this + the attack speed): 0 ms with this
+        if (unpacedAttacks) values["Game:Battle:SpeedHackLimitBonus"] = "1000000";
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>()) values[key] = value;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var collection = new ServiceCollection()
             .AddLogging()
             .AddSingleton<IConfiguration>(_ => config)
@@ -146,7 +154,7 @@ internal sealed class TickWorld : IDisposable
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .AddSingleton<EventSystem>()
-            .AddSingleton<IFileProvider>(new NullFileProvider()) // no game data: ItemManager & co. find no files
+            .AddSingleton(data ?? new NullFileProvider()) // no game data: ItemManager & co. find no files
             .AddSingleton(Substitute.For<IHostEnvironment>())
             .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()))
             .AddSingleton<ILoggerProvider>(_logs); // after AddCoreServices: it clears the providers before it
@@ -230,6 +238,9 @@ internal sealed class TickWorld : IDisposable
 
     /// <summary>A monster on the map, for tests that move one by hand (no dice).</summary>
     public IEntity AnyMonster => _world.GetMapAt(0, 0)!.Entities.First(e => e.Type == EEntityType.MONSTER);
+
+    /// <summary>The monsters on the map</summary>
+    public IReadOnlyList<MonsterEntity> Monsters => _world.GetMapAt(0, 0)!.Entities.OfType<MonsterEntity>().ToList();
 
     public ServerTimestamp Now => _clock.Now;
 
