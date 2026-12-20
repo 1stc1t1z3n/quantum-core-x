@@ -1188,6 +1188,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// commits a loss before the gain that follows it (drop then pickup, pay then get the item): no dupe after a
     /// crash. Code that moves value between an item and gold does it in one unit (<see cref="BeginWriteUnit"/>).
     /// </summary>
+    /// <summary>Queues the player row and waits for its commit; throws if it was refused or the player is dead-lettered</summary>
+    private Task SavePlayerCommittedAsync()
+    {
+        if (_writeBehind is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (_deadLettered)
+        {
+            throw new DeadLetterException("A change of this player was refused before (write-behind dead letter)");
+        }
+
+        Player.PositionX = PositionX;
+        Player.PositionY = PositionY;
+        return _writeBehind.SavePlayerCommittedAsync(Player);
+    }
+
     // ponytail: the tick snapshot and a handler's (shop unit) run on different threads until S1-01; a tick
     // snapshot in the middle of a unit can be queued before it.
     private void SavePlayerSnapshot()
@@ -1338,15 +1356,42 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var item = groundItem.Item;
         if (item.ItemId == 1)
         {
-            SetPoint(EPoint.GOLD, (uint)Math.Min(uint.MaxValue, (ulong)GetPoint(EPoint.GOLD) + groundItem.Amount));
+            // The higher gold is committed before the gold leaves the ground; if it is refused (dead letter), the
+            // gold stays there for anyone (ADR-003 5b)
+            var gold = GetPoint(EPoint.GOLD);
+            SetPoint(EPoint.GOLD, (uint)Math.Min(uint.MaxValue, (ulong)gold + groundItem.Amount));
+            try
+            {
+                await SavePlayerCommittedAsync();
+            }
+            catch
+            {
+                // it throws only when the row was not written (dead letter, queue stopped): nobody has the gold
+                SetPoint(EPoint.GOLD, gold);
+                groundItem.ReleaseClaim();
+                throw;
+            }
+
             this.SendPoints();
             Map.DespawnEntity(groundItem);
 
             return;
         }
 
-        // If PlaceItemAsync throws, the claim stays on purpose: releasing it could let the item be taken twice.
-        if (!await Inventory.PlaceItemAsync(item)) // TODO
+        // A dead letter means the row was not written (ADR-003), so the item is still only on the ground: release
+        // it. Any other exception (a cache step after the commit) keeps the claim: the row may be stored already.
+        bool placed;
+        try
+        {
+            placed = await Inventory.PlaceItemAsync(item);
+        }
+        catch (DeadLetterException)
+        {
+            groundItem.ReleaseClaim();
+            throw;
+        }
+
+        if (!placed) // TODO
         {
             groundItem.ReleaseClaim();
             this.SendChatInfo("No inventory space left");
@@ -1380,7 +1425,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return true;
     }
 
-    public void DropGold(uint amount)
+    public async Task DropGoldAsync(uint amount)
     {
         var proto = _itemManager.GetItem(1);
 
@@ -1400,7 +1445,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        // Like the item drop (ADR-003 5b): the lower gold is committed before the gold is on the ground; if it is
+        // refused (dead letter), nothing is dropped
         SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
+        try
+        {
+            await SavePlayerCommittedAsync();
+        }
+        catch
+        {
+            SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) + amount);
+            throw;
+        }
+
         this.SendPoints();
 
         var item = _itemManager.CreateItem(proto); // count will be overwritten as it's gold
