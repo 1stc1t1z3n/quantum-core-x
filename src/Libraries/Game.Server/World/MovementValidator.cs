@@ -95,6 +95,9 @@ internal sealed class MovementValidator
     private double _scoreAtMs;
     private double _correctedAtMs = double.NegativeInfinity;
 
+    // the tick counts the moves and attacks, the connection's thread the dropped chat lines (S2-10)
+    private readonly Lock _scoreLock = new();
+
     public MovementValidator(int x, int y)
     {
         AnchorX = x;
@@ -192,10 +195,14 @@ internal sealed class MovementValidator
 
     private bool AddScore(double nowMs, double points)
     {
-        _score = Math.Max(0, _score - (nowMs - _scoreAtMs) / ScoreDecayMs) + points;
-        _scoreAtMs = nowMs;
-        // fractions of it (1/50 for a too-fast hit) add up a hair under the score in doubles: 50 × 0.1 = 4.999...
-        return _score >= DisconnectScore - 1e-9;
+        lock (_scoreLock)
+        {
+            // a later time from the other thread first: no decay backwards
+            _score = Math.Max(0, _score - Math.Max(0, nowMs - _scoreAtMs) / ScoreDecayMs) + points;
+            _scoreAtMs = Math.Max(_scoreAtMs, nowMs);
+            // fractions of it (1/50 for a too-fast hit) add up a hair under the score in doubles: 50 × 0.1 = 4.999...
+            return _score >= DisconnectScore - 1e-9;
+        }
     }
 
     /// <summary>

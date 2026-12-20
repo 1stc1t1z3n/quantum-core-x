@@ -16,9 +16,11 @@ public class PartyManager : IPartyManager
     private readonly Lock _lock = new();
     private readonly Dictionary<uint, PartyData> _memberIndex = new();
 
-    // No timer per invite: the timestamp is checked when the answer arrives, and the entries are dropped on
-    // answer, on re-invite after expiry, or when either player logs out.
-    private readonly Dictionary<(uint Invitee, uint Leader), long> _pendingInvites = new();
+    // The timestamp decides: an answer after 10 s is ignored even if the invite's timer (ExpireInvite) has not run
+    // yet. Entries are dropped by that timer, on answer, on re-invite after expiry, or when either player logs out.
+    // Id names one invite, so a timer only ever handles its own (not a newer invite of the same pair).
+    private readonly Dictionary<(uint Invitee, uint Leader), (long Since, long Id)> _pendingInvites = new();
+    private long _nextInvite;
 
     public PartyManager(TimeProvider time)
     {
@@ -75,19 +77,36 @@ public class PartyManager : IPartyManager
         }
     }
 
-    public bool TryAddPendingInvite(uint inviteeId, uint leaderId)
+    public bool TryAddPendingInvite(uint inviteeId, uint leaderId, out long invite)
     {
         lock (_lock)
         {
-            if (_pendingInvites.TryGetValue((inviteeId, leaderId), out var since) && !Expired(since)) return false;
-            _pendingInvites[(inviteeId, leaderId)] = _time.GetTimestamp();
+            invite = 0;
+            if (_pendingInvites.TryGetValue((inviteeId, leaderId), out var pending) && !Expired(pending.Since))
+                return false;
+            invite = ++_nextInvite;
+            _pendingInvites[(inviteeId, leaderId)] = (_time.GetTimestamp(), invite);
             return true;
+        }
+    }
+
+    public TimeSpan? ExpireInvite(uint inviteeId, uint leaderId, long invite)
+    {
+        lock (_lock)
+        {
+            if (!_pendingInvites.TryGetValue((inviteeId, leaderId), out var pending) || pending.Id != invite)
+                return null;
+            var left = InviteTimeout - _time.GetElapsedTime(pending.Since);
+            if (left > TimeSpan.Zero) return left;
+            _pendingInvites.Remove((inviteeId, leaderId));
+            return TimeSpan.Zero;
         }
     }
 
     public bool TakePendingInvite(uint inviteeId, uint leaderId)
     {
-        lock (_lock) return _pendingInvites.Remove((inviteeId, leaderId), out var since) && !Expired(since);
+        lock (_lock)
+            return _pendingInvites.Remove((inviteeId, leaderId), out var pending) && !Expired(pending.Since);
     }
 
     public void ClearPendingInvites(uint playerId)

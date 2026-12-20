@@ -220,6 +220,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
 
+    // S2-10: the connection's thread only (its packets run one after the other)
+    private readonly ChatOptions _chat;
+    private readonly double _droppedChatScore;
+    private double _chatWindowStartMs = double.NegativeInfinity;
+    private int _chatInWindow;
+    private double _lastShoutMs = double.NegativeInfinity;
+
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
     private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
     private static readonly EquipmentSlot[] WornSlots = Enum.GetValues<EquipmentSlot>();
@@ -309,6 +316,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _fastAttackScore = fastToKick > 0 ? MovementValidator.DisconnectScore / fastToKick : 0;
         _speedHackBonus = 3 * (battle?.SpeedHackLimitBonus ?? 80);
         _comboSpeeds = _scope.ServiceProvider.GetService<ComboSpeeds>();
+        _chat = _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Chat ?? new ChatOptions();
+        _droppedChatScore = MovementValidator.DisconnectScore / Math.Max(1, _chat.DroppedMessagesToKick);
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -970,6 +979,69 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// S2-10: false when this chat line or whisper reaches <see cref="ChatOptions.FloodLinesPerWindow"/>: dropped,
+    /// and with <see cref="ChatFloodAction.Disconnect"/> the connection closes (the original's CHAT_HACK), with
+    /// <see cref="ChatFloodAction.Drop"/> it counts on the movement's abuse counter. No allocation while it passes.
+    /// </summary>
+    internal bool AllowChat()
+    {
+        if (_chat.FloodLinesPerWindow <= 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _chatWindowStartMs >= _chat.WindowSeconds * 1000.0)
+        {
+            _chatWindowStartMs = now;
+            _chatInWindow = 0;
+        }
+
+        if (++_chatInWindow < _chat.FloodLinesPerWindow) return true;
+
+        if (_chat.FloodAction == ChatFloodAction.Disconnect)
+        {
+            if (_chatInWindow == _chat.FloodLinesPerWindow) // the lines already queued behind it close nothing more
+            {
+                _logger.LogWarning("Closing the connection of {Name}: chat flood, {Lines} lines in {Window} s", Name,
+                    _chatInWindow, _chat.WindowSeconds);
+                CloseConnection();
+            }
+
+            return false;
+        }
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Dropped a chat line of {Name}: {Lines} in {Window} s", Name, _chatInWindow,
+                _chat.WindowSeconds);
+        }
+
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: chat flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// S2-10: the original's shout checks, before the prisms: from <see cref="ChatOptions.ShoutMinLevel"/> (below,
+    /// its message), then <see cref="ChatOptions.ShoutCooldownSeconds"/> after the last shout (dropped silently)
+    /// </summary>
+    internal bool CanShout()
+    {
+        if (Player.Level < _chat.ShoutMinLevel)
+        {
+            this.SendChatInfo($"Precisas de ser nível {_chat.ShoutMinLevel} para poderes usar o Chamar.");
+            return false;
+        }
+
+        return Connection.Server.Clock.Elapsed.TotalMilliseconds - _lastShoutMs >= _chat.ShoutCooldownSeconds * 1000.0;
+    }
+
+    /// <summary>S2-10: a shout went out; the next waits for <see cref="ChatOptions.ShoutCooldownSeconds"/></summary>
+    internal void Shouted() => _lastShoutMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+
     /// <summary>The original's reach of a player's normal hit (battle_melee_attack), the same for every weapon</summary>
     internal const int MELEE_REACH = 300;
 
@@ -1120,21 +1192,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // todo add defence bonus from quests
     }
 
+    // the speeds as the original's points, the whole sum (GetPoint reads it, the character window shows it); the
+    // byte properties get them limited, as its GetLimitPoint for the packets and the movement
+    private int _movementSpeedPoint = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
+    private int _attackSpeedPoint = PlayerConstants.DEFAULT_ATTACK_SPEED;
+
     private void CalculateMovement()
     {
-        MovementSpeed = PlayerConstants.DEFAULT_MOVEMENT_SPEED;
         float modifier = _equipmentBonus[(byte)EApplyType.MOV_SPEED];
-        var calculatedSpeed = MovementSpeed * (1 + modifier / 100);
-
-        MovementSpeed = (byte)Math.Min(calculatedSpeed, byte.MaxValue);
+        _movementSpeedPoint = (int)(PlayerConstants.DEFAULT_MOVEMENT_SPEED * (1 + modifier / 100));
+        MovementSpeed = LimitPoint(_movementSpeedPoint, PLAYER_MOVEMENT_SPEED_LIMIT);
         _logger.LogDebug("Calculate Movement value for {Name}, result: {MovementSpeed}", Name, MovementSpeed);
     }
 
     private void CalculateAttackSpeed()
     {
-        AttackSpeed = PlayerConstants.DEFAULT_ATTACK_SPEED;
         float modifier = _equipmentBonus[(byte)EApplyType.ATTACK_SPEED];
-        AttackSpeed = (byte)Math.Min(AttackSpeed * (1 + modifier / 100), byte.MaxValue);
+        _attackSpeedPoint = (int)(PlayerConstants.DEFAULT_ATTACK_SPEED * (1 + modifier / 100));
+        AttackSpeed = LimitPoint(_attackSpeedPoint, PLAYER_ATTACK_SPEED_LIMIT);
     }
 
     public override void Die()
@@ -1824,10 +1899,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 return Player.Dx;
             case EPoint.IQ:
                 return Player.Iq;
-            case EPoint.ATTACK_SPEED:
-                return AttackSpeed;
+            case EPoint.ATTACK_SPEED: // the whole sum, as the original's GetPoint (a point is unsigned here)
+                return (uint)Math.Max(_attackSpeedPoint, 0);
             case EPoint.MOVE_SPEED:
-                return MovementSpeed;
+                return (uint)Math.Max(_movementSpeedPoint, 0);
             case EPoint.GOLD:
                 return Player.Gold;
             case EPoint.MIN_WEAPON_DAMAGE:

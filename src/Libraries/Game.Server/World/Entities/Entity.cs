@@ -99,8 +99,17 @@ public abstract class Entity : IEntity
     public int TargetPositionY { get; private set; }
     public int StartPositionY { get; private set; }
     public uint MovementDuration { get; private set; }
+    /// <summary>Limited as the original's GetLimitPoint (<see cref="LimitPoint"/>): what the packets, the movement and
+    /// the attack interval read</summary>
     public byte MovementSpeed { get; set; }
+    /// <inheritdoc cref="MovementSpeed"/>
     public byte AttackSpeed { get; set; }
+
+    // the original's GetLimitPoint: a player's attack speed up to 170 and movement speed up to 200, a monster's up to
+    // 250, and never below 0, so a sum of bonuses never overflows the byte of the packets
+    internal const int PLAYER_ATTACK_SPEED_LIMIT = 170, PLAYER_MOVEMENT_SPEED_LIMIT = 200, MONSTER_SPEED_LIMIT = 250;
+
+    internal static byte LimitPoint(int value, int limit) => (byte)Math.Clamp(value, 0, limit);
 
     public NearbyEntityList NearbyEntities => new(_nearbyEntities);
     private readonly List<IEntity> _nearbyEntities = new();

@@ -109,6 +109,12 @@ public sealed class RedisStore : IRedisStore
 
     public async ValueTask<long> IncrAsync(string key) => await _db.StringIncrementAsync(key);
 
+    private const string INCR_EXPIRE =
+        "local n = redis.call('INCR', KEYS[1]) redis.call('PEXPIRE', KEYS[1], ARGV[1]) return n";
+
+    public async ValueTask<long> IncrAsync(string key, TimeSpan expiry) =>
+        (long)await _db.ScriptEvaluateAsync(INCR_EXPIRE, [key], [(long)expiry.TotalMilliseconds]);
+
     private const string EXPIRE_IF_EQUALS =
         "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end return 0";
 
