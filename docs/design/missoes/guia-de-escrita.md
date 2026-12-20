@@ -93,7 +93,8 @@ Cada missão tem uma secção com estes campos, por esta ordem. Uma cadeia vive 
 local, nível…) e o que aparece na carta (título, contador).
 
 **Diálogos.** Blocos de texto, uma linha por linha do client. `[NEXT]` separa páginas; as escolhas
-escrevem-se `> 1. texto`. Indicar quem fala.
+escrevem-se `> 1. texto`. Indicar quem fala. A última opção de uma escolha é sempre a neutra (por
+exemplo "Agora não"), porque é essa que o Esc escolhe.
 
 **Recompensas (provisórias).** XP, Yang e itens (vnum e nome no client), por classe quando for o
 caso. O `balance-designer` acerta os números.

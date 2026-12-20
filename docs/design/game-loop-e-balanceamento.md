@@ -163,8 +163,9 @@ Dois perfis:
 
 Primeira versão deste estudo: 4 650 h e 8 577 h até ao 99. O script lia os tipos de regen trocados
 (`g` e `r`); a revisão do PR #73 corrigiu isso. No original, `m` é um mob, `g`/`ga` um grupo de
-`group.txt` (todos os membros) e `r` um grupo de grupos de `group_group.txt` (um grupo sorteado pelo
-peso). As linhas comentadas não contam. Nos níveis 1 e 2 nenhum mapa passa o filtro de nível; aí o
+`group.txt` (todos os membros) e `r` um grupo de grupos de `group_group.txt` (um grupo sorteado; o
+original sorteia-o de forma uniforme e ignora o peso, `mob_manager.cpp` ~297, o que muda as contas em
+cerca de 1,3 %). As linhas comentadas não contam. Nos níveis 1 e 2 nenhum mapa passa o filtro de nível; aí o
 modelo usa o mapa com a média de nível mais baixa.
 
 **Mapas que o modelo escolhe:** b1/a1 (mobs de nível ~12) até ao ~25; a3 no 30; vale de Seungryong no
@@ -547,9 +548,8 @@ Ids provisórios (BAL-xx). O `producer` atribui os definitivos e a sprint.
 | BAL-08 | Extrair os dados em falta do Ulthar v2 para a pasta de recursos (fora do repo): tabelas `shop`, `shop_item`, `refine_proto` e `skill_proto` do dump MySQL (parte 002) e os ficheiros de drop do servidor da VM, se lá estiverem cheios | persistence-engineer | S | Ficheiros em `quantum-core-x-recursos/ulthar-sf-v2/extracted/db/` com nota no `README` dos recursos; nada no repo; o script de análise passa a ler a `refine_proto` e a `shop` e o estudo é atualizado com os custos de refinação e das poções |
 | BAL-09 | Tabela de drops própria (escrita por nós, não copiada): livros, pedra da alma, pergaminhos, materiais por mapa e pedras dos metins do 75 ao 105, com as metas da secção 5.2, nos formatos que o `DropProvider` lê. Depende do BAL-01 | balance-designer (com gameplay-engineer) | M | Os ficheiros carregam sem avisos; uma simulação de 100 000 mortes por faixa (script ou teste) fica a ±10 % das metas por hora; nenhuma linha copiada do original |
 | BAL-10 | `exp.csv` do servidor para o lançamento: 99 níveis com a curva do original (os números são uma curva de jogo, mas ficam gerados por fórmula nossa que a aproxima a ±2 % por faixa) e as taxas da secção 5.1 por configuração. Nível máximo 99 e taxa de XP decididos pelo dono a 2026-12-20 (registar no ROADMAP) | balance-designer (com game-designer) | S | `exp.csv` com 99 linhas gerado por script em `tools/analysis/`; o total por faixa fica a ±2 % da tabela da secção 2.1; com as taxas, o modelo dá 75/90/99 dentro das metas da secção 2.3 |
-
-| BAL-12 | Buraco de conteúdo do 70–78 (secção 2.2): as aranhas 2 (mobs de nível ~64) ficam abaixo do jogador e as grutas do Exílio 1 (~85) ainda 8 ou mais níveis acima; a faixa 71–80 leva 456 h contra 110 h na 61–70. Um mapa ou uma dungeon à volta do nível 75 (mobs de 72 a 78), com spec do `game-designer` e missões do `quest-designer` | game-designer (com quest-designer e balance-designer) | M | Spec com mapa ou dungeon, mobs e níveis; com os spawns propostos, o modelo do script dá à faixa 71–80 no máximo 1,5 vezes as horas da faixa 61–70 (hoje 4,1 vezes) |
 | BAL-11 | Teto da sash no F2-04: absorção máxima de 20 % (decisão do dono, 2026-12-20) aplicada **no servidor** (regra 3): na criação do grau 4, na combinação (sem melhorias acima de 20 %) e ao carregar o item (um socket com mais de 20 % passa a 20 %, com aviso no log). O valor fica em configuração (`Game:Sash:MaxAbsorption`, 20 por omissão). Entra no critério do F2-04 | gameplay-engineer (com game-designer) | S | Testes: o grau 4 criado nunca passa de 20 %; combinar uma sash de 20 % é recusado sem cobrar yang; um item com 25 % na BD carrega a 20 %; o client recebe o valor com teto; cenário E2E da sash com a combinação a parar nos 20 % |
+| BAL-12 | Buraco de conteúdo do 70–78 (secção 2.2): as aranhas 2 (mobs de nível ~64) ficam abaixo do jogador e as grutas do Exílio 1 (~85) ainda 8 ou mais níveis acima; a faixa 71–80 leva 456 h contra 110 h na 61–70. Um mapa ou uma dungeon à volta do nível 75 (mobs de 72 a 78), com spec do `game-designer` e missões do `quest-designer` | game-designer (com quest-designer e balance-designer) | M | Spec com mapa ou dungeon, mobs e níveis; com os spawns propostos, o modelo do script dá à faixa 71–80 no máximo 1,5 vezes as horas da faixa 61–70 (hoje 4,1 vezes) |
 
 **Notas para o `game-designer`** (decisões de 2026-12-20, palavras do dono: "Sim, aceito nível 99
 e teto de 20% na sash"):
