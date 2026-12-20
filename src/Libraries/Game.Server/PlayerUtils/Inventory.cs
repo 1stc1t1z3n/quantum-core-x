@@ -199,14 +199,9 @@ public class Inventory : IInventory
     {
         _items.Clear();
 
-        // Always rebuild the Redis list from DB on login so items added since the last
-        // Redis snapshot are not silently lost. GetItems() uses the list as a fast-path
-        // and skips the DB entirely when the list looks valid — deleting it here forces
-        // the DB-authoritative rebuild path every time a player logs in.
-        await _cacheManager.Server.DelAsync(ItemExtensions.ItemListKey(Owner, Window));
-
         var pageSize = _width * _height;
-        await foreach (var item in _itemRepository.GetItemsAsync(_cacheManager, Owner, Window))
+        // one query for the database rows, never item:{id}: an entry left behind by a crash would win over them
+        foreach (var item in await _itemRepository.GetItemsForPlayerAsync(Owner, Window))
         {
             // Calculate page
             var page = item.Position / pageSize;

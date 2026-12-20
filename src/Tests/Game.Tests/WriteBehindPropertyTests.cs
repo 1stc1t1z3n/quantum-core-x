@@ -137,6 +137,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Enchant(int Index, short Value) : Op;
     private sealed record Socket(int Stone, int Target) : Op; // a stone on a single (F2-17), worn ones refused
     private sealed record Equip(int Index) : Op; // use a single: put on, swap with the worn one, or take off // a bonus change (scroll), saved like the game saves
+    private sealed record Take(int Index, byte Count) : Op; // a quest takes part or all of a stack
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
@@ -152,6 +153,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[-500, 500], (i, v) => (Op)new Enchant(i, (short)v))),
         (2, Gen.Int[0, 30].Select(x => (Op)new Equip(x))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Socket(s, t))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
         (1, Gen.Const<Op>(new Crash())));
@@ -223,6 +225,12 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
     [Fact]
     public Task Stone_InTheSocket_NotInTheBag() => RunAsync([new Buy(0), new Buy(2), new Socket(0, 0), new Flush()]);
+
+    // A quest takes part of a stack after a dead letter (the flush waits for it): the save is dropped, and the
+    // smaller stack was cached anyway, so the next login loaded a count the database never had
+    [Fact]
+    public Task TakePartAfterADeadLetter_LoginReadsTheDatabase() =>
+        RunAsync([new Buy(1), new Flush(), new DatabaseFails(3), new Buy(0), new Flush(), new Take(0, 2)]);
 
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
@@ -380,6 +388,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 await world.UseOnAsync(session, stones[socket.Stone % stones.Length],
                     targets[socket.Target % targets.Length]);
                 break;
+            case Take take when Item(take.Index) is { } item:
+                await session.TakeItemAsync(item, take.Count);
+                break;
             case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
                 item.Sockets[1] = enchant.Value; // never the open socket 2, where a stone goes
                 item.Attributes[6] = new ItemAttribute(7, enchant.Value);
@@ -446,6 +457,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 Buy { Position: 1 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 5L, 0L)],
                 Buy => [(0L, 0L, 0L, 0L), (-20L, 0L, 0L, 1L)],
                 // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
+                // the quest gives nothing back here: it only takes (a whole single with its stones, a stone, or 1-5 of a
+                // stack)
+                Take => [(0L, 0L, 0L, 0L), (0L, -1L, 0L, 0L), (0L, -1L, 0L, -1L), (0L, -1L, 0L, -2L), (0L, -1L, 0L, -3L),
+                    (0L, 0L, 0L, -1L), (0L, 0L, -1L, 0L), (0L, 0L, -2L, 0L), (0L, 0L, -3L, 0L), (0L, 0L, -4L, 0L),
+                    (0L, 0L, -5L, 0L)],
                 // a single sold goes with the stones in its sockets (up to 3)
                 Sell => [(0L, 0L, 0L, 0L), (2L, -1L, 0L, 0L), (2L, -1L, 0L, -1L), (2L, -1L, 0L, -2L), (2L, -1L, 0L, -3L),
                     (10L, 0L, -1L, 0L), (20L, 0L, -2L, 0L), (30L, 0L, -3L, 0L), (39L, 0L, -4L, 0L), (49L, 0L, -5L, 0L)],

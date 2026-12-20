@@ -77,7 +77,8 @@ public abstract class Entity : IEntity
     public byte AttackSpeed { get; set; }
 
     public IReadOnlyCollection<IEntity> NearbyEntities => _nearbyEntities;
-    private readonly List<IEntity> _nearbyEntities = new();
+    // the list itself, for loops on the hot path: a foreach over NearbyEntities (the interface) boxes its enumerator
+    private protected readonly List<IEntity> _nearbyEntities = new();
     public List<IPlayerEntity> TargetedBy { get; } = new();
     public const int VIEW_DISTANCE = 10000;
 

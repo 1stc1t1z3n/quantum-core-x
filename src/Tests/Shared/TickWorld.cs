@@ -1,0 +1,235 @@
+using Core.Persistence.Extensions;
+using Game.Caching.Extensions;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Monsters;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.World;
+using QuantumCore.API;
+using QuantumCore.Caching.Extensions;
+using QuantumCore.Core.Event;
+using QuantumCore.Extensions;
+using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Services;
+using QuantumCore.Game.World.Entities;
+using QuantumCore.Game.World;
+using QuantumCore.Game;
+using QuantumCore.Networking;
+using QuantumCore;
+using System.Net;
+
+namespace QuantumCore.Tests;
+
+/// <summary>
+/// A world with one map, <c>mobs</c> monsters and <c>players</c> players among them, ticked by hand. Linked into
+/// Game.Benchmarks (World_Tick) and Game.Tests (the allocation guard), so both measure the same tick.
+/// </summary>
+internal sealed class TickWorld : IDisposable
+{
+    private readonly World _world;
+    private readonly FakeTimeProvider _timeProvider = new();
+    private readonly ServerClock _clock;
+    private readonly GameServer _server;
+    private static readonly string[] returnThis = ["maps:test_map"];
+    private readonly string _dbFile = Path.Combine(Path.GetTempPath(), $"qc-bench-{Guid.NewGuid():N}.db");
+
+    public IReadOnlyList<FakeConnection> Connections { get; }
+
+    public TickWorld(int mobs, int players)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // the players' periodic save goes through the write-behind queue, off the tick
+                { "Database:Provider", "sqlite" }, { "Database:ConnectionString", $"Data Source={_dbFile}" },
+            })
+            .Build();
+        var services = new ServiceCollection()
+            .AddLogging()
+            .AddSingleton<IConfiguration>(_ => config)
+            .AddCoreServices(config)
+            .AddQuantumCoreCaching()
+            .AddGameCaching()
+            .AddQuantumCoreDatabase(HostingOptions.MODE_GAME)
+            .AddGameServices()
+            .Replace(new ServiceDescriptor(typeof(IAtlasProvider), provider =>
+            {
+                var mock = Substitute.For<IAtlasProvider>();
+                mock.GetAsync(Arg.Any<IWorld>()).Returns(callInfo =>
+                [
+                    new Map(provider.GetRequiredService<IMonsterManager>(),
+                        provider.GetRequiredService<IAnimationManager>(),
+                        provider.GetRequiredService<ICacheManager>(), callInfo.Arg<IWorld>()!,
+                        provider.GetRequiredService<ILogger<Map>>(),
+                        provider.GetRequiredService<ISpawnPointProvider>(),
+                        provider.GetRequiredService<IMapAttributeProvider>(),
+                        provider.GetRequiredService<IDropProvider>(),
+                        provider.GetRequiredService<IServerBase>(),
+                        "test_map", new Coordinates(), 1024, 1024, null, provider
+                    )
+                ]);
+
+                return mock;
+            }, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(ICacheManager), _ =>
+            {
+                var mock = Substitute.For<ICacheManager>();
+                mock.KeysAsync("maps:*").Returns(returnThis);
+                mock.Subscribe().Returns(Substitute.For<IRedisSubscriber>());
+                return mock;
+            }, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(ISpawnPointProvider), _ =>
+            {
+                var mock = Substitute.For<ISpawnPointProvider>();
+                mock.GetSpawnPointsForMapAsync("test_map").Returns([
+                        .. Enumerable
+                            .Range(0, mobs)
+                            .Select(_ =>
+                                new SpawnPoint
+                                {
+                                    Chance = 100,
+                                    Type = ESpawnPointType.MONSTER,
+                                    Monster = 42,
+                                    // spawn units (x100): 495..505 after the random offset, far from the (0,0) edge: a random move there
+                                    // would go negative and throw in Coordinates (checked uint), timing the exception path
+                                    X = 500,
+                                    Y = 500,
+                                    RangeX = 0,
+                                    RangeY = 0
+                                }
+                            )
+                    ]
+                );
+                return mock;
+            }, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(IJobManager), _ =>
+            {
+                var mock = Substitute.For<IJobManager>();
+                mock.Get(EPlayerClassGendered.NINJA_FEMALE).Returns(new Job());
+                return mock;
+            }, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(IMonsterManager), _ =>
+            {
+                var mock = Substitute.For<IMonsterManager>();
+                mock.GetMonster(42).Returns(new MonsterData { Type = (byte)EEntityType.MONSTER });
+                return mock;
+            }, ServiceLifetime.Singleton))
+            .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
+            .AddSingleton<EventSystem>()
+            .AddSingleton<IFileProvider>(new NullFileProvider()) // no game data: ItemManager & co. find no files
+            .AddSingleton(Substitute.For<IHostEnvironment>())
+            .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()))
+            .BuildServiceProvider();
+        using (var scope = services.CreateScope())
+        {
+            scope.ServiceProvider.GetRequiredService<GameDbContext>().Database.EnsureCreated();
+        }
+
+        _clock = services.GetRequiredService<ServerClock>();
+        _world = ActivatorUtilities.CreateInstance<World>(services);
+        _server = ActivatorUtilities
+            .CreateInstance<GameServer>(services); // for setting the singleton GameServer.Instance
+#pragma warning disable VSTHRD002 // await
+        _world.LoadAsync().Wait();
+        _world.InitAsync().Wait(); // spawns the monsters; without it the mob counts measured an empty map
+#pragma warning restore VSTHRD002
+
+        var connections = new List<FakeConnection>();
+        foreach (var i in Enumerable.Range(0, players))
+        {
+            var player = new PlayerData
+            {
+                // among the mobs (49500..50500), so their moves reach the players' connections (the broadcast)
+                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 50000,
+                PositionY = 50000
+            };
+            var conn = new FakeConnection(services.GetRequiredService<IServerBase>());
+            connections.Add(conn);
+#pragma warning disable CA2000 // dispose
+            var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(services, _world, player, conn);
+#pragma warning restore CA2000
+            _world.SpawnEntity(entity);
+        }
+
+        foreach (var e in _world.GetMapAt(0, 0)!.Entities)
+        {
+            e.Goto(50000, 50000, Tick(0).Timestamp); // the centre of the crowd, not (0,0): see the spawn point
+        }
+
+        _world.Update(Tick(0.2)); // spawn entities
+        var spawned = _world.GetMapAt(0, 0)!.Entities.Count;
+        if (spawned != mobs + players)
+        {
+            // a setup that spawns nothing still runs and reports a fast, meaningless tick
+            throw new InvalidOperationException($"{spawned} entities on the map, expected {mobs + players}");
+        }
+        Connections = connections;
+    }
+
+    public void Tick() => _world.Update(Tick(0.2));
+
+    private TickContext Tick(double elapsedMilliseconds)
+    {
+        var delta = TimeSpan.FromMilliseconds(elapsedMilliseconds);
+        _timeProvider.Advance(delta);
+        var now = _clock.Now;
+        return new TickContext(_clock, delta, now);
+    }
+
+    public void Dispose()
+    {
+        _server.Dispose();
+        SqliteConnection.ClearAllPools();
+        File.Delete(_dbFile);
+    }
+}
+
+// Hand-written fakes for what the tick touches. NSubstitute records every call it receives (an object per call),
+// which the memory diagnoser then counted as the server's allocations.
+
+/// <summary>Only the clock is used by the tick (the maps read it on every mob move).</summary>
+internal sealed class FakeServer(ServerClock clock) : IServerBase
+{
+    public ServerClock Clock { get; } = clock;
+    public IPAddress IpAddress => IPAddress.Loopback;
+    public IPAddress AdvertisedIpAddress => IPAddress.Loopback;
+    public ushort Port => 0;
+    public void RemoveConnection(IConnection connection) { }
+    public Task CallListenerAsync(IConnection connection, IPacketSerializable packet) => Task.CompletedTask;
+    public void CallConnectionListener(IConnection connection) { }
+}
+
+/// <summary>Drops every packet: the broadcast is measured up to the connection, not the socket.</summary>
+internal sealed class FakeConnection(IServerBase server) : IGameConnection
+{
+    public Guid Id { get; } = Guid.NewGuid();
+    public EPhase Phase { get; set; }
+    public IPAddress RemoteIpAddress => IPAddress.Loopback;
+    public Task? ExecuteTask => Task.CompletedTask;
+    public IServerBase Server { get; } = server;
+    public IPAddress BoundIpAddress => IPAddress.Loopback;
+    public Guid? AccountId { get; set; }
+    public string Username { get; set; } = "";
+    public IPlayerEntity? Player { get; set; }
+    public string Locale { get; set; } = "en";
+    public uint SessionKey { get; set; }
+    public bool WarpPending { get; set; }
+    public int Sent { get; private set; }
+
+    public void Close(bool expected = true) { }
+    public void Send<T>(T packet) where T : IPacketSerializable => Sent++;
+    public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
+    public bool HandleHandshake(GcHandshakeData handshake) => true;
+}

@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using AwesomeAssertions;
 using QuantumCore;
+using QuantumCore.HeadlessClient;
 using Xunit;
 
 namespace E2E;
@@ -45,6 +46,33 @@ public sealed class ReadTimeoutTests
         await client.ConnectAsync(server.Auth, ct);
 
         await DrainUntilClosedAsync(client.GetStream(), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task AuthConnectionLeftOpen_ClosesAtTheLoginTimeout_AndTheNextLoginWorksAsync()
+    {
+        // S1-85: the auth sends no Ping. A client left at the login screen (after a wrong password its connection
+        // stays open) is closed at the login timeout, and the next "Login" opens a new connection that works.
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer
+        {
+            Hosting = (mode, opts) =>
+            {
+                // not 1 s: the login of the bot below hashes the password within it
+                if (mode == HostingOptions.MODE_AUTH) opts.LoginTimeout = TimeSpan.FromSeconds(3);
+            }
+        };
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("ecralogin");
+        using var client = new TcpClient();
+        await client.ConnectAsync(server.Auth, ct);
+
+        await DrainUntilClosedAsync(client.GetStream(), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        server.Logs.Should().Contain(m => m.Contains("not logged in after"));
+
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "ecralogin",
+            TestServer.Password, cancellationToken: ct);
+        bot.Characters.Should().NotBeNull();
     }
 
     /// <summary>Reads what the server sends (its handshake) until it closes the connection</summary>
