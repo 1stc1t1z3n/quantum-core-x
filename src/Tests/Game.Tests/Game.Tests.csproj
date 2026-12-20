@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\LoopbackContainers.cs" Link="LoopbackContainers.cs" />
+    <Compile Include="..\Shared\TestDatabases.cs" Link="TestDatabases.cs" />
     <Compile Include="..\Shared\TickWorld.cs" Link="TickWorld.cs" />
   </ItemGroup>
 

@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\LoopbackContainers.cs" Link="LoopbackContainers.cs" />
+    <Compile Include="..\Shared\TestDatabases.cs" Link="TestDatabases.cs" />
   </ItemGroup>
 
 </Project>
