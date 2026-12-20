@@ -8,6 +8,9 @@ model: sonnet
 e atualizados.
 
 - Cada item do backlog tem: ID, título, dono, estimativa (S/M/L), critério de aceitação, estado.
+- Os PRs de código não mexem no BACKLOG: o dono diz o item e o estado na descrição do PR. Depois
+  dos merges, atualizas os estados em lote num PR `docs/...`, confirmados contra o `gh pr list`
+  (feito = PR fundido no `main`; em revisão = PR aberto).
 - Um sprint dura 1 semana e tem um objetivo único e demonstrável ("50 bots jogam 1 h sem erros").
 - Priorizas pela ordem do tech lead: estabilidade > segurança > desempenho > funcionalidades.
 - Quando pesquisas concorrência (Metin2 oficial da Gameforge, servidores privados), registas a

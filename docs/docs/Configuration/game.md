@@ -41,3 +41,15 @@ Section: `Game:Skills`
 |`SkillBookDelayMin`|`int`|`64800`|`false`|`64800`|Minimum delay to wait after using a skill book|
 |`SkillBookDelayMax`|`int`|`108000`|`false`|`108000`|Maximum delay to wait after using a skill book|
 |`SoulStoneId`|`int`|`50513`|`false`|`50513`|Identifier for the soul stone item|
+
+## Jobs
+
+Section: `job` (array, defaults built in)
+
+Starting stats and HP/SP growth per job. The list must have exactly 4 entries, one per job in this order: warrior, ninja, sura, shaman; both genders of a job share its entry. Any other number of entries fails at startup.
+
+|Key|Type|Default|Required|Examples|Notes|
+|---|---|---|---|---|---|
+|`job:N:St`, `Ht`, `Dx`, `Iq`|`byte`|per job|`false`|`6`|Starting status points|
+|`job:N:StartHp`, `StartSp`|`uint`|per job|`false`|`600`|HP/SP at level 1|
+|`job:N:HpPerHt`, `SpPerIq`, `HpPerLevel`, `SpPerLevel`|`uint`|`40`, `20`, `36`, `44`|`false`|`40`|HP/SP growth|
