@@ -68,8 +68,6 @@ public class CachePlayerRepository : ICachePlayerRepository
                 break;
             }
         }
-
-        await _cacheManager.DelAsync(ItemExtensions.ItemListKey(player.Id, WindowType.INVENTORY));
     }
 
     public async Task<EEmpire?> GetTempEmpireAsync(Guid accountId)

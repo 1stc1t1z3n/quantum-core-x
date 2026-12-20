@@ -637,7 +637,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             foreach (var id in _saveIds)
             {
                 var op = items[id];
-                await BestEffortAsync(cache.SetAsync("item:" + id, new ItemInstance
+                await BestEffortAsync(() => cache.SetAsync("item:" + id, new ItemInstance
                 {
                     Id = id, PlayerId = op.PlayerId, ItemId = op.ItemId, Window = op.Window,
                     Position = op.Position, Count = op.Count, Sockets = [.. op.Sockets],
@@ -647,8 +647,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
             foreach (var player in players.Values)
             {
-                await BestEffortAsync(cache.SetAsync(PlayerKey(player), player));
-                await BestEffortAsync(cache.SetAsync(AccountSlotKey(player), player));
+                await BestEffortAsync(() => cache.SetAsync(PlayerKey(player), player));
+                await BestEffortAsync(() => cache.SetAsync(AccountSlotKey(player), player));
             }
         }
     }
@@ -657,21 +657,22 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     {
         foreach (var id in items)
         {
-            await BestEffortAsync(cache.DelAsync("item:" + id));
+            await BestEffortAsync(() => cache.DelAsync("item:" + id));
         }
 
         foreach (var player in players)
         {
-            await BestEffortAsync(cache.DelAsync(PlayerKey(player)));
-            await BestEffortAsync(cache.DelAsync(AccountSlotKey(player)));
+            await BestEffortAsync(() => cache.DelAsync(PlayerKey(player)));
+            await BestEffortAsync(() => cache.DelAsync(AccountSlotKey(player)));
         }
     }
 
-    private async Task BestEffortAsync<T>(ValueTask<T> cacheCall)
+    /// <summary>Takes the call, not its task: a store that throws at the call, before any task exists, is caught too</summary>
+    private async Task BestEffortAsync<T>(Func<ValueTask<T>> cacheCall)
     {
         try
         {
-            await cacheCall;
+            await cacheCall();
         }
         catch (Exception e)
         {

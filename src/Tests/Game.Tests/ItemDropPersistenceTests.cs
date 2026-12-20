@@ -674,41 +674,53 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await DbGoldAsync()).Should().Be(300);
     }
 
-    private async Task<Guid[]> CachedListAsync()
+    /// <summary>What login loads</summary>
+    private async Task<Guid[]> ReadItemsAsync()
     {
-        var cache = _services.GetRequiredService<ICacheManager>();
         var repository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
-        var items = new List<Guid>();
-        await foreach (var item in repository.GetItemsAsync(cache, PLAYER_ID, WindowType.INVENTORY))
-        {
-            items.Add(item.Id);
-        }
-
-        return [.. items];
+        return [.. (await repository.GetItemsForPlayerAsync(PLAYER_ID, WindowType.INVENTORY)).Select(x => x.Id)];
     }
 
-    // The list used to be written at "items:1:INVENTORY" (the enum name) while it is read at "items:1:1": an item
-    // that arrived after the list was built was missing from it.
+    // A cached list of ids (removed in S1-79) once missed an item placed after it was built
     [Fact]
-    public async Task ItemPlacedAfterTheListWasBuilt_IsInTheCachedList()
+    public async Task ItemPlacedAfterAnEarlierRead_IsReadToo()
     {
         var first = await GiveStackAsync(1);
-        (await CachedListAsync()).Should().Equal(first.Id);
+        (await ReadItemsAsync()).Should().Equal(first.Id);
 
         var second = await GiveStackAsync(2);
 
-        (await CachedListAsync()).Should().BeEquivalentTo([first.Id, second.Id]);
+        (await ReadItemsAsync()).Should().BeEquivalentTo([first.Id, second.Id]);
     }
 
-    // The sale is one write unit: the delete is only committed at the end. Editing the list before that would
-    // leave it without an item the database kept, so the list is dropped and read again from the database.
+    // Review of #98: login loaded each item from its item:{id} entry, so an entry left behind (a crash between the
+    // commit and the queue's cache write) won over the database
     [Fact]
-    public async Task ShopSell_RefusedByTheDatabase_ItemStaysInTheCachedList()
+    public async Task Login_StaleCacheEntry_LoadsTheDatabaseRow()
+    {
+        var item = await GiveStackAsync(3);
+        await Queue.FlushAsync();
+        await _serverCache.SetAsync("item:" + item.Id, new ItemInstance
+        {
+            Id = item.Id, PlayerId = PLAYER_ID, ItemId = VNUM, Window = item.Window, Position = item.Position, Count = 99
+        });
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.Inventory.LoadAsync();
+
+        again.Inventory.Items.Should().ContainSingle(x => x.Id == item.Id).Which.Count.Should().Be(3);
+    }
+
+    // The sale is one write unit: the delete is only committed at the end, and the database refused it
+    [Fact]
+    public async Task ShopSell_RefusedByTheDatabase_ItemIsStillRead()
     {
         _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
         var item = await GiveStackAsync(1);
-        var kept = await GiveStackAsync(2); // an empty list counts as missing: the other item keeps it there
-        (await CachedListAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
+        var kept = await GiveStackAsync(2);
+        (await ReadItemsAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
         var (shop, _) = OpenShopAtNpc();
         await FailOnAsync(FAIL_DELETE);
 
@@ -716,7 +728,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await Queue.FlushAsync(); // the unit is written when the sale ends
 
         Queue.DeadLettered.Should().Be(1);
-        (await CachedListAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
+        (await ReadItemsAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
     }
 
     [Fact]
@@ -1018,6 +1030,23 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.GetPoint(EPoint.GOLD).Should().Be(990);
         var item = _player.Inventory.Items.Should().ContainSingle().Which;
         (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
+    }
+
+    // Review of #95: BestEffortAsync took the ValueTask, so an exception thrown by the call itself, before there
+    // was a task, escaped it and failed the batch the database had already committed
+    [Fact]
+    public async Task ShopBuy_CacheThrowsAtTheCallAfterTheCommit_KeepsTheBatchAsync()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        _serverCache.ThrowAtCall = true;
+        _serverCache.FailSet = key => key.StartsWith("item:", StringComparison.Ordinal);
+
+        await shop.BuyAsync(_player, 0, 1);
+
+        (await RowsAsync()).Should().ContainSingle();
+        Queue.DeadLettered.Should().Be(0);
+        Queue.Pending.Should().Be(0);
     }
 
     // The cache step of the buy after the database is removing the item's entry: when that fails the buy throws,
@@ -1487,9 +1516,14 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         public Func<string, bool>? FailDel { get; set; }
         public Func<string, Task>? HoldSet { get; set; }
 
-        // Failed tasks, not exceptions thrown at the call: like RedisStore, whose methods are async
+        /// <summary>FailSet throws at the call instead of returning a failed task, like a store that is not async</summary>
+        public bool ThrowAtCall { get; set; }
+
+        // Failed tasks by default, not exceptions thrown at the call: like RedisStore, whose methods are async
         public ValueTask<string> SetAsync(string key, object item) => FailSet?.Invoke(key) == true
-            ? ValueTask.FromException<string>(new InvalidOperationException("simulated cache failure"))
+            ? ThrowAtCall
+                ? throw new InvalidOperationException("simulated cache failure at the call")
+                : ValueTask.FromException<string>(new InvalidOperationException("simulated cache failure"))
             : HoldSet is { } hold
                 ? HeldSetAsync(hold(key), key, item)
                 : inner.SetAsync(key, item);
