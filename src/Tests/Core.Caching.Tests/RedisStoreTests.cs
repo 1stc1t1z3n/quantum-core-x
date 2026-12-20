@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,6 +50,21 @@ public sealed class RedisStoreTests(ValkeyFixture valkey) : RedisStoreContractTe
         await read.Should().ThrowAsync<Exception>();
         (await Store.GetAsync<string>("good")).Should().Be("value");
         (await Store.IncrAsync("counter")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Keys_ScansInPages_WithoutKeysAsync()
+    {
+        // KEYS blocks Valkey for every core while it walks the keyspace; SCAN goes a page at a time
+        for (var i = 0; i < ManyKeys; i++) await Store.SetAsync($"many:{i}", i);
+        await valkey.Raw.ExecuteAsync("CONFIG", "RESETSTAT");
+
+        (await Store.KeysAsync("many:*")).Should().HaveCount(ManyKeys);
+
+        var stats = (string)(await valkey.Raw.ExecuteAsync("INFO", "commandstats"))!;
+        stats.Should().NotContain("cmdstat_keys:");
+        var scans = int.Parse(Regex.Match(stats, @"cmdstat_scan:calls=(\d+)").Groups[1].Value);
+        scans.Should().BeGreaterThan(1);
     }
 
     [Fact]

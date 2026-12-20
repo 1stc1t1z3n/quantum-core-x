@@ -56,6 +56,7 @@ public static class ServiceExtensions
         services.AddLoadable<IItemManager, ItemManager>();
         services.AddLoadable<IMonsterManager, MonsterManager>();
         services.AddLoadable<IExperienceManager, ExperienceManager>();
+        services.AddLoadable<ItemAttributeTables, ItemAttributeTables>();
         services.AddLoadable<IQuestManager, QuestManager>();
         services.AddLoadable<IDropProvider, DropProvider>();
         services.AddLoadable<INpcShopProvider, TsvShopProvider>();

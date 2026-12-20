@@ -16,6 +16,18 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Sem quebra, mas muda comportamento
+
+Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
+diferença.
+
+- **#90 (`c99a80e8`): bytes no fio do `ServerStatusPacket` (0xD2).** O primeiro campo (`Size`) passou a levar
+  o número de canais, como o original (`IsCount = true`), e não o tamanho do pacote. O código-fonte não muda,
+  porque o `Size` continua a ser calculado. Quem lia ou montava estes bytes à mão vê agora outro valor.
+- **#8 (`45e9148e`): skills de toggle.** O `IPlayerSkills.UseActiveSkill` numa skill de toggle que já está
+  ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
+  quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
+
 ## #115 (S1-39): `CalculateAttackDamage` e `GetHitRate` removidos
 
 - O `IPlayerEntity` perdeu o `CalculateAttackDamage(uint)` e o `GetHitRate()`. Nenhum código os chamava, e as
@@ -26,7 +38,7 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 - **Plugins:** quem chamava um destes métodos passa a usar o `GetPoint(EPoint.ATTACK_GRADE)`. Os mocks do
   `IPlayerEntity` deixam de os configurar.
 
-## #105: sessões por core
+## #105 (`9a8b4234`): sessões por core
 
 - O `IRedisStore` (e com ele o `ICacheManager`) ganhou duas sobrecargas:
   - `SetAsync(string key, object item, TimeSpan expiry)`, que grava o valor e o TTL num só comando
@@ -46,9 +58,12 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
   deixa de alocar.
 - **Plugins compilados:** recompilar. O tipo de retorno do getter mudou, por isso o binário antigo não o
   encontra.
-- **Código-fonte:** o `foreach`, o `Count`, o `Contains` e o LINQ continuam a funcionar. O que deixa de
-  compilar é atribuir o valor a uma variável `IReadOnlyCollection<IEntity>` e esperar a mesma instância (o
-  valor passa a ser copiado, com boxing).
+- **Código-fonte:** o `foreach`, o `Count`, o `Contains` e o LINQ continuam a funcionar. Atribuir o valor a
+  uma variável `IReadOnlyCollection<IEntity>` também compila, com boxing. Deixa de compilar o que só faz sentido
+  com uma classe:
+  - comparar com `null` (`NearbyEntities == null`);
+  - usar `??`;
+  - fazer `as` ou cast para uma classe (`as List<IEntity>`, `(List<IEntity>)NearbyEntities`).
 - **Mocks (NSubstitute):** `entity.NearbyEntities.Returns(new NearbyEntityList(list))`, em que `list` é uma
   `List<IEntity>`.
 

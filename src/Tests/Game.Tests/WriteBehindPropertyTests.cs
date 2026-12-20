@@ -62,6 +62,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint SINGLE = 27001; // sold one by one: price 10, sell price 10
     private const uint STACK = 27002; // sold by 5: price 50, sell price 50 (the stack, whatever is left of it)
     private const uint STONE = 28030; // a weapon stone (F2-17), bought one by one at 20, never sold
+    private const uint CHANGE_BONUS = 71084, ADD_BONUS = 71085; // the bonus items (F2-17), the same
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
 
@@ -86,6 +87,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 Id = STONE, Size = 1, Type = (byte)EItemType.METIN, WearFlags = (uint)EWearFlags.WEAPON,
                 AntiFlags = (uint)EAntiFlags.SELL, Values = [0, 0, 0, 0, 0, 3],
+            },
+            CHANGE_BONUS or ADD_BONUS => new ItemData
+            {
+                Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.USE, AntiFlags = (uint)EAntiFlags.SELL,
+                Subtype = call.Arg<uint>() == CHANGE_BONUS ? (byte)18 : (byte)19,
             },
             STACK => new ItemData { Id = STACK, Size = 1, SellPrice = 50 },
             var id => new ItemData { Id = id, Size = 1 },
@@ -136,6 +142,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Move(int Index, ushort To) : Op;
     private sealed record Enchant(int Index, short Value) : Op;
     private sealed record Socket(int Stone, int Target) : Op; // a stone on a single (F2-17), worn ones refused
+    private sealed record Bonus(int Item, int Target) : Op; // an add or change bonus item on a single (F2-17)
     private sealed record Equip(int Index) : Op; // use a single: put on, swap with the worn one, or take off // a bonus change (scroll), saved like the game saves
     private sealed record Take(int Index, byte Count) : Op; // a quest takes part or all of a stack
     private sealed record Warp : Op;
@@ -144,7 +151,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record DatabaseFails(int Operations) : Op;
 
     private static Gen<Op> GameOp => Gen.Frequency<Op>(
-        (4, Gen.Byte[0, 2].Select(x => (Op)new Buy(x))),
+        (4, Gen.Byte[0, 4].Select(x => (Op)new Buy(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
@@ -153,6 +160,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[-500, 500], (i, v) => (Op)new Enchant(i, (short)v))),
         (2, Gen.Int[0, 30].Select(x => (Op)new Equip(x))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Socket(s, t))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Bonus(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
@@ -222,6 +230,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task StoneRefused_BothBack_MemoryIsTheDatabase() =>
         RunAsync([new Buy(0), new Buy(2), new Flush(), new DatabaseFails(1), new Socket(0, 0)], memoryIsTheDatabase: true);
+
+    // F2-17: an add or change bonus item the database refuses: the single keeps its bonuses and the item is still
+    // in the bag, in memory too
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public Task BonusRefused_NoBonus_ItemKept_MemoryIsTheDatabase(byte item) =>
+        RunAsync([new Buy(0), new Buy(item), new Flush(), new DatabaseFails(1), new Bonus(0, 0)],
+            memoryIsTheDatabase: true);
 
     [Fact]
     public Task Stone_InTheSocket_NotInTheBag() => RunAsync([new Buy(0), new Buy(2), new Socket(0, 0), new Flush()]);
@@ -388,6 +405,13 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 await world.UseOnAsync(session, stones[socket.Stone % stones.Length],
                     targets[socket.Target % targets.Length]);
                 break;
+            case Bonus bonus when items.Where(x => x.ItemId is ADD_BONUS or CHANGE_BONUS).ToArray() is
+                                      { Length: > 0 } bonusItems &&
+                                  Worn(session).Concat(items).Where(x => x.ItemId == SINGLE).ToArray() is
+                                      { Length: > 0 } targets:
+                await world.UseOnAsync(session, bonusItems[bonus.Item % bonusItems.Length],
+                    targets[bonus.Target % targets.Length]);
+                break;
             case Take take when Item(take.Index) is { } item:
                 await session.TakeItemAsync(item, take.Count);
                 break;
@@ -416,7 +440,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     }
 
     /// <summary>What the player has (as saved: inventory and gold) and what is on the ground</summary>
-    private sealed record State(string Saved, string Ground, long Gold, long Singles, long Stacks, long Stones)
+    // Usables: stones (in the bag, on the ground or in a socket) and bonus items, used up one by one, never sold
+    private sealed record State(string Saved, string Ground, long Gold, long Singles, long Stacks, long Usables)
     {
         public static State Of(PlayerEntity player, Map map)
         {
@@ -427,7 +452,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 SavedKey(inventory, gold),
                 GroundKey(ground),
                 gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
-                Count(SINGLE), Count(STACK), Count(STONE));
+                Count(SINGLE), Count(STACK), Count(STONE) + Count(ADD_BONUS) + Count(CHANGE_BONUS));
 
             long Count(uint vnum) => inventory.Concat(ground.Select(x => x.Item))
                 .Where(x => x.ItemId == vnum).Sum(x => (long)x.Count) +
@@ -450,12 +475,13 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         /// <summary>Only the shop changes the universe, by exactly the price and the item</summary>
         public void ShouldFollow(State before, Op op)
         {
-            var delta = (Gold - before.Gold, Singles - before.Singles, Stacks - before.Stacks, Stones - before.Stones);
+            var delta = (Gold - before.Gold, Singles - before.Singles, Stacks - before.Stacks, Usables - before.Usables);
             var allowed = op switch
             {
                 Buy { Position: 0 } => new[] { (0L, 0L, 0L, 0L), (-10L, 1L, 0L, 0L) },
                 Buy { Position: 1 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 5L, 0L)],
-                Buy => [(0L, 0L, 0L, 0L), (-20L, 0L, 0L, 1L)],
+                Buy => [(0L, 0L, 0L, 0L), (-20L, 0L, 0L, 1L)], // a stone or a bonus item
+                Bonus => [(0L, 0L, 0L, 0L), (0L, 0L, 0L, -1L)], // refused, or one used (worked or not)
                 // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
                 // the quest gives nothing back here: it only takes (a whole single with its stones, a stone, or 1-5 of a
                 // stack)
@@ -499,6 +525,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(SINGLE, 1, 10); // position 0
             Shop.AddItem(STACK, 5, 50); // position 1
             Shop.AddItem(STONE, 1, 20); // position 2
+            Shop.AddItem(CHANGE_BONUS, 1, 20); // position 3
+            Shop.AddItem(ADD_BONUS, 1, 20); // position 4
         }
 
         public ServiceProvider Services { get; }
@@ -534,6 +562,10 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => world!._time, ServiceLifetime.Singleton))
                 .BuildServiceProvider();
             world = new World(services);
+            // the bonuses of the singles (1 and 53) are not in it: a change draws all new ones
+            services.GetRequiredService<ItemAttributeTables>().Normal = ItemAttributeTables.Parse(string.Join('\n',
+                "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0", "PENETRATE_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0",
+                "ATTACK_BONUS_ORC 20 2 4 6 8 10 5 0 0 0 0 0 0 0"));
             return world;
         }
 
@@ -577,7 +609,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         {
             var (sourceWindow, sourcePosition) = player.ToClientItemPosition(stone.Window, stone.Position);
             var (targetWindow, targetPosition) = player.ToClientItemPosition(target.Window, target.Position);
-            return new ItemUseToItemHandler(Services.GetRequiredService<IItemManager>()).ExecuteAsync(
+            return new ItemUseToItemHandler(Services.GetRequiredService<IItemManager>(),
+                    Services.GetRequiredService<ItemAttributeTables>()).ExecuteAsync(
                 new GamePacketContext<ItemUseToItem>(new ItemUseToItem
                 {
                     SourceWindow = sourceWindow, SourcePosition = sourcePosition, TargetWindow = targetWindow,
