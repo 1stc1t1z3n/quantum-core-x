@@ -146,8 +146,9 @@ public abstract class Connection : BackgroundService, IConnection
         {
             if (limiter.DroppedInWindow == 1)
             {
-                _logger.LogInformation("Dropping packets of connection {Id} from {RemoteIp}: over the limit (header 0x{Header:X2})",
-                    Id, RemoteIpAddress, h);
+                // the first drop of a second only: the formatting of the header costs nothing on the normal path
+                _logger.LogInformation("Dropping packets of connection {Id} from {RemoteIp}: over the limit (header {Header})",
+                    Id, RemoteIpAddress, header is { } known ? $"0x{known:X2}" : "unknown");
             }
 
             if (Volatile.Read(ref _closed) == 0) OnPacketDropped(header); // read on until the close ends the loop

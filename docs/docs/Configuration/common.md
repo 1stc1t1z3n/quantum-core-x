@@ -27,12 +27,16 @@ Section: `Hosting`
 |`Hosting:IpAddress`|`string`|`0.0.0.0`|`false`|`127.0.0.1`|only IP addresses no host names|
 |`Hosting:Port`|`ushort`||`false`|`13001`|default value 13001 (game) and 11002 (auth)|
 |`Hosting:MaxConnectionsPerIp`|`int`|`5`|`false`|`5`, `0`|connections open at once from one IP address (IPv6: one /64); one more is closed on accept. Counted by the game and the auth server apart. `0`: no limit (tests, load tests: every bot is on 127.0.0.1). Loopback has no exception|
-|`Hosting:PacketLimits:Enabled`|`bool`|`true`|`false`|`false`|packet limits per connection (see below). `false`: none (the E2E tests)|
+|`Hosting:PacketLimits:Enabled`|`bool`|`true`|`false`|`false`|packet limits per connection (see below). `false`: none|
 |`Hosting:PacketLimits:PerSecond`|`int`|`300`|`false`|`300`, `0`|packets a second of one connection; more are dropped. `0`: no limit|
 |`Hosting:PacketLimits:CloseAtPerSecond`|`int`|`1000`|`false`|`1000`, `0`|packets a second of one connection, dropped ones included, above which it closes. `0`: never|
 |`Hosting:PacketLimits:PerHeaderPerSecond`|`int`|`30`|`false`|`30`, `0`|packets a second of one header, for a header not in `Headers`; more are dropped. `0`: no limit|
 |`Hosting:PacketLimits:Headers:<header>`|`int`|see below|`false`|`Headers:0x02 = 100`, `Headers:80 = 10`|limit a second of one header, in hex (`0x50`) or decimal (`80`); replaces the default of that header. `0`: no limit. A key that is not a byte stops the server at start|
 |`Hosting:PacketLimits:DroppedToKick`|`int`|`50`|`false`|`50`, `0`|in game, dropped packets that close the connection (see below). `0`: dropped packets do not count|
+|`Hosting:MaxLoginFailuresPerConnection`|`int`|`3`|`false`|`3`, `0`|wrong logins (wrong password, unknown account, a login while locked) on one auth connection before the auth closes it. The client opens a new connection for every attempt, so this stops bots only. `0`: no limit|
+|`Hosting:MaxLoginFailuresPerIp`|`int`|`10`|`false`|`10`, `0`|wrong logins from one IP address (IPv6: one /64) before the auth answers `BLOCK` ("A tua conta está bloqueada.") to every login from it, the right password too, until `LoginLockout` passes without another. Counted in the shared cache by the auth and every game core together: wrong passwords, unknown accounts and refused `TokenLogin`s. Set the same value on the auth and the game servers. `0`: no limit|
+|`Hosting:MaxLoginFailuresPerAccount`|`int`|`30`|`false`|`30`, `0`|wrong passwords for one account, from any IP, before the auth answers `BLOCK` to its logins until `LoginLockout` passes without another. Well above `MaxLoginFailuresPerIp`, so one IP alone cannot lock someone else's account (it takes at least three). While locked, an IP without failures still has its password checked: the owner gets in from a clean IP, and a wrong guess from it counts there, so that IP is refused from then on (without `MaxLoginFailuresPerIp` every IP is refused). The right password clears the count. `0`: no limit; cannot be negative|
+|`Hosting:LoginLockout`|`TimeSpan`|`00:05:00`|`false`|`00:15:00`|a login lock ends this long after the last failure that counted (logins refused while locked do not count). Above `0`: the start fails otherwise, as with a negative `MaxLoginFailures*`|
 
 ### Packet limits
 

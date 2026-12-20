@@ -42,6 +42,12 @@ public static class ServiceExtensions
             .Validate(o => o.Battle.FastAttacksToKick >= 0, "Game:Battle:FastAttacksToKick cannot be negative")
             .Validate(o => o.Battle.SpeedHackLimitBonus is > 0 and <= 10_000_000,
                 "Game:Battle:SpeedHackLimitBonus must be between 1 and 10000000")
+            .Validate(o => o.Chat.FloodLinesPerWindow >= 0 && o.Chat.ShoutCooldownSeconds >= 0 &&
+                           o.Chat.ShoutMinLevel >= 0,
+                "Game:Chat:FloodLinesPerWindow, ShoutCooldownSeconds and ShoutMinLevel cannot be negative")
+            .Validate(o => Enum.IsDefined(o.Chat.FloodAction), "Game:Chat:FloodAction is Disconnect or Drop")
+            .Validate(o => o.Chat.WindowSeconds > 0 && o.Chat.DroppedMessagesToKick > 0,
+                "Game:Chat:WindowSeconds and Game:Chat:DroppedMessagesToKick must be above 0")
             .ValidateOnStart();
         services.AddSingleton<BattleSettings>();
         return services;
@@ -63,7 +69,8 @@ public static class ServiceExtensions
         services.AddQuantumCoreDatabase(HostingOptions.MODE_GAME);
         services.AddOptions<AuthOptions>().BindConfiguration("Auth");
         services.AddGameOptions();
-        services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting");
+        services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting")
+            .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError).ValidateOnStart();
         services.AddHttpClient("", (provider, http) =>
         {
             var options = provider.GetRequiredService<IOptions<AuthOptions>>().Value;
