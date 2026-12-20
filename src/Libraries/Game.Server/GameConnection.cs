@@ -100,6 +100,7 @@ public class GameConnection : Connection, IGameConnection
         {
             if (NeedsLogoutSave(Player))
             {
+                await HoldSessionDuringSaveAsync();
                 // counts the play time too, if the player was in the world
                 await _world.DespawnPlayerAsync(Player);
             }
@@ -110,6 +111,29 @@ public class GameConnection : Connection, IGameConnection
         await EndSessionAsync();
 
         Server.RemoveConnection(this);
+    }
+
+    /// <summary>
+    /// The account key is what makes auth answer ALREADY, on every core. Without pongs it expires within
+    /// <see cref="NetworkingConstants.PingIntervalInSeconds"/> + 1 s, so a logout save slower than that (a slow or
+    /// retrying database) let the player log in again and load the database before this save: a rollback, or a
+    /// dupe once the new session changed gold and this save wrote the old one over it. Kept while the save runs;
+    /// <see cref="EndSessionAsync"/> deletes it after.
+    /// </summary>
+    private async Task HoldSessionDuringSaveAsync()
+    {
+        if (AccountId is not { } accountId || SessionKey == 0)
+        {
+            return;
+        }
+
+        // ponytail: a save longer than this (database down) opens the window again, and a core that dies while
+        // saving locks the account for as long; a renewing lease if either ever matters
+        var accountTokenKey = $"account:token:{accountId}";
+        if (await _cacheManager.Shared.GetAsync<uint>(accountTokenKey) == SessionKey)
+        {
+            await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.FiveMinutes);
+        }
     }
 
     /// <summary>

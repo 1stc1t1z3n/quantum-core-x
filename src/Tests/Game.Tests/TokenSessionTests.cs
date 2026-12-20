@@ -121,6 +121,36 @@ public sealed class TokenSessionTests : IAsyncLifetime
         (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
     }
 
+    // Without pongs after the disconnect the account key expires within the ping interval + 1 s. A logout save
+    // slower than that (a slow or retrying database) let auth accept a new login, which loaded the database before
+    // the save: a rollback, or a dupe once the new session changed gold and the old save wrote its gold over it.
+    [Fact]
+    public async Task LogoutSave_SlowerThanTheKeyTtl_KeepsRefusingLoginsUntilItEndsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await IssueTokenAsync(KEY);
+        var world = Substitute.For<IWorld>();
+        var first = await NewConnectionAsync(world);
+        (await LoginAsync(first, KEY)).Should().BeTrue();
+        var player = Substitute.For<IPlayerEntity>();
+        player.Name.Returns("Lento");
+        player.Player.Returns(new PlayerData { Id = 1, AccountId = AccountId });
+        world.GetPlayer("Lento").Returns(player);
+        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        world.DespawnPlayerAsync(player).Returns(save.Task);
+        first.Player = player;
+        first.Phase = EPhase.GAME;
+        await _shared.ExpireAsync(AccountTokenKey, TimeSpan.FromMilliseconds(200)); // the last pong was long ago
+
+        var close = first.EndAsync(expected: false);
+        await Task.Delay(500, ct);
+
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1, "auth answers ALREADY while the logout saves");
+        save.SetResult();
+        await close;
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0, "after the save auth accepts a new login");
+    }
+
     [Fact]
     public async Task NormalLogin_LeaveAndComeBackWithNewKey_WorksAsync()
     {
@@ -328,14 +358,14 @@ public sealed class TokenSessionTests : IAsyncLifetime
         return connection.SessionKey == key;
     }
 
-    private async Task<TestGameConnection> NewConnectionAsync()
+    private async Task<TestGameConnection> NewConnectionAsync(IWorld? world = null)
     {
         var client = new TcpClient();
         _disposables.Add(client);
         var accept = _listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
         await client.ConnectAsync((IPEndPoint)_listener.LocalEndpoint, TestContext.Current.CancellationToken);
         var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
-            Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache, _events);
+            world ?? Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache, _events);
         _disposables.Add(connection);
         return connection;
     }
