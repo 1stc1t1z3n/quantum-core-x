@@ -553,10 +553,19 @@ public class CommandTests : IAsyncLifetime
         }) { IsBackground = true };
         tick.Start();
 
-        var closedOn = await ((MockedGameConnection)_connection).Closed.Task.WaitAsync(TimeSpan.FromSeconds(5),
-            TestContext.Current.CancellationToken);
-        closeSeen.Set();
-        tick.Join();
+        int closedOn;
+        try
+        {
+            closedOn = await ((MockedGameConnection)_connection).Closed.Task.WaitAsync(TimeSpan.FromSeconds(5),
+                TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            // also when the Close never came: the thread must leave its Wait before the event is disposed
+            closeSeen.Set();
+            tick.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
         closedOn.Should().NotBe(tickThread, "the tick hands the Close to the thread pool");
     }
 
