@@ -222,6 +222,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA1062
     {
         ArgumentNullException.ThrowIfNull(player);
+        Random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
         Connection = connection;
         _itemManager = itemManager;
         _jobManager = jobManager;

@@ -1,6 +1,9 @@
 ﻿using System.Collections.Immutable;
 using QuantumCore.Core.Utils;
 
+
+// the DI's Random: SecureRandom (crypto) in production, a seeded one in tests (S1-81)
+#pragma warning disable CA5394
 namespace QuantumCore.Game.Drops;
 
 public class MonsterDropContainer
@@ -49,9 +52,10 @@ public class MonsterItemGroup : MonsterDropContainer
 
     public bool IsEmpty => _probabilities.Count == 0;
 
-    public int GetOneIndex()
+    public int GetOneIndex(Random random)
     {
-        var n = CoreRandom.GenerateInt32(0, _probabilities.Count + 1);
+        ArgumentNullException.ThrowIfNull(random);
+        var n = random.Next(0, _probabilities.Count + 1);
         var lowerBound = 0;
         // find first element not before n
         for (var i = 0; i < _probabilities.Count; i++)
@@ -67,14 +71,14 @@ public class MonsterItemGroup : MonsterDropContainer
         return distance;
     }
 
-    public Drop? GetDrop()
+    public Drop? GetDrop(Random random)
     {
         if (IsEmpty)
         {
             return null;
         }
 
-        var index = GetOneIndex();
+        var index = GetOneIndex(random);
         return _drops[index];
     }
 }

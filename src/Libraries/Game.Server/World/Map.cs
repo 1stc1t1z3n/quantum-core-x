@@ -19,6 +19,9 @@ using QuantumCore.Game.World.Entities;
 
 // using QuantumCore.Core.API;
 
+
+// the DI's Random: SecureRandom (crypto) in production, a seeded one in tests (S1-81)
+#pragma warning disable CA5394
 namespace QuantumCore.Game.World;
 
 public class Map : IMap, IMovementTerrain
@@ -64,6 +67,7 @@ public class Map : IMap, IMovementTerrain
     private int _suppressedEntityErrors;
     private readonly IServerBase _server;
     private readonly IServiceProvider _serviceProvider;
+    private readonly Random _random;
     private IMapAttributeSet? _attributes;
 
     public Map(IMonsterManager monsterManager, IAnimationManager animationManager, ICacheManager cacheManager,
@@ -82,6 +86,7 @@ public class Map : IMap, IMovementTerrain
         _dropProvider = dropProvider;
         _server = server;
         _serviceProvider = serviceProvider;
+        _random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
         _events = serviceProvider.GetRequiredService<EventSystem>();
         _ownershipTime = TimeSpan.FromSeconds(Math.Max(0,
             (serviceProvider.GetService<IOptions<GameOptions>>()?.Value.Drops ?? new DropOptions()).OwnershipSeconds));
@@ -303,14 +308,14 @@ public class Map : IMap, IMovementTerrain
                 var groupCollection = _world.GetGroupCollection(spawnPoint.Monster);
                 if (groupCollection is not null)
                 {
-                    var index = RandomNumberGenerator.GetInt32(0, groupCollection.Groups.Length);
+                    var index = _random.Next(0, groupCollection.Groups.Length);
                     var collectionGroup = groupCollection.Groups[index];
                     var group = _world.GetGroup(collectionGroup.Id);
                     if (group is not null)
                     {
                         if (collectionGroup.Probability < 1)
                         {
-                            var rand = RandomNumberGenerator.GetInt32(1, 100_000_001) / 100_000_000f;
+                            var rand = _random.Next(1, 100_000_001) / 100_000_000f;
                             if (rand > collectionGroup.Probability)
                             {
                                 SpawnGroup(groupInstance, spawnPoint, group);
@@ -430,7 +435,7 @@ public class Map : IMap, IMovementTerrain
 
         if (monster.Rotation == 0)
         {
-            monster.Rotation = RandomNumberGenerator.GetInt32(0, 360);
+            monster.Rotation = _random.Next(0, 360);
         }
 
         _world.SpawnEntity(monster);
@@ -438,7 +443,7 @@ public class Map : IMap, IMovementTerrain
 
         int RandomizeWithinRange(int value, int range)
         {
-            return range == 0 ? value : value + RandomNumberGenerator.GetInt32(-range, range);
+            return range == 0 ? value : value + _random.Next(-range, range);
         }
     }
 

@@ -18,10 +18,41 @@ public class MobRandomMoveTests
 {
     private const int MAP_SIZE = 25600; // one map unit, the map at the origin
 
+    // the dice (S1-81): the step's angle as given (0 = +Y, 90 = +X: sin/cos), the longest step (700), the shortest wait
+    private static FixedRandom Dice(int angle) => new((min, max) => (min, max) switch
+    {
+        (0, 360) => angle,
+        _ => max == MOVE_MAX_EXCLUSIVE ? max - 1 : min,
+    });
+
+    private const int MOVE_MAX_EXCLUSIVE = 701;
+
     [Theory]
-    [InlineData(100, 100)] // next to the origin: most random steps (300..700) go negative
-    [InlineData(MAP_SIZE - 100, MAP_SIZE - 100)] // next to the far corner: most go past the edge
-    public void RandomStepNearTheEdgeStaysOnTheMap(int x, int y)
+    [InlineData(100, 100, 225)] // next to the origin, stepping towards negative X and Y
+    [InlineData(MAP_SIZE - 100, MAP_SIZE - 100, 45)] // next to the far corner, stepping past the edge
+    [InlineData(100, MAP_SIZE - 100, 315)] // the other corners
+    [InlineData(MAP_SIZE - 100, 100, 135)]
+    public void RandomStepOffTheMapIsRefused(int x, int y, int angle)
+    {
+        var (ai, destinations) = Mob(x, y, Dice(angle));
+
+        // every attempt (16 per move) lands off the map: the mob stays where it is, without an exception
+        Tick(ai, 5).Should().NotThrow();
+        destinations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RandomStepOnTheMapIsTaken()
+    {
+        var (ai, destinations) = Mob(100, 100, Dice(45));
+
+        Tick(ai, 1)();
+
+        // 700 units at 45 degrees: +494.97 on both axes, truncated
+        destinations.Should().Equal((594, 594));
+    }
+
+    private static (SimpleBehaviour Ai, List<(int X, int Y)> Destinations) Mob(int x, int y, Random dice)
     {
         var map = Substitute.For<IMap>();
         map.IsPositionInside(Arg.Any<int>(), Arg.Any<int>())
@@ -37,21 +68,20 @@ public class MobRandomMoveTests
 
         var monsters = Substitute.For<IMonsterManager>();
         monsters.GetMonster(Arg.Any<uint>()).Returns(new MonsterData());
-        var ai = new SimpleBehaviour(monsters);
+        var ai = new SimpleBehaviour(monsters, dice);
         ai.Init(mob);
+        return (ai, destinations);
+    }
 
+    private static Action Tick(SimpleBehaviour ai, int ticks) => () =>
+    {
         var time = new FakeTimeProvider();
         var clock = new ServerClock(time);
-        var step = TimeSpan.FromSeconds(30); // longer than the 10..20 s between random moves: every tick moves
-        // the step is random: enough ticks that the old code hit a destination off the map on (almost) every run
-        for (var i = 0; i < 200; i++)
+        var step = TimeSpan.FromSeconds(30); // longer than the wait between random moves: every tick moves
+        for (var i = 0; i < ticks; i++)
         {
             time.Advance(step);
-            var tick = () => ai.Update(new TickContext(clock, step, clock.Now));
-            tick.Should().NotThrow();
+            ai.Update(new TickContext(clock, step, clock.Now));
         }
-
-        destinations.Should().NotBeEmpty();
-        destinations.Should().OnlyContain(d => d.X >= 0 && d.X < MAP_SIZE && d.Y >= 0 && d.Y < MAP_SIZE);
-    }
+    };
 }
