@@ -3,6 +3,7 @@ using QuantumCore.API.Game.Skills;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
+using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Skills;
 using QuantumCore.Game.World.Entities;
 
@@ -104,8 +105,16 @@ public class GrandMasterQuest : Quest
             .. waiting ? [PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY] : Array.Empty<uint>(),
             .. player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS) ? [PlayerSkills.AFFECT_SKILL_BOOK_BONUS] : Array.Empty<uint>(),
         ];
-        await player.UseOneAsync(stone,
-            usedUp.Length == 0 ? null : [.. player.AffectsToSave().Where(x => !usedUp.Contains(x.Type))]);
+        try
+        {
+            await player.UseOneAsync(stone,
+                usedUp.Length == 0 ? null : [.. player.AffectsToSave().Where(x => !usedUp.Contains(x.Type))]);
+        }
+        catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
+        {
+            Done(true); // the client's dialog closes; the refusal itself is logged by RunWithoutWaiting
+            throw;
+        }
 
         if (waiting) player.RemoveAffects(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
         player.Player.GrandMasterNextReadTime = (int)now + player.Random.Next(8, 13) * 3600;

@@ -1,8 +1,10 @@
 using AwesomeAssertions;
+using NSubstitute;
 using Core.Persistence;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Skills;
 using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.API.Packets.Quest;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Quest;
 using QuantumCore.Game.Skills;
@@ -205,6 +207,7 @@ public sealed partial class WriteBehindPropertyTests
 
         await FluentActions.Awaiting(() => TrainAsync(player, stone, Train)).Should().ThrowAsync<DeadLetterException>();
 
+        player.Connection.Received(1).Send(Arg.Is<QuestScript>(s => s.Source.EndsWith("[DONE]", StringComparison.Ordinal)));
         stone.Count.Should().Be(2);
         (Trained(player).Level, Trained(player).GrandMasterReads, player.Player.GrandMasterNextReadTime)
             .Should().Be((ESkillLevel.GRAND_MASTER_G1, 0u, 0));
