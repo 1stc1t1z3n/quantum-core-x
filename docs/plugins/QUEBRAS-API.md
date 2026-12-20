@@ -28,7 +28,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## #PRNUM (F2-04): sash no slot 21
+## #137 (F2-04): sash no slot 21
 
 - O `IEquipment` ganhou o `Sash` (slot 21, `EquipmentSlot.COSTUME_SASH`).
 - **Muda o comportamento:** a 5.ª parte do `Parts()` (a aparência que os outros veem) deixa de ir sempre a 0. Com
