@@ -991,8 +991,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var drained = 0;
         while (Inbox.TryDequeue(out var item))
         {
-            drained++;
             if (_isDisposed) continue; // logged out meanwhile: nothing left to move
+
+            drained++;
 
             try
             {
