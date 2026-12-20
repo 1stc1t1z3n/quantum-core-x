@@ -22,6 +22,7 @@ public class TickWorldFixtureTests
         mob.Health = long.MaxValue / 2; // never dies
         var player = world.Players[0];
         player.Health = int.MaxValue; // nor does the player
+        CombatTickTests.NextTo(mob, player); // within reach of the hit (S2-04)
         var handler = new AttackHandler(NullLogger<AttackHandler>.Instance, null!); // a monster: no PvP check
         var attack = new Attack { Vid = mob.Vid };
         var before = world.LoggedErrors;

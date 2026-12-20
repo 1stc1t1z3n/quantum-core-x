@@ -31,6 +31,7 @@ await using (var scope = host.Services.CreateAsyncScope())
     var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
     var logger = host.Services.GetRequiredService<ILogger<Program>>();
     logger.LogInformation("Migrating database if necessary...");
+    await db.LogNamesTheMigrationRenamesAsync(logger);
     await db.Database.MigrateAsync();
     await db.RevokeSeedOperatorOutsideDevelopmentAsync();
 }
