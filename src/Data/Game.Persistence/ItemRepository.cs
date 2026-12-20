@@ -47,6 +47,13 @@ public class ItemRepository : IItemRepository
 
     public async Task SaveItemAsync(ItemInstance item)
     {
+        await SaveItemToDatabaseAsync(item);
+        var key = $"item:{item.Id}";
+        await _cacheManager.SetAsync(key, item);
+    }
+
+    public async Task SaveItemToDatabaseAsync(ItemInstance item)
+    {
         ArgumentNullException.ThrowIfNull(item);
         if (item.Id != Guid.Empty)
         {
@@ -86,8 +93,5 @@ public class ItemRepository : IItemRepository
             }
             item.Id = dbItem.Id;
         }
-
-        var key = $"item:{item.Id}";
-        await _cacheManager.SetAsync(key, item);
     }
 }

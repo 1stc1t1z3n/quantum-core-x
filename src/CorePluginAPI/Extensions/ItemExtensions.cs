@@ -278,6 +278,13 @@ public static class ItemExtensions
             return itemRepository.SaveItemAsync(item);
         }
 
+        /// <summary>Writes the item cache entry (the database row is written by the repository)</summary>
+        public async Task CacheAsync(ICacheManager cacheManager)
+        {
+            ArgumentNullException.ThrowIfNull(cacheManager);
+            await cacheManager.Server.SetAsync("item:" + item.Id, item);
+        }
+
         /// <summary>
         /// Sets the item position, window, and owner.
         /// Refresh the cache lists if needed, and persists the item
@@ -295,9 +302,10 @@ public static class ItemExtensions
             item.PlayerId = owner;
             item.Window = window;
             item.Position = pos;
+            ArgumentNullException.ThrowIfNull(itemRepository);
             try
             {
-                await item.PersistAsync(itemRepository);
+                await itemRepository.SaveItemToDatabaseAsync(item);
             }
             catch
             {
@@ -307,6 +315,9 @@ public static class ItemExtensions
                 item.Position = previousPosition;
                 throw;
             }
+
+            // From here the row is stored: a cache failure never undoes it (login rebuilds from the database).
+            await item.CacheAsync(cacheManager);
 
             if (isPlayerDifferent || isWindowDifferent)
             {
