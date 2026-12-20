@@ -226,14 +226,17 @@ public sealed class TokenSessionTests : IAsyncLifetime
     public async Task S121_IPv4MappedAddressOnDualStackListener_MatchesTheIPv4OfAuthAsync()
     {
         await IssueTokenAsync(KEY);
-        using var dualStack = new TcpListener(IPAddress.IPv6Any, 0);
+        // loopback only: listening on IPv6Any makes the Windows Firewall prompt on every new folder
+        using var dualStack = new TcpListener(IPAddress.Loopback.MapToIPv6(), 0);
         dualStack.Server.DualMode = true;
         dualStack.Start();
         using var client = new TcpClient(AddressFamily.InterNetwork);
         var accept = dualStack.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
         await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)dualStack.LocalEndpoint).Port,
             TestContext.Current.CancellationToken);
-        var connection = new TestGameConnection(Substitute.For<IServerBase>(), await accept, _connectionLog,
+        var accepted = await accept;
+        ((IPEndPoint)accepted.Client.RemoteEndPoint!).Address.IsIPv4MappedToIPv6.Should().BeTrue();
+        var connection = new TestGameConnection(Substitute.For<IServerBase>(), accepted, _connectionLog,
             Substitute.For<IWorld>(), Substitute.For<IPacketReader>(), _cache);
         _disposables.Add(connection);
 
