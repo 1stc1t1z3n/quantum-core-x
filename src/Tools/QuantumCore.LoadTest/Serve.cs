@@ -41,6 +41,11 @@ internal static class Serve
     /// <summary>Seconds a dead dog takes to come back (regen.txt)</summary>
     private const int RespawnSeconds = 10;
 
+    /// <summary>The shop of the last server started, which the process-wide click event opens</summary>
+    private static Shop? _shop;
+
+    private static int _shopRegistered;
+
     internal sealed record Running(IHost Host, string DataDir, ushort AuthPort, ushort GamePort);
 
     public static async Task<int> RunAsync(Options o)
@@ -119,17 +124,22 @@ internal static class Serve
 
         // Every dog keeps the same shop (the seed has no NPC): Sword+0 at its proto price (the protos are loaded by
         // now). A bot does not pick up the gold of its kills, so the click tops its gold up (the click runs on the
-        // tick): a purchase goes all the way to the inventory and the database. The click event is process-wide;
-        // this process is only this server.
+        // tick): a purchase goes all the way to the inventory and the database. The click event is process-wide and
+        // only piles up (a second one turns the click into a choice, with no shop): registered once per process, it
+        // opens the shop of the last server started (the tests start several, one after the other).
         var shop = new Shop(host.Services.GetRequiredService<IItemManager>(),
             host.Services.GetRequiredService<ILogger<Shop>>());
         shop.AddItem(Sword, 1, 0);
-        GameEventManager.RegisterNpcClickEvent("LoadTest shop", WildDog, (player, vid) =>
+        _shop = shop;
+        if (Interlocked.Exchange(ref _shopRegistered, 1) == 0)
         {
-            if (player.GetPoint(EPoint.GOLD) < ShopGold) player.SetPoint(EPoint.GOLD, ShopGold);
-            shop.Open(player, vid);
-            return Task.CompletedTask;
-        });
+            GameEventManager.RegisterNpcClickEvent("LoadTest shop", WildDog, (player, vid) =>
+            {
+                if (player.GetPoint(EPoint.GOLD) < ShopGold) player.SetPoint(EPoint.GOLD, ShopGold);
+                _shop!.Open(player, vid);
+                return Task.CompletedTask;
+            });
+        }
         return new Running(host, dataDir, authPort, gamePort);
     }
 

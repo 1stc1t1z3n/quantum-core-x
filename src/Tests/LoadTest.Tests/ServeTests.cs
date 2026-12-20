@@ -22,6 +22,9 @@ public class ServeTests
     {
         var ct = TestContext.Current.CancellationToken;
         var o = Options.Parse(["--bots", "1", "--monsters", "3", "--port", "0", "--game-port", "0"]);
+        // another server of this process first, as another test may start: its click event made the dog's click a
+        // choice of two, with no shop, whichever test ran first
+        await Serve.StopAsync(await Serve.StartAsync(o).WaitAsync(TimeSpan.FromSeconds(50), ct));
         var server = await Serve.StartAsync(o).WaitAsync(TimeSpan.FromSeconds(50), ct);
         try
         {
