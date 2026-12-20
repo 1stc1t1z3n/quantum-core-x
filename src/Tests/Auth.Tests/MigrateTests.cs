@@ -6,40 +6,25 @@ using Microsoft.Extensions.DependencyInjection;
 using QuantumCore;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Auth.Persistence.Extensions;
-using Testcontainers.MySql;
-using Testcontainers.PostgreSql;
 using Xunit;
 using QuantumCore.Tests;
 
 namespace Auth.Tests;
 
-public class MigrateTests
+/// <param name="databases">MySQL and PostgreSQL databases on the containers of the test process</param>
+public class MigrateTests(TestDatabases databases)
 {
     [Fact]
     public async Task MysqlAsync()
     {
-        await using var container = new MySqlBuilder("mysql:9.7.2")
-            .WithDatabase("game")
-            .WithUsername("metin2")
-            .WithPassword("metin2")
-            .OnLoopbackOnly()
-            .Build();
-        await container.StartAsync(TestContext.Current.CancellationToken);
-        await ExecuteMigrateAsync(DatabaseProvider.MYSQL, container.GetConnectionString());
+        await ExecuteMigrateAsync(DatabaseProvider.MYSQL, await databases.CreateAsync(DatabaseProvider.MYSQL));
         Assert.True(true);
     }
 
     [Fact]
     public async Task PostgresqlAsync()
     {
-        await using var container = new PostgreSqlBuilder("postgres:18.4-alpine3.24")
-            .WithDatabase("game")
-            .WithUsername("metin2")
-            .WithPassword("metin2")
-            .OnLoopbackOnly()
-            .Build();
-        await container.StartAsync(TestContext.Current.CancellationToken);
-        await ExecuteMigrateAsync(DatabaseProvider.POSTGRESQL, container.GetConnectionString());
+        await ExecuteMigrateAsync(DatabaseProvider.POSTGRESQL, await databases.CreateAsync(DatabaseProvider.POSTGRESQL));
         Assert.True(true);
     }
 

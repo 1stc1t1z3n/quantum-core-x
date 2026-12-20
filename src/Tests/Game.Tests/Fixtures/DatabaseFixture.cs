@@ -7,32 +7,18 @@ using NSubstitute;
 using QuantumCore;
 using QuantumCore.Game.Persistence;
 using Serilog;
-using Testcontainers.MySql;
 using QuantumCore.Tests;
 
 namespace Game.Tests.Fixtures;
 
-public class DatabaseFixture : IAsyncLifetime
+/// <summary>A migrated MySQL database of its own, on the MySQL of <see cref="TestDatabases"/></summary>
+public class DatabaseFixture(TestDatabases databases) : IAsyncLifetime
 {
-    public MySqlContainer Container { get; }
-    public const string USER_NAME = "root";
-    public const string PASSWORD = "supersecure.123";
-    public const string DATABASE = "game";
-
-    public DatabaseFixture()
-    {
-        Container = new MySqlBuilder("mysql:9.7.2")
-            .WithDatabase(DATABASE)
-            .WithPassword(PASSWORD)
-            .WithUsername(USER_NAME)
-            .OnLoopbackOnly()
-            .Build();
-    }
+    public string ConnectionString { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
     {
-        await Container.StartAsync();
-        var connectionString = Container.GetConnectionString();
+        var connectionString = ConnectionString = await databases.CreateAsync(DatabaseProvider.MYSQL);
         var provider = new ServiceCollection()
             .AddLogging(x =>
             {
@@ -59,8 +45,5 @@ public class DatabaseFixture : IAsyncLifetime
         }
     }
 
-    public async ValueTask DisposeAsync()
-    {
-        await Container.DisposeAsync();
-    }
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
