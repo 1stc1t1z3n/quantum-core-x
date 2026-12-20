@@ -1,7 +1,8 @@
 # Matriz de cenários E2E de segurança (S0-08)
 
 Dono: `qa-automation`. Estado do código verificado em 19 dez. 2026 (`main` em `2a8f4040`), com as
-correções da revisão do PR #6 (`code-reviewer` e `security-engineer`).
+correções da revisão do PR #6 (`code-reviewer` e `security-engineer`). Atualizado com o S1-28 (PR do
+S1-04): nota 1, SEC-23, SEC-39, SEC-46, SEC-48 e SEC-52.
 
 Cada cenário descreve um bot batoteiro (o que envia e o resultado esperado no servidor) e o
 controlo com um bot normal, para não haver falsos positivos. Os cenários entram no `Tests/E2E`
@@ -37,10 +38,16 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 
 ## Notas para quem implementa os cenários
 
-1. **A primeira personagem da BD é operador.** A seed `PermUser`
-   (`src/Data/Game.Persistence/Entities/PermUser.cs`) dá o grupo `Operator` ao `PlayerId = 1`. Numa BD
-   SQLite nova, o primeiro bot a criar personagem fica GM. O bot "normal" não pode ser o PID 1:
-   cria-se primeiro uma personagem de controlo GM (útil para dar itens e ouro) e só depois os outros.
+1. **O PID 1 é o GM de controlo só em Development.** A seed das migrações cria a conta `admin` (password
+   `admin`) com a personagem `Admin`, `Id = 1` (`src/Data/Game.Persistence/Entities/Player.cs`), e a seed
+   `PermUser` (`src/Data/Game.Persistence/Entities/PermUser.cs`) dá o grupo `Operator` ao `PlayerId = 1`.
+   Desde o S1-19 (PR #18), o arranque fora de Development tira-lhe esse grupo
+   (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, também no `SingleHost.MigrateAsync`), e desde
+   o S1-30 (PR #29) também bloqueia a conta `admin` (`LockSeedAccountOutsideDevelopmentAsync`). O
+   `TestServer` do `Tests/E2E` arranca em Development, por isso lá o `Admin` continua GM. Numa BD SQLite nova,
+   as personagens que os bots criam começam no PID 2 e não têm grupos (verificado no `Tests/E2E`, S0-05). Para
+   ter um GM de controlo (útil para dar itens e ouro), um bot entra com a conta `admin` e seleciona `Admin`; os
+   outros bots são jogadores normais.
 2. **Cache em memória.** No `Single`, `PersistAsync` em
    `src/Data/Core.Caching/InMemory/InMemoryRedisStore.cs` não faz nada (o TTL da chave mantém-se) e o
    pub/sub funciona dentro do processo. Os cenários de token (SEC-12, SEC-13) têm de respeitar estes
@@ -346,7 +353,7 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   5 no slot 0 e 5 no slot 1); larga a pilha inteira do slot 0.
 - **Esperado:** a pilha do slot 1 continua na BD e na cache, intacta.
 - **Bot normal:** é o mesmo caso: isto é perda de dados em jogo normal, não só batota.
-- **Defesa:** S1-12. **Hoje: falha até S1-12.**
+- **Defesa:** S1-12 (PR #10). **Hoje: deve passar já.** O que havia antes do S1-12:
   `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, chama
   `DeletePlayerItemAsync(PlayerId, ItemId)` (`src/CorePluginAPI/Extensions/ItemExtensions.cs`) e
   `src/Data/Game.Persistence/ItemRepository.cs`, `DeletePlayerItemAsync`, apaga por `PlayerId` e
@@ -363,7 +370,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   e no inventário; depois de voltar a entrar (ou de reiniciar o servidor) continua lá.
 - **Bot normal:** é o mesmo caso: largar e apanhar é jogo normal.
 - **Defesa:** S1-12 (não chega apagar por `Id`: o pickup tem de inserir quando a linha não existe, ou
-  o drop não apaga e só muda dono/janela). **Hoje: falha até S1-12.**
+  o drop não apaga e só muda dono/janela). **Hoje: deve passar já** (S1-12, PR #10; coberto pelo
+  `Tests/E2E/ItemTests.cs`, S1-04). O que havia antes do S1-12:
   `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, apaga a linha mas põe no
   chão a mesma `ItemInstance`, com o mesmo `Id`. No pickup, `Inventory.PlaceItemAsync`
   (`src/Libraries/Game.Server/PlayerUtils/Inventory.cs`) chama `SetAsync`/`PersistAsync`, que acaba em
@@ -534,7 +542,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 - **Bot batoteiro:** jogador sem grupos envia `/item 27001 200`, `/gold 1000000`, `/level 99`, `/goto`,
   `/kill <outro>`, `/advance`, `/set`.
 - **Esperado:** "You don't have enough permission to use this command"; nada muda.
-- **Bot normal:** o bot GM de controlo (PID 1, ver nota 1) consegue usá-los.
+- **Bot normal:** o bot GM de controlo (conta `admin`, personagem `Admin`, PID 1, em Development; ver
+  nota 1) consegue usá-los.
 - **Defesa:** já existe. **Hoje: deve passar já.** `src/Libraries/Game.Commands/CommandManager.cs`,
   `CanUseCommand`, exige o grupo `Operator` ou a permissão do comando.
 - **Bot:** normal, estado.
@@ -605,9 +614,10 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 - **Bot batoteiro:** `PartyInviteRequest` com o próprio VID e aceita; 50 convites seguidos ao mesmo alvo.
 - **Esperado:** auto-convite recusado; um só convite pendente por alvo, que expira em 10 s.
 - **Bot normal:** um convite, uma resposta.
-- **Defesa:** S1-10 (o BACKLOG tem esta parte também em "Depois", da revisão do PR #1). **Hoje: falha
-  até S1-10.** `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyInviteHandler.cs` deixa passar o
-  auto-convite (`SetPendingInvite(eu, eu)`) e aceitar cria uma party só com o próprio; não há limite
+- **Defesa:** S1-10 (PR #9). **Hoje: deve passar já.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyInviteHandler.cs` ignora o convite ao próprio
+  e só manda um convite pendente por alvo (`PartyManager.TryAddPendingInvite`), que expira em 10 s
+  (instante guardado e verificado na resposta). Antes do S1-10, o auto-convite passava e não havia limite
   nem expiração.
 - **Bot:** normal, estado.
 
@@ -625,9 +635,9 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   party já com 8; a um alvo que já está noutra party.
 - **Esperado:** todos recusados.
 - **Bot normal:** convite no mesmo império, nível próximo, party com lugar.
-- **Defesa:** S1-10. **Hoje: falha até S1-10.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyInviteHandler.cs` só verifica "já está
-  noutra party" (esse sub-caso já passa).
+- **Defesa:** S1-10 (PR #9). **Hoje: deve passar já.** `src/Libraries/Game.Server/PartyRules.cs`,
+  `CheckJoin`, recusa outro império, diferença de nível acima de 30, alvo já noutra party e party com 8,
+  no convite e outra vez na aceitação.
 - **Bot:** normal, estado.
 
 ## Guilda
@@ -667,7 +677,7 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 
 ## Itens novos
 
-O antigo P-E passou a **S1-12** (`persistence-engineer`, em curso): apagar o item por instância no
+O antigo P-E passou a **S1-12** (`persistence-engineer`, feito no PR #10): apagar o item por instância no
 drop **e** garantir a linha da BD no pickup. Cobre o SEC-23 e o SEC-52.
 
 ## Propostas para o backlog (sem ID; o `producer` atribui depois do merge)
@@ -684,20 +694,18 @@ drop **e** garantir a linha da BD no pickup. Cobre o SEC-23 e o SEC-52.
 
 ## Resumo por estado
 
-53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **20 devem passar já** e
-**33 falham** até um item (22 com item no BACKLOG, 11 com proposta).
+53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **24 devem passar já** e
+**29 falham** até um item (18 com item no BACKLOG, 11 com proposta).
 
 | Estado | Nº | Cenários |
 |---|---|---|
-| Deve passar já | 20 | SEC-01, 02, 05, 08, 11, 14a, 16, 19, 20, 22, 24, 25, 29, 33, 35, 39, 41, 45, 47, 49 |
+| Deve passar já | 24 | SEC-01, 02, 05, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
 | Falha até S1-01 | 1 | SEC-09 |
 | Falha até S1-03 | 1 | SEC-14b |
 | Falha até S1-05 | 2 | SEC-27, 28 |
 | Falha até S1-06 | 4 | SEC-03, 04, 06, 07 |
 | Falha até S1-09 | 1 | SEC-36 |
-| Falha até S1-10 | 2 | SEC-46, 48 |
 | Falha até S1-11 | 2 | SEC-43, 44 |
-| Falha até S1-12 | 2 | SEC-23, 52 |
 | Falha até S2-04 | 4 | SEC-30, 31, 32, 34 |
 | Falha até S2-05 | 1 | SEC-37 |
 | Falha até S2-06 | 1 | SEC-42 |
