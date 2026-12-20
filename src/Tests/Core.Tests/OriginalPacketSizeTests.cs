@@ -8,6 +8,7 @@ using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
+using QuantumCore.API.Packets.Quest;
 using QuantumCore.Extensions;
 using QuantumCore.Networking;
 using Xunit;
@@ -305,6 +306,17 @@ public class OriginalPacketSizeTests
         var bytes = Serialize(packet, 5, header: 0x3B, sequence: true);
 
         U32(bytes, 1).Should().Be(0xE0000001);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGScriptButton: header, unsigned int idx (bit 31: ask for the quest letter's info)
+    [Fact]
+    public void ScriptButton_Is5()
+    {
+        var packet = new ScriptButton { Index = 0x80000007 };
+        var bytes = Serialize(packet, 5, header: 0x42, sequence: true);
+
+        U32(bytes, 1).Should().Be(0x80000007);
         ReadsBack(packet, bytes);
     }
 
