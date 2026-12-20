@@ -1315,13 +1315,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> DestroyItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        // The database first (login loads the inventory from it): if it throws, nothing changed. Once the row is
+        // gone the item leaves the inventory too, even if the cache cleanup below throws.
+        await _itemRepository.DeleteItemAsync(item.Id);
         RemoveItem(item);
-        if (!await item.DestroyAsync(_cacheManager, _itemRepository))
-        {
-            return false;
-        }
-
         this.SendRemoveItem(item.Window, (ushort)item.Position);
+        await item.DestroyAsync(_cacheManager);
         return true;
     }
 

@@ -254,6 +254,12 @@ public static class ItemExtensions
             ArgumentNullException.ThrowIfNull(cacheManager);
             var key = "item:" + item.Id;
 
+            // The database first: login rebuilds the inventory from it, and if it throws nothing changed yet.
+            if (itemRepository is not null)
+            {
+                await itemRepository.DeleteItemAsync(item.Id);
+            }
+
             if (item.PlayerId != 0)
             {
                 var oldList = cacheManager.Server.CreateList<Guid>($"items:{item.PlayerId}:{item.Window}");
@@ -262,14 +268,8 @@ public static class ItemExtensions
 
             var removedFromCache = await cacheManager.Server.DelAsync(key) != 0;
 
-            // Without this the item only disappears from Redis and comes back from the DB on next login.
-            if (itemRepository is not null)
-            {
-                await itemRepository.DeleteItemAsync(item.Id);
-                return true;
-            }
-
-            return removedFromCache;
+            // Without the database delete the item only disappears from Redis and comes back on next login.
+            return itemRepository is not null || removedFromCache;
         }
 
         public Task PersistAsync(IItemRepository itemRepository)
@@ -288,13 +288,25 @@ public static class ItemExtensions
             ArgumentNullException.ThrowIfNull(cacheManager);
             var previousOwner = item.PlayerId;
             var previousWindow = item.Window;
+            var previousPosition = item.Position;
             var isPlayerDifferent = item.PlayerId != owner;
             var isWindowDifferent = item.Window != window;
 
             item.PlayerId = owner;
             item.Window = window;
             item.Position = pos;
-            await item.PersistAsync(itemRepository);
+            try
+            {
+                await item.PersistAsync(itemRepository);
+            }
+            catch
+            {
+                // nothing was written, so the item stays where it was (callers check this)
+                item.PlayerId = previousOwner;
+                item.Window = previousWindow;
+                item.Position = previousPosition;
+                throw;
+            }
 
             if (isPlayerDifferent || isWindowDifferent)
             {

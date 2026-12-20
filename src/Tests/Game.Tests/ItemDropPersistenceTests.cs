@@ -369,4 +369,62 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
     }
+
+    // S1-42: a database that fails in the middle of a sale or a purchase leaves item and gold as they were.
+    private const string FAIL_DELETE =
+        "CREATE TRIGGER fail_items BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+    private const string FAIL_INSERT =
+        "CREATE TRIGGER fail_items BEFORE INSERT ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+
+    private Task<int> FailOnAsync(string trigger) =>
+        _db.Database.ExecuteSqlRawAsync(trigger, TestContext.Current.CancellationToken);
+
+    private Task<int> StopFailingAsync() =>
+        _db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_items", TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task ShopSell_DatabaseFails_KeepsItemAndGold()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
+        var item = await GiveStackAsync(1);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        await FailOnAsync(FAIL_DELETE);
+
+        var sell = () => shop.SellAsync(_player, (byte)item.Position);
+
+        await sell.Should().ThrowAsync<Exception>();
+        _player.Inventory.Items.Should().Contain(item);
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+        (await RowsAsync()).Should().ContainSingle(x => x.Id == item.Id);
+
+        // the next try, with the database back, sells it once
+        await StopFailingAsync();
+        await shop.SellAsync(_player, (byte)item.Position);
+        _player.Inventory.Items.Should().NotContain(item);
+        _player.GetPoint(EPoint.GOLD).Should().Be(107);
+        (await RowsAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ShopBuy_DatabaseFails_KeepsGoldAndFreesTheSlot()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        await FailOnAsync(FAIL_INSERT);
+
+        var buy = () => shop.BuyAsync(_player, 0, 1);
+
+        await buy.Should().ThrowAsync<Exception>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(1000);
+        _player.Inventory.Items.Should().BeEmpty();
+        (await RowsAsync()).Should().BeEmpty();
+
+        // with the database back: the first slot is free again, one item, one row, charged once
+        await StopFailingAsync();
+        await shop.BuyAsync(_player, 0, 1);
+        _player.GetPoint(EPoint.GOLD).Should().Be(990);
+        _player.Inventory.Items.Should().ContainSingle().Which.Position.Should().Be(0);
+        (await RowsAsync()).Should().ContainSingle();
+    }
 }

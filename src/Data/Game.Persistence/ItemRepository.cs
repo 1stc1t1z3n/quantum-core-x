@@ -74,7 +74,16 @@ public class ItemRepository : IItemRepository
 #pragma warning disable VSTHRD103 // use async overload - no because efcore
             _db.Items.Add(dbItem);
 #pragma warning restore VSTHRD103
-            await _db.SaveChangesAsync();
+            try
+            {
+                await _db.SaveChangesAsync();
+            }
+            catch
+            {
+                // else the next SaveChanges of this context inserts it after all: an item nobody paid for
+                _db.Entry(dbItem).State = EntityState.Detached;
+                throw;
+            }
             item.Id = dbItem.Id;
         }
 
