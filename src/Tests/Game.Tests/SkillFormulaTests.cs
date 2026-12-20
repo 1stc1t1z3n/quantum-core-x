@@ -39,15 +39,17 @@ public class SkillFormulaTests
         value.Should().BeApproximately(expected, 1e-9);
     }
 
-    [Fact]
-    public void NumberIsAnIntegerBetweenBounds()
+    [Theory]
+    [InlineData(false, 200)]
+    [InlineData(true, 300)]
+    public void Number_DrawsBothBoundsInclusive(bool highest, double expected)
     {
-        for (var i = 0; i < 100; i++)
-        {
-            SkillFormula.TryEvaluate("number(200,300)", Vars, out var value).Should().BeTrue();
-            value.Should().BeInRange(200, 300);
-            (value % 1).Should().Be(0);
-        }
+        var dice = highest ? FixedRandom.Highest : FixedRandom.Lowest;
+
+        SkillFormula.TryEvaluate("number(200,300)", Vars, out var value, dice).Should().BeTrue();
+        value.Should().Be(expected);
+        SkillFormula.TryEvaluate("number(300,200)", Vars, out value, dice).Should().BeTrue();
+        value.Should().Be(expected, "the bounds may come in either order");
     }
 
     [Theory]

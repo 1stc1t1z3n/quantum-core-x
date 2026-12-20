@@ -1,13 +1,16 @@
 ﻿using System.Collections.Immutable;
 using System.Diagnostics;
-using System.Security.Cryptography;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Game.World.AI;
+using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
+
+#pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
 
 namespace QuantumCore.Game.World.AI;
 
@@ -20,6 +23,7 @@ public class StoneBehaviour : IBehaviour
     private readonly IAnimationManager _animationManager;
     private readonly ILogger<StoneBehaviour> _logger;
     private readonly IServiceProvider _serviceProvider;
+    private readonly Random _random;
     private ImmutableArray<SpawnGroup> _groups;
     private byte _healthChunkCount = 10;
     private long _lastChunk;
@@ -36,6 +40,7 @@ public class StoneBehaviour : IBehaviour
         _animationManager = animationManager;
         _logger = logger;
         _serviceProvider = serviceProvider;
+        _random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
     }
 
     public void Init(IEntity entity)
@@ -109,8 +114,8 @@ public class StoneBehaviour : IBehaviour
         {
             foreach (var member in group.Members.Select(x => x.Id).Prepend(group.Leader))
             {
-                var x = _entity.PositionX + RandomNumberGenerator.GetInt32(-1500, 1501);
-                var y = _entity.PositionY + RandomNumberGenerator.GetInt32(-1500, 1501);
+                var x = _entity.PositionX + _random.Next(-1500, 1501);
+                var y = _entity.PositionY + _random.Next(-1500, 1501);
 
                 // Create entity instance
                 var monster = new MonsterEntity(_monsterManager, _dropProvider, _animationManager, _serviceProvider,

@@ -1,7 +1,6 @@
 ﻿using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Net;
-using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
@@ -11,6 +10,8 @@ using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
+
+#pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
 
 namespace QuantumCore.Game.World;
 
@@ -35,6 +36,7 @@ public class World : IWorld
     private readonly INpcShopProvider _shopProvider;
     private readonly ISpawnGroupProvider _spawnGroupProvider;
     private readonly IServiceProvider _serviceProvider;
+    private readonly Random _random;
     private readonly IPartyManager _parties;
 
     public World(ILogger<World> logger, IItemManager itemManager,
@@ -47,6 +49,7 @@ public class World : IWorld
         _cacheManager = cacheManager;
         _spawnGroupProvider = spawnGroupProvider;
         _serviceProvider = serviceProvider;
+        _random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
         _shopProvider = shopProvider;
         _vid = 0;
     }
@@ -271,7 +274,7 @@ public class World : IWorld
     public SpawnGroup GetRandomGroup()
     {
         var span = new Span<uint>([0], 0, 1);
-        RandomNumberGenerator.GetItems([.. _groups.Keys], span);
+        _random.GetItems([.. _groups.Keys], span);
 
         return _groups[span[0]];
     }
