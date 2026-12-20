@@ -181,8 +181,9 @@ public class GameConnection : Connection, IGameConnection
 
     protected override async Task OnReceiveAsync(IPacketSerializable packet)
     {
-        // S1-60 (ADR-001): movement and combat run on the tick (TickPacketHandlers). The other packets still run
-        // here, after the tick ran the ones before them, so the order of the connection holds
+        // S1-60 (ADR-001): movement and combat go to the player's inbox for the tick (TickPacketHandlers). The other
+        // packets run on the tick too (step 3), after the tick ran the ones before them, so the order of the
+        // connection holds; their awaits (database, cache) let the tick go meanwhile
         if (Player is PlayerEntity player && player.QueuesForTheTick)
         {
             if (Phase == EPhase.GAME && TickPacketHandlers.RunsOnTheTick(packet))
@@ -202,6 +203,9 @@ public class GameConnection : Connection, IGameConnection
                 _log.LogWarning("The tick did not run the packets of {Name} within {Timeout}", player.Name,
                     PlayerInbox.EmptyTimeout);
             }
+
+            await player.RunOnTheTickAsync(() => Server.CallListenerAsync(this, packet));
+            return;
         }
 
         await Server.CallListenerAsync(this, packet);
