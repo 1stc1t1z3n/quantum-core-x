@@ -21,6 +21,10 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
 diferença.
 
+- **#PRNUM: strings dos pacotes em Windows-1252.** Todas as strings dos pacotes (e o `WriteString` e o
+  `ReadNullTerminatedString` de `QuantumCore.Networking`) passam de ASCII para cp1252, a code page do client: "olá"
+  já não chega como "ol?". Um char que o cp1252 não tem vai como '?'. O `IGuildManager.GetGuildByNameAsync` passa a
+  ignorar maiúsculas em todos os providers (o MySQL já o fazia pela collation; o SQLite e o Postgres não).
 - **#90 (`c99a80e8`): bytes no fio do `ServerStatusPacket` (0xD2).** O primeiro campo (`Size`) passou a levar
   o número de canais, como o original (`IsCount = true`), e não o tamanho do pacote. O código-fonte não muda,
   porque o `Size` continua a ser calculado. Quem lia ou montava estes bytes à mão vê agora outro valor.
