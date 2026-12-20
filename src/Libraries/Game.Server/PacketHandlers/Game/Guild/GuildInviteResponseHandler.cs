@@ -19,16 +19,17 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
     public async Task ExecuteAsync(GamePacketContext<GuildInviteResponse> ctx, CancellationToken token = default)
     {
         var guildId = ctx.Packet.GuildId;
-        var guild = await _guildManager.GetGuildByIdAsync(guildId, token);
-
         var invitee = ctx.Connection.Player!;
-        if (guild is null) return; // the original ignores an answer for a guild it does not find
 
-        // no live invite (never sent, answered or older than 10 s): ignored, as the original
-        var (inviteExists, inviterId) = _guildManager.GetPendingInvite(invitee.Player.Id, guildId);
-        if (!inviteExists) return;
+        // no live invite (never sent, answered or older than 10 s): ignored, as the original. Checked in memory
+        // first, so an answer nobody asked for never reaches the database
+        if (!_guildManager.GetPendingInvite(invitee.Player.Id, guildId).Exists) return;
         _guildManager.ClearInvite(invitee.Player.Id, guildId);
 
+        var guild = await _guildManager.GetGuildByIdAsync(guildId, token);
+        if (guild is null) return; // the original ignores an answer for a guild it does not find
+
+        // a refusal only ends the invite: the original's InviteDeny tells nobody
         if (ctx.Packet.WantsToJoin)
         {
             // checked again, as the original's InviteAccept: the guild may be full or the player in one by now
@@ -40,7 +41,12 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
             }
 
             const byte RANK = GuildConstants.DEFAULT_JOIN_RANK;
-            await _guildManager.AddMemberAsync(guildId, invitee.Player.Id, RANK, token);
+            // the last slot may have gone to another player since the check above: counted again with the write
+            if (!await _guildManager.AddMemberAsync(guildId, invitee.Player.Id, RANK, token))
+            {
+                invitee.SendChatInfo(GuildExtensions.GuildFullMessage);
+                return;
+            }
 
             invitee.Player.GuildId = guildId;
             await invitee.RefreshGuildAsync();
@@ -62,11 +68,6 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
                 ], [invitee.Player.Id]);
                 player.Connection.Send(new GuildMemberOnlinePacket { PlayerId = invitee.Player.Id });
             }
-        }
-        else
-        {
-            var inviter = invitee.Map?.World.GetPlayerByPid(inviterId);
-            inviter?.SendChatInfo($"[Guild] {invitee.Player.Name} recusou o convite para a guild.");
         }
     }
 }

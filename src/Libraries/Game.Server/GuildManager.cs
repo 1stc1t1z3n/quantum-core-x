@@ -215,12 +215,24 @@ public class GuildManager : IGuildManager
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.Permissions, permissions), token);
     }
 
-    public async Task AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default)
+    public async Task<bool> AddMemberAsync(uint guildId, uint inviteeId, byte rank, CancellationToken token = default)
     {
+        // The guild row is locked first (a no-op update), so a second accept waits here until the first commits and
+        // then counts its member: the count and the insert are one unit on every provider (MySQL takes its snapshot at
+        // the first read, after the lock; SQLite has one writer)
+        await using var transaction = await _db.Database.BeginTransactionAsync(token);
+        await _db.Guilds.Where(x => x.Id == guildId)
+            .ExecuteUpdateAsync(x => x.SetProperty(g => g.MaxMemberCount, g => g.MaxMemberCount), token);
+        var max = await _db.Guilds.Where(x => x.Id == guildId).Select(x => (int?)x.MaxMemberCount)
+            .FirstOrDefaultAsync(token);
+        if (max is null || await _db.GuildMembers.CountAsync(x => x.GuildId == guildId, token) >= max) return false;
+
 #pragma warning disable VSTHRD103 // use async overload - no because efcore
         _db.GuildMembers.Add(new GuildMember { PlayerId = inviteeId, GuildId = guildId, RankPosition = rank });
 #pragma warning restore VSTHRD103
         await _db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return true;
     }
 
     public async Task RemoveMemberAsync(uint playerId, CancellationToken token = default)

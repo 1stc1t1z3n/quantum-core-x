@@ -27,6 +27,8 @@ public static class GuildExtensions
     /// The original's VerifyGuildJoinableCondition, in its order, with its message (the same to the inviter and, on
     /// accepting, to the invitee); <c>null</c> when the player may join.
     /// </summary>
+    public const string GuildFullMessage = "[Guild] A guild já tem o número máximo de membros.";
+
     // ponytail: no guild war yet, so no "at war" refusal (GERR_GUILD_IS_IN_WAR); add it here with the wars
     public static string? GetJoinRefusal(this GuildData guild, IPlayerEntity invitee, GuildJoinPenalty penalty)
     {
@@ -37,7 +39,7 @@ public static class GuildExtensions
         return guild.CanJoinGuild(invitee) switch
         {
             EGuildJoinStatusCode.ALREADY_IN_ANY_GUILD => "[Guild] O outro jogador já pertence a outra guild.",
-            EGuildJoinStatusCode.GUILD_FULL => "[Guild] A guild já tem o número máximo de membros.",
+            EGuildJoinStatusCode.GUILD_FULL => GuildFullMessage,
             _ => null,
         };
     }

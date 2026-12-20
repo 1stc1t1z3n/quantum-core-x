@@ -44,9 +44,12 @@ diferença.
   jogador (nada muda).
 - `IGuildManager.ClearInvite(inviteeId)` passa a `ClearInvite(inviteeId, guildId)`: há um convite por guild e por
   jogador, como no original.
+- `IGuildManager.AddMemberAsync` passa a devolver `Task<bool>`: `false` quando a guild está cheia (contado na mesma
+  transação da escrita, com a linha da guild bloqueada) ou já não existe; nada muda nesse caso.
 - **Muda o comportamento:** o `GetPendingInvite` deixa de encontrar um convite com mais de
   `GuildConstants.INVITE_TIMEOUT` (10 s, constante nova).
-- **Plugins:** quem implementa o `IGuildManager` ajusta os dois métodos; quem chama o `ClearInvite` passa a guild.
+- **Plugins:** quem implementa o `IGuildManager` ajusta os três métodos; quem chama o `ClearInvite` passa a guild;
+  quem chama o `AddMemberAsync` trata o `false` (guild cheia).
 
 ## #137 (F2-04): sash no slot 21
 

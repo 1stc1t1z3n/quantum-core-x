@@ -613,9 +613,25 @@ public class PartyGuildHandlerTests
 
         await AnswerAsync(guildManager, invitee);
 
+        await guildManager.DidNotReceive().GetGuildByIdAsync(Arg.Any<uint>(), Arg.Any<CancellationToken>());
         await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
             Arg.Any<CancellationToken>());
         invitee.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+    }
+
+    [Fact]
+    public async Task GuildInviteAccept_LastSlotTakenMeanwhile_IsRefusedAsFullAsync()
+    {
+        var (guildManager, _, invitee) = InviteSetup(Guild(members: 31));
+        guildManager.GetPendingInvite(2, 5).Returns((true, 1u));
+        guildManager.AddMemberAsync(5, 2, GuildConstants.DEFAULT_JOIN_RANK, Arg.Any<CancellationToken>())
+            .Returns(false); // the count with the write saw the guild full
+
+        await AnswerAsync(guildManager, invitee);
+
+        invitee.Connection.Received(1)
+            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] A guild já tem o número máximo de membros."));
+        invitee.Player.GuildId.Should().BeNull();
     }
 
     [Fact]
@@ -629,6 +645,21 @@ public class PartyGuildHandlerTests
         guildManager.Received(1).ClearInvite(2, 5);
         invitee.Connection.Received(1)
             .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] A guild já tem o número máximo de membros."));
+        await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task GuildInviteDecline_EndsTheInviteAndTellsNobodyAsync()
+    {
+        var (guildManager, inviter, invitee) = InviteSetup(Guild(members: 3));
+        guildManager.GetPendingInvite(2, 5).Returns((true, 1u));
+
+        await AnswerAsync(guildManager, invitee, join: false);
+
+        guildManager.Received(1).ClearInvite(2, 5);
+        inviter.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
+        invitee.Connection.DidNotReceive().Send(Arg.Any<ChatOutcoming>());
         await guildManager.DidNotReceive().AddMemberAsync(Arg.Any<uint>(), Arg.Any<uint>(), Arg.Any<byte>(),
             Arg.Any<CancellationToken>());
     }
