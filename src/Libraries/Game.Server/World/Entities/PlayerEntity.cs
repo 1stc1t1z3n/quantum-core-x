@@ -184,6 +184,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // and a save that starts after Dispose must still be able to take it and see the scope is gone.
 #pragma warning disable CA2213 // see above: never disposed on purpose
     private readonly SemaphoreSlim _dbLock = new(1, 1);
+
+    // Held while the session's play time is counted: a warp and the close of the connection can count at once
+    // (the warp runs on the thread pool since S1-60), and both read the same start before either moved it, so the
+    // session was counted twice. Never disposed, like _dbLock.
+    private readonly SemaphoreSlim _playTimeLock = new(1, 1);
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
@@ -2197,17 +2202,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public async Task CalculatePlayedTimeAsync()
     {
-        var key = $"player:{Player.Id}:loggedInTime";
-        var startSessionElapsed = TimeSpan.FromMilliseconds(
-            await _cacheManager.Server.GetAsync<long>(key)
-        );
-        var currentElapsed = Connection.Server.Clock.Elapsed;
-        var totalSessionTime = currentElapsed - startSessionElapsed;
-        if (totalSessionTime <= TimeSpan.Zero) return;
+        await _playTimeLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var key = $"player:{Player.Id}:loggedInTime";
+            var startSessionElapsed = TimeSpan.FromMilliseconds(
+                await _cacheManager.Server.GetAsync<long>(key)
+            );
+            var currentElapsed = Connection.Server.Clock.Elapsed;
+            var totalSessionTime = currentElapsed - startSessionElapsed;
+            if (totalSessionTime <= TimeSpan.Zero) return;
 
-        AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
-        // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what came after
-        await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
+            AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
+            // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what
+            // came after
+            await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
+        }
+        finally
+        {
+            _playTimeLock.Release();
+        }
     }
 
     public ItemInstance? GetItem(WindowType window, ushort position)
