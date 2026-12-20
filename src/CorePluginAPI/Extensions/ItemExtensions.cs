@@ -152,12 +152,6 @@ public static class ItemExtensions
         return null;
     }
 
-    /// <summary>
-    /// Key of the cached list of a player's item ids in one window. The window is its number, never the enum name:
-    /// login reads and rebuilds this key, a write to another key never reaches it.
-    /// </summary>
-    public static string ItemListKey(uint player, WindowType window) => $"items:{player}:{(byte)window}";
-
     extension(IItemRepository repository)
     {
         public async Task<ItemInstance?> GetItemAsync(ICacheManager cacheManager,
@@ -187,62 +181,16 @@ public static class ItemExtensions
             return item;
         }
 
+        /// <summary>
+        /// The items of a player's window: which ones from the database (the source of truth), each from its cache
+        /// entry if it has one. There is no cached list of ids: login rebuilt it from the database every time, so it
+        /// was only written (S1-79).
+        /// </summary>
         public async IAsyncEnumerable<ItemInstance> GetItemsAsync(ICacheManager cacheManager, uint player,
             WindowType window)
         {
             ArgumentNullException.ThrowIfNull(cacheManager);
-            var key = ItemListKey(player, window);
-
-            var list = cacheManager.Server.CreateList<Guid>(key);
-
-            // Fast path: use the cached list only if its entries are internally consistent.
-            if (await cacheManager.Server.ExistsAsync(key) > 0)
-            {
-                var cachedIds = (await list.RangeAsync(0, -1)).ToArray();
-                var cacheInvalid = cachedIds.Length == 0;
-                var seenIds = new HashSet<Guid>();
-                var cachedItems = new List<ItemInstance>(cachedIds.Length);
-
-                foreach (var id in cachedIds)
-                {
-                    if (!seenIds.Add(id))
-                    {
-                        cacheInvalid = true;
-                        continue;
-                    }
-
-                    var item = await GetItemAsync(repository, cacheManager, id);
-                    if (item is null || item.PlayerId != player || item.Window != window)
-                    {
-                        cacheInvalid = true;
-                        continue;
-                    }
-
-                    cachedItems.Add(item);
-                }
-
-                if (!cacheInvalid)
-                {
-                    foreach (var item in cachedItems)
-                    {
-                        yield return item;
-                    }
-
-                    yield break;
-                }
-            }
-
-            // Cache is stale or partial: rebuild the list from the DB (source of truth).
-            var ids = (await repository.GetItemIdsForPlayerAsync(player, window)).ToArray();
-
-            await cacheManager.Server.DelAsync(key);
-            list = cacheManager.Server.CreateList<Guid>(key);
-            foreach (var id in ids)
-            {
-                await list.PushAsync(id);
-            }
-
-            foreach (var id in ids)
+            foreach (var id in await repository.GetItemIdsForPlayerAsync(player, window))
             {
                 var item = await GetItemAsync(repository, cacheManager, id);
                 if (item is not null)
@@ -266,13 +214,6 @@ public static class ItemExtensions
                 await itemRepository.DeleteItemAsync(item);
             }
 
-            if (item.PlayerId != 0)
-            {
-                // Dropped, not edited: in a write unit the delete is only committed later, and a list without an
-                // item the database still has would hide it (the next read rebuilds the list from the database)
-                await cacheManager.Server.DelAsync(ItemListKey(item.PlayerId, item.Window));
-            }
-
             var removedFromCache = await cacheManager.Server.DelAsync(key) != 0;
 
             // Without the database delete the item only disappears from Redis and comes back on next login.
@@ -286,8 +227,7 @@ public static class ItemExtensions
         }
 
         /// <summary>
-        /// Sets the item position, window, and owner.
-        /// Refresh the cache lists if needed, and persists the item
+        /// Sets the item position, window, and owner, persists the item and refreshes its cache entry
         /// </summary>
         public async Task SetAsync(ICacheManager cacheManager, uint owner, WindowType window,
             uint pos, IItemRepository itemRepository)
@@ -297,8 +237,6 @@ public static class ItemExtensions
             var previousOwner = item.PlayerId;
             var previousWindow = item.Window;
             var previousPosition = item.Position;
-            var isPlayerDifferent = item.PlayerId != owner;
-            var isWindowDifferent = item.Window != window;
 
             item.PlayerId = owner;
             item.Window = window;
@@ -319,21 +257,6 @@ public static class ItemExtensions
             // Removed, never written: inside a write unit the row is not committed yet, and a cache ahead of the
             // database is what the next login would load. The write-behind queue caches the row after the commit.
             await cacheManager.Server.DelAsync("item:" + item.Id);
-
-            if (isPlayerDifferent || isWindowDifferent)
-            {
-                // Both lists are dropped, not edited: in a write unit the row is only committed later, so an edited
-                // list could be ahead of the database. The next read rebuilds them from the database.
-                if (previousOwner != 0)
-                {
-                    await cacheManager.Server.DelAsync(ItemListKey(previousOwner, previousWindow));
-                }
-
-                if (owner != 0)
-                {
-                    await cacheManager.Server.DelAsync(ItemListKey(owner, window));
-                }
-            }
         }
     }
 }

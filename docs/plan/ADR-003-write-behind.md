@@ -98,7 +98,8 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 - Skills (`PlayerSkills.PersistAsync`), quickslots e guildas continuam com I/O direto (saem do tick com o S1-01).
 - Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot periódico;
   falta um snapshot de todos no `StopAsync` do `GameServer`.
-- A lista `items:{pid}:{janela}` na cache continua a ser mantida pelos callers e com a chave errada (S1-20).
+- A lista `items:{pid}:{janela}` na cache foi removida (S1-79): o login refazia-a sempre a partir da BD, por
+  isso só era escrita.
 - A troca entre jogadores (quando existir) tem de ser uma unidade com os dois jogadores, para o descarte da
   dead letter a apanhar inteira.
 - `ponytail:` recusar logins e trocas acima de um limite de alterações pendentes (hoje só há o aviso).

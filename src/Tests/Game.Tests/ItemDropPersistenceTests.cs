@@ -674,7 +674,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await DbGoldAsync()).Should().Be(300);
     }
 
-    private async Task<Guid[]> CachedListAsync()
+    private async Task<Guid[]> ReadItemsAsync()
     {
         var cache = _services.GetRequiredService<ICacheManager>();
         var repository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
@@ -687,28 +687,26 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         return [.. items];
     }
 
-    // The list used to be written at "items:1:INVENTORY" (the enum name) while it is read at "items:1:1": an item
-    // that arrived after the list was built was missing from it.
+    // A cached list of ids (removed in S1-79) once missed an item placed after it was built
     [Fact]
-    public async Task ItemPlacedAfterTheListWasBuilt_IsInTheCachedList()
+    public async Task ItemPlacedAfterAnEarlierRead_IsReadToo()
     {
         var first = await GiveStackAsync(1);
-        (await CachedListAsync()).Should().Equal(first.Id);
+        (await ReadItemsAsync()).Should().Equal(first.Id);
 
         var second = await GiveStackAsync(2);
 
-        (await CachedListAsync()).Should().BeEquivalentTo([first.Id, second.Id]);
+        (await ReadItemsAsync()).Should().BeEquivalentTo([first.Id, second.Id]);
     }
 
-    // The sale is one write unit: the delete is only committed at the end. Editing the list before that would
-    // leave it without an item the database kept, so the list is dropped and read again from the database.
+    // The sale is one write unit: the delete is only committed at the end, and the database refused it
     [Fact]
-    public async Task ShopSell_RefusedByTheDatabase_ItemStaysInTheCachedList()
+    public async Task ShopSell_RefusedByTheDatabase_ItemIsStillRead()
     {
         _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 7 });
         var item = await GiveStackAsync(1);
-        var kept = await GiveStackAsync(2); // an empty list counts as missing: the other item keeps it there
-        (await CachedListAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
+        var kept = await GiveStackAsync(2);
+        (await ReadItemsAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
         var (shop, _) = OpenShopAtNpc();
         await FailOnAsync(FAIL_DELETE);
 
@@ -716,7 +714,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await Queue.FlushAsync(); // the unit is written when the sale ends
 
         Queue.DeadLettered.Should().Be(1);
-        (await CachedListAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
+        (await ReadItemsAsync()).Should().BeEquivalentTo([item.Id, kept.Id]);
     }
 
     [Fact]
