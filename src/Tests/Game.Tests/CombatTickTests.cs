@@ -185,11 +185,14 @@ public class CombatTickTests
     {
         using var world = new TickWorld(mobs: 1, players: 7);
         var simulation = world.Get<SimulationThread>();
-        var largest = new int[2]; // TickPlayersQueued, TickWorkPosted: the largest seen, by any world of the process
+        var largest = new int[3]; // TickPlayersQueued, TickWorkPosted, TickPacketsQueued: the largest seen, by any world
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, l) =>
         {
-            var index = instrument.Name switch { "TickPlayersQueued" => 0, "TickWorkPosted" => 1, _ => -1 };
+            var index = instrument.Name switch
+            {
+                "TickPlayersQueued" => 0, "TickWorkPosted" => 1, "TickPacketsQueued" => 2, _ => -1
+            };
             if (instrument.Meter.Name == "QuantumCore:Game" && index >= 0) l.EnableMeasurementEvents(instrument, index);
         };
         // no allocation here: it also runs on the threads of the allocation tests
@@ -204,11 +207,17 @@ public class CombatTickTests
         listener.Start();
 
         var gone = new Attack { Vid = uint.MaxValue };
-        foreach (var p in world.Players) p.QueueForTheTick(new PlayerInbox.Item(gone, 0, 0)).Should().BeTrue();
+        foreach (var p in world.Players)
+        {
+            p.QueueForTheTick(new PlayerInbox.Item(gone, 0, 0)).Should().BeTrue();
+            p.QueueForTheTick(new PlayerInbox.Item(gone, 0, 0)).Should().BeTrue();
+        }
+
         for (var i = 0; i < 3; i++) simulation.Posted.Enqueue(() => { });
         world.Tick(0);
 
         largest[0].Should().BeGreaterThanOrEqualTo(7, "seven players had packets for the tick");
         largest[1].Should().BeGreaterThanOrEqualTo(3, "three pieces of work were posted");
+        largest[2].Should().BeGreaterThanOrEqualTo(14, "each of the seven players had two packets");
     }
 }
