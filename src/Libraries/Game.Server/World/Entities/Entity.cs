@@ -291,7 +291,7 @@ public abstract class Entity : IEntity
     /// (CalcAttackRating), the victim's part uses the victim's DX with the attacker's level: the victim's own level
     /// does not count. Kept on purpose, so the balance is the original's (docs/design/game-loop-e-balanceamento.md).
     /// </summary>
-    private double AttackRating(IEntity victim)
+    internal double AttackRating(IEntity victim)
     {
         var level = GetPoint(EPoint.LEVEL);
         var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + level * 2) / 6);

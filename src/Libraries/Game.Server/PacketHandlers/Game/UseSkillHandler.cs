@@ -33,6 +33,8 @@ public class UseSkillHandler : IGamePacketHandler<PlayerUseSkill>
             return;
         }
 
-        player.Skills.UseActiveSkill((ESkill)(byte)packet.SkillId);
+        // the target the client aimed at, on the player's map (none, or not found: no distance to check)
+        var target = packet.TargetVid == 0 ? null : player.Map?.GetEntity((uint)packet.TargetVid);
+        player.Skills.UseActiveSkill((ESkill)(byte)packet.SkillId, target);
     }
 }

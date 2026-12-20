@@ -8,7 +8,7 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 
 /// <summary>
 /// S1-60 (ADR-001): the packets a player's connection hands to the tick (<see cref="PlayerInbox"/>), and what runs
-/// them there: movement (step 1) and combat (step 2). Their order is the client's: a move and the attack after it
+/// them there: movement (step 1) and combat (step 2, the bow too). Their order is the client's: a move and the attack after it
 /// run in that order, so the attack sees the position the client had.
 /// </summary>
 internal sealed class TickPacketHandlers(
@@ -20,7 +20,7 @@ internal sealed class TickPacketHandlers(
 {
     /// <summary>The packet goes to the tick instead of its handler</summary>
     public static bool RunsOnTheTick(IPacketSerializable packet) =>
-        packet is CharacterMove or Attack or PlayerUseSkill or TargetChange;
+        packet is CharacterMove or Attack or PlayerUseSkill or TargetChange or FlyTargeting or AddFlyTargeting or Shoot;
 
     /// <summary>Tick only. A placement (no packet) is the caller's.</summary>
     public void Apply(IGameConnection connection, IPacketSerializable packet)
@@ -38,6 +38,15 @@ internal sealed class TickPacketHandlers(
                 break;
             case TargetChange target:
                 TargetChangeHandler.Apply(connection, target, targetLogger);
+                break;
+            case FlyTargeting fly:
+                FlyTargetingHandler.Apply(connection, fly);
+                break;
+            case AddFlyTargeting fly:
+                AddFlyTargetingHandler.Apply(connection, fly);
+                break;
+            case Shoot shoot:
+                ShootHandler.Apply(connection, shoot, pvp);
                 break;
         }
     }

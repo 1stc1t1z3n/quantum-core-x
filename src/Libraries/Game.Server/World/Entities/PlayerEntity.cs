@@ -215,6 +215,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly int _speedHackBonus;
     private readonly ComboSpeeds? _comboSpeeds;
 
+    // the original's m_dwFlyTargetID: the target of the next arrow (FlyTargeting, then Shoot)
+    private uint _flyTarget;
+
     // S2-04, the original's m_kAttackLog: the last target hit and when (ms of the server clock)
     private uint _attackLogVid;
     private double _attackLogMs = double.NegativeInfinity;
@@ -958,6 +961,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var reach = MeleeReach(victim);
         if (distance <= reach) return true;
 
+        OutOfReach(victim, distance, reach);
+        return false;
+    }
+
+    /// <summary>
+    /// A hit, an arrow or a skill refused for the distance: logged, and past <paramref name="reach"/> (the farthest
+    /// accepted) by more than <see cref="BattleOptions.AttackAbuseMargin"/> it counts on the movement's abuse
+    /// counter (<see cref="BattleOptions.RefusedAttacksToKick"/>)
+    /// </summary>
+    private void OutOfReach(IEntity victim, long distance, long reach)
+    {
         if (_logger.IsEnabled(LogLevel.Debug))
         {
             _logger.LogDebug("Attack of {Name} on {Vid} refused: {Distance} units away, reach {Reach}", Name,
@@ -970,8 +984,168 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             _logger.LogWarning("Closing the connection of {Name}: attacks out of reach too often", Name);
             CloseConnection();
         }
+    }
 
+    /// <summary>The original's DISTANCE_SQRT, which the bow and the skills use (the melee hit uses DISTANCE_APPROX)</summary>
+    private int DistanceTo(IEntity other)
+    {
+        double dx = other.PositionX - PositionX, dy = other.PositionY - PositionY;
+        return (int)Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>
+    /// The farthest an arrow does damage, as the original's CalcArrowDamage: it loses 5 % for every metre (100 units)
+    /// past 5 m plus the bow distance bonus, so nothing is left from 25 m plus the bonus on
+    /// </summary>
+    internal static int BowReach(int bowDistance) => (25 + bowDistance) * 100 - 1;
+
+    /// <summary>
+    /// S2-04: false if <paramref name="target"/> is too far for <paramref name="skill"/>, as the original's
+    /// ComputeSkill: its TargetRange + 50 (0: any distance). Refused before the cost is paid; past the margin it
+    /// counts on the abuse counter, as a hit out of reach.
+    /// </summary>
+    internal bool AcceptSkillTarget(SkillData skill, IEntity target)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        ArgumentNullException.ThrowIfNull(target);
+        if (skill.TargetRange <= 0) return true;
+        var distance = DistanceTo(target);
+        var reach = skill.TargetRange + 49L; // the original refuses from TargetRange + 50 on
+        if (distance <= reach) return true;
+
+        OutOfReach(target, distance, reach);
         return false;
+    }
+
+    /// <summary>
+    /// The arrow's target, as the original's CHARACTER::FlyTarget: shown to the players around (not the shooter, who
+    /// draws it already). Only <see cref="FlyTargeting"/> sets the target of the next <see cref="Shoot"/>.
+    /// </summary>
+    internal void FlyTarget(uint targetVid, int x, int y, bool add)
+    {
+        var target = targetVid == 0 ? null : Map?.GetEntity(targetVid);
+        if (target is not null)
+        {
+            (x, y) = (target.PositionX, target.PositionY);
+            // ponytail: the original keeps AddFlyTargeting's targets for the skills that shoot at several (arrow
+            // shower); skill damage is not computed on the server yet, so they are only shown
+            if (!add) _flyTarget = targetVid;
+        }
+
+        var shown = target?.Vid ?? 0;
+        foreach (var nearby in NearbyEntities)
+        {
+            if (nearby is not IPlayerEntity player || player == this) continue;
+            if (add)
+            {
+                player.Connection.Send(new AddProjectilePacket { Shooter = Vid, Target = shown, TargetX = x, TargetY = y });
+            }
+            else
+            {
+                player.Connection.Send(new ProjectilePacket { Shooter = Vid, Target = shown, TargetX = x, TargetY = y });
+            }
+        }
+    }
+
+    /// <summary>
+    /// The arrow at the target set by <see cref="FlyTarget"/>, as the original's CHARACTER::Shoot (type 0): only a
+    /// ninja with a bow and arrows worn; one arrow spent from the worn stack; the branch that is not the archer's pays
+    /// 5 SP. The damage is the original's CalcArrowDamage less the resistance to bows. Refused, with nothing spent,
+    /// when the target is out of the bow's reach (<see cref="BowReach"/>, counted as a hit out of reach) or hit too
+    /// soon (<see cref="IsSpeedHack"/>), where the original spent the arrow for no damage. No allocation but the
+    /// packets (rule 5).
+    /// </summary>
+    internal void Shoot(byte type, PvpManager pvp)
+    {
+        var vid = _flyTarget;
+        _flyTarget = 0;
+        // ponytail: type > 0 is a skill's shot (fire arrow, arrow shower...); skill damage is not computed on the
+        // server yet, as for every other skill
+        if (type != 0 || vid == 0 || CannotUseSkills || Job != EPlayerClass.NINJA) return;
+
+        var victim = Map?.GetEntity(vid);
+        if (victim is null || victim == this || victim.Dead) return;
+        if (this.PositionIsAttr(EMapAttributes.NON_PVP) || victim.PositionIsAttr(EMapAttributes.NON_PVP)) return;
+        if (victim is IPlayerEntity other && !pvp.CanAttack(this, other)) return;
+
+        var equipment = Inventory.EquipmentWindow;
+        var arrows = equipment.GetItem(EquipmentSlot.ARROW);
+        var bow = equipment.Weapon is { } weapon ? _itemManager.GetItem(weapon.ItemId) : null;
+        var arrow = arrows is null ? null : _itemManager.GetItem(arrows.ItemId);
+        if (arrows is not { Count: > 0 } || bow is null || !bow.IsType(EItemType.WEAPON) ||
+            bow.Subtype != (byte)EWeaponType.BOW || arrow is null || !arrow.IsType(EItemType.WEAPON) ||
+            arrow.Subtype != (byte)EWeaponType.ARROW)
+        {
+            return;
+        }
+
+        var distance = DistanceTo(victim);
+        var reach = BowReach(GetBonus(EApplyType.BOW_DISTANCE));
+        if (distance > reach)
+        {
+            OutOfReach(victim, distance, reach);
+            return;
+        }
+
+        if (IsSpeedHack(victim)) return;
+
+        if (Player.SkillGroup == ESkillGroup.BRANCH_A)
+        {
+            if (Mana < 5) return;
+            Mana -= 5;
+            this.SendPoints();
+        }
+
+        var damage = ArrowDamage(victim, bow, arrow, distance);
+        UseArrow(arrows);
+        damage = (int)(damage * (100 - (long)victim.GetPoint(EPoint.RESIST_BOW)) / 100);
+
+        // the original's Damage: a hit from afar can be dodged
+        var dodge = victim.GetPoint(EPoint.DODGE);
+        if (dodge > 0 && RollInclusive(1, 100) <= dodge) damage = 0;
+        victim.Damage(this, EDamageType.NORMAL_RANGE, Math.Max(0, damage));
+    }
+
+    /// <summary>
+    /// The original's CalcArrowDamage at <paramref name="distance"/>. As the original, the victim's defence grows with
+    /// the attacker's defence bonus (the melee hit uses the victim's), and nothing is added for a party: no party
+    /// attack bonus yet.
+    /// </summary>
+    internal int ArrowDamage(IEntity victim, ItemData bow, ItemData arrow, int distance)
+    {
+        var gap = distance / 100 - 5 - GetBonus(EApplyType.BOW_DISTANCE);
+        var percent = Math.Min(100, 100 - gap * 5);
+        if (percent <= 0) return 0;
+
+        var level = (int)GetPoint(EPoint.LEVEL);
+        var damage = RollInclusive(bow.Values[3], bow.Values[4]) * 2 + arrow.Values[3];
+        var attack = (int)GetPoint(EPoint.ATTACK_GRADE) + damage - level * 2;
+        attack = (int)(attack * AttackRating(victim)) + level * 2;
+        attack += bow.Values[5] * 2;
+        attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
+        attack = CalculateAttackBonus(victim, attack);
+
+        var defence = (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + GetPoint(EPoint.DEFENCE_BONUS)) / 100);
+        return Math.Max(0, attack - defence) * percent / 100;
+    }
+
+    /// <summary>
+    /// One arrow less in the worn stack, as the original's UseArrow; the last one leaves the body. Written behind,
+    /// no I/O on the tick.
+    /// </summary>
+    // ponytail: the original then wears the next stack of the same arrows from the inventory; here the player does
+    private void UseArrow(ItemInstance arrows)
+    {
+        if (--arrows.Count > 0)
+        {
+            _writeBehind?.SaveItem(arrows);
+            this.SendItem(arrows);
+            return;
+        }
+
+        _writeBehind?.DeleteItem(arrows.Id, Player.Id);
+        RemoveItem(arrows);
+        this.SendRemoveItem(arrows.Window, (ushort)arrows.Position);
     }
 
     /// <summary>
