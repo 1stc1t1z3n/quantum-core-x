@@ -29,23 +29,22 @@ public class PlayerManager : IPlayerManager
         _gameOptions = gameOptions.Value;
     }
 
+    /// <summary>
+    /// Character select: always from the database (after the write-behind queue), never the cache, so a cache
+    /// behind or ahead of the database brings no rollback and no dupe (ADR-003)
+    /// </summary>
     public async Task<PlayerData?> GetPlayerAsync(Guid accountId, byte slot)
     {
-        var cachedPlayer = await _cachePlayerRepository.GetPlayerAsync(accountId, slot);
-        if (cachedPlayer is null)
+        var players = await _dbPlayerRepository.GetPlayersAsync(accountId);
+        var player = players.FirstOrDefault(p => p.Slot == slot);
+        if (player is null)
         {
-            var players = await _dbPlayerRepository.GetPlayersAsync(accountId);
-            var player = players.FirstOrDefault(p => p.Slot == slot);
-            if (player is not null)
-            {
-                await _cachePlayerRepository.SetPlayerAsync(player);
-                return player;
-            }
-
             _logger.LogWarning("Could not find player for account {AccountId} at slot {Slot}", accountId, slot);
+            return null;
         }
 
-        return cachedPlayer;
+        await _cachePlayerRepository.SetPlayerAsync(player);
+        return player;
     }
 
     public async Task<PlayerData?> GetPlayerAsync(uint playerId)
@@ -70,7 +69,8 @@ public class PlayerManager : IPlayerManager
 
     public async Task SetPlayerAsync(PlayerData data)
     {
-        await _cachePlayerRepository.SetPlayerAsync(data);
+        // The write-behind queue updates the cache after the commit (ADR-003), so the cache is never ahead of
+        // the database, also for a change the database refused
         await _dbPlayerRepository.SetPlayerAsync(data);
     }
 

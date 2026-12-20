@@ -239,6 +239,24 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             .Contain($"players:{accountId}:0");
     }
 
+    // ADR-003 (review of #39): character select reads the database, so a stale cache brings no rollback or dupe
+    [Fact]
+    public async Task GetPlayerByAccountIdAndSlot_StaleCache_ReadsTheDatabaseAsync()
+    {
+        var accountId = Guid.NewGuid();
+        await _cachePlayer.SetTempEmpireAsync(accountId, EEmpire.CHUNJO);
+        var player = await _playerManager.CreateAsync(accountId, "Stale", 0, 0);
+        player.Gold = 500;
+        await _dbPlayerRepository.SetPlayerAsync(player);
+        var stale = player.Clone();
+        stale.Gold = 99_999;
+        await _cachePlayer.SetPlayerAsync(stale);
+
+        var selected = await _playerManager.GetPlayerAsync(accountId, 0);
+
+        selected!.Gold.Should().Be(500);
+    }
+
     [Fact]
     public async Task GetPlayerById_NotFoundAsync()
     {

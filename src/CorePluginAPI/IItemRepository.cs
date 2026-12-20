@@ -8,7 +8,8 @@ public interface IItemRepository
     Task<IEnumerable<Guid>> GetItemIdsForPlayerAsync(uint playerId, WindowType window);
     Task<ItemInstance?> GetItemAsync(Guid id);
     Task DeletePlayerItemsAsync(uint playerId);
-    Task DeleteItemAsync(Guid id);
+    /// <summary>Deletes the row of this instance (by <see cref="ItemInstance.Id"/>; its owner is <see cref="ItemInstance.PlayerId"/>)</summary>
+    Task DeleteItemAsync(ItemInstance item);
     /// <summary>Writes the database row and then the item cache entry</summary>
     Task SaveItemAsync(ItemInstance item);
 

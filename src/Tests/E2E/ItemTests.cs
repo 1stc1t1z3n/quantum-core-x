@@ -40,6 +40,7 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         inInventory.Should().NotBeNull();
         inInventory.ItemId.Should().Be(TestServer.Sword);
 
+        await server.Services.GetRequiredService<WriteBehindQueue>().FlushAsync(); // writes are write-behind
         using var scope = server.Services.CreateScope();
         var rows = await scope.ServiceProvider.GetRequiredService<GameDbContext>().Items.AsNoTracking()
             .Where(i => i.ItemId == TestServer.Sword).ToListAsync(ct);
