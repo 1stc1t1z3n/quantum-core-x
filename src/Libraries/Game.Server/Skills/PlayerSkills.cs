@@ -258,10 +258,17 @@ public class PlayerSkills : IPlayerSkills
         {
             case { Level: ESkillLevel.MASTER_M1, ReadsRequired: 0, MasterType: ESkillMasterType.MASTER }:
             case { Level: ESkillLevel.GRAND_MASTER_G1, ReadsRequired: 0, MasterType: ESkillMasterType.GRAND_MASTER }:
-                skill.ReadsRequired = 1;
+                skill.ReadsRequired = ReadsToLevelUp(skill.Level);
                 break;
         }
     }
+
+    /// <summary>
+    /// Successful book reads to leave <paramref name="level"/>: level - 19 from M1 up (M1 1, M10 10, G1 11...), as the
+    /// original's read_count >= level - 20; below M1 every read that succeeds levels up (0).
+    /// </summary>
+    private static uint ReadsToLevelUp(ESkillLevel level) =>
+        level >= ESkillLevel.MASTER_M1 ? (uint)(level - ESkillLevel.MASTER_M1) + 1 : 0;
 
     public void SkillUp(ESkill skillId, ESkillLevelMethod method = ESkillLevelMethod.POINT)
     {
@@ -713,28 +720,18 @@ public class PlayerSkills : IPlayerSkills
         _player.AddPoint(EPoint.EXPERIENCE, -_skillsOptions.SkillBookNeededExperience);
 
         var previousLevel = skill.Level;
+        if (skill.ReadsRequired == 0) skill.ReadsRequired = ReadsToLevelUp(skill.Level); // saved before G+ counted
 
-        var readSuccess = _player.Random.Next(1, 3) == 1;
+        // 35 %, as the original's number(1, 100) > 65 (LearnSkillByBook; no book bonus affect yet)
+        var readSuccess = _player.Random.Next(1, 101) > 65;
 
         if (readSuccess)
         {
-            if (skill.ReadsRequired - 1 == 0)
+            // <= 1, not - 1 == 0: below M1 it is 0 (uint), and every read levels up, as in the original
+            if (skill.ReadsRequired <= 1)
             {
                 SkillUp(skillId, ESkillLevelMethod.BOOK);
-                skill.ReadsRequired = skill.Level switch
-                {
-                    ESkillLevel.MASTER_M2 => 2,
-                    ESkillLevel.MASTER_M3 => 3,
-                    ESkillLevel.MASTER_M4 => 4,
-                    ESkillLevel.MASTER_M5 => 5,
-                    ESkillLevel.MASTER_M6 => 6,
-                    ESkillLevel.MASTER_M7 => 7,
-                    ESkillLevel.MASTER_M8 => 8,
-                    ESkillLevel.MASTER_M9 => 9,
-                    ESkillLevel.MASTER_M10 => 10,
-                    ESkillLevel.GRAND_MASTER_G1 => 1,
-                    _ => 0
-                };
+                skill.ReadsRequired = ReadsToLevelUp(skill.Level);
             }
             else
             {
