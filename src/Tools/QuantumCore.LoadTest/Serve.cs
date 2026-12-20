@@ -38,16 +38,18 @@ internal static class Serve
         var builder = SingleHost.CreateBuilder(["--environment=Development", "--Serilog:MinimumLevel:Default=Fatal"]);
         builder.Environment.ContentRootPath = dataDir;
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["maps:0"] = MapName });
-        // every bot is on 127.0.0.1: no per-IP limit (S1-84)
+        // every bot is on 127.0.0.1: no per-IP limits (S1-84, S2-09)
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts =>
         {
             opts.Port = gamePort;
             opts.MaxConnectionsPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 0;
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 0;
         });
         builder.Logging.AddProvider(logs);
         using var host = builder.Build();

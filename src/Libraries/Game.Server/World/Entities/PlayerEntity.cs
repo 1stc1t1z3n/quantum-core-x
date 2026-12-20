@@ -220,6 +220,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
 
+    // S2-10: the connection's thread only (its packets run one after the other)
+    private readonly ChatOptions _chat;
+    private readonly double _droppedChatScore;
+    private double _chatWindowStartMs = double.NegativeInfinity;
+    private int _chatInWindow;
+    private double _lastShoutMs = double.NegativeInfinity;
+
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
     private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
     private static readonly EquipmentSlot[] WornSlots = Enum.GetValues<EquipmentSlot>();
@@ -301,6 +308,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _fastAttackScore = fastToKick > 0 ? MovementValidator.DisconnectScore / fastToKick : 0;
         _speedHackBonus = 3 * (battle?.SpeedHackLimitBonus ?? 80);
         _comboSpeeds = _scope.ServiceProvider.GetService<ComboSpeeds>();
+        _chat = _scope.ServiceProvider.GetService<IOptions<GameOptions>>()?.Value.Chat ?? new ChatOptions();
+        _droppedChatScore = MovementValidator.DisconnectScore / Math.Max(1, _chat.DroppedMessagesToKick);
         Inventory = new Inventory(itemManager, _cacheManager, _itemRepository, player.Id,
             WindowType.INVENTORY, InventoryConstants.DEFAULT_INVENTORY_WIDTH,
             InventoryConstants.DEFAULT_INVENTORY_HEIGHT, InventoryConstants.DEFAULT_INVENTORY_PAGES);
@@ -914,6 +923,46 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 return false;
         }
     }
+
+    /// <summary>
+    /// S2-10: false when this chat line, shout, whisper or command is past <see cref="ChatOptions.MessagesPerWindow"/>:
+    /// dropped, and counted on the movement's abuse counter (<see cref="ChatOptions.DroppedMessagesToKick"/>). No
+    /// allocation.
+    /// </summary>
+    internal bool AllowChat()
+    {
+        if (_chat.MessagesPerWindow <= 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _chatWindowStartMs >= _chat.WindowSeconds * 1000.0)
+        {
+            _chatWindowStartMs = now;
+            _chatInWindow = 0;
+        }
+
+        if (++_chatInWindow <= _chat.MessagesPerWindow) return true;
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Dropped a chat line of {Name}: over {Limit} in {Window} s", Name,
+                _chat.MessagesPerWindow, _chat.WindowSeconds);
+        }
+
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: chat flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>S2-10: false while <see cref="ChatOptions.ShoutCooldownSeconds"/> have not passed since the last shout</summary>
+    internal bool CanShout() =>
+        Connection.Server.Clock.Elapsed.TotalMilliseconds - _lastShoutMs >= _chat.ShoutCooldownSeconds * 1000.0;
+
+    /// <summary>S2-10: a shout went out; the next waits for <see cref="ChatOptions.ShoutCooldownSeconds"/></summary>
+    internal void Shouted() => _lastShoutMs = Connection.Server.Clock.Elapsed.TotalMilliseconds;
 
     /// <summary>The original's reach of a player's normal hit (battle_melee_attack), the same for every weapon</summary>
     internal const int MELEE_REACH = 300;

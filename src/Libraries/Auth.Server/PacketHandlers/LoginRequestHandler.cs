@@ -7,7 +7,9 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Cache;
 using QuantumCore.Caching;
+using QuantumCore.Core.Networking;
 using QuantumCore.Core.Utils;
+using Microsoft.Extensions.Options;
 
 namespace QuantumCore.Auth.PacketHandlers;
 
@@ -28,6 +30,12 @@ public enum LoginFailedBecause
     /// TODO: implement this behavior
     /// </summary>
     [EnumMember(Value = "FULL")] FULL,
+
+    /// <summary>
+    /// S2-09: too many wrong logins from this IP or for this account. The original has no such lock; this is its
+    /// nearest message, the client's LOGIN_FAILURE_BLOCK_ID ("A tua conta está bloqueada.")
+    /// </summary>
+    [EnumMember(Value = "BLOCK")] LOCKED,
 }
 
 [PacketPhase(EPhase.AUTH)]
@@ -36,19 +44,29 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
     private readonly IAccountRepository _accountRepository;
     private readonly ILogger<LoginRequestHandler> _logger;
     private readonly ICacheManager _cacheManager;
+    private readonly IOptionsMonitor<HostingOptions> _hosting;
 
     private const int DROP_CONNECTION_AFTER_ATTEMPTS = 1;
 
     public LoginRequestHandler(IAccountRepository accountRepository, ILogger<LoginRequestHandler> logger,
-        ICacheManager cacheManager)
+        ICacheManager cacheManager, IOptionsMonitor<HostingOptions> hosting)
     {
         _accountRepository = accountRepository;
         _logger = logger;
         _cacheManager = cacheManager;
+        _hosting = hosting;
     }
 
     public async Task ExecuteAsync(AuthPacketContext<LoginRequest> ctx, CancellationToken token = default)
     {
+        var limits = _hosting.Get(HostingOptions.MODE_AUTH);
+        var ipKey = LoginFailures.IpKey(ctx.Connection.RemoteIpAddress);
+        if (await LoginFailures.IsLockedAsync(_cacheManager.Shared, ipKey, limits.MaxLoginFailuresPerIp))
+        {
+            Refuse(ctx, limits);
+            return;
+        }
+
         var account = await _accountRepository.FindByNameAsync(ctx.Packet.Username);
         // Check if account was found
         if (account is null)
@@ -57,39 +75,48 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
             BCrypt.Net.BCrypt.HashPassword(ctx.Packet.Password);
 
             _logger.LogDebug("Account {Username} not found", ctx.Packet.Username);
-            ctx.Connection.Send(new LoginFailed
-            {
-                Status = LoginFailedBecause.INVALID_CREDENTIALS.AsString(EnumFormat.EnumMemberValue)!
-            });
-
+            await FailAsync(ctx, limits, ipKey, null);
             return;
         }
 
-        var status = "";
+        var accountKey = LoginFailures.AccountKey(account.Id);
+        if (await LoginFailures.IsLockedAsync(_cacheManager.Shared, accountKey, limits.MaxLoginFailuresPerAccount))
+        {
+            Refuse(ctx, limits);
+            return;
+        }
 
         // Verify the password against the stored one
+        bool valid;
         try
         {
-            if (!BCrypt.Net.BCrypt.Verify(ctx.Packet.Password, account.Password))
-            {
-                _logger.LogDebug("Wrong password supplied for account {Username}", ctx.Packet.Username);
-                status = LoginFailedBecause.INVALID_CREDENTIALS.AsString(EnumFormat.EnumMemberValue)!;
-            }
-            else
-            {
-                // Check account status stored in the database
-                if (!account.AccountStatus.AllowLogin)
-                {
-                    status = account.AccountStatus.ClientStatus;
-                }
-            }
+            valid = BCrypt.Net.BCrypt.Verify(ctx.Packet.Password, account.Password);
         }
         catch (Exception e)
         {
             _logger.LogWarning("Failed to verify password for account {Username}: {Message}", ctx.Packet.Username,
                 e.Message);
-            status = LoginFailedBecause.INVALID_CREDENTIALS.AsString(EnumFormat.EnumMemberValue)!;
+            valid = false;
         }
+
+        // A wrong password stops here: it also went on to the ALREADY check below, and its second try dropped the
+        // session in the game, so anyone who knew a username could kick that player
+        if (!valid)
+        {
+            _logger.LogDebug("Wrong password supplied for account {Username}", ctx.Packet.Username);
+            await FailAsync(ctx, limits, ipKey, accountKey);
+            return;
+        }
+
+        // The right password clears the account's failures; not the IP's, or logging into one's own account
+        // between tries would reset them
+        if (limits.MaxLoginFailuresPerAccount > 0)
+        {
+            await _cacheManager.Shared.DelAsync(accountKey);
+        }
+
+        // Check account status stored in the database
+        var status = account.AccountStatus.AllowLogin ? "" : account.AccountStatus.ClientStatus;
 
         // Check if the account is already logged in
         var isAlreadyLoggedIn = await CheckExistingConnectionOfAsync(account);
@@ -97,7 +124,6 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
         {
             status = await DecideAlreadyLoggedInStatusAsync(account);
         }
-
 
         // If the status is not empty send a failed login response to the client
         if (!string.IsNullOrWhiteSpace(status))
@@ -122,6 +148,48 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 
         // Send the auth token to the client and let it connect to our game server
         ctx.Connection.Send(new LoginSuccess { Key = authToken, Result = 1 });
+    }
+
+    /// <summary>S2-09: a wrong password or an unknown account, counted on the IP, the account and the connection</summary>
+    private async Task FailAsync(AuthPacketContext<LoginRequest> ctx, HostingOptions limits, string ipKey,
+        string? accountKey)
+    {
+        if (await LoginFailures.CountAsync(_cacheManager.Shared, ipKey, limits.MaxLoginFailuresPerIp,
+                limits.LoginLockout))
+        {
+            _logger.LogWarning("Logins from {Ip} refused for {Lockout}: {Limit} wrong logins",
+                ctx.Connection.RemoteIpAddress, limits.LoginLockout, limits.MaxLoginFailuresPerIp);
+        }
+
+        if (accountKey is not null && await LoginFailures.CountAsync(_cacheManager.Shared, accountKey,
+                limits.MaxLoginFailuresPerAccount, limits.LoginLockout))
+        {
+            _logger.LogWarning("Logins for {Username} refused for {Lockout}: {Limit} wrong passwords",
+                ctx.Packet.Username, limits.LoginLockout, limits.MaxLoginFailuresPerAccount);
+        }
+
+        ctx.Connection.Send(new LoginFailed
+        {
+            Status = LoginFailedBecause.INVALID_CREDENTIALS.AsString(EnumFormat.EnumMemberValue)!
+        });
+        CountOnTheConnection(ctx, limits);
+    }
+
+    /// <summary>S2-09: a login from a locked IP or for a locked account, refused before the password is checked</summary>
+    private static void Refuse(AuthPacketContext<LoginRequest> ctx, HostingOptions limits)
+    {
+        ctx.Connection.Send(new LoginFailed { Status = LoginFailedBecause.LOCKED.AsString(EnumFormat.EnumMemberValue)! });
+        CountOnTheConnection(ctx, limits);
+    }
+
+    /// <summary>The client reconnects for each try: a connection that keeps failing is a bot, closed</summary>
+    private static void CountOnTheConnection(AuthPacketContext<LoginRequest> ctx, HostingOptions limits)
+    {
+        if (limits.MaxLoginFailuresPerConnection > 0 &&
+            ++ctx.Connection.LoginFailures >= limits.MaxLoginFailuresPerConnection)
+        {
+            ctx.Connection.Close();
+        }
     }
 
     private async Task<bool> CheckExistingConnectionOfAsync(AccountData account)

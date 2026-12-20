@@ -54,7 +54,8 @@ public sealed class ConnectionLimiter(int maxPerIp)
         }
     }
 
-    private static (ulong, bool) KeyOf(IPAddress address)
+    /// <summary>The address, or its /64 for IPv6 (an IPv4-mapped one is IPv4)</summary>
+    internal static (ulong Prefix, bool V6) KeyOf(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         Span<byte> bytes = stackalloc byte[16];

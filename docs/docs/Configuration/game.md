@@ -1,6 +1,6 @@
 # Game Settings
 
-The [`Hosting`](common.md#hosting) settings also apply, among them `Hosting:MaxConnectionsPerIp` (connections per IP, counted by this server alone).
+The [`Hosting`](common.md#hosting) settings also apply, among them `Hosting:MaxConnectionsPerIp` (connections per IP, counted by this server alone) and the login failure limits (`Hosting:MaxLoginFailuresPerIp` and the others, counted by the auth and the game servers together).
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
@@ -61,6 +61,17 @@ Section: `Game:Battle`
 |---|---|---|---|---|---|
 |`MobDamageRate`|`int`|`100`|`false`|`150`|Percent of every monster hit on a player, applied first in the attack bonus, before the element resistance. Same as the original's `mob_dam` event flag: change it for an event; a configuration reload applies at once. Cannot be negative: the start fails, and a reload with a negative value is refused with a warning, keeping the previous rate|
 |`ElementApplyCap`|`int`|`20`|`false`|`15`|Highest element apply (attack bonus against an element, applies 94 to 99, or one of the six element resistances) an item proto should have. At startup, each proto above it logs one warning. The original's protos go up to 10. Cannot be negative|
+
+### Chat
+
+Section: `Game:Chat`
+
+|Key|Type|Default|Required|Examples|Notes|
+|---|---|---|---|---|---|
+|`MessagesPerWindow`|`int`|`10`|`false`|`9`, `0`|chat lines, shouts, whispers and commands (`/stat st` too) a player may send in `WindowSeconds`; the rest is dropped without closing the connection. The original counts 10 lines in 5 s (not the commands or whispers) and disconnects at the 10th; `9` with `WindowSeconds` `5` is its limit without the disconnect. `0`: no limit|
+|`WindowSeconds`|`int`|`1`|`false`|`5`|the window of `MessagesPerWindow`. Above `0`|
+|`ShoutCooldownSeconds`|`int`|`15`|`false`|`30`, `0`|seconds between two shouts of a player, as the original; one sooner is dropped before it takes any prism. `0`: none|
+|`DroppedMessagesToKick`|`int`|`100`|`false`|`50`|dropped lines count on the movement's abuse counter, with the refused moves and attacks: each is worth 1/this of what closes the connection, and the counter loses a correction's worth every 10 s. A flood that goes on (a bot) is closed, a few seconds of one is not. Above `0`|
 
 ## Jobs
 

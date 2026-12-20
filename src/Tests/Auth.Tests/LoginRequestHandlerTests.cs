@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using System.Net;
 using AwesomeAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NSubstitute;
+using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.Auth.PacketHandlers;
@@ -15,11 +18,16 @@ public class LoginRequestHandlerTests
 {
     private const string USERNAME = "repetido";
     private const string PASSWORD = "Segredo-123";
+    private const string WRONG = "Errada-456";
     private static readonly Guid AccountId = Guid.Parse("4d7c5f61-2a3b-4f0e-9c1d-6e8a7b9c0d12");
     private static readonly string AccountTokenKey = $"account:token:{AccountId}";
+    private static readonly IPAddress Attacker = IPAddress.Parse("198.51.100.7");
+    private static readonly IPAddress Victim = IPAddress.Parse("203.0.113.9");
 
     private readonly InMemoryRedisStore _shared = new();
     private readonly ICacheManager _cache = Substitute.For<ICacheManager>();
+    private readonly HostingOptions _limits = new();
+    private readonly TextLogger _log = new();
     private readonly LoginRequestHandler _handler;
 
     public LoginRequestHandlerTests()
@@ -32,7 +40,15 @@ public class LoginRequestHandlerTests
             Id = AccountId, Username = USERNAME, Password = BCrypt.Net.BCrypt.HashPassword(PASSWORD, 4),
             AccountStatus = new AccountStatusData { AllowLogin = true },
         });
-        _handler = new LoginRequestHandler(accounts, NullLogger<LoginRequestHandler>.Instance, _cache);
+        _handler = new LoginRequestHandler(accounts, _log, _cache, Hosting(_limits));
+    }
+
+    /// <summary>The auth's options, for a handler built by hand</summary>
+    internal static IOptionsMonitor<HostingOptions> Hosting(HostingOptions? options = null)
+    {
+        var hosting = Substitute.For<IOptionsMonitor<HostingOptions>>();
+        hosting.Get(Arg.Any<string?>()).Returns(options ?? new HostingOptions());
+        return hosting;
     }
 
     // A second login drops the session in the game, but its core deletes the account key only after the logout
@@ -53,16 +69,162 @@ public class LoginRequestHandlerTests
         (await LoginAsync()).Should().BeNull("the next login gets in");
     }
 
-    /// <summary>The status of the LoginFailed sent, or null for a LoginSuccess</summary>
-    private async Task<string?> LoginAsync()
+    /// <summary>A wrong password went on to the ALREADY check, and the second one dropped the player in the game</summary>
+    [Fact]
+    public async Task WrongPassword_ForAnAccountInTheGame_IsWrong_AndDropsNobodyAsync()
+    {
+        await _shared.SetAsync(AccountTokenKey, 1234u);
+
+        (await LoginAsync(password: WRONG)).Should().Be("WRONGPWD");
+        (await LoginAsync(password: WRONG)).Should().Be("WRONGPWD");
+
+        await _cache.DidNotReceiveWithAnyArgs().PublishAsync(default!, default!);
+    }
+
+    /// <summary>SEC-10, normal bot: a wrong password, then the right one</summary>
+    [Fact]
+    public async Task OneWrongPassword_ThenTheRightOne_LogsInAsync()
+    {
+        (await LoginAsync(password: WRONG)).Should().Be("WRONGPWD");
+        (await LoginAsync()).Should().BeNull();
+    }
+
+    /// <summary>SEC-10: the client reconnects for each try; a bot that keeps one connection is closed at the limit</summary>
+    [Fact]
+    public async Task WrongLogins_OnOneConnection_CloseItAtTheLimitAsync()
+    {
+        var connection = Connection(Attacker);
+
+        for (var i = 1; i <= _limits.MaxLoginFailuresPerConnection; i++)
+        {
+            connection.DidNotReceiveWithAnyArgs().Close();
+            (await LoginAsync(connection, password: WRONG)).Should().Be("WRONGPWD");
+        }
+
+        connection.Received(1).Close(Arg.Any<bool>());
+        _limits.MaxLoginFailuresPerConnection.Should().Be(3);
+    }
+
+    /// <summary>
+    /// SEC-10: past the limit an IP's logins are refused before the password is checked, the right one too, from
+    /// new connections; another IP still logs into that account, and unknown accounts count as well
+    /// </summary>
+    [Fact]
+    public async Task WrongLogins_FromOneIp_LockItsLogins_NotTheAccountsAsync()
+    {
+        for (var i = 0; i < _limits.MaxLoginFailuresPerIp; i++)
+        {
+            (await LoginAsync(Connection(Attacker), i % 2 == 0 ? USERNAME : "ninguem", WRONG))
+                .Should().Be("WRONGPWD", $"failure {i + 1}");
+        }
+
+        (await LoginAsync(Connection(Attacker))).Should().Be("BLOCK", "the right password, from the locked IP");
+        (await LoginAsync(Connection(Victim))).Should().BeNull("one IP alone does not lock the account");
+        _log.Lines.Should().ContainSingle(l => l.Contains("Logins from 198.51.100.7 refused"));
+    }
+
+    /// <summary>
+    /// Locking an account takes the failures of several IPs (30, from at least 3 at 10 each): one attacker alone
+    /// cannot keep its owner out. The owner's right password clears the account's count before that.
+    /// </summary>
+    [Fact]
+    public async Task WrongPasswords_ForOneAccount_FromSeveralIps_LockIt_AndTheRightOneClearsThemAsync()
+    {
+        await FailFromIpsAsync(_limits.MaxLoginFailuresPerAccount - 1, 1);
+        (await LoginAsync(Connection(Victim))).Should().BeNull("one short of the limit");
+        (await _shared.ExistsAsync($"login:failed:account:{AccountId}")).Should().Be(0, "the right password cleared it");
+
+        await FailFromIpsAsync(_limits.MaxLoginFailuresPerAccount, 100);
+
+        (await LoginAsync(Connection(Victim))).Should().Be("BLOCK");
+        _log.Lines.Should().ContainSingle(l => l.Contains($"Logins for {USERNAME} refused"));
+        _limits.MaxLoginFailuresPerAccount.Should().BeGreaterThan(_limits.MaxLoginFailuresPerIp * 2);
+    }
+
+    /// <summary>The lock ends once <see cref="HostingOptions.LoginLockout"/> passes after the last failure</summary>
+    [Fact]
+    public async Task Lock_EndsAfterTheLockoutAsync()
+    {
+        _limits.LoginLockout = TimeSpan.FromMilliseconds(200);
+        for (var i = 0; i < _limits.MaxLoginFailuresPerIp; i++)
+        {
+            await LoginAsync(Connection(Attacker), password: WRONG);
+        }
+
+        (await LoginAsync(Connection(Attacker))).Should().Be("BLOCK");
+        await Task.Delay(400, TestContext.Current.CancellationToken);
+        (await LoginAsync(Connection(Attacker))).Should().BeNull();
+    }
+
+    /// <summary>0 turns each limit off, and nothing is counted</summary>
+    [Fact]
+    public async Task NoLimits_NothingCountedAsync()
+    {
+        _limits.MaxLoginFailuresPerConnection = _limits.MaxLoginFailuresPerIp = _limits.MaxLoginFailuresPerAccount = 0;
+        var connection = Connection(Attacker);
+        for (var i = 0; i < 40; i++)
+        {
+            (await LoginAsync(connection, password: WRONG)).Should().Be("WRONGPWD");
+        }
+
+        connection.DidNotReceiveWithAnyArgs().Close();
+        (await _shared.KeysAsync("login:*")).Should().BeEmpty();
+        (await LoginAsync(connection)).Should().BeNull();
+    }
+
+    /// <summary>SEC-10: the password never reaches the log, at any level</summary>
+    [Fact]
+    public async Task Passwords_NeverLoggedAsync()
+    {
+        for (var i = 0; i <= _limits.MaxLoginFailuresPerAccount; i++)
+        {
+            await LoginAsync(Connection(IPAddress.Parse($"10.0.{i}.1")), password: WRONG);
+        }
+
+        await LoginAsync(Connection(Victim));
+
+        _log.Lines.Should().NotBeEmpty().And.NotContain(l => l.Contains(WRONG) || l.Contains(PASSWORD));
+    }
+
+    /// <summary>Wrong passwords for the account, spread over IPs so that none of them locks</summary>
+    private async Task FailFromIpsAsync(int failures, int firstIp)
+    {
+        for (var i = 0; i < failures; i++)
+        {
+            var ip = IPAddress.Parse($"192.0.2.{i / (_limits.MaxLoginFailuresPerIp - 1) + firstIp}");
+            (await LoginAsync(Connection(ip), password: WRONG)).Should().Be("WRONGPWD", $"failure {i + 1}");
+        }
+    }
+
+    private static IAuthConnection Connection(IPAddress ip)
     {
         var connection = Substitute.For<IAuthConnection>();
-        connection.RemoteIpAddress.Returns(IPAddress.Loopback);
+        connection.RemoteIpAddress.Returns(ip);
+        return connection;
+    }
+
+    /// <summary>The status of the LoginFailed sent, or null for a LoginSuccess</summary>
+    private async Task<string?> LoginAsync(IAuthConnection? connection = null, string username = USERNAME,
+        string password = PASSWORD)
+    {
+        connection ??= Connection(IPAddress.Loopback);
+        connection.ClearReceivedCalls();
         await _handler.ExecuteAsync(new AuthPacketContext<LoginRequest>(
-            new LoginRequest { Username = USERNAME, Password = PASSWORD }, connection),
+            new LoginRequest { Username = username, Password = password }, connection),
             TestContext.Current.CancellationToken);
         var sent = connection.ReceivedCalls().SelectMany(c => c.GetArguments()).ToArray();
         if (sent.OfType<LoginSuccess>().Any()) return null;
         return sent.OfType<LoginFailed>().Single().Status;
+    }
+
+    /// <summary>Every log line at every level, formatted with its values</summary>
+    private sealed class TextLogger : ILogger<LoginRequestHandler>
+    {
+        public ConcurrentQueue<string> Lines { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Lines.Enqueue(formatter(state, exception));
     }
 }

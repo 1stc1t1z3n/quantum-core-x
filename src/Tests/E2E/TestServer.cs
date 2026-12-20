@@ -19,6 +19,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
@@ -106,6 +107,9 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
+
+    /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
+    internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
@@ -215,13 +219,21 @@ public sealed class TestServer : IAsyncLifetime
         {
             opts.Port = gamePort;
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
+            opts.MaxLoginFailuresPerIp = 0; // and the refused TokenLogins of some tests count on it
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 0;
             Hosting(HostingOptions.MODE_AUTH, opts);
+        });
+        builder.Services.Configure<GameOptions>(opts =>
+        {
+            // SyncAsync's line and the GM commands come faster than anyone types; a test that wants it sets it
+            opts.Chat.MessagesPerWindow = 0;
+            GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
         var items = builder.Services.Single(x => x.ServiceType == typeof(IItemManager) && !x.IsKeyedService);

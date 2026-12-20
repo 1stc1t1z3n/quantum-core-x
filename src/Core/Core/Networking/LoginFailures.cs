@@ -1,0 +1,35 @@
+using System.Net;
+using QuantumCore.API;
+
+namespace QuantumCore.Core.Networking;
+
+/// <summary>
+/// S2-09: wrong logins, counted in the shared cache so the auth and every game core see the same counts: per IP
+/// address (IPv6 by /64, as <see cref="ConnectionLimiter"/>) and per account. Each failure sets the key's TTL to
+/// <see cref="HostingOptions.LoginLockout"/> again, in the same step as the count.
+/// </summary>
+public static class LoginFailures
+{
+    public static string IpKey(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        var (prefix, v6) = ConnectionLimiter.KeyOf(address);
+        return v6 ? $"login:failed:ip6:{prefix:x16}" : $"login:failed:ip:{prefix:x8}";
+    }
+
+    public static string AccountKey(Guid account) => $"login:failed:account:{account}";
+
+    /// <summary>True when the failures under <paramref name="key"/> reached <paramref name="limit"/> (0: no limit)</summary>
+    public static async ValueTask<bool> IsLockedAsync(IRedisStore store, string key, int limit)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return limit > 0 && await store.GetAsync<int>(key) >= limit;
+    }
+
+    /// <summary>Counts a failure (not when <paramref name="limit"/> is 0, no limit); true when it reached the limit</summary>
+    public static async ValueTask<bool> CountAsync(IRedisStore store, string key, int limit, TimeSpan lockout)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return limit > 0 && await store.IncrAsync(key, lockout) >= limit;
+    }
+}

@@ -42,6 +42,10 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             return;
         }
 
+        // S2-10: every line counts, the commands too
+        var entity = ctx.Connection.Player as PlayerEntity;
+        if (entity is not null && !entity.AllowChat()) return;
+
         var text = PlayerText.Clean(ctx.Packet.Message);
         if (string.IsNullOrWhiteSpace(text)) return; // only control characters (or spaces): nothing to say
 
@@ -59,9 +63,11 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
             }
         }
 
-        if (ctx.Packet.MessageType == ChatMessageType.SHOUT && await PaidAsync(ctx.Connection.Player, text))
+        // The cooldown before the prisms: the original takes them for a shout it then drops
+        if (ctx.Packet.MessageType == ChatMessageType.SHOUT && entity?.CanShout() != false &&
+            await PaidAsync(ctx.Connection.Player, text))
         {
-            // todo check 15 seconds cooldown
+            entity?.Shouted();
             var message = ctx.Connection.Player.Name + ": " + text;
 
             await _chatManager.ShoutAsync(message);

@@ -42,6 +42,10 @@ public static class ServiceExtensions
             .Validate(o => o.Battle.FastAttacksToKick >= 0, "Game:Battle:FastAttacksToKick cannot be negative")
             .Validate(o => o.Battle.SpeedHackLimitBonus is > 0 and <= 10_000_000,
                 "Game:Battle:SpeedHackLimitBonus must be between 1 and 10000000")
+            .Validate(o => o.Chat.MessagesPerWindow >= 0 && o.Chat.ShoutCooldownSeconds >= 0,
+                "Game:Chat:MessagesPerWindow and Game:Chat:ShoutCooldownSeconds cannot be negative")
+            .Validate(o => o.Chat.WindowSeconds > 0 && o.Chat.DroppedMessagesToKick > 0,
+                "Game:Chat:WindowSeconds and Game:Chat:DroppedMessagesToKick must be above 0")
             .ValidateOnStart();
         services.AddSingleton<BattleSettings>();
         return services;

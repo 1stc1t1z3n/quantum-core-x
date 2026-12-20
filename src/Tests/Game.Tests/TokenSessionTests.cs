@@ -16,6 +16,7 @@ using QuantumCore.Cache;
 using QuantumCore.Caching;
 using QuantumCore.Caching.InMemory;
 using QuantumCore.Core.Event;
+using QuantumCore.Core.Networking;
 using QuantumCore.Game;
 using QuantumCore.Game.PacketHandlers;
 using QuantumCore.Networking;
@@ -56,7 +57,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         var playerManager = Substitute.For<IPlayerManager>();
         playerManager.GetPlayersAsync(AccountId).Returns(Task.FromResult(Array.Empty<PlayerData>()));
         _handler = new TokenLoginHandler(_handlerLog, _cache, Substitute.For<IWorld>(), playerManager,
-            Substitute.For<IGuildManager>());
+            Substitute.For<IGuildManager>(), TestGameConnection.DefaultHosting());
     }
 
     public ValueTask InitializeAsync()
@@ -119,6 +120,23 @@ public sealed class TokenSessionTests : IAsyncLifetime
 
         (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0);
         (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// S2-09 (ADR-002): each refused TokenLogin (here guessed keys) counts on the IP's login failures, which the auth
+    /// reads; a valid key from that IP still enters, and counts nothing
+    /// </summary>
+    [Fact]
+    public async Task RefusedTokenLogins_CountOnTheIpsLoginFailuresAsync()
+    {
+        var ipKey = LoginFailures.IpKey(IPAddress.Loopback);
+        (await LoginAsync(await NewConnectionAsync(), 0x1234)).Should().BeFalse();
+        (await LoginAsync(await NewConnectionAsync(), 0x5678)).Should().BeFalse();
+        (await _shared.GetAsync<int>(ipKey)).Should().Be(2);
+
+        await IssueTokenAsync(KEY);
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeTrue();
+        (await _shared.GetAsync<int>(ipKey)).Should().Be(2);
     }
 
     // Without pongs after the disconnect the account key expires within the ping interval + 1 s. A logout save
@@ -525,6 +543,9 @@ public sealed class TokenSessionTests : IAsyncLifetime
         spy.GetAsync<Token>(Arg.Any<string>()).Returns(c => real.GetAsync<Token>(c.Arg<string>()));
         spy.GetAsync<uint>(Arg.Any<string>()).Returns(c => real.GetAsync<uint>(c.Arg<string>()));
         spy.GetAsync<string>(Arg.Any<string>()).Returns(c => real.GetAsync<string>(c.Arg<string>()));
+        spy.GetAsync<int>(Arg.Any<string>()).Returns(c => real.GetAsync<int>(c.Arg<string>()));
+        spy.IncrAsync(Arg.Any<string>(), Arg.Any<TimeSpan>())
+            .Returns(c => real.IncrAsync(c.ArgAt<string>(0), c.ArgAt<TimeSpan>(1)));
         spy.KeysAsync(Arg.Any<string>()).Returns(c => real.KeysAsync(c.Arg<string>()));
         spy.SetAsync(Arg.Any<string>(), Arg.Any<object>())
             .Returns(c => real.SetAsync(c.ArgAt<string>(0), c.ArgAt<object>(1)));
@@ -556,7 +577,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         EventSystem events)
         : GameConnection(server, client, logger, world, packetReader, cacheManager, events, DefaultHosting())
     {
-        private static IOptionsMonitor<HostingOptions> DefaultHosting()
+        internal static IOptionsMonitor<HostingOptions> DefaultHosting()
         {
             var hosting = Substitute.For<IOptionsMonitor<HostingOptions>>();
             hosting.Get(Arg.Any<string?>()).Returns(new HostingOptions());

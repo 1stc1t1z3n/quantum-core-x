@@ -25,6 +25,8 @@ public class GameOptions
 
     public BattleOptions Battle { get; set; } = new BattleOptions();
 
+    public ChatOptions Chat { get; set; } = new ChatOptions();
+
     /// <summary>
     /// Seconds between the snapshots of an online player (position, gold, level...) put in the write-behind
     /// queue (ADR-003). A crash loses at most this much of the player row; gold changes are saved at once.
@@ -75,6 +77,30 @@ public class BattleOptions
     /// fastest combo step × 100 / (3 × this + the attack speed). Higher is looser.
     /// </summary>
     public int SpeedHackLimitBonus { get; set; } = 80;
+}
+
+/// <summary>S2-10: the chat flood limits of each player</summary>
+public class ChatOptions
+{
+    /// <summary>
+    /// Chat lines, shouts, whispers and commands a player may send in <see cref="WindowSeconds"/>; the rest is
+    /// dropped without closing the connection. The original counts 10 lines in 5 s (not the commands, nor the
+    /// whispers) and disconnects at the 10th. 0: no limit
+    /// </summary>
+    public int MessagesPerWindow { get; set; } = 10;
+
+    /// <summary>The window of <see cref="MessagesPerWindow"/>, in seconds</summary>
+    public int WindowSeconds { get; set; } = 1;
+
+    /// <summary>Seconds between two shouts of a player, the original's 15; one sooner is dropped, as there. 0: none</summary>
+    public int ShoutCooldownSeconds { get; set; } = 15;
+
+    /// <summary>
+    /// Dropped lines on the movement's abuse counter (S2-04): each is worth 1/this of what closes the connection,
+    /// and the counter loses a correction's worth every 10 s. A flood that goes on (a bot) closes it; a few seconds
+    /// of one, a player holding Enter, does not.
+    /// </summary>
+    public int DroppedMessagesToKick { get; set; } = 100;
 }
 
 public class GuildOptions
