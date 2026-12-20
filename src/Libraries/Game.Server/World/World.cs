@@ -28,7 +28,7 @@ public class World : IWorld
     // lock and the VID is an Interlocked counter; S1-60 moves the handlers into the tick and the lock can go
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _playersLock = new();
-    private readonly List<IPlayerEntity> _drained = new(); // tick only: the players whose queue this tick runs
+    private readonly SimulationThread? _simulation;
     private ILogger? _moveLogger;
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
@@ -55,6 +55,7 @@ public class World : IWorld
         _spawnGroupProvider = spawnGroupProvider;
         _serviceProvider = serviceProvider;
         _random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
+        _simulation = serviceProvider.GetService<SimulationThread>();
         _shopProvider = shopProvider;
         _vid = 0;
     }
@@ -206,24 +207,23 @@ public class World : IWorld
     }
 
     /// <summary>
-    /// S1-60 (ADR-001 step 1): first in the tick, the moves and placements the connections queued. The players are
-    /// copied out of the lock first: EnterGame and logout still take it on the connection threads.
+    /// S1-60 (ADR-001 step 1): first in the tick, the moves and placements the connections queued. Only the players
+    /// with something queued are visited; one queued again meanwhile waits for the next tick, so a flood cannot hold
+    /// the tick.
     /// </summary>
     private void DrainPlayerInboxes()
     {
-        lock (_playersLock)
-        {
-            foreach (var player in _players.Values) _drained.Add(player);
-        }
+        if (_simulation is null) return;
 
-        _moveLogger ??= _serviceProvider.GetService<ILogger<CharacterMoveHandler>>() ??
-                        (ILogger)NullLogger.Instance;
-        foreach (var player in _drained)
+        var pending = _simulation.Pending;
+#pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
+        for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
+#pragma warning restore CA2000
         {
-            if (player is PlayerEntity entity) entity.DrainInbox(_moveLogger);
+            _moveLogger ??= _serviceProvider.GetService<ILogger<CharacterMoveHandler>>() ??
+                            (ILogger)NullLogger.Instance;
+            player.DrainInbox(_moveLogger);
         }
-
-        _drained.Clear();
     }
 
     public IMap? GetMapAt(uint x, uint y)

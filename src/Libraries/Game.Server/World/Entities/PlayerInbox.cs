@@ -28,6 +28,7 @@ internal sealed class PlayerInbox
     private int _head; // next to read: the tick's
     private int _tail; // next to write: the producer's
     private int _waiting;
+    private int _scheduled; // in SimulationThread.Pending
 
     /// <param name="Move">A move packet, or null for a placement at X, Y (a same-map <c>Move</c>)</param>
     internal readonly record struct Item(CharacterMove? Move, int X, int Y);
@@ -61,6 +62,15 @@ internal sealed class PlayerInbox
         Volatile.Write(ref _head, head + 1);
         return true;
     }
+
+    /// <summary>Producer, after an enqueue: true if the player must go into the tick's list (it was not there)</summary>
+    public bool TrySchedule() => Interlocked.CompareExchange(ref _scheduled, 1, 0) == 0;
+
+    /// <summary>
+    /// Tick only, before it empties the ring. A full fence: either the tick then sees an item enqueued meanwhile,
+    /// or its producer sees 0 and schedules the player again.
+    /// </summary>
+    public void Unschedule() => Interlocked.Exchange(ref _scheduled, 0);
 
     /// <summary>Tick only, after the ring was emptied: wakes the read loop if it waits</summary>
     public void SignalEmptied()

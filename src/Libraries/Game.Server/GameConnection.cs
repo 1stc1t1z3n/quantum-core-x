@@ -182,7 +182,7 @@ public class GameConnection : Connection, IGameConnection
         {
             if (packet is CharacterMove move && Phase == EPhase.GAME)
             {
-                if (!player.Inbox.TryEnqueue(new PlayerInbox.Item(move, 0, 0)))
+                if (!player.QueueForTheTick(new PlayerInbox.Item(move, 0, 0)))
                 {
                     _log.LogWarning("Closing the connection of {Name}: {Capacity} moves waiting for the tick",
                         player.Name, PlayerInbox.Capacity);

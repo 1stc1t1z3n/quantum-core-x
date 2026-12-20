@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using QuantumCore.Game.World.Entities;
 namespace QuantumCore.Game;
 
 /// <summary>
@@ -7,6 +9,12 @@ namespace QuantumCore.Game;
 internal sealed class SimulationThread
 {
     private int _id;
+
+    /// <summary>
+    /// The players with something in their <see cref="PlayerInbox"/>, once each (S1-60): the tick visits only these.
+    /// A queue that stays small reuses its segment, so it does not allocate once warm.
+    /// </summary>
+    public ConcurrentQueue<PlayerEntity> Pending { get; } = new();
 
     /// <summary>The tick is running: the work that belongs to it is queued for it</summary>
     public bool IsRunning => Volatile.Read(ref _id) != 0;

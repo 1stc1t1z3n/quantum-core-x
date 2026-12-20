@@ -674,7 +674,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // and the tick shows the character again there (the caller already showed it where it was)
         if (QueuesForTheTick && !_simulation!.IsCurrent)
         {
-            if (!Inbox.TryEnqueue(new PlayerInbox.Item(null, x, y)))
+            if (!QueueForTheTick(new PlayerInbox.Item(null, x, y)))
             {
                 _logger.LogWarning("Placement of {Name} at ({X}, {Y}) dropped: its queue for the tick is full", Name,
                     x, y);
@@ -684,6 +684,30 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         Place(x, y);
+    }
+
+    /// <summary>The player's connection only (one producer): false if its queue is full</summary>
+    internal bool QueueForTheTick(in PlayerInbox.Item item)
+    {
+        if (!Inbox.TryEnqueue(item)) return false;
+        if (Inbox.TrySchedule()) _simulation!.Pending.Enqueue(this);
+        return true;
+    }
+
+    /// <summary>
+    /// Closes the connection, but not on the tick: Close runs the start of OnCloseAsync (ping, Redis, despawn) on
+    /// the calling thread (rule 2)
+    /// </summary>
+    internal void CloseConnection()
+    {
+        if (_simulation?.IsCurrent == true)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static c => c.Close(), Connection, preferLocal: false);
+        }
+        else
+        {
+            Connection.Close();
+        }
     }
 
     private void Place(int x, int y)
@@ -702,8 +726,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal void DrainInbox(ILogger moveLogger)
     {
+        Inbox.Unschedule();
         while (Inbox.TryDequeue(out var item))
         {
+            if (_isDisposed) continue; // logged out meanwhile: nothing left to move
+
             try
             {
                 if (item.Move is { } move)
@@ -761,7 +788,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             default:
                 _logger.LogWarning("Closing the connection of {Name}: movement refused too often ({Violation})", Name,
                     _movement.LastViolation);
-                Connection.Close();
+                CloseConnection();
                 return false;
         }
     }

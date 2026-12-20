@@ -30,11 +30,21 @@ public class MovementRaceTests
         var last = 0;
         var lost = 0;
         var outOfOrder = 0;
+        var pending = new System.Collections.Concurrent.ConcurrentQueue<PlayerInbox>(); // SimulationThread.Pending
+        var stop = DateTime.UtcNow.AddSeconds(30);
         var tick = new Thread(() =>
         {
-            // the tick: runs the queue, then the entity; no animation data, so a move ends on the same tick
-            while (Volatile.Read(ref last) < MOVES && lost == 0 && outOfOrder == 0)
+            // the tick: visits only a scheduled queue, then the entity; no animation data, so a move ends at once.
+            // A schedule lost between the producer and the tick leaves moves queued forever: the deadline ends it
+            while (Volatile.Read(ref last) < MOVES && lost == 0 && outOfOrder == 0 && DateTime.UtcNow < stop)
             {
+                if (!pending.TryDequeue(out _))
+                {
+                    walker.Update(ctx);
+                    continue;
+                }
+
+                inbox.Unschedule();
                 while (inbox.TryDequeue(out var item))
                 {
                     if (item.X != last + 1) outOfOrder = item.X;
@@ -54,10 +64,11 @@ public class MovementRaceTests
         for (var x = 1; x <= MOVES && tick.IsAlive; x++)
         {
             while (!inbox.TryEnqueue(new PlayerInbox.Item(null, x, 0)) && tick.IsAlive) Thread.SpinWait(10);
+            if (inbox.TrySchedule()) pending.Enqueue(inbox);
             if (x % 1000 == 0) (await inbox.WaitUntilEmptyAsync()).Should().BeTrue("the tick runs the queue");
         }
 
-        tick.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        tick.Join(TimeSpan.FromSeconds(35)).Should().BeTrue();
         outOfOrder.Should().Be(0, "the tick runs a connection's moves in the order they came");
         lost.Should().Be(0, "every move reaches its target");
         last.Should().Be(MOVES);

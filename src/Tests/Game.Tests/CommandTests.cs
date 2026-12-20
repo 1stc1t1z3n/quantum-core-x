@@ -39,6 +39,8 @@ using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Networking;
 using QuantumCore.Game;
+using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore.Game.PacketHandlers.Game;
 
 // cannot cast MockedGameConnection to IGameConnection ???
 #pragma warning disable CS8602
@@ -58,8 +60,12 @@ internal sealed class MockedGameConnection : IGameConnection
     public uint SessionKey { get; set; }
     public bool WarpPending { get; set; }
 
+    /// <summary>The thread Close ran on</summary>
+    public TaskCompletionSource<int> Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public void Close(bool expected = true)
     {
+        Closed.TrySetResult(Environment.CurrentManagedThreadId);
     }
 
     public void Send<T>(T packet) where T : IPacketSerializable
@@ -515,6 +521,31 @@ public class CommandTests : IAsyncLifetime
         {
             simulation.Exit();
         }
+    }
+
+    [Fact]
+    public async Task AMoveRefusedOnTheTick_ClosesTheConnectionOffTheTickAsync()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // spawn entities
+        var simulation = _services.GetRequiredService<SimulationThread>();
+        var tickThread = Environment.CurrentManagedThreadId;
+        simulation.Enter(); // this thread runs the tick
+        try
+        {
+            // S1-60: Close runs the start of OnCloseAsync (Redis, despawn) where it is called: never the tick
+            CharacterMoveHandler.Apply(_connection, new CharacterMove { MovementType = (CharacterMovementType)5 },
+                NullLogger.Instance);
+        }
+        finally
+        {
+            simulation.Exit();
+        }
+
+        var closedOn = await ((MockedGameConnection)_connection).Closed.Task.WaitAsync(TimeSpan.FromSeconds(5),
+            TestContext.Current.CancellationToken);
+        closedOn.Should().NotBe(tickThread);
     }
 
     [Fact]

@@ -40,14 +40,14 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
             !ctx.Packet.MovementType.HasAnyFlags(CharacterMovementType.SKILL_FLAG))
         {
             logger.LogError("Received unknown movement type ({MovementType})", ctx.Packet.MovementType);
-            ctx.Connection.Close();
+            Close(ctx.Connection);
             return;
         }
 
         if (ctx.Connection.Player is null)
         {
             logger.LogCritical("Cannot move player that does not exist. This is a programmatic failure");
-            ctx.Connection.Close();
+            Close(ctx.Connection);
             return;
         }
 
@@ -84,7 +84,7 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
                 if (!ctx.Connection.Player.IsUsableSkillMotion(motion))
                 {
                     logger.LogError("Player is not allowed to use skill motion {SkillMotion}", motion);
-                    ctx.Connection.Close();
+                    Close(ctx.Connection);
                     return;
                 }
 
@@ -118,5 +118,11 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
                 player.Connection.Send(movement);
             }
         }
+    }
+    /// <summary>Off the tick when this runs on it (see <see cref="PlayerEntity.CloseConnection"/>)</summary>
+    private static void Close(IGameConnection connection)
+    {
+        if (connection.Player is PlayerEntity player) player.CloseConnection();
+        else connection.Close();
     }
 }
