@@ -330,6 +330,20 @@ public class Inventory : IInventory
         return false;
     }
 
+    /// <summary>Puts an item back at its own position, in memory only: the database already has it there</summary>
+    internal bool PutBack(ItemInstance item)
+    {
+        var pageSize = _width * _height;
+        var page = item.Position / pageSize;
+        if (page >= _pages.Length || !_pages[page].Place(item, item.Position - page * pageSize))
+        {
+            return false;
+        }
+
+        _items.Add(item);
+        return true;
+    }
+
     private bool IsStoredAt(ItemInstance item, uint position) =>
         item.PlayerId == Owner && item.Window == Window && item.Position == position;
 

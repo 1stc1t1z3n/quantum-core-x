@@ -108,6 +108,16 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         }
     }
 
+    // Not async: clearing the unit has to reach the caller (an async method would restore its AsyncLocal)
+    private Task EndUnitCommittedAsync()
+    {
+        var ops = _unit.Value;
+        _unit.Value = null;
+        return ops is { Count: > 0 }
+            ? EnqueueCommittedAsync(new Op(default, null, null, ops.ToArray(), null))
+            : Task.CompletedTask;
+    }
+
     /// <summary>Inserts or updates the item row (by <see cref="ItemInstance.Id"/>, given one if empty)</summary>
     public void SaveItem(ItemInstance item)
     {
@@ -187,10 +197,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         }
 
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Interlocked.Increment(ref _pending);
+        Interlocked.Add(ref _pending, Count(op));
         if (!_channel.Writer.TryWrite(op with { Done = done }))
         {
-            Interlocked.Decrement(ref _pending);
+            Interlocked.Add(ref _pending, -Count(op));
             throw new InvalidOperationException("Write-behind already stopped");
         }
 
@@ -694,6 +704,12 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         private readonly WriteBehindQueue? _queue;
 
         internal UnitScope(WriteBehindQueue queue) => _queue = queue;
+
+        /// <summary>
+        /// Ends the unit now and completes when all of it is committed; throws <see cref="DeadLetterException"/>
+        /// if it was refused (then none of it is written). Inside another unit it only joins that one.
+        /// </summary>
+        public Task CommitAsync() => _queue?.EndUnitCommittedAsync() ?? Task.CompletedTask;
 
         public void Dispose() => _queue?.EndUnit();
     }

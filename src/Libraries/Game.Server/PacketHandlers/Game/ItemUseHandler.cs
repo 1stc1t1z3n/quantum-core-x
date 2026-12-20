@@ -8,6 +8,8 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -51,8 +53,20 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 
         if (ctx.Packet.Window == WindowType.INVENTORY && ctx.Packet.Position >= player.Inventory.Size)
         {
+            var equippedAt = item.Position;
             player.RemoveItem(item);
-            if (await player.Inventory.PlaceItemAsync(item))
+            bool placed;
+            try
+            {
+                placed = await player.Inventory.PlaceItemAsync(item);
+            }
+            catch (DeadLetterException) when (player is PlayerEntity p)
+            {
+                p.UndoMoves((item, equippedAt, equippedAt)); // refused: back on, as the database has it
+                throw;
+            }
+
+            if (placed)
             {
                 player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
                 player.SendItem(item);
@@ -74,6 +88,11 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 
                 if (item2 is not null)
                 {
+                    // Both writes in one unit: the database never has the two items in one slot, and a refusal
+                    // puts both back where they were
+                    var (from, from2) = (item.Position, item2.Position);
+                    var entity = player as PlayerEntity;
+                    using var unit = entity?.BeginWriteUnit() ?? default;
                     player.RemoveItem(item);
                     player.RemoveItem(item2);
 
@@ -103,6 +122,16 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                         await player.SetItemAsync(item, ctx.Packet.Window, ctx.Packet.Position);
                         await player.SetItemAsync(item2, ctx.Packet.Window, (ushort)wearSlot);
                         player.SendChatInfo("Cannot swap item if the inventory is full");
+                    }
+
+                    try
+                    {
+                        await unit.CommitAsync();
+                    }
+                    catch (DeadLetterException) when (entity is not null)
+                    {
+                        entity.UndoMoves((item, from, item.Position), (item2, from2, item2.Position));
+                        throw;
                     }
                 }
                 else
