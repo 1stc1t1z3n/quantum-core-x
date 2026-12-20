@@ -120,6 +120,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         [EPoint.RESIST_ICE]               = EApplyType.RESIST_ICE,
         [EPoint.RESIST_EARTH]             = EApplyType.RESIST_EARTH,
         [EPoint.RESIST_DARK]              = EApplyType.RESIST_DARK,
+        [EPoint.GOLD_DOUBLE_BONUS]        = EApplyType.GOLD_DOUBLE_BONUS,
         [EPoint.ITEM_DROP_BONUS]          = EApplyType.ITEM_DROP_BONUS,
         [EPoint.MAGIC_ATTACK_BONUS]       = EApplyType.MAGIC_ATTACK_BONUS_PER,
         [EPoint.SKILL_DAMAGE_BONUS]       = EApplyType.SKILL_DAMAGE_BONUS,
@@ -1331,6 +1332,28 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// Takes <paramref name="count"/> (less than the stack) from a stack: the database first, so a refused write
+    /// throws with the stack as it was; the cache follows the stored row.
+    /// </summary>
+    internal async Task TakeFromStackAsync(ItemInstance item, byte count)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        item.Count -= count;
+        try
+        {
+            await _itemRepository.SaveItemToDatabaseAsync(item);
+        }
+        catch
+        {
+            item.Count += count; // nothing was written: the stack stays as it was
+            throw;
+        }
+
+        this.SendItem(item);
+        await item.CacheAsync(_cacheManager);
+    }
+
     public async Task PickupAsync(IGroundItem groundItem)
     {
         ArgumentNullException.ThrowIfNull(groundItem);
@@ -1486,13 +1509,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         await PersistAsync();
     }
 
-    public int GetMobItemRate()
-    {
-        // todo: implement server rates, and premium server rates
-        if (GetPremiumRemainSeconds(EPremiumType.ITEM) > 0)
-            return 100;
-        return 100_000_000;
-    }
+    /// <summary>
+    /// Item drop rate in percent (the original's mob_item_rate, base 100). Premium doubles the drop chance in
+    /// <see cref="QuantumCore.Game.Services.DropProvider.CalculateDropPercentages"/>, not here: the original's
+    /// premium rate is also 100 by default.
+    /// </summary>
+    public int GetMobItemRate() => 100; // todo: configurable server rate (BAL-01)
 
     public int GetPremiumRemainSeconds(EPremiumType type)
     {

@@ -210,11 +210,8 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         ArgumentNullException.ThrowIfNull(monster);
         ArgumentNullException.ThrowIfNull(player);
 
-        var levelDropDelta = (int)(monster.GetPoint(EPoint.LEVEL) + 15 - player.GetPoint(EPoint.LEVEL));
-
-        var deltaPercentage = monster is { IsStone: false, Rank: >= EMonsterLevel.BOSS }
-            ? (int)_options.Delta.Boss[MathUtils.MinMax(0, levelDropDelta, _options.Delta.Boss.Count - 1)]
-            : (int)_options.Delta.Normal[MathUtils.MinMax(0, levelDropDelta, _options.Delta.Normal.Count - 1)];
+        // long: the rate, the bonuses and the premium multiply it, and a configured rate can be large
+        long deltaPercentage = LevelDeltaPercent(player, monster, monster is { IsStone: false, Rank: >= EMonsterLevel.BOSS });
 
         if (1 == CoreRandom.GenerateInt32(1, 50001))
             deltaPercentage += 1000;
@@ -228,7 +225,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
 
         if (player.GetPoint(EPoint.MALL_ITEM_BONUS) > 0)
         {
-            deltaPercentage += (int)(deltaPercentage * player.GetPoint(EPoint.MALL_ITEM_BONUS) / 100);
+            deltaPercentage += deltaPercentage * player.GetPoint(EPoint.MALL_ITEM_BONUS) / 100;
         }
 
         const int UNIQUE_GROUP_DOUBLE_ITEM = 10002; // todo: magic numbers
@@ -266,8 +263,136 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         var dropRange = 4_000_000;
         dropRange = dropRange * 100 / (100 + empireBonusDrop + bonus + itemDropBonus);
 
-        return (deltaPercentage, dropRange);
+        return ((int)Math.Clamp(deltaPercentage, 0, int.MaxValue), dropRange);
     }
+
+    /// <summary>
+    /// The original's PERCENT_LVDELTA (or PERCENT_LVDELTA_BOSS): the table entry for
+    /// <c>monster level + 15 - player level</c>, clamped to the table
+    /// </summary>
+    private uint LevelDeltaPercent(IPlayerEntity player, MonsterEntity monster, bool boss)
+    {
+        var table = boss ? _options.Delta.BossOrOriginal : _options.Delta.NormalOrOriginal;
+        var index = (int)monster.GetPoint(EPoint.LEVEL) + 15 - (int)player.GetPoint(EPoint.LEVEL);
+        return table[Math.Clamp(index, 0, table.Count - 1)];
+    }
+
+    #region Gold
+
+    /// <summary>The original's MobRankStats: gold drop percentage by rank (pawn to king)</summary>
+    private static readonly int[] GoldPercentByRank = [20, 20, 25, 30, 50, 100];
+
+    private const uint GOLD_VNUM = 1;
+    private const uint UNIQUE_GROUP_LUCKY_GOLD = 10024; // todo: magic numbers, like UNIQUE_GROUP_DOUBLE_ITEM
+
+    /// <summary>
+    /// Chance (1-100) that a kill drops gold, like the original's RewardGold: the rank's percentage, the mall
+    /// gold bonus, doubled by premium gold or the lucky gold ring, at most 100, then the level-difference table.
+    /// No empire privilege (PRIV_GOLD_DROP) and no server rate here yet: both are 100% in the original's default.
+    /// </summary>
+    internal int GoldDropPercent(IPlayerEntity player, MonsterEntity monster)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(monster);
+
+        long percent = GoldPercentByRank[Math.Clamp((int)monster.Rank, 0, GoldPercentByRank.Length - 1)];
+        percent += percent * player.GetPoint(EPoint.MALL_GOLD_BONUS) / 100;
+        if (player.GetPremiumRemainSeconds(EPremiumType.GOLD) > 0 ||
+            player.HasUniqueGroupItemEquipped(UNIQUE_GROUP_LUCKY_GOLD))
+        {
+            percent += percent;
+        }
+
+        percent = Math.Min(percent, 100);
+        return (int)(percent * LevelDeltaPercent(player, monster, monster.Rank >= EMonsterLevel.BOSS) / 100);
+    }
+
+    public ImmutableArray<GoldDrop> CalculateGoldDrops(IPlayerEntity player, MonsterEntity monster)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(monster);
+
+        var mob = monster.Proto;
+        if (mob.MaxGold == 0 || !CoreRandom.PercentageCheck(GoldDropPercent(player, monster)))
+        {
+            return [];
+        }
+
+        var goldProto = _itemManager.GetItem(GOLD_VNUM);
+        if (goldProto is null)
+        {
+            _logger.LogWarning("Could not find item proto for gold ({ItemProtoId})", GOLD_VNUM);
+            return [];
+        }
+
+        long multiplier = 1;
+        if (Roll(1, 50_000) == 1)
+            multiplier *= 10;
+        else if (Roll(1, 10_000) == 1)
+            multiplier *= 5;
+
+        var doubleChance = player.GetPoint(EPoint.GOLD_DOUBLE_BONUS);
+        if (doubleChance > 0 && Roll(1, 100) <= doubleChance)
+            multiplier *= 2;
+
+        var drops = new List<GoldDrop>();
+
+        void Add(long amount, int offsetX, int offsetY)
+        {
+            if (amount > 0)
+            {
+                drops.Add(new GoldDrop(_itemManager.CreateItem(goldProto), (uint)Math.Min(amount, uint.MaxValue),
+                    offsetX, offsetY));
+            }
+        }
+
+        if (monster is { IsStone: false, Rank: >= EMonsterLevel.BOSS })
+        {
+            // a boss bursts into 25-35 piles around it, 10 times the gold 1 in 100
+            if (Roll(1, 100) == 1)
+                multiplier *= 10;
+
+            var split = Roll(25, 35);
+            for (var i = 0; i < split; i++)
+            {
+                Add(RollGold(mob) / split * multiplier, (Roll(-14, 14) + Roll(-14, 14)) * 23,
+                    (Roll(-14, 14) + Roll(-14, 14)) * 23);
+            }
+        }
+        else if (Roll(1, 100) == 1)
+        {
+            // 1 in 100: 10 piles, each a whole roll
+            for (var i = 0; i < 10; i++)
+            {
+                Add(RollGold(mob) * multiplier, Roll(-7, 7) * 20, Roll(-7, 7) * 20);
+            }
+        }
+        else
+        {
+            // one roll in 1-3 piles (the original's boss split to 3-10 only applies below 3 gold, where it falls
+            // back to one pile)
+            var amount = RollGold(mob) * multiplier;
+            var split = amount >= 3 ? Roll(1, 3) : 1;
+            for (var i = 0; i < split; i++)
+            {
+                Add(amount / split, Roll(-7, 7) * 20, Roll(-7, 7) * 20);
+            }
+        }
+
+        return [.. drops];
+    }
+
+    /// <summary>The original's number(min, max), both included</summary>
+    private static int Roll(int min, int max) => CoreRandom.GenerateInt32(min, max + 1);
+
+    private static long RollGold(MonsterData mob)
+    {
+        var min = Math.Min(mob.MinGold, mob.MaxGold);
+        var max = Math.Min(Math.Max(mob.MinGold, mob.MaxGold), uint.MaxValue - 1);
+        return CoreRandom.GenerateUInt32(min, max + 1);
+    }
+
+    #endregion
 
     #region Drop Calculations
 

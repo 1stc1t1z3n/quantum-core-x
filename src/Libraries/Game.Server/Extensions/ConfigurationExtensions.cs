@@ -80,74 +80,7 @@ public static class ConfigurationExtensions
             {"job:3:SpPerLevelMax", "22"},
         });
 
-        // Item drops delta values
-        config.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            {"game:drops:delta:boss:0", "1"}, // -15  0
-            {"game:drops:delta:boss:1", "3"}, // -14  1
-            {"game:drops:delta:boss:2", "5"}, // -13  2
-            {"game:drops:delta:boss:3", "7"}, // -12  3
-            {"game:drops:delta:boss:4", "15"}, // -11  4
-            {"game:drops:delta:boss:5", "30"}, // -10  5
-            {"game:drops:delta:boss:6", "60"}, // -9   6
-            {"game:drops:delta:boss:7", "90"}, // -8   7
-            {"game:drops:delta:boss:8", "91"}, // -7   8
-            {"game:drops:delta:boss:9", "92"}, // -6   9
-            {"game:drops:delta:boss:10", "93"}, // -5   10
-            {"game:drops:delta:boss:11", "94"}, // -4   11
-            {"game:drops:delta:boss:12", "95"}, // -3   12
-            {"game:drops:delta:boss:13", "97"}, // -2   13
-            {"game:drops:delta:boss:14", "99"}, // -1   14
-            {"game:drops:delta:boss:15", "100"}, // 0    15
-            {"game:drops:delta:boss:16", "105"}, // 1    16
-            {"game:drops:delta:boss:17", "110"}, // 2    17
-            {"game:drops:delta:boss:18", "115"}, // 3    18
-            {"game:drops:delta:boss:19", "120"}, // 4    19
-            {"game:drops:delta:boss:20", "125"}, // 5    20
-            {"game:drops:delta:boss:21", "130"}, // 6    21
-            {"game:drops:delta:boss:22", "135"}, // 7    22
-            {"game:drops:delta:boss:23", "140"}, // 8    23
-            {"game:drops:delta:boss:24", "145"}, // 9    24
-            {"game:drops:delta:boss:25", "150"}, // 10   25
-            {"game:drops:delta:boss:26", "155"}, // 11   26
-            {"game:drops:delta:boss:27", "160"}, // 12   27
-            {"game:drops:delta:boss:28", "165"}, // 13   28
-            {"game:drops:delta:boss:29", "170"}, // 14   29
-            {"game:drops:delta:boss:30", "180"}, // 15   30
-
-            {"game:drops:delta:normal:0", "1"}, // -15  0
-            {"game:drops:delta:normal:1", "5"}, // -14  1
-            {"game:drops:delta:normal:2", "10"}, // -13  2
-            {"game:drops:delta:normal:3", "20"}, // -12  3
-            {"game:drops:delta:normal:4", "30"}, // -11  4
-            {"game:drops:delta:normal:5", "50"}, // -10  5
-            {"game:drops:delta:normal:6", "70"}, // -9   6
-            {"game:drops:delta:normal:7", "80"}, // -8   7
-            {"game:drops:delta:normal:8", "85"}, // -7   8
-            {"game:drops:delta:normal:9", "90"}, // -6   9
-            {"game:drops:delta:normal:10", "92"}, // -5   10
-            {"game:drops:delta:normal:11", "94"}, // -4   11
-            {"game:drops:delta:normal:12", "96"}, // -3   12
-            {"game:drops:delta:normal:13", "98"}, // -2   13
-            {"game:drops:delta:normal:14", "100"}, // -1   14
-            {"game:drops:delta:normal:15", "100"}, // 0    15
-            {"game:drops:delta:normal:16", "105"}, // 1    16
-            {"game:drops:delta:normal:17", "110"}, // 2    17
-            {"game:drops:delta:normal:18", "115"}, // 3    18
-            {"game:drops:delta:normal:19", "120"}, // 4    19
-            {"game:drops:delta:normal:20", "125"}, // 5    20
-            {"game:drops:delta:normal:21", "130"}, // 6    21
-            {"game:drops:delta:normal:22", "135"}, // 7    22
-            {"game:drops:delta:normal:23", "140"}, // 8    23
-            {"game:drops:delta:normal:24", "145"}, // 9    24
-            {"game:drops:delta:normal:25", "150"}, // 10   25
-            {"game:drops:delta:normal:26", "155"}, // 11   26
-            {"game:drops:delta:normal:27", "160"}, // 12   27
-            {"game:drops:delta:normal:28", "165"}, // 13   28
-            {"game:drops:delta:normal:29", "170"}, // 14   29
-            {"game:drops:delta:normal:30", "180"}, // 15   30
-        });
-
+        // Item drop deltas: the original tables are the defaults of DeltaChances (GameOptions)
 
         config.AddInMemoryCollection(new Dictionary<string, string?>()
         {

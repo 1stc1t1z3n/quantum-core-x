@@ -289,6 +289,13 @@ public class MonsterEntity : Entity
             // Like the original: the killer owns item drops for a while; monster gold has no owner.
             _map.AddGroundItem(drop, PositionX, PositionY, 1, drop.ItemId == 1 ? null : LastAttacker.Name);
         }
+
+        // Gold (the original's RewardGold): piles around the monster without an owner, like the original
+        var gold = _dropProvider.CalculateGoldDrops(LastAttacker, this);
+        foreach (var pile in gold.IsDefault ? [] : gold)
+        {
+            _map.AddGroundItem(pile.Item, PositionX + pile.OffsetX, PositionY + pile.OffsetY, pile.Amount);
+        }
     }
 
     protected override void OnNewNearbyEntity(IEntity entity)

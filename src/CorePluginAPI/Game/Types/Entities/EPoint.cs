@@ -62,6 +62,7 @@ public enum EPoint
     RESIST_ELECTRIC = 76,
     RESIST_MAGIC = 77,
     RESIST_WIND = 78,
+    GOLD_DOUBLE_BONUS = 84,
     ITEM_DROP_BONUS = 85,
 
     ATTACK_BONUS = 93,

@@ -406,6 +406,67 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
     }
 
+    // Economy review (#73): the NPC pays per unit sold, a fifth of shop_buy_price less 3% tax, like the original
+    // (it paid shop_buy_price once for the whole stack). 10 x 100 = 1000, / 5 = 200, - 3% = 194.
+    [Fact]
+    public async Task ShopSellStack_PaysPerUnitLikeTheOriginal()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
+        var item = await GiveStackAsync(10);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+
+        await shop.SellAsync(_player, (byte)item.Position, 10);
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(1194);
+        (await RowsAsync()).Should().BeEmpty();
+        (await DbGoldAsync()).Should().Be(1194);
+    }
+
+    // The client sends the dragged count, which can be part of a stack: only that part is sold and paid.
+    [Fact]
+    public async Task ShopSellPartOfAStack_SellsAndPaysOnlyThatPart()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
+        var item = await GiveStackAsync(10);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+
+        await shop.SellAsync(_player, (byte)item.Position, 4);
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(1000 + 78); // 400 / 5 = 80, - 3% = 78
+        item.Count.Should().Be(6);
+        _player.Inventory.GetItem((ushort)item.Position).Should().BeSameAs(item);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(6);
+        (await DbGoldAsync()).Should().Be(1078);
+    }
+
+    // Rule 3: a sale that would take the player to the original's GOLD_MAX (2,000,000,000) is refused.
+    [Fact]
+    public async Task ShopSell_AtTheGoldLimit_IsRefused()
+    {
+        _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
+        var item = await GiveStackAsync(10);
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1_999_999_900);
+
+        await shop.SellAsync(_player, (byte)item.Position, 10);
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(1_999_999_900);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(10);
+    }
+
+    [Theory]
+    [InlineData(100u, 0u, 1, 20)] // 100 / 5, the tax rounds to 0
+    [InlineData(100u, 0u, 200, 3880)] // 20000 / 5 = 4000, - 120
+    [InlineData(10u, 1u << 3, 200, 4)] // COUNT_PER_1GOLD: 200 / 10 = 20, / 5 = 4
+    [InlineData(0u, 1u << 3, 200, 39)] // COUNT_PER_1GOLD without a price: 1 gold each, 200 / 5 = 40, - 1
+    [InlineData(uint.MaxValue, 0u, 200, 166_644_731_046L)] // no overflow (refused later by the gold limit)
+    public void SellPrice_LikeTheOriginal(uint price, uint flags, byte count, long paid)
+    {
+        Shop.SellPrice(new ItemData { SellPrice = price, Flags = flags }, count).Should().Be(paid);
+    }
+
     // S1-42: a database that fails in the middle of a sale or a purchase leaves item and gold as they were.
     private const string FAIL_DELETE =
         "CREATE TRIGGER fail_items BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";

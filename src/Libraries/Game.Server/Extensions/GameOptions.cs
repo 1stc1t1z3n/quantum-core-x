@@ -69,10 +69,40 @@ public class DropOptions
     public IReadOnlyList<uint> SpiritStones { get; set; } = new List<uint>();
 }
 
+/// <summary>
+/// Drop percentage by level difference, index <c>monster level + 15 - player level</c> clamped to 0..30
+/// (the original's PERCENT_LVDELTA). Empty means the original's tables; a configured table has 31 entries.
+/// </summary>
 public class DeltaChances
 {
+    /// <summary>Entries of a table: level differences from -15 to +15 (the original's MAX_EXP_DELTA_OF_LEV)</summary>
+    public const int Size = 31;
+
+    /// <summary>The original's aiPercentByDeltaLevForBoss_euckr</summary>
+    public static readonly IReadOnlyList<uint> OriginalBoss =
+    [
+        1, 3, 5, 7, 15, 30, 60, 90, 91, 92, 93, 94, 95, 97, 99, // -15 .. -1
+        100, // 0
+        105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 165, 170, 180, // +1 .. +15
+    ];
+
+    /// <summary>The original's aiPercentByDeltaLev_euckr</summary>
+    public static readonly IReadOnlyList<uint> OriginalNormal =
+    [
+        1, 5, 10, 20, 30, 50, 70, 80, 85, 90, 92, 94, 96, 98, 100, // -15 .. -1
+        100, // 0
+        105, 110, 115, 120, 125, 130, 135, 140, 145, 150, 155, 160, 165, 170, 180, // +1 .. +15
+    ];
+
+    // Empty by default: a list set here would be appended to by the configuration binder instead of replaced
     public IReadOnlyList<uint> Boss { get; set; } = [];
     public IReadOnlyList<uint> Normal { get; set; } = [];
+
+    public IReadOnlyList<uint> BossOrOriginal => Boss.Count > 0 ? Boss : OriginalBoss;
+    public IReadOnlyList<uint> NormalOrOriginal => Normal.Count > 0 ? Normal : OriginalNormal;
+
+    /// <summary>Startup check: a configured table must have one entry per level difference</summary>
+    public bool IsValid => Boss.Count is 0 or Size && Normal.Count is 0 or Size;
 }
 
 public class SkillsOptions

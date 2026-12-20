@@ -13,6 +13,7 @@ public interface IShop
     void AddItem(uint itemId, byte count, uint price);
     void Open(IPlayerEntity player, uint npcVid);
     Task BuyAsync(IPlayerEntity player, byte position, byte count);
-    Task SellAsync(IPlayerEntity player, byte position);
+    /// <summary>Sells <paramref name="count"/> of the stack at the position (0 or more than the stack: all of it)</summary>
+    Task SellAsync(IPlayerEntity player, byte position, byte count = 0);
     void Close(IPlayerEntity player, bool sendClose = false);
 }
