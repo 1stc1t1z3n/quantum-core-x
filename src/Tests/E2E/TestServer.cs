@@ -77,6 +77,9 @@ public sealed class TestServer : IAsyncLifetime
     public IPEndPoint Game { get; private set; } = null!;
     public IWorld World => Services.GetRequiredService<IWorld>();
 
+    /// <summary>Picks the ports of each start attempt; tests replace it to take a port before the server binds it</summary>
+    internal Func<(ushort Auth, ushort Game)> FreePorts { get; init; } = GetFreePorts;
+
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
 
@@ -104,7 +107,7 @@ public sealed class TestServer : IAsyncLifetime
         using var cts = new CancellationTokenSource(StartTimeout);
         for (var attempt = 1; ; attempt++)
         {
-            var (authPort, gamePort) = GetFreePorts();
+            var (authPort, gamePort) = FreePorts();
             Auth = new IPEndPoint(IPAddress.Loopback, authPort);
             Game = new IPEndPoint(IPAddress.Loopback, gamePort);
             _host = BuildHost(authPort, gamePort);
@@ -121,18 +124,37 @@ public sealed class TestServer : IAsyncLifetime
             {
                 // a free port was taken before the server bound it (by another server or a bot connection
                 // of another test class): try again with other ports
-                try
-                {
-                    await _host.StopAsync(cts.Token);
-                }
-                finally
-                {
-                    _host.Dispose();
-                }
+                await DiscardFailedHostAsync(cts.Token);
             }
         }
 
         StartupTime = stopwatch.Elapsed;
+    }
+
+    /// <summary>
+    /// Stops and drops the host of a failed start attempt. Host.StopAsync rethrows the bind error of the failed
+    /// BackgroundService, which here is expected and already handled; without the catch the
+    /// retry threw that instead of trying other ports. _host goes back to null so DisposeAsync doesn't stop a disposed
+    /// host (its servers' CancellationTokenSource is disposed: ObjectDisposedException).
+    /// </summary>
+    private async Task DiscardFailedHostAsync(CancellationToken cancellationToken)
+    {
+        var host = _host!;
+        _host = null;
+        try
+        {
+            await host.StopAsync(cancellationToken);
+        }
+        catch (Exception e) when (e is SocketException ||
+                                  e is AggregateException { InnerExceptions: var inner } &&
+                                  inner.All(x => x is SocketException))
+        {
+            // the bind error the caller is retrying (alone, or in an AggregateException with other failures)
+        }
+        finally
+        {
+            host.Dispose();
+        }
     }
 
     /// <summary>Until the game server logs that it listens; if ExecuteAsync fails first, rethrows why</summary>
@@ -305,7 +327,7 @@ public sealed class TestServer : IAsyncLifetime
 
     // ponytail: the port can be taken between releasing it here and the server binding it (InitializeAsync
     // retries); Port = 0 needs ServerBase to expose the bound endpoint.
-    private static (ushort Auth, ushort Game) GetFreePorts()
+    internal static (ushort Auth, ushort Game) GetFreePorts()
     {
         using var auth = new TcpListener(IPAddress.Loopback, 0);
         using var game = new TcpListener(IPAddress.Loopback, 0);

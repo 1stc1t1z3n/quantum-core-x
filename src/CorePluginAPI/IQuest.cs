@@ -13,4 +13,10 @@ public interface IQuest
     /// chosen option. Returns false, and changes nothing, if no dialog waits for it or the option does not exist.
     /// </summary>
     bool Answer(byte answer);
+
+    /// <summary>
+    /// Stops the dialog waiting for the player (logout, lost connection, warp, death): the quest ends at that wait
+    /// and the player is free for another NPC. Does nothing if no dialog waits.
+    /// </summary>
+    void Cancel();
 }

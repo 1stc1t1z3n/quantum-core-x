@@ -42,6 +42,14 @@ public interface IPlayerEntity : IEntity
     bool IsSpaceAvailable(ItemInstance item, WindowType window, ushort position);
     bool IsEquippable(ItemInstance item);
     Task<bool> DestroyItemAsync(ItemInstance item);
+
+    /// <summary>
+    /// Takes <paramref name="count"/> of this instance (a quest consuming a given item). False, taking nothing, if
+    /// the player is dead or the instance is no longer in his inventory with that many (dropped, sold, destroyed or
+    /// split while the dialog waited). The check and the removal happen before the first await; only the
+    /// persistence follows.
+    /// </summary>
+    Task<bool> TakeItemAsync(ItemInstance item, byte count);
     void RemoveItem(ItemInstance item);
     /// <summary>Server-side (window, position) to the slot id the original client expects.</summary>
     (WindowType Window, ushort Position) ToClientItemPosition(WindowType internalWindow, long internalPosition);
