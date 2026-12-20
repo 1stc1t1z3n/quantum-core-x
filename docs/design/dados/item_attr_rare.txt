@@ -1,0 +1,25 @@
+# Bónus 6 e 7 (item_attr_rare): design do quantum-core-x, não é um dump. Explicação e fontes em
+# docs/design/bonus-de-itens.md. O bónus raro sai sempre ao nível máximo do tipo de item, por isso a coluna
+# do tipo escolhe o valor. O peso não é usado (o sorteio dos raros é uniforme, como no original); fica a 1.
+# apply                 peso  lv1  lv2  lv3  lv4  lv5  weapon body wrist foots neck head shield ear
+ATT_GRADE_BONUS          1    5   10   20   35   50       5    3     3     3    3    3      3   3
+MAX_HP                   1   50  100  200  350  500       3    5     3     3    3    3      3   3
+MAX_SP                   1    5   10   20   40   80       3    3     3     3    5    3      3   3
+POISON_PCT               1    1    2    3    4    5       5    5     5     5    5    5      5   5
+POISON_REDUCE            1    1    2    3    4    5       5    5     5     5    5    5      5   5
+STEAL_SP                 1    1    1    2    2    3       5    5     5     5    5    5      5   5
+STEAL_HP                 1    1    1    2    2    3       0    0     0     5    0    0      0   0
+ATTACK_BONUS_MONSTER     1    2    4    6    8   10       5    0     0     0    0    0      0   0
+ATTACK_BONUS_STONE       1    3    4    5    6    8       5    0     0     0    5    0      0   0
+ATTACK_BONUS_BOSS        1    1    2    3    4    5       0    0     0     0    5    0      0   0
+ATTACK_BONUS_ELEC        1    2    4    6    8   10       5    0     0     0    0    0      0   0
+ATTACK_BONUS_FIRE        1    2    4    6    8   10       5    0     0     0    0    0      0   0
+ATTACK_BONUS_ICE         1    2    4    6    8   10       5    0     0     0    0    0      0   0
+ATTACK_BONUS_WIND        1    2    4    6    8   10       5    0     0     0    0    0      0   0
+ATTACK_BONUS_EARTH       1    2    4    6    8   10       5    0     0     0    0    0      0   0
+ATTACK_BONUS_DARK        1    2    4    6    8   10       5    0     0     0    0    0      0   0
+RESIST_MAGIC             1    1    2    3    5    8       0    5     0     0    0    0      0   0
+RESIST_ICE               1    1    2    3    5    8       0    5     0     0    0    0      0   0
+RESIST_EARTH             1    1    2    3    5    8       0    5     0     0    0    0      0   0
+RESIST_DARK              1    1    2    3    5    8       0    5     0     0    0    0      0   0
+IMMUNE_FALL              1    1    1    1    1    1       0    1     0     0    0    0      0   0
