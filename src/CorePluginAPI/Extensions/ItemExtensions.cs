@@ -254,6 +254,12 @@ public static class ItemExtensions
             ArgumentNullException.ThrowIfNull(cacheManager);
             var key = "item:" + item.Id;
 
+            // The database first: login rebuilds the inventory from it, and if it throws nothing changed yet.
+            if (itemRepository is not null)
+            {
+                await itemRepository.DeleteItemAsync(item.Id);
+            }
+
             if (item.PlayerId != 0)
             {
                 var oldList = cacheManager.Server.CreateList<Guid>($"items:{item.PlayerId}:{item.Window}");
@@ -262,20 +268,21 @@ public static class ItemExtensions
 
             var removedFromCache = await cacheManager.Server.DelAsync(key) != 0;
 
-            // Without this the item only disappears from Redis and comes back from the DB on next login.
-            if (itemRepository is not null)
-            {
-                await itemRepository.DeleteItemAsync(item.Id);
-                return true;
-            }
-
-            return removedFromCache;
+            // Without the database delete the item only disappears from Redis and comes back on next login.
+            return itemRepository is not null || removedFromCache;
         }
 
         public Task PersistAsync(IItemRepository itemRepository)
         {
             ArgumentNullException.ThrowIfNull(itemRepository);
             return itemRepository.SaveItemAsync(item);
+        }
+
+        /// <summary>Writes the item cache entry (the database row is written by the repository)</summary>
+        public async Task CacheAsync(ICacheManager cacheManager)
+        {
+            ArgumentNullException.ThrowIfNull(cacheManager);
+            await cacheManager.Server.SetAsync("item:" + item.Id, item);
         }
 
         /// <summary>
@@ -286,15 +293,31 @@ public static class ItemExtensions
             uint pos, IItemRepository itemRepository)
         {
             ArgumentNullException.ThrowIfNull(cacheManager);
+            ArgumentNullException.ThrowIfNull(itemRepository);
             var previousOwner = item.PlayerId;
             var previousWindow = item.Window;
+            var previousPosition = item.Position;
             var isPlayerDifferent = item.PlayerId != owner;
             var isWindowDifferent = item.Window != window;
 
             item.PlayerId = owner;
             item.Window = window;
             item.Position = pos;
-            await item.PersistAsync(itemRepository);
+            try
+            {
+                await itemRepository.SaveItemToDatabaseAsync(item);
+            }
+            catch
+            {
+                // nothing was written, so the item stays where it was (callers check this)
+                item.PlayerId = previousOwner;
+                item.Window = previousWindow;
+                item.Position = previousPosition;
+                throw;
+            }
+
+            // From here the row is stored: a cache failure never undoes it (login rebuilds from the database).
+            await item.CacheAsync(cacheManager);
 
             if (isPlayerDifferent || isWindowDifferent)
             {

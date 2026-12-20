@@ -1158,33 +1158,63 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (item.Count == count)
         {
-            RemoveItem(item);
-            this.SendRemoveItem(item.Window, (ushort)item.Position);
-            // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
-            await item.DestroyAsync(_cacheManager, _itemRepository);
-            // Its row is gone, so the ground item is a new unsaved instance (like the partial drop below):
-            // pickup inserts it again instead of updating a row that no longer exists.
-            item.Id = Guid.Empty;
+            // Like DestroyItemAsync: the database first (if it throws, nothing changed); once the row is gone the
+            // item is on the ground, even if the cache cleanup throws.
+            var removed = false;
+            try
+            {
+                // Delete only this instance (by Guid; the vnum would hit every stack of the same item).
+                await _itemRepository.DeleteItemAsync(item.Id);
+                RemoveItem(item);
+                this.SendRemoveItem(item.Window, (ushort)item.Position);
+                removed = true;
+                await item.DestroyAsync(_cacheManager);
+            }
+            finally
+            {
+                if (removed)
+                {
+                    // Its row is gone, so the ground item is a new unsaved instance (like the partial drop below):
+                    // pickup inserts it again instead of updating a row that no longer exists.
+                    item.Id = Guid.Empty;
+                    (Map as Map)?.AddGroundItem(item, PositionX, PositionY);
+                }
+            }
+
         }
         else
         {
             item.Count -= count;
-            await item.PersistAsync(_itemRepository);
+            try
+            {
+                await _itemRepository.SaveItemToDatabaseAsync(item);
+            }
+            catch
+            {
+                item.Count += count; // nothing was written: the stack stays as it was
+                throw;
+            }
 
             this.SendItem(item);
 
-            var proto = _itemManager.GetItem(item.ItemId);
-            if (proto is null)
+            try
             {
-                _logger.LogCritical("Failed to find proto {ProtoId} for instanced item {ItemId}",
-                    item.ItemId, item.Id);
-                return;
+                var proto = _itemManager.GetItem(item.ItemId);
+                if (proto is null)
+                {
+                    _logger.LogCritical("Failed to find proto {ProtoId} for instanced item {ItemId}",
+                        item.ItemId, item.Id);
+                    return;
+                }
+
+                (Map as Map)?.AddGroundItem(_itemManager.CreateItem(proto, count), PositionX, PositionY);
             }
-
-            item = _itemManager.CreateItem(proto, count);
+            finally
+            {
+                // the row is stored: the cache follows it, and its failure never undoes the drop
+                await item.CacheAsync(_cacheManager);
+            }
         }
-
-        (Map as Map)?.AddGroundItem(item, PositionX, PositionY);
     }
 
     public async Task PickupAsync(IGroundItem groundItem)
@@ -1448,13 +1478,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> DestroyItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        // The database first (login loads the inventory from it): if it throws, nothing changed. Once the row is
+        // gone the item leaves the inventory too, even if the cache cleanup below throws.
+        await _itemRepository.DeleteItemAsync(item.Id);
         RemoveItem(item);
-        if (!await item.DestroyAsync(_cacheManager, _itemRepository))
-        {
-            return false;
-        }
-
         this.SendRemoveItem(item.Window, (ushort)item.Position);
+        await item.DestroyAsync(_cacheManager);
         return true;
     }
 
