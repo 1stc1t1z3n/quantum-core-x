@@ -506,19 +506,24 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// before the client and the cache follow. A refusal leaves the item as it was and throws
     /// <see cref="DeadLetterException"/>, so the caller does nothing either.
     /// </summary>
-    internal async Task UseOneAsync(ItemInstance used)
+    internal Task UseOneAsync(ItemInstance used) => UseAsync(used, 1);
+
+    /// <summary><see cref="UseOneAsync"/> for <paramref name="uses"/> of the stack (prisms for chat links), in one write</summary>
+    internal async Task UseAsync(ItemInstance used, byte uses)
     {
         ArgumentNullException.ThrowIfNull(used);
+        ArgumentOutOfRangeException.ThrowIfZero(uses);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(uses, used.Count);
         var count = used.Count;
         try
         {
-            if (count == 1)
+            if (count == uses)
             {
                 await _itemRepository.DeleteItemAsync(used);
             }
             else
             {
-                used.Count--;
+                used.Count -= uses;
                 await _itemRepository.SaveItemToDatabaseAsync(used);
             }
         }
@@ -528,7 +533,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             throw;
         }
 
-        if (count == 1)
+        if (count == uses)
         {
             RemoveItem(used);
             this.SendRemoveItem(used.Window, (ushort)used.Position);
