@@ -18,6 +18,8 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 
 internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 {
+    private const byte USE_AFFECT = 8; // the original's EUseSubTypes
+
     private readonly IItemManager _itemManager;
     private readonly ILogger<ItemUseHandler> _logger;
     private readonly SkillsOptions _skillsOptions;
@@ -185,6 +187,22 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin, _skillsOptions.SkillBookDelayMax + 1);
             skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
+        }
+        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_AFFECT && player is PlayerEntity user)
+        {
+            // The original's USE_AFFECT (char_item.cpp): values are the affect type, its apply, value and duration (the
+            // book affects: 512 or 513, none, 0, 536870911 s). Once per type and apply; one of the stack, written
+            // first: if the database refuses (dead letter) the item stays and nothing is added.
+            var type = (uint)itemProto.Values[0];
+            var applyOn = (EApplyType)itemProto.Values[1];
+            if (user.HasAffect(type, applyOn))
+            {
+                player.SendChatInfo("This effect is already active.");
+                return;
+            }
+
+            await user.UseOneAsync(item);
+            user.AddAffect(type, applyOn, itemProto.Values[2], 0, itemProto.Values[3], 0, evenIfZero: true);
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
         {

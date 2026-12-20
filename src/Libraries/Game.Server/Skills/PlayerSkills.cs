@@ -719,7 +719,8 @@ public class PlayerSkills : IPlayerSkills
 
         var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        if (currentTime < skill.NextReadTime)
+        // the original's AFFECT_SKILL_NO_BOOK_DELAY skips the wait once; it is used up by the read (ReadSkillBook)
+        if (currentTime < skill.NextReadTime && !_player.HasAffect(AFFECT_SKILL_NO_BOOK_DELAY))
         {
             _player.SendChatInfo(
                 $"You cannot read this skill book yet. {skill.NextReadTime - currentTime} seconds to wait.");
@@ -732,13 +733,22 @@ public class PlayerSkills : IPlayerSkills
     /// <summary>The read itself, once <see cref="CanLearnSkillByBook"/> passed: the experience, the roll and the level</summary>
     internal bool ReadSkillBook(ESkill skillId, Skill skill)
     {
+        // the book is used up by now (committed): only then do the affects go, as in the original's LearnSkillByBook
+        if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() < skill.NextReadTime &&
+            _player.RemoveAffects(AFFECT_SKILL_NO_BOOK_DELAY))
+        {
+            _player.SendChatInfo("The scroll lets you read the book without waiting.");
+        }
+
         _player.AddPoint(EPoint.EXPERIENCE, -_skillsOptions.SkillBookNeededExperience);
 
         var previousLevel = skill.Level;
         if (skill.ReadsRequired == 0) skill.ReadsRequired = ReadsToLevelUp(skill.Level); // saved before G+ counted
 
-        // 35 %, as the original's number(1, 100) > 65 (LearnSkillByBook; no book bonus affect yet)
-        var readSuccess = _player.Random.Next(1, 101) > 65;
+        // 35 %, as the original's number(1, 100) > 65 (LearnSkillByBook); with AFFECT_SKILL_BOOK_BONUS, used up
+        // by this read, over 0: it always succeeds
+        var failBelow = _player.RemoveAffects(AFFECT_SKILL_BOOK_BONUS) ? 0 : 65;
+        var readSuccess = _player.Random.Next(1, 101) > failBelow;
 
         if (readSuccess)
         {
@@ -767,6 +777,9 @@ public class PlayerSkills : IPlayerSkills
 
         return true;
     }
+
+    /// <summary>The original's affect types (affect.h), given by USE_AFFECT items (71094 and 71001)</summary>
+    internal const uint AFFECT_SKILL_BOOK_BONUS = 512, AFFECT_SKILL_NO_BOOK_DELAY = 513;
 
     public void SetSkillNextReadTime(ESkill skillId, int time)
     {

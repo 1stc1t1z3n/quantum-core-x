@@ -32,6 +32,7 @@ using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Skills;
 using QuantumCore.Game.Persistence.Extensions;
 using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Services;
@@ -72,6 +73,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint STONE = 28030; // a weapon stone (F2-17), bought one by one at 20, never sold
     private const uint CHANGE_BONUS = 71084, ADD_BONUS = 71085; // the bonus items (F2-17), the same
     private const uint BOOK = 50401; // a Leadership skill book, sold by 5 at 50, never sold back
+    private const uint NO_BOOK_DELAY = 71001; // USE_AFFECT: AFFECT_SKILL_NO_BOOK_DELAY (513) for 536870911 s
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
 
@@ -114,6 +116,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 Id = BOOK, Size = 1, Type = (byte)EItemType.SKILLBOOK, AntiFlags = (uint)EAntiFlags.SELL,
                 Values = [(int)ESkill.LEADERSHIP, 0, 0, 0, 0, 0],
+            },
+            NO_BOOK_DELAY => new ItemData
+            {
+                Id = NO_BOOK_DELAY, Size = 1, Type = (byte)EItemType.USE, Subtype = 8, AntiFlags = (uint)EAntiFlags.SELL,
+                Values = [(int)PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY, 0, 0, 536870911, 0, 0],
             },
             var id => new ItemData { Id = id, Size = 1 },
         });
@@ -357,6 +364,58 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (player.GetPoint(EPoint.EXPERIENCE), skill.Level, skill.NextReadTime).Should().Be(before);
         await world.FailItemsAsync(false);
         (await world.DatabaseStateAsync()).Should().Contain($"{BOOK}x5@");
+        player.Dispose();
+    }
+
+    // USE_AFFECT (71001): used, it is gone (written) and the affect is on; refused by the database, the item stays and
+    // no affect is added
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AffectItem_UsedUpAndOn_OrRefusedAndNothing(bool refused)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 6, 1);
+        await world.Queue.FlushAsync();
+        var scroll = player.Inventory.Items.Single(x => x.ItemId == NO_BOOK_DELAY);
+        if (refused) await world.FailItemsAsync(true);
+
+        var use = () => world.UseAsync(player, scroll);
+
+        if (refused) await use.Should().ThrowAsync<DeadLetterException>();
+        else await use();
+        player.Inventory.Items.Contains(scroll).Should().Be(refused);
+        player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY).Should().Be(!refused);
+        await world.FailItemsAsync(false);
+        await world.Queue.FlushAsync();
+        (await world.DatabaseStateAsync()).Contains($"{NO_BOOK_DELAY}x1@").Should().Be(refused);
+        player.Dispose();
+    }
+
+    // The database refuses the book read during the wait with both book affects on: the book stays and neither affect
+    // is used up (they go only with a committed read)
+    [Fact]
+    public async Task SkillBookRefused_TheBookAffectsStay()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        var book = player.Inventory.Items.Single(x => x.ItemId == BOOK);
+        player.Skills.SetSkillNextReadTime(ESkill.LEADERSHIP, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600);
+        player.AddAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY, EApplyType.NONE, 0, 0, 536870911, 0, evenIfZero: true);
+        player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0, evenIfZero: true);
+        await world.FailItemsAsync(true);
+
+        await FluentActions.Awaiting(() => world.UseAsync(player, book)).Should().ThrowAsync<DeadLetterException>();
+
+        book.Count.Should().Be(5);
+        player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY).Should().BeTrue();
+        player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+        await world.FailItemsAsync(false);
         player.Dispose();
     }
 
@@ -726,6 +785,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(CHANGE_BONUS, 1, 20); // position 3
             Shop.AddItem(ADD_BONUS, 1, 20); // position 4
             Shop.AddItem(BOOK, 5, 50); // position 5
+            Shop.AddItem(NO_BOOK_DELAY, 1, 10); // position 6: not in the generated operations
         }
 
         public ServiceProvider Services { get; }
