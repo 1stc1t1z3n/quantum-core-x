@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
@@ -22,12 +21,12 @@ public class MonsterEntity : Entity
 {
     private readonly IDropProvider _dropProvider;
     private readonly ILogger _logger;
-    private readonly IOptionsMonitor<GameOptions>? _options;
+    private readonly BattleSettings? _battle;
     public override EEntityType Type => EEntityType.MONSTER;
     public override bool IsStone => Proto.Type == EEntityType.METIN_STONE;
     public override bool IsBoss => Rank >= EMonsterLevel.BOSS;
     public override ERaceFlags? MonsterRace => (ERaceFlags)Proto.RaceFlag;
-    public override int GetMobDamageRate() => _options?.CurrentValue.Battle.MobDamageRate ?? 100;
+    public override int GetMobDamageRate() => _battle?.MobDamageRate ?? 100;
     public EMonsterLevel Rank => (EMonsterLevel)Proto.Rank;
 
     public override IEntity? Target
@@ -77,7 +76,7 @@ public class MonsterEntity : Entity
     {
         ArgumentNullException.ThrowIfNull(monsterManager);
         Random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
-        _options = serviceProvider.GetService<IOptionsMonitor<GameOptions>>();
+        _battle = serviceProvider.GetService<BattleSettings>();
         Proto = monsterManager.GetMonster(id)
                 ?? throw new InvalidOperationException(
                     $"Could not find mob proto for ID {id}. Cannot create mob entity");

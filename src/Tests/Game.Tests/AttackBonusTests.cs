@@ -1,7 +1,7 @@
 ﻿using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Configuration;
 using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
@@ -183,15 +183,16 @@ public class AttackBonusTests
     [Fact]
     public void MonsterEntity_ReadsTheConfiguredRate_OnEveryHit()
     {
-        var game = new GameOptions();
-        var options = Substitute.For<IOptionsMonitor<GameOptions>>();
-        options.CurrentValue.Returns(game);
-        var mob = Mob(new ServiceCollection().AddSingleton(options));
+        var config = new ReloadableConfiguration();
+        var mob = Mob(new ServiceCollection().AddSingleton<IConfiguration>(config.Root).AddGameOptions());
 
         mob.GetMobDamageRate().Should().Be(100, "the default, as the original");
-        game.Battle.MobDamageRate = 150; // an event changes the configuration
+        config.Change("Game:Battle:MobDamageRate", "150"); // an event changes the configuration
         mob.GetMobDamageRate().Should().Be(150);
         // 1000 × 150 / 100 = 1500
+        mob.CalculateAttackBonus(Fighter.Player(EPlayerClass.WARRIOR), 1000).Should().Be(1500);
+        // a reload with an invalid value is refused: the hit, inside the tick, neither throws nor changes
+        config.Change("Game:Battle:MobDamageRate", "-1");
         mob.CalculateAttackBonus(Fighter.Player(EPlayerClass.WARRIOR), 1000).Should().Be(1500);
 
         Mob(new ServiceCollection()).GetMobDamageRate().Should().Be(100, "without the options");
