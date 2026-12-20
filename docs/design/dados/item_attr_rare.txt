@@ -1,7 +1,7 @@
 # Bónus 6 e 7 (item_attr_rare): design do quantum-core-x, não é um dump. Explicação e fontes em
 # docs/design/bonus-de-itens.md. O bónus raro sai sempre ao nível máximo do tipo de item, por isso a coluna
 # do tipo escolhe o valor. O peso não é usado (o sorteio dos raros é uniforme, como no original); fica a 1.
-apply                 peso  lv1  lv2  lv3  lv4  lv5  weapon body wrist foots neck head shield ear
+# apply                 peso  lv1  lv2  lv3  lv4  lv5  weapon body wrist foots neck head shield ear
 ATT_GRADE_BONUS          1    5   10   20   35   50       5    3     3     3    3    3      3   3
 MAX_HP                   1   50  100  200  350  500       3    5     3     3    3    3      3   3
 MAX_SP                   1    5   10   20   40   80       3    3     3     3    5    3      3   3

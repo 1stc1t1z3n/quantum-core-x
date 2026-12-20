@@ -49,7 +49,7 @@ ao nível 5 nesse tipo de item e — que não sai.
 | Bónus (`EApplyType`) | Peso | Nív. 1–5 | Onde sai |
 |---|---|---|---|
 | Forte contra animais, orcs, místicos, mortos-vivos e demónios (`ATTACK_BONUS_ANIMAL`/`ORC`/`MILGYO`/`UNDEAD`/`DEVIL`) | 10 cada | 2/4/6/10/20 % | Arma, Pulso, Cap., Esc., Brinc. |
-| Forte contra semi-humanos (`ATTACK_BONUS_HUMAN`) | 4 | 1/2/3/5/10 % | Arma, Pulso, Cap., Esc., Brinc. |
+| Forte contra semi-humanos (`ATTACK_BONUS_HUMAN`) | 4 | 1/2/3/5/6 % | Arma, Pulso, Cap., Esc., Brinc. |
 | Valor de ataque (`ATT_GRADE_BONUS`) | 6 | 5/10/15/30/50 | Arm. |
 | Velocidade de magia (`CAST_SPEED`) | 6 | 2/4/6/10/20 % | Arma, Arm. |
 | Velocidade de ataque (`ATTACK_SPEED`) | 4 | 1/2/3/5/8 % | Sap., Cap. |
@@ -109,15 +109,20 @@ ao nível máximo dessa peça.
    - O nível 5 é raro: 1 % na troca com o 76014 e 15 % na troca normal. Um conjunto de 30 % de
      crítico custa muito.
    - O teto suave dos golpes normais (BAL-06, secção 4.4) segura o pico.
-3. **Bónus contra semi-humanos a 10 % no máximo e com peso baixo (4).** Somado nas cinco peças dá
-   até 50 %. O teto somado de 30 % contra classe e humano (secção 4.4) aplica-se na leitura do
-   ponto, por isso a tabela não precisa de o repetir.
+3. **Bónus contra semi-humanos a 6 % no máximo por peça e com peso baixo (4).**
+   - Somado nas cinco peças onde pode sair, dá no máximo 30 %. Não há nenhum raro contra humanos.
+   - O teto somado de 30 % contra classe e humano (secção 4.4) **ainda não existe no código**: o
+     `CalculateAttackBonus` não limita nenhum ponto. Até lá, quem segura o total é a tabela.
+   - Trabalho futuro (BAL-15 no backlog): aplicar o teto de 30 % na leitura do ponto e depois
+     subir o máximo para o clássico (1/2/3/5/10 %).
 4. **Sem bónus contra classe (`ATTACK_BONUS_WARRIOR`…) nem resistências a classe nos 1–5 e nos
    raros.**
    - No clássico vinham de itens específicos e não do sorteio.
    - Pô-los no sorteio decidiria o PvP pelo equipamento (secção 4.3, ponto 5).
-5. **Elementos só nos raros da arma e da armadura.**
-   - São progressão de PvE e não contam em PvP (F2-03).
+5. **Elementos.**
+   - A força contra elementos e as resistências ao gelo, à terra e às trevas só saem nos raros.
+   - As resistências ao fogo, ao relâmpago e ao vento estão nos bónus 1–5, como no clássico.
+   - Tudo isto só conta contra monstros (F2-03), não em PvP.
    - Na arma, os seis elementos são 6 dos 14 raros possíveis. É de propósito: a arma é a peça de PvE.
 6. **Raros contidos.** Fora da peça principal de cada raro, o valor fica em cerca de metade ou
    menos do nível 5 dos bónus 1–5, para não competir com a troca de bónus nem com a sash. As
@@ -144,6 +149,7 @@ ao nível máximo dessa peça.
   - `BLOCK` de nível 4 e 5: a wiki dá 6 % e 8 %; nós usamos 10 % e 15 %, porque a própria wiki
     lista 15 % na sequência.
   - `MAX_HP`: a wiki não dá o nível 5, por isso o nível máximo fica 4.
+  - `ATTACK_BONUS_HUMAN` de nível 5: a wiki dá 10 %; nós usamos 6 % até haver o teto de 30 % (decisão 3).
 - Os pesos e os valores dos raros por tipo de item são nossos. Vêm da análise de
   `docs/design/game-loop-e-balanceamento.md` (secções 4.3 e 4.4) e das probabilidades de
   adicionar e trocar que já estão no código.
