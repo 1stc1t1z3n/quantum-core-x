@@ -541,7 +541,10 @@ Capacidades do bot que cada cenário pede (para o S0-04):
     ser nível 15 para poderes usar o Chamar.");
   - os whispers têm contador próprio, o PMCounter do original, e não contam com as linhas: numa rajada (cada um a
     menos de 1 s do anterior) passam 4 e o 5.º fecha a ligação logo; os whispers a si próprio não contam, os
-    whispers a um nome que não está online contam. `Game:Chat:WhisperFloodAction` = `Drop` só os descarta.
+    whispers a um nome que não está online contam. `Game:Chat:WhisperFloodAction` = `Drop` só os descarta;
+  - com o bloqueio de chat de um GM (`AFFECT_BLOCK_CHAT`) não sai nenhuma linha, shout ou whisper, com as mensagens
+    do original ("Faltam ... para o teu bloqueio de chat passar.", "O teu Chat está bloqueado."); os whispers
+    bloqueados não contam para o PMCounter.
 - **Bot normal:** conversa normal (até 9 linhas em 5 s), um shout de vez em quando e whispers com mais de 1 s
   entre eles passam todos.
 - **Defesa:** P-F (S2-10). `PlayerEntity.AllowChat` e `CanShout`, chamados pelo
