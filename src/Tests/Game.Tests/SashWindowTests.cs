@@ -316,6 +316,7 @@ public partial class ItemDropPersistenceTests
 
         _player.IsHeld(second).Should().BeTrue();
         _player.CanUnequip(second).Should().BeFalse("ItemMove, ItemDestroy and drop check it");
+        (await _player.TakeItemAsync(second, 1)).Should().BeFalse("a quest does not take it either");
         await UseAsync(second);
         _player.Inventory.EquipmentWindow.Sash.Should().BeNull("a material is not worn");
 

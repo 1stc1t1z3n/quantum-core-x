@@ -2191,10 +2191,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ArgumentNullException.ThrowIfNull(item);
         // Only the inventory: an equipped item is worn, not handed over. An expired one only leaves through the expiry
-        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits
+        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits. One in the
+        // sash window (F2-04) stays there too.
         if (Dead || count == 0 || count > item.Count || item.Window != WindowType.INVENTORY ||
             item.Position >= Inventory.Size || !ReferenceEquals(Inventory.GetItem((ushort)item.Position), item) ||
-            IsExpired(item))
+            IsHeld(item))
         {
             return false;
         }
