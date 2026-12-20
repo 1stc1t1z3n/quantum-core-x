@@ -8,9 +8,8 @@ public interface IShop
     uint Vid { get; set; }
     string Name { get; set; }
     IReadOnlyList<ShopItem> Items { get; }
-#pragma warning disable CA1002
-    List<IPlayerEntity> Visitors { get; }
-#pragma warning restore CA1002
+    /// <summary>Snapshot of the players that have this shop open.</summary>
+    IReadOnlyCollection<IPlayerEntity> Visitors { get; }
     void AddItem(uint itemId, byte count, uint price);
     void Open(IPlayerEntity player, uint npcVid);
     Task BuyAsync(IPlayerEntity player, byte position, byte count);
