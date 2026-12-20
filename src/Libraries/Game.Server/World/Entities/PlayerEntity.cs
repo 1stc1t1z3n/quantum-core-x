@@ -230,7 +230,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// Max HP/SP as the original: start value + the per-level draws kept on the character + HT (IQ) times the
     /// job's HP per HT (SP per IQ). Nothing is drawn here, so recalculating never changes the result.
     /// </summary>
-    private void RecalculateMaxHpSp()
+    public void RecalculateMaxHpSp()
     {
         var job = _jobManager.Get(Player.PlayerClass);
         if (job is null) return;

@@ -1324,6 +1324,31 @@ public class CommandTests : IAsyncLifetime
         _player.Player.MaxSp.Should().Be(200 + 9 * 22 + 20);
     }
 
+    // S1-55: /stat_reset puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
+    [Fact]
+    public async Task StatReset_RecalculatesMaxHpAndSpAsync()
+    {
+        var job = _services.GetRequiredService<IJobManager>().Get(_player.Player.PlayerClass)!;
+        var ranges = UseFixedDraws(37, 21);
+        _player.AddPoint(EPoint.EXPERIENCE, 1000);
+        _player.AddPoint(EPoint.HT, 10);
+        _player.AddPoint(EPoint.IQ, 10);
+        _player.Health = _player.Player.MaxHp;
+        _player.Mana = _player.Player.MaxSp;
+
+        await _commandManager.HandleAsync(_connection, "/stat_reset");
+
+        ranges.Should().HaveCount(2, "the reset draws nothing");
+        _player.Player.Ht.Should().Be(job.Ht);
+        _player.Player.Iq.Should().Be(job.Iq);
+        var maxHp = job.StartHp + 37 + job.HpPerHt * job.Ht;
+        var maxSp = job.StartSp + 21 + job.SpPerIq * job.Iq;
+        _player.Player.MaxHp.Should().Be(maxHp);
+        _player.Player.MaxSp.Should().Be(maxSp);
+        _player.Health.Should().Be(maxHp);
+        _player.Mana.Should().Be(maxSp);
+    }
+
     private TickContext Tick(double elapsedMilliseconds = 0)
     {
         var delta = TimeSpan.FromMilliseconds(elapsedMilliseconds);

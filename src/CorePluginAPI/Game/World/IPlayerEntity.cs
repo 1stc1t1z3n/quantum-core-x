@@ -61,4 +61,7 @@ public interface IPlayerEntity : IEntity
     PartyData? Party { get; }
     void SetParty(PartyData? party);
     void RecalculateStatusPoints();
+
+    /// <summary>Max HP/SP from the job, the kept per-level draws and HT/IQ; current HP/SP never above them</summary>
+    void RecalculateMaxHpSp();
 }
