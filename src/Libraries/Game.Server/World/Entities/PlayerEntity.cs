@@ -219,6 +219,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private uint _attackLogVid;
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
+    private ServerTimestamp? _alignmentMinuteStart; // the minute of play the alignment has not counted yet
 
     // Items with a duration (F2-05), checked once a second like the original's real_time_expire_event
     private static readonly TimeSpan ExpiryCheckInterval = TimeSpan.FromSeconds(1);
@@ -1371,6 +1372,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SavePlayerSnapshot();
         }
 
+        // the original counts the whole minutes at each save, with the position at that moment; here each whole
+        // minute on the tick, the rest carried to the next
+        _alignmentMinuteStart ??= ctx.Timestamp;
+        var minutes = (int)ctx.ElapsedSince(_alignmentMinuteStart.Value).TotalMinutes;
+        if (minutes > 0)
+        {
+            _alignmentMinuteStart = ctx.Clock.Advance(_alignmentMinuteStart.Value, TimeSpan.FromMinutes(minutes));
+            AddAlignment(AlignmentRules.PlayTime(minutes, Alignment,
+                HasUniqueItemEquipped(AlignmentRules.FasterByTimeItem), this.PositionIsAttr(EMapAttributes.NON_PVP)));
+        }
+
         RemoveExpired();
         if (ctx.ElapsedSince(_lastExpiryCheck) >= ExpiryCheckInterval)
         {
@@ -2351,12 +2363,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             var totalSessionTime = currentElapsed - startSessionElapsed;
             if (totalSessionTime <= TimeSpan.Zero) return;
 
-            var minutesBefore = Player.PlayTime / 60000;
             AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
-            // the original adds the whole minutes at each save; whole minutes of the total keep the remainder too
-            // ponytail: counted at the warp and the logout, not every few minutes; the same total, shown later
-            AddAlignment(AlignmentRules.PlayTime((int)(Player.PlayTime / 60000 - minutesBefore), Alignment,
-                HasUniqueItemEquipped(AlignmentRules.FasterByTimeItem), this.PositionIsAttr(EMapAttributes.NON_PVP)));
             // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what
             // came after
             await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);

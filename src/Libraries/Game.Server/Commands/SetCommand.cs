@@ -25,7 +25,7 @@ public class SetCommand : ICommandHandler<SetCommandOptions>
         }
 
         var value = context.Arguments.Value;
-        if (type != SetCommandType.ALIGN && value is < 0 or > uint.MaxValue)
+        if (type is not (SetCommandType.ALIGN or SetCommandType.ALIGNMENT) && value is < 0 or > uint.MaxValue)
         {
             context.Player.SendChatInfo("Value not valid");
             return Task.CompletedTask;
@@ -40,6 +40,7 @@ public class SetCommand : ICommandHandler<SetCommandOptions>
                 target.SetPoint(EPoint.EXPERIENCE, (uint)value);
                 break;
             case SetCommandType.ALIGN:
+            case SetCommandType.ALIGNMENT:
                 // like the original's /set <name> align <value>: the internal value, within the limits
                 target.AddAlignment((int)(AlignmentRules.Clamp(value) - (long)target.Alignment));
                 break;
@@ -63,5 +64,6 @@ public enum SetCommandType
     UNKNOWN = 0,
     GOLD = 1,
     EXP = 2,
-    ALIGN = 3
+    ALIGN = 3,
+    ALIGNMENT = 4 // the original takes both names
 }

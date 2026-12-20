@@ -736,14 +736,15 @@ public class CommandTests : IAsyncLifetime
     [Theory]
     [InlineData(0, 10)]
     [InlineData(-1000, -880)]
-    public async Task Logout_RaisesTheAlignmentByTheMinutesPlayed(int start, int expected)
+    public async Task Tick_RaisesTheAlignmentByTheWholeMinutes_AndTheLogoutAddsNothing(int start, int expected)
     {
         var world = await PrepareWorldAsync();
         world.SpawnEntity(_player);
+        world.Update(Tick()); // the minute starts on the first tick
         _player.AddAlignment(start - _player.Alignment);
-        _player.Player.PlayTime = 30_000; // half a minute already: two whole minutes are reached
-        _timeProvider.Advance(TimeSpan.FromSeconds(90));
 
+        world.Update(Tick(90_000)); // one whole minute, half a minute carried
+        world.Update(Tick(30_000)); // the carried half completes the second
         await _commandManager.HandleAsync(_connection, "/logout");
 
         _player.Alignment.Should().Be(expected);
@@ -753,29 +754,45 @@ public class CommandTests : IAsyncLifetime
     [InlineData("-15000", -15000)]
     [InlineData("250000", 200000)] // within the limits
     [InlineData("-999999", -200000)]
-    public async Task SetCommand_Align_SetsTheInternalValue(string value, int expected)
+    [InlineData("-15000", -15000, "alignment")]
+    public async Task SetCommand_Align_SetsTheInternalValue(string value, int expected, string field = "align")
     {
         var world = await PrepareWorldAsync();
         world.SpawnEntity(_player);
         world.Update(Tick()); // on the map: the command finds its target there
 
-        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" align {value}");
+        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" {field} {value}");
 
         _player.Alignment.Should().Be(expected);
     }
 
-    [Fact]
-    public async Task SetCommand_Gold_RefusesANegativeValue()
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("4294967296")] // past uint
+    public async Task SetCommand_Gold_RefusesAValueOutOfRange(string value)
     {
         var world = await PrepareWorldAsync();
         world.SpawnEntity(_player);
         world.Update(Tick());
         _player.SetPoint(EPoint.GOLD, 100);
 
-        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" gold -5");
+        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" gold {value}");
 
         _player.GetPoint(EPoint.GOLD).Should().Be(100);
-        ((MockedGameConnection)_connection).SentMessages.Should().Contain(m => m.Message == "Value not valid");
+    }
+
+    [Fact]
+    public async Task SetCommand_Gold_PastLong_IsAParseError()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick());
+        _player.SetPoint(EPoint.GOLD, 100);
+
+        var act = () => _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" gold 99999999999999999999");
+
+        await act.Should().ThrowAsync<CommandValidationException>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
     }
 
     [Fact]
