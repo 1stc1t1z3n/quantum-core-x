@@ -12,6 +12,7 @@ using NSubstitute;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types;
@@ -43,17 +44,26 @@ internal sealed class TickWorld : IDisposable
     private readonly ServerClock _clock;
     private readonly GameServer _server;
     private static readonly string[] returnThis = ["maps:test_map"];
-    private readonly string _dbFile = Path.Combine(Path.GetTempPath(), $"qc-bench-{Guid.NewGuid():N}.db");
+    // an in-memory database, alive while this connection is open: no file the write-behind could keep open
+    private readonly SqliteConnection _db = new($"Data Source=qc-tick-{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
 
     public IReadOnlyList<FakeConnection> Connections { get; }
+    public IReadOnlyList<PlayerEntity> Players { get; }
 
-    public TickWorld(int mobs, int players)
+    /// <param name="mobs">Monsters</param>
+    /// <param name="players">Players among them</param>
+    /// <param name="affectsPerPlayer">Endless affects on each player (what GetPoint and GetBonus walk)</param>
+    public TickWorld(int mobs, int players, int affectsPerPlayer = 0)
     {
+        _db.Open();
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 // the players' periodic save goes through the write-behind queue, off the tick
-                { "Database:Provider", "sqlite" }, { "Database:ConnectionString", $"Data Source={_dbFile}" },
+                { "Database:Provider", "sqlite" }, { "Database:ConnectionString", _db.ConnectionString },
+                // the benchmarks squeeze game time (PlayerMove: 100 ms per op), so the 30 s snapshot saved every player
+                // every 300 ops and measured the database (another thread, counted by the memory diagnoser), not the tick
+                { "Game:PlayerSnapshotSeconds", "86400" },
             })
             .Build();
         var services = new ServiceCollection()
@@ -147,6 +157,7 @@ internal sealed class TickWorld : IDisposable
 #pragma warning restore VSTHRD002
 
         var connections = new List<FakeConnection>();
+        var entities = new List<PlayerEntity>();
         foreach (var i in Enumerable.Range(0, players))
         {
             var player = new PlayerData
@@ -160,15 +171,27 @@ internal sealed class TickWorld : IDisposable
 #pragma warning disable CA2000 // dispose
             var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(services, _world, player, conn);
 #pragma warning restore CA2000
+            conn.Player = entity;
+            for (var a = 0; a < affectsPerPlayer; a++)
+            {
+                // half on the max HP/SP the regeneration reads, half elsewhere: both are walked by GetBonus
+                var applyOn = (a % 4) switch
+                {
+                    0 => EApplyType.MAX_HP, 1 => EApplyType.MAX_SP_PCT, 2 => EApplyType.ATTACK_SPEED, _ => EApplyType.STR
+                };
+                entity.AddAffect((uint)(200 + a), applyOn, 1, 0, 0, 0);
+            }
+
+            entities.Add(entity);
             _world.SpawnEntity(entity);
         }
 
         foreach (var e in _world.GetMapAt(0, 0)!.Entities)
         {
-            e.Goto(50000, 50000, Tick(0).Timestamp); // the centre of the crowd, not (0,0): see the spawn point
+            e.Goto(50000, 50000, Context(0).Timestamp); // the centre of the crowd, not (0,0): see the spawn point
         }
 
-        _world.Update(Tick(0.2)); // spawn entities
+        _world.Update(Context(0.2)); // spawn entities
         var spawned = _world.GetMapAt(0, 0)!.Entities.Count;
         if (spawned != mobs + players)
         {
@@ -176,11 +199,12 @@ internal sealed class TickWorld : IDisposable
             throw new InvalidOperationException($"{spawned} entities on the map, expected {mobs + players}");
         }
         Connections = connections;
+        Players = entities;
     }
 
-    public void Tick() => _world.Update(Tick(0.2));
+    public void Tick(double elapsedMilliseconds = 0.2) => _world.Update(Context(elapsedMilliseconds));
 
-    private TickContext Tick(double elapsedMilliseconds)
+    private TickContext Context(double elapsedMilliseconds)
     {
         var delta = TimeSpan.FromMilliseconds(elapsedMilliseconds);
         _timeProvider.Advance(delta);
@@ -191,8 +215,7 @@ internal sealed class TickWorld : IDisposable
     public void Dispose()
     {
         _server.Dispose();
-        SqliteConnection.ClearAllPools();
-        File.Delete(_dbFile);
+        _db.Dispose();
     }
 }
 

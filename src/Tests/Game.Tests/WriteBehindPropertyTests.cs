@@ -18,6 +18,7 @@ using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Caching;
@@ -28,6 +29,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Extensions;
+using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
@@ -59,6 +61,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint PID = 1; // seeded by EnsureCreated
     private const uint SINGLE = 27001; // sold one by one: price 10, sell price 10
     private const uint STACK = 27002; // sold by 5: price 50, sell price 50 (the stack, whatever is left of it)
+    private const uint STONE = 28030; // a weapon stone (F2-17), bought one by one at 20, never sold
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
 
@@ -76,7 +79,13 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             // a weapon, so it can also be worn (Equip)
             SINGLE => new ItemData
             {
-                Id = SINGLE, Size = 1, SellPrice = 10, WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 10, 20, 0]
+                Id = SINGLE, Size = 1, SellPrice = 10, Type = (byte)EItemType.WEAPON, WearFlags = (uint)EWearFlags.WEAPON,
+                Values = [0, 0, 0, 10, 20, 0]
+            },
+            STONE => new ItemData
+            {
+                Id = STONE, Size = 1, Type = (byte)EItemType.METIN, WearFlags = (uint)EWearFlags.WEAPON,
+                AntiFlags = (uint)EAntiFlags.SELL, Values = [0, 0, 0, 0, 0, 3],
             },
             STACK => new ItemData { Id = STACK, Size = 1, SellPrice = 50 },
             var id => new ItemData { Id = id, Size = 1 },
@@ -87,7 +96,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             if (item.ItemId == SINGLE)
             {
                 var n = (short)(++_created % 1_000);
-                item.Sockets = [n, -n, 0];
+                item.Sockets = [n, -n, 1]; // the last one open: a stone (Socket) can go in
                 item.Attributes = [new ItemAttribute(1, n), new ItemAttribute(53, (short)-n), default, default, default,
                     default, default];
             }
@@ -126,6 +135,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Pickup(int Index) : Op;
     private sealed record Move(int Index, ushort To) : Op;
     private sealed record Enchant(int Index, short Value) : Op;
+    private sealed record Socket(int Stone, int Target) : Op; // a stone on a single (F2-17), worn ones refused
     private sealed record Equip(int Index) : Op; // use a single: put on, swap with the worn one, or take off // a bonus change (scroll), saved like the game saves
     private sealed record Take(int Index, byte Count) : Op; // a quest takes part or all of a stack
     private sealed record Warp : Op;
@@ -134,7 +144,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record DatabaseFails(int Operations) : Op;
 
     private static Gen<Op> GameOp => Gen.Frequency<Op>(
-        (4, Gen.Byte[0, 1].Select(x => (Op)new Buy(x))),
+        (4, Gen.Byte[0, 2].Select(x => (Op)new Buy(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
@@ -142,6 +152,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 89], (i, t) => (Op)new Move(i, (ushort)t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[-500, 500], (i, v) => (Op)new Enchant(i, (short)v))),
         (2, Gen.Int[0, 30].Select(x => (Op)new Equip(x))),
+        (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Socket(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
@@ -205,6 +216,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             new DatabaseFails(1), new Buy(1), new Buy(0), new Drop(4, 3), new Buy(0), new DropGold(25), new Equip(24),
             new DatabaseFails(6), new DatabaseFails(5), new Drop(13, 1), new Drop(14, 4), new Enchant(8, -172),
             new Enchant(1, -62), new Equip(7)]);
+
+    // F2-17: a stone the database refuses to put in: the stone is still in the bag and the socket still open, in
+    // memory too; with the database working the stone is in the socket and gone from the bag (counted either way)
+    [Fact]
+    public Task StoneRefused_BothBack_MemoryIsTheDatabase() =>
+        RunAsync([new Buy(0), new Buy(2), new Flush(), new DatabaseFails(1), new Socket(0, 0)], memoryIsTheDatabase: true);
+
+    [Fact]
+    public Task Stone_InTheSocket_NotInTheBag() => RunAsync([new Buy(0), new Buy(2), new Socket(0, 0), new Flush()]);
 
     // A quest takes part of a stack after a dead letter (the flush waits for it): the save is dropped, and the
     // smaller stack was cached anyway, so the next login loaded a count the database never had
@@ -362,11 +382,17 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             case Equip equip when Worn(session).Concat(items).Where(x => x.ItemId == SINGLE).ToArray() is { Length: > 0 } singles:
                 await world.UseAsync(session, singles[equip.Index % singles.Length]);
                 break;
+            case Socket socket when items.Where(x => x.ItemId == STONE).ToArray() is { Length: > 0 } stones &&
+                                    Worn(session).Concat(items).Where(x => x.ItemId == SINGLE).ToArray() is
+                                        { Length: > 0 } targets:
+                await world.UseOnAsync(session, stones[socket.Stone % stones.Length],
+                    targets[socket.Target % targets.Length]);
+                break;
             case Take take when Item(take.Index) is { } item:
                 await session.TakeItemAsync(item, take.Count);
                 break;
             case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
-                item.Sockets[2] = enchant.Value;
+                item.Sockets[1] = enchant.Value; // never the open socket 2, where a stone goes
                 item.Attributes[6] = new ItemAttribute(7, enchant.Value);
                 world.Queue.SaveItem(item);
                 break;
@@ -390,7 +416,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     }
 
     /// <summary>What the player has (as saved: inventory and gold) and what is on the ground</summary>
-    private sealed record State(string Saved, string Ground, long Gold, long Singles, long Stacks)
+    private sealed record State(string Saved, string Ground, long Gold, long Singles, long Stacks, long Stones)
     {
         public static State Of(PlayerEntity player, Map map)
         {
@@ -401,10 +427,13 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 SavedKey(inventory, gold),
                 GroundKey(ground),
                 gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
-                Count(SINGLE), Count(STACK));
+                Count(SINGLE), Count(STACK), Count(STONE));
 
             long Count(uint vnum) => inventory.Concat(ground.Select(x => x.Item))
-                .Where(x => x.ItemId == vnum).Sum(x => (long)x.Count);
+                .Where(x => x.ItemId == vnum).Sum(x => (long)x.Count) +
+                // a stone put in a socket is still there, held or broken: never lost, never also in the bag
+                (vnum == STONE ? inventory.Concat(ground.Select(x => x.Item)).Sum(x => (long)x.Sockets.Count(s =>
+                    s is (int)STONE or (int)MetinStones.BROKEN_STONE)) : 0);
         }
 
         public static string GroundKey(IEnumerable<GroundItem> ground) => string.Join(",",
@@ -421,18 +450,22 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         /// <summary>Only the shop changes the universe, by exactly the price and the item</summary>
         public void ShouldFollow(State before, Op op)
         {
-            var delta = (Gold - before.Gold, Singles - before.Singles, Stacks - before.Stacks);
+            var delta = (Gold - before.Gold, Singles - before.Singles, Stacks - before.Stacks, Stones - before.Stones);
             var allowed = op switch
             {
-                Buy { Position: 0 } => new[] { (0L, 0L, 0L), (-10L, 1L, 0L) },
-                Buy => [(0L, 0L, 0L), (-50L, 0L, 5L)],
+                Buy { Position: 0 } => new[] { (0L, 0L, 0L, 0L), (-10L, 1L, 0L, 0L) },
+                Buy { Position: 1 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 5L, 0L)],
+                Buy => [(0L, 0L, 0L, 0L), (-20L, 0L, 0L, 1L)],
                 // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
-                // the quest gives nothing back here: it only takes (a whole single, or 1-5 of a stack)
-                Take => [(0L, 0L, 0L), (0L, -1L, 0L), (0L, 0L, -1L), (0L, 0L, -2L), (0L, 0L, -3L), (0L, 0L, -4L),
-                    (0L, 0L, -5L)],
-                Sell => [(0L, 0L, 0L), (2L, -1L, 0L), (10L, 0L, -1L), (20L, 0L, -2L), (30L, 0L, -3L), (39L, 0L, -4L),
-                    (49L, 0L, -5L)],
-                _ => [(0L, 0L, 0L)],
+                // the quest gives nothing back here: it only takes (a whole single with its stones, a stone, or 1-5 of a
+                // stack)
+                Take => [(0L, 0L, 0L, 0L), (0L, -1L, 0L, 0L), (0L, -1L, 0L, -1L), (0L, -1L, 0L, -2L), (0L, -1L, 0L, -3L),
+                    (0L, 0L, 0L, -1L), (0L, 0L, -1L, 0L), (0L, 0L, -2L, 0L), (0L, 0L, -3L, 0L), (0L, 0L, -4L, 0L),
+                    (0L, 0L, -5L, 0L)],
+                // a single sold goes with the stones in its sockets (up to 3)
+                Sell => [(0L, 0L, 0L, 0L), (2L, -1L, 0L, 0L), (2L, -1L, 0L, -1L), (2L, -1L, 0L, -2L), (2L, -1L, 0L, -3L),
+                    (10L, 0L, -1L, 0L), (20L, 0L, -2L, 0L), (30L, 0L, -3L, 0L), (39L, 0L, -4L, 0L), (49L, 0L, -5L, 0L)],
+                _ => [(0L, 0L, 0L, 0L)],
             };
             allowed.Should().Contain(delta, "{0} moves value only as the shop prices it ({1} -> {2})", op, before, this);
         }
@@ -446,6 +479,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         private readonly EventSystem _events;
         private readonly ServerClock _clock;
         private uint _vid;
+        private int _rolls;
 
         private World(ServiceProvider services)
         {
@@ -464,6 +498,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop = new Shop(itemManager, NullLogger.Instance);
             Shop.AddItem(SINGLE, 1, 10); // position 0
             Shop.AddItem(STACK, 5, 50); // position 1
+            Shop.AddItem(STONE, 1, 20); // position 2
         }
 
         public ServiceProvider Services { get; }
@@ -537,6 +572,19 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                     player.Connection));
         }
 
+        /// <summary>Uses a stone on an item as the client does (ItemUseToItem)</summary>
+        public Task UseOnAsync(PlayerEntity player, ItemInstance stone, ItemInstance target)
+        {
+            var (sourceWindow, sourcePosition) = player.ToClientItemPosition(stone.Window, stone.Position);
+            var (targetWindow, targetPosition) = player.ToClientItemPosition(target.Window, target.Position);
+            return new ItemUseToItemHandler(Services.GetRequiredService<IItemManager>()).ExecuteAsync(
+                new GamePacketContext<ItemUseToItem>(new ItemUseToItem
+                {
+                    SourceWindow = sourceWindow, SourcePosition = sourcePosition, TargetWindow = targetWindow,
+                    TargetPosition = targetPosition,
+                }, player.Connection));
+        }
+
         /// <summary>Character select and load, as a client (re)connecting: from the database</summary>
         public async Task<PlayerEntity> LoginAsync()
         {
@@ -547,6 +595,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             connection.Server.Clock.Returns(_clock); // the warp counts the play time
             var player = ActivatorUtilities.CreateInstance<PlayerEntity>(Services, data, connection);
             connection.Player.Returns(player);
+            player.RollInclusive = (min, max) => min + ++_rolls * 37 % (max - min + 1); // stones hold or break, replayable
             await player.LoadAsync();
             player.PositionX = 0;
             player.PositionY = 0;

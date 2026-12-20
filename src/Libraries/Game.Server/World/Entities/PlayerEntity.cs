@@ -98,6 +98,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // All active affects (passive skills with IsPassive=true + timed buffs/debuffs)
     private readonly List<ActiveAffect> _activeAffects = new();
 
+    /// <summary>Sum of the values of <see cref="_activeAffects"/> per apply type, kept with the list: GetBonus reads it
+    /// on every tick (the regeneration's max HP/SP), and walking the affects there took a tick of 100 players with 20
+    /// affects each from 3.2 to 9.0 µs (RegenGetPointBenchmark)</summary>
+    private readonly int[] _affectBonus = new int[byte.MaxValue + 1];
+
     // EPoint → EApplyType mapping for stats driven by affects
     private static readonly Dictionary<EPoint, EApplyType> _pointToApply = new()
     {
@@ -304,9 +309,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             var item = Inventory.EquipmentWindow.GetItem(slot);
             if (item is null) continue;
-            foreach (var apply in _itemManager.GetItem(item.ItemId)?.Applies ?? [])
+            var proto = _itemManager.GetItem(item.ItemId);
+            AddApplies(proto);
+            if (MetinStones.TakesStones(proto))
             {
-                _equipmentBonus[apply.Type] += (int)apply.Value;
+                foreach (var socket in item.Sockets)
+                {
+                    if (MetinStones.Stone(_itemManager, socket) is { } stone) AddApplies(stone);
+                }
             }
 
             foreach (var bonus in item.Attributes)
@@ -322,6 +332,65 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         CalculateMovement();
         CalculateAttackSpeed();
         ClampHpSp();
+    }
+
+    private void AddApplies(ItemData? proto)
+    {
+        foreach (var apply in proto?.Applies ?? [])
+        {
+            _equipmentBonus[apply.Type] += (int)apply.Value;
+        }
+    }
+
+    /// <summary>
+    /// Puts <paramref name="stone"/> in socket <paramref name="socket"/> of <paramref name="target"/> (checked by
+    /// <see cref="MetinStones.FreeSocket"/>): 30 % it holds the stone, else a broken stone; one stone is used either
+    /// way. Both rows go in one write unit, queued before anything else can throw, so the database gets both or
+    /// neither; memory, client and cache follow only after the commit. A refusal leaves both items as they were and
+    /// throws <see cref="DeadLetterException"/>.
+    /// </summary>
+    internal async Task<bool> InsertStoneAsync(ItemInstance stone, ItemInstance target, int socket)
+    {
+        ArgumentNullException.ThrowIfNull(stone);
+        ArgumentNullException.ThrowIfNull(target);
+        var success = RollInclusive(1, 100) <= MetinStones.SUCCESS_PERCENT;
+        var (old, count) = (target.Sockets[socket], stone.Count);
+        try
+        {
+            using var unit = BeginWriteUnit();
+            target.Sockets[socket] = success ? (int)stone.ItemId : (int)MetinStones.BROKEN_STONE;
+            await _itemRepository.SaveItemToDatabaseAsync(target);
+            if (count == 1)
+            {
+                await _itemRepository.DeleteItemAsync(stone);
+            }
+            else
+            {
+                stone.Count--;
+                await _itemRepository.SaveItemToDatabaseAsync(stone);
+            }
+
+            await unit.CommitAsync();
+        }
+        catch
+        {
+            (target.Sockets[socket], stone.Count) = (old, count);
+            throw;
+        }
+
+        this.SendItem(target);
+        if (count == 1)
+        {
+            RemoveItem(stone);
+            this.SendRemoveItem(stone.Window, (ushort)stone.Position);
+            await stone.DestroyAsync(_cacheManager);
+        }
+        else
+        {
+            this.SendItem(stone);
+        }
+
+        return success;
     }
 
     /// <summary>One per-level HP/SP draw from the job's range.</summary>
@@ -1946,22 +2015,15 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>Sum of all active affect bonuses for the given stat (passive + timed).</summary>
-    public int GetAffectBonus(EApplyType applyOn)
-    {
-        var sum = 0;
-        foreach (var affect in _activeAffects)
-        {
-            if (affect.ApplyOn == applyOn) sum += affect.Value;
-        }
-
-        return sum;
-    }
+    public int GetAffectBonus(EApplyType applyOn) => _affectBonus[(byte)applyOn];
 
     /// <summary>Remove all passive (IsPassive=true) affects from the list without sending AffectRemove
     /// — caller will immediately re-add them with fresh values.</summary>
     public void ClearPassiveAffects()
     {
         _activeAffects.RemoveAll(a => a.IsPassive);
+        Array.Clear(_affectBonus);
+        foreach (var affect in _activeAffects) _affectBonus[(byte)affect.ApplyOn] += affect.Value;
     }
 
     /// <summary>Add or replace an affect. Duration &lt;= 0 means infinite (no EventSystem event).
@@ -1977,6 +2039,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             if (existing.ExpiryEventId >= 0) _events.CancelEvent(existing.ExpiryEventId);
             _activeAffects.Remove(existing);
+            _affectBonus[(byte)existing.ApplyOn] -= existing.Value;
             if (!isPassive) Connection.Send(new AffectRemove { Type = type, ApplyOn = (byte)applyOn });
         }
 
@@ -2013,6 +2076,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         _activeAffects.Add(affect);
+        _affectBonus[(byte)applyOn] += value;
 
         Connection.Send(new AffectAdd
         {
@@ -2058,6 +2122,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void RemoveAffect(ActiveAffect affect)
     {
         if (!_activeAffects.Remove(affect)) return;
+        _affectBonus[(byte)affect.ApplyOn] -= affect.Value;
 
         if (affect.ExpiryEventId >= 0) _events.CancelEvent(affect.ExpiryEventId);
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
@@ -2077,6 +2142,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         _activeAffects.Clear();
+        Array.Clear(_affectBonus);
     }
 
     /// <summary>Server-side (window, position) to the slot id the original client expects

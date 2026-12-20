@@ -6,6 +6,7 @@ public enum EItemType
     WEAPON = 1,
     ARMOR = 2,
     USE = 3,
+    METIN = 10,
     SKILLBOOK = 17,
     POLYMORPH = 19,
     COSTUME = 28,

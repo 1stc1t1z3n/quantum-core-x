@@ -47,7 +47,12 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
             return Task.CompletedTask;
         }
 
-        _logger.LogDebug("Received movement packet with type {MovementType}", ctx.Packet.MovementType);
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            // without the check the call boxes the enum into a new object[] on every move, logged or not
+            _logger.LogDebug("Received movement packet with type {MovementType}", ctx.Packet.MovementType);
+        }
+
         if (ctx.Packet.MovementType == CharacterMovementType.MOVE)
         {
             ctx.Connection.Player.Rotation = ctx.Packet.Rotation * 5;

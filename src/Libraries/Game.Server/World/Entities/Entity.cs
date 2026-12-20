@@ -76,9 +76,8 @@ public abstract class Entity : IEntity
     public byte MovementSpeed { get; set; }
     public byte AttackSpeed { get; set; }
 
-    public IReadOnlyCollection<IEntity> NearbyEntities => _nearbyEntities;
-    // the list itself, for loops on the hot path: a foreach over NearbyEntities (the interface) boxes its enumerator
-    private protected readonly List<IEntity> _nearbyEntities = new();
+    public NearbyEntityList NearbyEntities => new(_nearbyEntities);
+    private readonly List<IEntity> _nearbyEntities = new();
     public List<IPlayerEntity> TargetedBy { get; } = new();
     public const int VIEW_DISTANCE = 10000;
 
@@ -340,12 +339,16 @@ public abstract class Entity : IEntity
 
         // todo reduce damage by weapon type resist
 
-        foreach (var player in NearbyEntities.Where(x => x is IPlayerEntity).Cast<IPlayerEntity>())
+        var projectile = new ProjectilePacket
         {
-            player.Connection.Send(new ProjectilePacket
+            TargetX = victim.PositionX, TargetY = victim.PositionY, Target = victim.Vid, Shooter = Vid
+        };
+        foreach (var nearby in NearbyEntities)
+        {
+            if (nearby is IPlayerEntity player)
             {
-                TargetX = victim.PositionX, TargetY = victim.PositionY, Target = victim.Vid, Shooter = Vid
-            });
+                player.Connection.Send(projectile);
+            }
         }
 
         // Dodge check — ranged attacks only; victim rolls against their DODGE stat

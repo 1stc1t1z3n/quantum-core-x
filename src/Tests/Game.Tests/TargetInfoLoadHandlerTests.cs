@@ -57,7 +57,7 @@ public sealed class TargetInfoLoadHandlerTests : IAsyncDisposable
         });
         _map.World.GenerateVid().Returns(_ => _nextVid++);
         _player.Map.Returns(_map);
-        _player.NearbyEntities.Returns(_nearby);
+        _player.NearbyEntities.Returns(new NearbyEntityList(_nearby));
         _player.Connection.Returns(_connection);
         _connection.Player.Returns(_player);
     }

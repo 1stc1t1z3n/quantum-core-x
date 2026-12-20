@@ -105,6 +105,10 @@ public class GameConnection : Connection, IGameConnection
                 await _world.DespawnPlayerAsync(Player);
             }
 
+            // The Server store only: player:{id} and player:{id}:* (CachePlayerRepository, the write-behind queue,
+            // the play time) are this core's cache, and the Shared store never holds them. What Shared holds for the
+            // player is the account session, which EndSessionAsync below ends, or on a warp keeps for 30 s so the
+            // destination core can take it over.
             await _cacheManager.Server.DelAllAsync($"player:{Player!.Player.Id}");
         }
 

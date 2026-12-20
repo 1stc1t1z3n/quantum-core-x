@@ -1,0 +1,210 @@
+# Quebras da API de plugins
+
+Este documento regista o que mudou na API que os plugins usam: o projeto `src/CorePluginAPI`, namespace
+`QuantumCore.API`. Conta como quebra qualquer alteração que obrigue um plugin a mudar o código ou a ser
+recompilado. Isso inclui:
+
+- um membro removido ou renomeado;
+- uma assinatura ou um tipo diferente;
+- um membro novo numa interface que os plugins implementem;
+- um parâmetro opcional novo (o código-fonte continua a compilar, mas o binário antigo deixa de encontrar o
+  método).
+
+As entradas começam no merge do upstream (#1, `d63dab4a`) e estão da mais recente para a mais antiga. Um PR
+que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
+
+**Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
+compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
+
+## #102 (`4e3ecc3d`): `IEntity.NearbyEntities` sem boxing
+
+- `IEntity.NearbyEntities` passou de `IReadOnlyCollection<IEntity>` a `NearbyEntityList`, um `readonly struct`
+  que também implementa `IReadOnlyCollection<IEntity>`. O `foreach` usa o enumerador de struct da lista e
+  deixa de alocar.
+- **Plugins compilados:** recompilar. O tipo de retorno do getter mudou, por isso o binário antigo não o
+  encontra.
+- **Código-fonte:** o `foreach`, o `Count`, o `Contains` e o LINQ continuam a funcionar. O que deixa de
+  compilar é atribuir o valor a uma variável `IReadOnlyCollection<IEntity>` e esperar a mesma instância (o
+  valor passa a ser copiado, com boxing).
+- **Mocks (NSubstitute):** `entity.NearbyEntities.Returns(new NearbyEntityList(list))`, em que `list` é uma
+  `List<IEntity>`.
+
+## #100 (`6ca6a51a`): compare-and-act na cache
+
+- O `IRedisStore` ganhou dois membros, `ExpireIfEqualsAsync(string key, object value, TimeSpan expiry)` e
+  `DelIfEqualsAsync(string key, object value)`. Também ficam no `ICacheManager`, que herda do `IRedisStore`.
+- **Quem implementa o `IRedisStore` ou o `ICacheManager`** (stores próprios, decorators de testes):
+  - acrescentar os dois membros;
+  - comparar o valor tal como o `SetAsync` o grava (em JSON);
+  - fazer a comparação e a ação num só passo;
+  - devolver 1 quando a ação é feita e 0 quando não é.
+- **Mocks:** um substitute devolve 0 por omissão, o que se lê como "a chave não era a esperada". Se o teste
+  precisa que a chave seja apagada ou renovada, configura estes dois membros.
+
+## #98 (`6e5787ef`): inventário numa só query
+
+- `IItemRepository.GetItemIdsForPlayerAsync(uint, WindowType)`, que devolvia `Task<IEnumerable<Guid>>`, foi
+  substituído por `GetItemsForPlayerAsync(uint, WindowType)`, que devolve `Task<IReadOnlyList<ItemInstance>>`:
+  as linhas da janela numa só query.
+- Foram removidos:
+  - a extensão `GetItemsAsync(ICacheManager, uint player, WindowType)`, que lia item a item da cache;
+  - `ItemExtensions.ItemListKey`, que tinha sido acrescentado no #88. A lista em cache `items:<player>:<janela>`
+    deixou de existir.
+- **Migração:** chamar `itemRepository.GetItemsForPlayerAsync(playerId, window)`. Quem implementa o
+  `IItemRepository` passa a implementar este método em vez do antigo.
+
+## #95 (`14c929c1`): o tick só apaga a cache dos itens
+
+- Foi removida a extensão `ItemInstance.CacheAsync(ICacheManager)`, que tinha sido acrescentada no #43. O tick
+  deixou de gravar `item:<id>` (só o apaga), e a fila write-behind grava-o depois do commit.
+- **Migração:** não escrever `item:<id>` a partir de um plugin. Depois de mudar um item, usar as extensões de
+  persistência (que apagam a entrada) ou a fila.
+
+## #81 (`23525380`): venda em quantidade
+
+- `IShop.SellAsync(IPlayerEntity player, byte position)` ganhou `byte count = 0`. Recompilar. Quem implementa o
+  `IShop` acrescenta o parâmetro.
+- Valor novo no enum: `EPoint.GOLD_DOUBLE_BONUS = 84`.
+
+## #79 (`18f3f188`): diálogos de quest
+
+- Membros novos:
+  - `IPlayerEntity.TakeItemAsync(ItemInstance item, byte count)`, que devolve `Task<bool>`;
+  - `IQuest.Cancel()`.
+- Quem implementa estas interfaces acrescenta-os.
+
+## #75 (`9991e310`): motor de quests
+
+- `IQuest.Answer(byte answer)` passou a devolver `bool` em vez de `void`. Recompilar. Quem implementa o
+  `IQuest` devolve se a resposta foi aceite.
+- Pacote novo `ScriptButton` (0x42, entrada).
+
+## #74 (`befe3350`): sockets e bónus dos itens
+
+- `ItemInstance` ganhou:
+  - `Sockets`, um `int[]` com `SOCKET_COUNT = 3` posições;
+  - `Attributes`, um `ItemAttribute[]` com `ATTRIBUTE_COUNT = 7` posições;
+  - o tipo `ItemAttribute(byte Type, short Value)`.
+- **Tipos dos pacotes:**
+  - `SetItem.Sockets` e `ShopItem.Sockets` passaram de `uint[]` a `int[]`;
+  - `ItemBonus.Value` passou de `ushort` a `short`.
+- Os bytes no fio não mudam, mas o código que preenche estes campos tem de usar os tipos novos.
+
+## #77 (`941ed555`): pacotes de guilda e de loja
+
+- `GuildMemberAddPacket` deixou de ter `Sequence = true`, e o campo `Unused` passou de `byte` a `ushort`.
+- `ShopItem.Price` passou de `ulong` a `uint`, como no client.
+- `GuildNewsAddPacket` ganhou `SubHeaderOffset`.
+
+## #71 (`2cfe8712`): subpacotes da loja
+
+- O subheader de `ShopNoSpaceLeft` e de `ShopNotEnoughMoney` passou para o offset 1. Em ambos, o `Size`
+  passou a ser calculado (`GetSize()`) e deixou de ter setter.
+- **Migração:** não atribuir o `Size`.
+
+## #68 (`5658fc6e`): `ItemDrop` com `Won`
+
+- `ItemDrop` ganhou `Won` (`uint`) no campo 3, e o `Count` passou para o campo 4. A ordem dos campos mudou: um
+  inicializador por nome continua a compilar, mas convém rever o código que monte este pacote.
+
+## #66 (`e12d63e8`): drop de ouro assíncrono
+
+- `IPlayerEntity.DropGold(uint)` passou a `Task DropGoldAsync(uint)`.
+- **Migração:** `await player.DropGoldAsync(amount)`.
+
+## #56 (`1bbebd98`)
+
+- Membro novo `IPlayerEntity.RecalculateMaxHpSp()`.
+
+## #43 (`838436fa`): venda atómica
+
+- Membro novo `IItemRepository.SaveItemToDatabaseAsync(ItemInstance)`.
+- O `PersistAsync` dos itens repõe o dono, a janela e a posição quando a gravação falha.
+
+## #41 (`466d49ab`): HP e SP por nível
+
+- Em `Job`, os campos `HpPerLevel` e `SpPerLevel` foram divididos em `HpPerLevelMin`/`HpPerLevelMax` e
+  `SpPerLevelMin`/`SpPerLevelMax`.
+- `PlayerData` ganhou `RandomHp` e `RandomSp`.
+
+## #39 (`1793d24c`): write-behind
+
+- `IItemRepository.DeleteItemAsync(Guid id)` passou a `DeleteItemAsync(ItemInstance item)`.
+- `PlayerData` ganhou `Clone()`.
+
+## #38 (`63df16d4`): visitantes da loja
+
+- `IShop.Visitors` passou de `List<IPlayerEntity>` a `IReadOnlyCollection<IPlayerEntity>`.
+- **Migração:** não lhe acrescentar nem remover entradas por fora da loja.
+
+## #37 (`63164b93`): tempo e posse dos drops
+
+- `IMap.AddGroundItem(...)` ganhou `TimeSpan? lifetime = null`. Recompilar. Quem implementa o `IMap`
+  acrescenta o parâmetro.
+
+## #32 (`d2e92cc8`) e #26 (`567e2294`): fases dos handlers
+
+- São só acrescentos: `PacketPhaseAttribute(params EPhase[])` e, depois, a sua propriedade `IgnoredIn`.
+- **Mudança de comportamento:** um handler de plugin sem `[PacketPhase]` herda as fases do handler que
+  substitui. Se não substituir nenhum, só corre na fase `GAME`. Um handler para outra fase (login, seleção)
+  tem de declarar o atributo.
+
+## #27 (`1fa16f4a`): atraso para entrar em guilda
+
+- Membro novo `IGuildManager.GetJoinPenaltyAsync(uint playerId, CancellationToken)`, que devolve
+  `GuildJoinPenalty`.
+
+## #23 (`294a5f8f`)
+
+- Foi removido `IWorld.RemovePlayer(IPlayerEntity)`.
+- **Migração:** `await world.DespawnPlayerAsync(player)`.
+
+## #22 (`c0d83922`): apanhar itens só uma vez
+
+- Membros novos `IGroundItem.TryClaim()` e `IGroundItem.ReleaseClaim()`.
+
+## #21 (`c2102fde`): notícias da guilda
+
+- `IGuildManager.DeleteNewsAsync(guildId, newsId, token)` ganhou `uint? authorId` antes do token.
+
+## #19 (`812856d2`): IP do token
+
+- Membro novo `IConnection.RemoteIpAddress`, do tipo `IPAddress`.
+
+## #15 (`d9659bc7`): liderança da guilda
+
+- `IGuildManager.SetLeaderAsync(uint playerId, bool toggle, ...)` passou a
+  `Task<bool> SetLeaderAsync(uint guildId, uint playerId, bool toggle, ...)`.
+
+## #13 (`3d660307`): token de sessão
+
+- Membros novos `IGameConnection.SessionKey` (`uint`) e `IGameConnection.WarpPending` (`bool`).
+- `TokenLogin` passou a implementar `ISensitivePacket`, e o `ToString` deixou de mostrar o utilizador e a chave.
+
+## #10 (`b26b2942`): apagar itens por instância
+
+- Foram removidos `IItemRepository.DeletePlayerItemAsync(uint playerId, uint itemId)` e a extensão com o mesmo
+  nome.
+- **Migração:** `DeleteItemAsync`, que desde o #39 recebe o `ItemInstance`.
+
+## #9 (`e1a278b6`): regras da party
+
+- O `IPartyManager` foi refeito. Saíram estes membros:
+  - `CreateParty`;
+  - `AddMember`;
+  - `RemoveMember(uint)`;
+  - `SetDistributeMode`;
+  - `SetPendingInvite`;
+  - `GetPendingInvite`;
+  - `ClearPendingInvite`.
+- Entraram:
+  - `Join(leaderId, leaderName, guestId, guestName, out bool created)`;
+  - `RemoveMember(PartyData, uint)`, que devolve `(Before, Disbanded)`;
+  - `TryAddPendingInvite`;
+  - `TakePendingInvite`;
+  - `ClearPendingInvites`.
+- **`PartyData`:**
+  - perdeu o `Id`;
+  - `LeaderId` passou a `init`;
+  - `MemberIds` foi substituído por `Members`, do tipo `IReadOnlyList<PartyMember>`;
+  - ganhou `MaxMembers = 8`.
