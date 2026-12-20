@@ -117,7 +117,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
     private void RunTicks(CancellationToken stoppingToken)
     {
-        using var sleeper = new TickSleeper();
+        using var sleeper = new TickSleeper(_logger);
         _logger.LogInformation("Tick thread started at {Hz} Hz (high resolution timer: {HighResolution})",
             TimeSpan.FromSeconds(1) / _targetElapsedTime, sleeper.HighResolution);
         new TickLoop(Clock.TimeProvider, _targetElapsedTime, _maxElapsedTime, sleeper.Sleep)

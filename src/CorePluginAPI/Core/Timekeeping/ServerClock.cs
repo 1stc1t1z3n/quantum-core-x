@@ -58,6 +58,7 @@ public sealed class ServerClock
     public ServerTimestamp AtElapsed(TimeSpan elapsed) =>
         new(_originTimestampRaw + ToRawTimestampDelta(elapsed));
 
+    // multiply before dividing (dividing first dropped everything below 1 s); Int128 so the product can't overflow
     private long ToRawTimestampDelta(TimeSpan delta) =>
-        delta.Ticks / TimeSpan.TicksPerSecond * TimeProvider.TimestampFrequency;
+        (long)((Int128)delta.Ticks * TimeProvider.TimestampFrequency / TimeSpan.TicksPerSecond);
 }

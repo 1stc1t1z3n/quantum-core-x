@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
 using Microsoft.Win32.SafeHandles;
 
 namespace QuantumCore.Game;
@@ -54,13 +55,22 @@ internal sealed partial class TickSleeper : IDisposable
     private const uint TIMER_ALL_ACCESS = 0x1F0003;
     private const uint INFINITE = 0xFFFFFFFF;
 
+    private readonly ILogger _logger;
     private readonly SafeWaitHandle? _timer;
+    private bool _waitFailureLogged;
 
-    public TickSleeper()
+    public TickSleeper(ILogger logger)
     {
+        _logger = logger;
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17134)) return;
         var timer = CreateWaitableTimerExW(0, 0, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-        if (timer.IsInvalid) timer.Dispose();
+        if (timer.IsInvalid)
+        {
+            _logger.LogWarning(
+                "High resolution tick timer unavailable (Win32 error {Error}): falling back to Thread.Sleep (~15.6 ms)",
+                Marshal.GetLastPInvokeError());
+            timer.Dispose();
+        }
         else _timer = timer;
     }
 
@@ -73,6 +83,14 @@ internal sealed partial class TickSleeper : IDisposable
             var dueTime = -Math.Max(1, duration.Ticks); // relative, in 100 ns units
             if (SetWaitableTimer(_timer, in dueTime, 0, 0, 0, false) && WaitForSingleObject(_timer, INFINITE) == 0)
                 return;
+
+            if (!_waitFailureLogged)
+            {
+                _waitFailureLogged = true;
+                _logger.LogWarning(
+                    "High resolution tick timer failed (Win32 error {Error}): sleeping with Thread.Sleep (~15.6 ms)",
+                    Marshal.GetLastPInvokeError());
+            }
         }
 
         // round up: waking early only costs another check, but a 0 ms sleep would spin
