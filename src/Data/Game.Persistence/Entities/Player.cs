@@ -33,6 +33,7 @@ public class Player
     public required long Stamina { get; set; }
     [DefaultValue(0)] public required uint BodyPart { get; set; }
     [DefaultValue(0)] public required uint HairPart { get; set; }
+    [DefaultValue(0)] public uint SashPart { get; set; }
     [StringLength(24)] public required string Name { get; set; }
     [DefaultValue(0)] public required uint GivenStatusPoints { get; set; }
     [DefaultValue(0)] public required uint AvailableStatusPoints { get; set; }

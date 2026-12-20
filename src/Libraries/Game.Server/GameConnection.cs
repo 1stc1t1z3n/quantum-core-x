@@ -11,12 +11,15 @@ using QuantumCore.Caching;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
+using QuantumCore.Game.World.Entities;
+using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game;
 
 public class GameConnection : Connection, IGameConnection
 {
     private readonly IWorld _world;
+    private readonly ILogger<GameConnection> _log;
     private readonly ICacheManager _cacheManager;
     private readonly EventSystem _events;
     private readonly Lock _pingLock = new();
@@ -40,6 +43,7 @@ public class GameConnection : Connection, IGameConnection
             (hosting ?? throw new ArgumentNullException(nameof(hosting))).Get(HostingOptions.MODE_GAME))
     {
         _world = world;
+        _log = logger;
         Server = server;
         _cacheManager = cacheManager;
         _events = events;
@@ -173,6 +177,29 @@ public class GameConnection : Connection, IGameConnection
 
     protected override async Task OnReceiveAsync(IPacketSerializable packet)
     {
+        // S1-60 (ADR-001): movement and combat run on the tick (TickPacketHandlers). The other packets still run
+        // here, after the tick ran the ones before them, so the order of the connection holds
+        if (Player is PlayerEntity player && player.QueuesForTheTick)
+        {
+            if (Phase == EPhase.GAME && TickPacketHandlers.RunsOnTheTick(packet))
+            {
+                if (!player.QueueForTheTick(new PlayerInbox.Item(packet, 0, 0)))
+                {
+                    _log.LogWarning("Closing the connection of {Name}: {Capacity} packets waiting for the tick",
+                        player.Name, PlayerInbox.Capacity);
+                    Close();
+                }
+
+                return;
+            }
+
+            if (!await player.Inbox.WaitUntilEmptyAsync())
+            {
+                _log.LogWarning("The tick did not run the packets of {Name} within {Timeout}", player.Name,
+                    PlayerInbox.EmptyTimeout);
+            }
+        }
+
         await Server.CallListenerAsync(this, packet);
     }
 

@@ -26,6 +26,9 @@ public sealed class PlayerData
     public long Stamina { get; set; }
     public uint BodyPart { get; set; }
     public uint HairPart { get; set; }
+
+    /// <summary>The sash's look for the character select (F2-04): vnum − 85000, + 1000 from 19 %; 0 without one</summary>
+    public uint SashPart { get; set; }
     public uint GivenStatusPoints { get; set; }
     public uint AvailableStatusPoints { get; set; }
     public uint MinWeaponDamage { get; set; }

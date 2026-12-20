@@ -25,32 +25,43 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
 
     public Task ExecuteAsync(GamePacketContext<CharacterMove> ctx, CancellationToken token = default)
     {
+        Apply(ctx.Connection, ctx.Packet, _logger);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The move itself. On the tick once it runs (S1-60: the connection queues the packet, see
+    /// <see cref="QuantumCore.Game.World.Entities.PlayerInbox"/>), or here when no tick runs (unit tests).
+    /// </summary>
+    internal static void Apply(IGameConnection connection, CharacterMove packet, ILogger logger)
+    {
+        var ctx = (Connection: connection, Packet: packet);
         if (!ctx.Packet.MovementType.IsDefined() &&
             !ctx.Packet.MovementType.HasAnyFlags(CharacterMovementType.SKILL_FLAG))
         {
-            _logger.LogError("Received unknown movement type ({MovementType})", ctx.Packet.MovementType);
-            ctx.Connection.Close();
-            return Task.CompletedTask;
+            logger.LogError("Received unknown movement type ({MovementType})", ctx.Packet.MovementType);
+            TickPacketHandlers.Close(ctx.Connection);
+            return;
         }
 
         if (ctx.Connection.Player is null)
         {
-            _logger.LogCritical("Cannot move player that does not exist. This is a programmatic failure");
-            ctx.Connection.Close();
-            return Task.CompletedTask;
+            logger.LogCritical("Cannot move player that does not exist. This is a programmatic failure");
+            TickPacketHandlers.Close(ctx.Connection);
+            return;
         }
 
         // S1-05: every movement type reports the client's position; a refused one is neither used nor sent on
         if (ctx.Connection.Player is PlayerEntity mover &&
             !mover.AcceptClientPosition(ctx.Packet.PositionX, ctx.Packet.PositionY))
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        if (_logger.IsEnabled(LogLevel.Debug))
+        if (logger.IsEnabled(LogLevel.Debug))
         {
             // without the check the call boxes the enum into a new object[] on every move, logged or not
-            _logger.LogDebug("Received movement packet with type {MovementType}", ctx.Packet.MovementType);
+            logger.LogDebug("Received movement packet with type {MovementType}", ctx.Packet.MovementType);
         }
 
         if (ctx.Packet.MovementType == CharacterMovementType.MOVE)
@@ -72,9 +83,9 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
 
                 if (!ctx.Connection.Player.IsUsableSkillMotion(motion))
                 {
-                    _logger.LogError("Player is not allowed to use skill motion {SkillMotion}", motion);
-                    ctx.Connection.Close();
-                    return Task.CompletedTask;
+                    logger.LogError("Player is not allowed to use skill motion {SkillMotion}", motion);
+                    TickPacketHandlers.Close(ctx.Connection);
+                    return;
                 }
 
                 // todo: cancel mining if actually mining
@@ -107,7 +118,5 @@ public class CharacterMoveHandler : IGamePacketHandler<CharacterMove>
                 player.Connection.Send(movement);
             }
         }
-
-        return Task.CompletedTask;
     }
 }

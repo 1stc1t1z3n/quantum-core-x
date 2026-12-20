@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using QuantumCore;
 using QuantumCore.API;
@@ -173,6 +174,42 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
 
         _queue.Committed.Should().Be(2_000);
         (await _db.Items.CountAsync(x => x.ItemId == VNUM, TestContext.Current.CancellationToken)).Should().Be(2_000);
+    }
+
+    /// <summary>
+    /// A kill right after the start (a crash during startup, or the property test's crash): the consumer read the
+    /// kill token only once its task ran, so a <c>Dispose</c> first made it throw <see cref="ObjectDisposedException"/>
+    /// and the queued change never completed. Now the loop ends cleanly and the change is either committed (the row
+    /// is there) or <see cref="WriteBehindStoppedException"/> (nothing written).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task KilledRightAfterTheStart_EndsCleanly_TheChangeIsCommittedOrStoppedAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var scopeFactory = _services.GetRequiredService<IServiceScopeFactory>();
+        var logger = _services.GetRequiredService<ILogger<WriteBehindQueue>>();
+        for (var i = 0; i < 50; i++) // the race needs no luck: a Dispose right after the constructor wins it
+        {
+            var queue = new WriteBehindQueue(scopeFactory, logger);
+            var item = new ItemInstance { Id = Guid.NewGuid(), ItemId = VNUM, PlayerId = _players[0], Count = 1 };
+            var save = queue.SaveItemCommittedAsync(item);
+            queue.Dispose();
+
+            await queue.Loop.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            // a kill fails every change it did not commit (a TimeoutException here: it was left pending)
+            var error = await Record.ExceptionAsync(() => save.WaitAsync(TimeSpan.FromSeconds(10), ct));
+            var written = await _db.Items.AnyAsync(x => x.Id == item.Id, ct);
+            if (error is null)
+            {
+                written.Should().BeTrue();
+            }
+            else
+            {
+                error.Should().BeOfType<WriteBehindStoppedException>();
+                written.Should().BeFalse("WriteBehindStoppedException means nothing was written");
+            }
+        }
     }
 
     /// <summary>

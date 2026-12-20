@@ -18,6 +18,8 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 
 internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 {
+    private const byte USE_AFFECT = 8; // the original's EUseSubTypes
+
     private readonly IItemManager _itemManager;
     private readonly ILogger<ItemUseHandler> _logger;
     private readonly SkillsOptions _skillsOptions;
@@ -54,9 +56,9 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             return;
         }
 
-        if (player is PlayerEntity timed && timed.IsExpired(item))
+        if (player is PlayerEntity timed && timed.IsHeld(item))
         {
-            return; // F2-05: it is being destroyed
+            return; // expired (F2-05) or in the sash window (F2-04)
         }
 
         if (ctx.Packet.Window == WindowType.INVENTORY && ctx.Packet.Position >= player.Inventory.Size)
@@ -185,6 +187,25 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin, _skillsOptions.SkillBookDelayMax + 1);
             skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
+        }
+        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_AFFECT && player is PlayerEntity user &&
+                 (uint)itemProto.Values[0] is PlayerSkills.AFFECT_SKILL_BOOK_BONUS or PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)
+        {
+            // The original's USE_AFFECT (char_item.cpp): values are the affect type, its apply, value and duration (the
+            // book affects: 512 or 513, none, 0, 536870911 s). Only the book affects for now: the others (510 mall
+            // stats, 511 no death penalty) do nothing here yet, so their items are not used up. Once per type and
+            // apply; one of the stack, written first: if the database refuses (dead letter) the item stays and nothing
+            // is added. ponytail: affects are not saved, so they are lost at relog (the original saves 512 and 513).
+            var type = (uint)itemProto.Values[0];
+            var applyOn = (EApplyType)itemProto.Values[1];
+            if (user.HasAffect(type, applyOn))
+            {
+                player.SendChatInfo("This effect is already active.");
+                return;
+            }
+
+            await user.UseOneAsync(item);
+            user.AddAffect(type, applyOn, itemProto.Values[2], 0, itemProto.Values[3], 0, evenIfZero: true);
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
         {

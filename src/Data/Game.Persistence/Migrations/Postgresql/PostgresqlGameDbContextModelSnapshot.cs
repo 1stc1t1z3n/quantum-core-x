@@ -16,7 +16,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220024735_AddItemSocketsAndAttributes";
+    public override string LastMigrationId => "20261220085230_AddPlayerSashPart";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -487,6 +487,9 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("RandomSp")
                     .HasColumnType("bigint");
 
+                b.Property<long>("SashPart")
+                    .HasColumnType("bigint");
+
                 b.Property<byte>("SkillGroup")
                     .HasColumnType("smallint");
 
@@ -534,6 +537,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                         PositionY = 272788,
                         RandomHp = 3920L,
                         RandomSp = 1960L,
+                        SashPart = 0L,
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,

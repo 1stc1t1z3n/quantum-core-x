@@ -24,6 +24,7 @@ public static class PaketExtensions
                 BodyPart = (ushort)player.BodyPart,
                 NameChange = ENameChangeStatus.DISABLED,
                 HairPart = (ushort)player.HairPart,
+                SashPart = (ushort)player.SashPart,
                 PositionX = player.PositionX,
                 PositionY = player.PositionY,
                 SkillGroup = player.SkillGroup

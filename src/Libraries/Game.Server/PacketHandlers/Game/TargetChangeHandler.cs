@@ -16,24 +16,30 @@ public class TargetChangeHandler : IGamePacketHandler<TargetChange>
 
     public Task ExecuteAsync(GamePacketContext<TargetChange> ctx, CancellationToken token = default)
     {
-        var player = ctx.Connection.Player;
+        Apply(ctx.Connection, ctx.Packet, _logger);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>On the tick once it runs (S1-60, see <see cref="TickPacketHandlers"/>), here otherwise</summary>
+    internal static void Apply(IGameConnection connection, TargetChange packet, ILogger logger)
+    {
+        var player = connection.Player;
         if (player is null)
         {
-            _logger.LogWarning("Target Change without having a player instance");
-            ctx.Connection.Close();
-            return Task.CompletedTask;
+            logger.LogWarning("Target Change without having a player instance");
+            TickPacketHandlers.Close(connection);
+            return;
         }
 
-        var entity = player.Map?.GetEntity(ctx.Packet.TargetVid);
+        var entity = player.Map?.GetEntity(packet.TargetVid);
         if (entity is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         player.Target?.TargetedBy.Remove(player);
         player.Target = entity;
         entity.TargetedBy.Add(player);
         player.SendTarget();
-        return Task.CompletedTask;
     }
 }

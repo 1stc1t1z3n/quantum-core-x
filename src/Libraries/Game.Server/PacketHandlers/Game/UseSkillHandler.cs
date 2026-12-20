@@ -17,17 +17,22 @@ public class UseSkillHandler : IGamePacketHandler<PlayerUseSkill>
 
     public Task ExecuteAsync(GamePacketContext<PlayerUseSkill> ctx, CancellationToken token = default)
     {
-        var player = ctx.Connection.Player;
-        if (player is null) return Task.CompletedTask;
+        Apply(ctx.Connection, ctx.Packet, _logger);
+        return Task.CompletedTask;
+    }
 
-        if (!Enum.IsDefined(typeof(ESkill), (byte)ctx.Packet.SkillId))
+    /// <summary>On the tick once it runs (S1-60, see <see cref="TickPacketHandlers"/>), here otherwise</summary>
+    internal static void Apply(IGameConnection connection, PlayerUseSkill packet, ILogger logger)
+    {
+        var player = connection.Player;
+        if (player is null) return;
+
+        if (!Enum.IsDefined((ESkill)(byte)packet.SkillId))
         {
-            _logger.LogDebug("Unknown skill id {SkillId}", ctx.Packet.SkillId);
-            return Task.CompletedTask;
+            if (logger.IsEnabled(LogLevel.Debug)) logger.LogDebug("Unknown skill id {SkillId}", packet.SkillId);
+            return;
         }
 
-        var skillId = (ESkill)(byte)ctx.Packet.SkillId;
-        player.Skills.UseActiveSkill(skillId);
-        return Task.CompletedTask;
+        player.Skills.UseActiveSkill((ESkill)(byte)packet.SkillId);
     }
 }

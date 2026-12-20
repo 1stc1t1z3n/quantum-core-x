@@ -303,9 +303,9 @@ public sealed class CostumeTests : IAsyncDisposable
         sash.Position = (uint)_player.Inventory.EquipmentWindow.GetWearPosition(_items, vnum);
         _player.Inventory.SetEquipment(sash, (ushort)sash.Position);
 
-        _player.Parts()[4].Should().Be(part);
+        (_player.Parts()[4], _player.Player.SashPart).Should().Be((part, part), "the character select too");
         _player.Inventory.RemoveEquipment(sash);
-        _player.Parts()[4].Should().Be(0);
+        (_player.Parts()[4], _player.Player.SashPart).Should().Be(((ushort)0, 0u));
     }
 
     /// <summary>

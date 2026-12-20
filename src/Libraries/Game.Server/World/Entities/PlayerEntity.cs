@@ -27,6 +27,7 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Skills;
+using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game.World.Entities;
 
@@ -46,6 +47,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>NPC the open <see cref="Shop"/> was opened at; buy and sell are checked against it.</summary>
     internal IEntity? ShopKeeper { get; set; }
+
+    /// <summary>The sash combination or absorption window an NPC opened (F2-04)</summary>
+    internal SashWindow SashWindow { get; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }
     public IQuest? CurrentQuest { get; set; }
@@ -229,6 +233,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal const double FALLBACK_RUN_ANIMATION_SPEED = 600;
     private bool _isDisposed;
+    private readonly SimulationThread? _simulation;
+
+    /// <summary>What this player's connection hands to the tick (S1-60)</summary>
+    internal PlayerInbox Inbox { get; } = new();
+
+    /// <summary>The tick runs: moves and placements of this player go through <see cref="Inbox"/></summary>
+    internal bool QueuesForTheTick => _simulation?.IsRunning == true;
 
     public PlayerEntity(PlayerData player, IGameConnection connection, IItemManager itemManager,
         IJobManager jobManager,
@@ -236,7 +247,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
         IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
-        : base(animationManager, world.GenerateVid(), movedFromOtherThreads: true)
+        : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
     {
         ArgumentNullException.ThrowIfNull(player);
@@ -246,6 +257,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA5394
         Connection = connection;
         _itemManager = itemManager;
+        SashWindow = new SashWindow(itemManager);
         _jobManager = jobManager;
         _experienceManager = experienceManager;
         _questManager = questManager;
@@ -273,6 +285,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         PositionX = player.PositionX;
         PositionY = player.PositionY;
         _movement = new MovementValidator(PositionX, PositionY);
+        _simulation = serviceProvider.GetService<SimulationThread>();
         QuickSlotBar = ActivatorUtilities.CreateInstance<QuickSlotBar>(_scope.ServiceProvider, this);
         Skills = ActivatorUtilities.CreateInstance<PlayerSkills>(_scope.ServiceProvider, this);
 
@@ -364,10 +377,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         ClampHpSp();
 
         // the look kept for the character select (and the hair one for the others, PlayerExtensions.Parts): the
-        // body costume over the armour, the hair costume's shape in VALUE3 of its proto (item.cpp ModifyPoints)
+        // body costume over the armour, the hair costume's shape in VALUE3 of its proto (item.cpp ModifyPoints) and
+        // the sash's look (F2-04)
         var equipment = Inventory.EquipmentWindow;
         Player.BodyPart = (equipment.Costume ?? equipment.Body)?.ItemId ?? 0;
         Player.HairPart = equipment.Hair is { } hair ? (uint)(_itemManager.GetItem(hair.ItemId)?.Values.ElementAtOrDefault(3) ?? 0) : 0;
+        Player.SashPart = PlayerExtensions.SashPart(equipment.Sash);
     }
 
     /// <summary>
@@ -418,22 +433,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// One of <paramref name="used"/> (a stone, a bonus item) used up on <paramref name="target"/>, which gets
-    /// <paramref name="sockets"/> and <paramref name="attributes"/> (new arrays, or its own when nothing changes). Both
-    /// rows go in one write unit, queued before anything else can throw, so the database gets both or neither;
-    /// client and cache follow only after the commit. A refusal puts both items back as they were and throws
+    /// One of <paramref name="used"/> (a stone, a bonus item, a sash) used up on <paramref name="target"/>, which gets
+    /// <paramref name="sockets"/> and <paramref name="attributes"/> (new arrays, or its own when nothing changes) and,
+    /// if not 0, the vnum <paramref name="vnum"/>; <paramref name="gold"/> is paid for it. Rows and gold go in one
+    /// write unit, queued before anything else can throw, so the database gets all or nothing; client and cache
+    /// follow only after the commit. A refusal puts items and gold back as they were and throws
     /// <see cref="DeadLetterException"/>.
     /// </summary>
     internal async Task UseOneOnAsync(ItemInstance used, ItemInstance target, int[] sockets,
-        ItemAttribute[] attributes)
+        ItemAttribute[] attributes, uint vnum = 0, uint gold = 0)
     {
         ArgumentNullException.ThrowIfNull(used);
         ArgumentNullException.ThrowIfNull(target);
         var (oldSockets, oldAttributes, count) = (target.Sockets, target.Attributes, used.Count);
+        var oldVnum = target.ItemId;
+        uint charged = 0;
         try
         {
             using var unit = BeginWriteUnit();
             (target.Sockets, target.Attributes) = (sockets, attributes);
+            if (vnum != 0) target.ItemId = vnum;
             await _itemRepository.SaveItemToDatabaseAsync(target);
             if (count == 1)
             {
@@ -445,14 +464,25 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 await _itemRepository.SaveItemToDatabaseAsync(used);
             }
 
+            if (gold != 0)
+            {
+                var before = Player.Gold;
+                AddPoint(EPoint.GOLD, -(int)gold);
+                charged = before - Player.Gold;
+            }
+
             await unit.CommitAsync();
         }
         catch
         {
-            (target.Sockets, target.Attributes, used.Count) = (oldSockets, oldAttributes, count);
+            (target.Sockets, target.Attributes, used.Count, target.ItemId) = (oldSockets, oldAttributes, count, oldVnum);
+            // Gives back only what was charged (like the refused gold pickup, S1-62): the gold may have changed while
+            // the commit was awaited, and that change stays
+            Player.Gold += charged;
             throw;
         }
 
+        if (gold != 0) this.SendPoints();
         this.SendItem(target);
         if (count == 1)
         {
@@ -592,6 +622,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private void Warp(int x, int y)
     {
+        // S1-60: the position is the tick's, and the tick never waits for the session key nor the database
+        if (QueuesForTheTick && !_simulation!.IsCurrent)
+        {
+            _simulation.Posted.Enqueue(() => Warp(x, y));
+            return;
+        }
+
         // Set destination before despawn so Persist() saves the new position to the DB
         PositionX = x;
         PositionY = y;
@@ -610,12 +647,33 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // Reissue the session key, send the Warp, then persist the new position and remove from world.
         // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
         // and the save should not race with that reconnect (old position).
-        // TODO(S1-02): make Warp async and drop this blocking wait.
-        // ponytail: it now also waits for the write-behind queue (FlushAsync above), so a slow database stalls
-        // this thread for the warp; goes away with S1-02.
+        // On the tick (S1-60) the rest runs on the thread pool, still in that order.
+        // TODO(S1-02): make Warp async everywhere and drop this blocking wait.
+        // ponytail: off the tick it also waits for the write-behind queue (FlushAsync above), so a slow database
+        // stalls this thread for the warp; goes away with S1-02.
+        if (QueuesForTheTick)
+        {
+            _ = WarpOffTheTickAsync(packet);
+            return;
+        }
+
 #pragma warning disable VSTHRD002
         WarpAsync(packet).Wait();
 #pragma warning restore VSTHRD002
+    }
+
+    private async Task WarpOffTheTickAsync(Warp packet)
+    {
+        await Task.Yield(); // the tick has no synchronization context: this leaves it for the thread pool
+        try
+        {
+            await WarpAsync(packet).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Warp of {Name} failed", Name);
+            Connection.Close();
+        }
     }
 
     private async Task WarpAsync(Warp packet)
@@ -661,12 +719,97 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        // S1-60: the position is the tick's. Off the tick (a command, the restart) the placement waits for it,
+        // and the tick shows the character again there (the caller already showed it where it was)
+        if (QueuesForTheTick && !_simulation!.IsCurrent)
+        {
+            if (!QueueForTheTick(new PlayerInbox.Item(null, x, y)))
+            {
+                _logger.LogWarning("Placement of {Name} at ({X}, {Y}) dropped: its queue for the tick is full", Name,
+                    x, y);
+            }
+
+            return;
+        }
+
+        Place(x, y);
+    }
+
+    /// <summary>
+    /// Runs an action on the tick (S1-60): now if this is the tick or none runs, else posted to it. For rare work from
+    /// any thread (commands); a packet of this player's own goes through <see cref="QueueForTheTick"/>.
+    /// </summary>
+    internal void RunOnTheTick(Action action)
+    {
+        if (QueuesForTheTick && !_simulation!.IsCurrent) _simulation.Posted.Enqueue(action);
+        else action();
+    }
+
+    /// <summary>The player's connection only (one producer): false if its queue is full</summary>
+    internal bool QueueForTheTick(in PlayerInbox.Item item)
+    {
+        if (!Inbox.TryEnqueue(item)) return false;
+        if (Inbox.TrySchedule()) _simulation!.Pending.Enqueue(this);
+        return true;
+    }
+
+    /// <summary>
+    /// Closes the connection, but not on the tick: Close runs the start of OnCloseAsync (ping, Redis, despawn) on
+    /// the calling thread (rule 2)
+    /// </summary>
+    internal void CloseConnection()
+    {
+        if (_simulation?.IsCurrent == true)
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static c => c.Close(), Connection, preferLocal: false);
+        }
+        else
+        {
+            Connection.Close();
+        }
+    }
+
+    private void Place(int x, int y)
+    {
         PositionX = x;
         PositionY = y;
 
         // Reset movement info
         Stop();
         _movement.Reset(x, y);
+    }
+
+    /// <summary>
+    /// Tick only (S1-60): runs what the connection queued, in its order, then lets the read loop go on. A failing
+    /// item is dropped and the connection kept, as a failing handler (SEC-07).
+    /// </summary>
+    internal void DrainInbox(TickPacketHandlers handlers)
+    {
+        Inbox.Unschedule();
+        while (Inbox.TryDequeue(out var item))
+        {
+            if (_isDisposed) continue; // logged out meanwhile: nothing left to move
+
+            try
+            {
+                if (item.Packet is { } packet)
+                {
+                    handlers.Apply(Connection, packet);
+                }
+                else
+                {
+                    Place(item.X, item.Y);
+                    ShowAgain();
+                }
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Queued {Item} of {Name} failed", item.Packet?.GetType().Name ?? "placement",
+                    Name);
+            }
+        }
+
+        Inbox.SignalEmptied();
     }
 
     /// <summary>
@@ -705,7 +848,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             default:
                 _logger.LogWarning("Closing the connection of {Name}: movement refused too often ({Violation})", Name,
                     _movement.LastViolation);
-                Connection.Close();
+                CloseConnection();
                 return false;
         }
     }
@@ -719,7 +862,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Stop();
         PositionX = x;
         PositionY = y;
+        ShowAgain();
+    }
 
+    /// <summary>Shows the character again where it is, to itself and to the players around</summary>
+    private void ShowAgain()
+    {
         var remove = new RemoveCharacter { Vid = Vid };
         Connection.Send(remove);
         ShowEntity(Connection);
@@ -779,6 +927,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
+        SashWindow.Close(this);
         base.Die();
 
         var dead = new CharacterDead { Vid = Vid };
@@ -1070,6 +1219,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
     /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
     /// </summary>
+    /// <summary>Expired (<see cref="IsExpired"/>) or in the sash window: it stays where it is</summary>
+    internal bool IsHeld(ItemInstance item) => IsExpired(item) || SashWindow.Holds(item);
+
     internal bool IsExpired(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -2066,7 +2218,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal bool CanUnequip(ItemInstance item) =>
         (Inventory.EquipmentWindow.CostumeWeapon is null || item != Inventory.EquipmentWindow.Weapon ||
-         !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId))) && !IsExpired(item);
+         !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId))) && !IsHeld(item);
 
     // a weapon other than arrows, a rod or a pick: what the weapon costume shows over
     private static bool LooksLikeTheWeapon(ItemData? proto) =>
@@ -2089,10 +2241,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ArgumentNullException.ThrowIfNull(item);
         // Only the inventory: an equipped item is worn, not handed over. An expired one only leaves through the expiry
-        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits
+        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits. One in the
+        // sash window (F2-04) stays there too.
         if (Dead || count == 0 || count > item.Count || item.Window != WindowType.INVENTORY ||
             item.Position >= Inventory.Size || !ReferenceEquals(Inventory.GetItem((ushort)item.Position), item) ||
-            IsExpired(item))
+            IsHeld(item))
         {
             return false;
         }
@@ -2299,10 +2452,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>Add or replace an affect. Duration &lt;= 0 means infinite (no EventSystem event).
     /// For passive skill bonuses use isPassive=true so they are batch-cleared on re-apply.</summary>
+    /// <param name="evenIfZero">add it with a value of 0 too: a marker such as the book affects (USE_AFFECT)</param>
     public void AddAffect(uint type, EApplyType applyOn, int value, uint flag, int duration, int spCost,
-        bool isPassive = false)
+        bool isPassive = false, bool evenIfZero = false)
     {
-        if (value == 0) return;
+        if (value == 0 && !evenIfZero) return;
 
         // Replace existing affect with same type+applyOn
         var existing = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
@@ -2364,6 +2518,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>The original's FindAffect: an affect of this type, on <paramref name="applyOn"/> if given</summary>
+    internal bool HasAffect(uint type, EApplyType? applyOn = null) =>
+        _activeAffects.Exists(a => a.Type == type && (applyOn is null || a.ApplyOn == applyOn));
 
     /// <summary>Remove every non-passive affect of the given type (e.g. all buffs of one skill).</summary>
     /// <returns>True if at least one affect was removed.</returns>

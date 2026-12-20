@@ -40,7 +40,7 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             ReferenceEquals(source, target) || !InBag(player, source) || !InBag(player, target) ||
             itemManager.GetItem(source.ItemId) is not { } sourceProto ||
             itemManager.GetItem(target.ItemId) is not { } targetProto ||
-            player.IsExpired(source) || player.IsExpired(target)) // F2-05: being destroyed
+            player.IsHeld(source) || player.IsHeld(target)) // expired (F2-05) or in the sash window (F2-04)
         {
             return;
         }

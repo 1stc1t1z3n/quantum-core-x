@@ -30,6 +30,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
     private readonly ILogger<GameServer> _logger;
     private readonly ICommandManager _commandManager;
+    private readonly SimulationThread? _simulation;
     private readonly IWorld _world;
     private readonly EventSystem _events;
 
@@ -52,6 +53,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_GAME)
     {
         _logger = logger;
+        _simulation = serviceProvider.GetService<SimulationThread>();
         _commandManager = commandManager;
         _world = world;
         _events = events;
@@ -124,8 +126,16 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         using var sleeper = new TickSleeper(_logger);
         _logger.LogInformation("Tick thread started at {Hz} Hz (high resolution timer: {HighResolution})",
             TimeSpan.FromSeconds(1) / _targetElapsedTime, sleeper.HighResolution);
-        new TickLoop(Clock.TimeProvider, _targetElapsedTime, _maxElapsedTime, sleeper.Sleep)
-            .Run(Tick, stoppingToken);
+        _simulation?.Enter();
+        try
+        {
+            new TickLoop(Clock.TimeProvider, _targetElapsedTime, _maxElapsedTime, sleeper.Sleep)
+                .Run(Tick, stoppingToken);
+        }
+        finally
+        {
+            _simulation?.Exit();
+        }
     }
 
     /// <param name="delta">One period, or more when this tick is late (see <see cref="TickLoop"/>)</param>

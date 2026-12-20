@@ -18,6 +18,7 @@
         <InternalsVisibleTo Include="Game.Tests"/>
         <InternalsVisibleTo Include="Core.Tests"/>
         <InternalsVisibleTo Include="E2E"/>
+        <InternalsVisibleTo Include="Game.Benchmarks"/>
     </ItemGroup>
 
     <ItemGroup>

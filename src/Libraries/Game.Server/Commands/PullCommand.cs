@@ -2,6 +2,8 @@
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.Core.Utils;
+using QuantumCore.API.Game.World;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Commands;
 
@@ -11,10 +13,18 @@ public class PullCommand : ICommandHandler
 {
     public Task ExecuteAsync(CommandContext context)
     {
+        var p = context.Player;
+        // S1-60: the monsters' movement is the tick's
+        if (p is PlayerEntity player) player.RunOnTheTick(() => Pull(p));
+        else Pull(p);
+        return Task.CompletedTask;
+    }
+
+    private static void Pull(IPlayerEntity p)
+    {
         const int MAX_DISTANCE = 3000;
         const int MIN_DISTANCE = 100;
-        var p = context.Player;
-        context.Player.ForEachNearbyEntity(e =>
+        p.ForEachNearbyEntity(e =>
         {
             if (e.Type == EEntityType.MONSTER)
             {
@@ -34,9 +44,8 @@ public class PullCommand : ICommandHandler
                 if (e.Map is { } map && !map.IsPositionInside((int)targetX, (int)targetY))
                     return;
 
-                e.Goto((int)targetX, (int)targetY, context.Player.Connection.Server.Clock.Now);
+                e.Goto((int)targetX, (int)targetY, p.Connection.Server.Clock.Now);
             }
         });
-        return Task.CompletedTask;
     }
 }

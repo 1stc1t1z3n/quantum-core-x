@@ -48,7 +48,7 @@ namespace Game.Tests;
 /// Drop/pickup against a real <see cref="ItemRepository"/> (SQLite) and an in-memory cache. The theories with a
 /// <see cref="DatabaseProvider"/> run on MySQL and PostgreSQL too (<see cref="TestDatabases.CurrentProvider"/>).
 /// </summary>
-public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
+public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
 {
     private const uint PLAYER_ID = 1;
     private const uint OTHER_PLAYER = 999; // only in a delete: no row needed
@@ -1767,6 +1767,27 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
         _player.GetPoint(EPoint.MAX_HP).Should().Be(maxHp);
         _connection.ReceivedCalls().SelectMany(c => c.GetArguments()).OfType<CharacterUpdate>().Last().Parts[4]
             .Should().Be(0, "the last look sent is without the sash");
+    }
+
+    /// <summary>F2-04: the character select reads the sash's look from the player row (SashPart), saved on logout</summary>
+    [Fact]
+    public async Task EquipSash_TheCharacterSelectShowsIt()
+    {
+        var sash = new ItemInstance { ItemId = SASH, Count = 1 };
+        sash.Sockets[0] = 19;
+        (await _player.Inventory.PlaceItemAsync(sash)).Should().BeTrue();
+        var players = _scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
+        var account = (await _db.Players.AsNoTracking().SingleAsync(x => x.Id == PLAYER_ID, TestContext.Current.CancellationToken)).AccountId;
+
+        (await players.GetPlayersAsync(account)).Single(x => x.Id == PLAYER_ID).ToCharacter().SashPart
+            .Should().Be(0);
+
+        await UseAsync(sash);
+        await _player.OnDespawnAsync(); // the logout save
+        await Queue.FlushAsync();
+
+        (await players.GetPlayersAsync(account)).Single(x => x.Id == PLAYER_ID).ToCharacter().SashPart
+            .Should().Be(1004);
     }
 
     [Fact]

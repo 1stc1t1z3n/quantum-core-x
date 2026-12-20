@@ -7,6 +7,7 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Sash;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
@@ -248,11 +249,19 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         var player = server.Player("Efemero");
         await viewer.WaitForAsync<SpawnCharacter>(s => s.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
         await WearAsync(bot, player, TestServer.Armour, ct);
+        // taken here, so the armour seen at the end is the one sent after the costume left, not this one
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.Armour,
+            HeadlessClient.DefaultTimeout, ct);
         var worn = await WearAsync(bot, player, TestServer.TimedCostume, ct);
         await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.TimedCostume,
             HeadlessClient.DefaultTimeout, ct);
-        await bot.WaitForAsync<SetItem>(i => i.Position == worn.Position && i.Sockets[0] != 0,
-            HeadlessClient.DefaultTimeout, ct); // its end, sent once set
+        // its end, sent once set: in its own SetItem, or already in the one of the wear when the tick (once a
+        // second) saw the costume in the bag first; the test waited for a second one there, which never came
+        if (worn.Sockets[0] == 0)
+        {
+            await bot.WaitForAsync<SetItem>(i => i.Position == worn.Position && i.Sockets[0] != 0,
+                HeadlessClient.DefaultTimeout, ct);
+        }
         await bot.ChatAsync("/costume", ct);
         await bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("BODY: Timed Costume"),
             HeadlessClient.DefaultTimeout, ct);
@@ -295,6 +304,52 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[4] == 0,
             HeadlessClient.DefaultTimeout, ct);
         player.Inventory.EquipmentWindow.Sash.Should().BeNull();
+    }
+
+    /// <summary>
+    /// F2-04: at the NPC two grade 4 sashes combine over the network: the window opens, both go in (the reply has
+    /// the price and the 11-16 % range), the refine succeeds and the client sees the first one at 16 %, the second
+    /// gone and the 500 000 gold taken
+    /// </summary>
+    [Fact]
+    public async Task Sash_CombinedAtTheNpcAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("combinar", "Combinar", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Combinar");
+        var npc = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
+        await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == npc.Vid, HeadlessClient.DefaultTimeout, ct);
+        var first = await server.GiveItemAsync(player, TestServer.Sash, s => s.Sockets[0] = 11);
+        var second = await server.GiveItemAsync(player, TestServer.Sash, s => s.Sockets[0] = 11);
+        var gold = player.GetPoint(EPoint.GOLD);
+        player.AddPoint(EPoint.GOLD, 600_000);
+        player.RollInclusive = (min, max) => min == 1 ? 1 : max; // success, the highest absorption
+
+        player.SashWindow.Open(player, npc, combination: true);
+        await bot.WaitForAsync<SashReply>(r => r.Event == SashEvent.Open && r.Combination == 1,
+            HeadlessClient.DefaultTimeout, ct);
+        foreach (var (item, slot) in new[] { (first, (byte)0), (second, (byte)1) })
+        {
+            await bot.SendAsync(new SashRequest
+            {
+                Action = SashAction.Add, Slot = slot, ItemWindow = WindowType.INVENTORY, ItemCell = (ushort)item.Position,
+            }, ct);
+        }
+
+        var added = await bot.WaitForAsync<SashReply>(r => r.Event == SashEvent.Added && r.Slot == 1,
+            HeadlessClient.DefaultTimeout, ct);
+        (added.Price, added.ResultVnum, added.MinAbsorption, added.MaxAbsorption)
+            .Should().Be((500_000u, TestServer.Sash, 11u, 16u));
+        await bot.SendAsync(new SashRequest { Action = SashAction.Refine }, ct);
+
+        await bot.WaitForAsync<SashReply>(r => r.Event == SashEvent.Refined && r.MaxAbsorption == 100,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<SetItem>(i => i.Position == first.Position && i.Sockets[0] == 16,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<SetItem>(i => i.Position == second.Position && i.ItemId == 0,
+            HeadlessClient.DefaultTimeout, ct);
+        player.GetPoint(EPoint.GOLD).Should().Be(gold + 100_000);
     }
 
     /// <summary>Gives the item and wears it (ItemUse); returns where the client sees it worn</summary>
