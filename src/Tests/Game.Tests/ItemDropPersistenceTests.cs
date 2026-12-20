@@ -1164,6 +1164,45 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Map.DidNotReceive().DespawnEntity(ground);
     }
 
+    // S1-62: a queue that stops while the commit is awaited (shutdown timeout) does not say the row was not written,
+    // so the claim stays: putting the gold back on the ground after a write would give it twice. The trigger keeps the
+    // batch failing and the long delay keeps it retrying, so the queue is killed with the pickup still waiting.
+    [Fact]
+    public async Task GoldPickup_QueueStoppedBeforeTheCommit_KeepsTheClaim()
+    {
+        _player.Map = Substitute.For<IMap>();
+        await Queue.FlushAsync();
+        var ground = Ground(new ItemInstance { ItemId = 1 }, 1000);
+        await StopWhileTheCommitIsAwaitedAsync(FAIL_PLAYER_UPDATE, () => _player.PickupAsync(ground));
+
+        ground.TryClaim().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ItemPickup_QueueStoppedBeforeTheCommit_KeepsTheClaim()
+    {
+        _player.Map = Substitute.For<IMap>();
+        var ground = Ground(new ItemInstance { ItemId = VNUM, Count = 5 }, 5);
+        await StopWhileTheCommitIsAwaitedAsync(FAIL_INSERT, () => _player.PickupAsync(ground));
+
+        ground.TryClaim().Should().BeFalse();
+    }
+
+    private async Task StopWhileTheCommitIsAwaitedAsync(string trigger, Func<Task> pickup)
+    {
+        Queue.RetryBaseDelay = TimeSpan.FromHours(1);
+        await FailOnAsync(trigger);
+        var waiting = pickup(); // enqueued before its first await
+
+        await Queue.StopAsync(new CancellationToken(canceled: true)); // the shutdown timeout: the queue is killed
+
+#pragma warning disable VSTHRD003 // started above on purpose: it must be waiting when the queue stops
+        var awaited = () => waiting;
+#pragma warning restore VSTHRD003
+        (await awaited.Should().ThrowAsync<InvalidOperationException>()).Which.Should()
+            .NotBeOfType<WriteBehindStoppedException>().And.NotBeOfType<DeadLetterException>();
+    }
+
     // S1-97: the same for an item: not in the inventory, and free on the ground
     [Fact]
     public async Task ItemPickup_QueueAlreadyStopped_ItemStaysOnTheGround()
