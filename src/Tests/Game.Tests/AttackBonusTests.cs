@@ -19,8 +19,8 @@ using QuantumCore.Game.World.Entities;
 namespace Game.Tests;
 
 /// <summary>
-/// F2-03: <see cref="Entity.CalculateAttackBonus"/> against the original's CalcAttBonus (battle.cpp) and the spec
-/// (docs/design/sistemas-do-client.md, section 1). Every step is <c>attack += attack Ã— bonus / 100</c> on the value so
+/// F2-03: <see cref="Entity.CalculateAttackBonus"/> against the original's CalcAttBonus (battle.cpp), which the spec
+/// follows in everything (docs/design/sistemas-do-client.md, section 1, Hélder's decision). Every step is <c>attack += attack Ã— bonus / 100</c> on the value so
 /// far, truncated; the expected values are worked out by hand in each case.
 /// </summary>
 public class AttackBonusTests
@@ -29,28 +29,49 @@ public class AttackBonusTests
 
     public static TheoryData<string, ERaceFlags, EPoint[], uint[], int, int> AgainstMonsters => new()
     {
-        { "element", ELEC, [EPoint.ATTACK_BONUS_ELEC], [20], 1000, 1200 },
+        // only the element: 1000 + 1000 × 20 / 100
+        { "element only", ELEC, [EPoint.ATTACK_BONUS_ELEC], [20], 1000, 1200 },
         { "no element, no bonus", ERaceFlags.ANIMAL, [EPoint.ATTACK_BONUS_ELEC], [20], 1000, 1000 },
-        { "race", ERaceFlags.ANIMAL, [EPoint.ATTACK_BONUS_ANIMAL], [10], 1000, 1100 },
-        // spec: element and race add up (the original gives an ELEC animal only the 20 â†’ 1200)
-        { "element then race", ELEC | ERaceFlags.ANIMAL, [EPoint.ATTACK_BONUS_ELEC, EPoint.ATTACK_BONUS_ANIMAL],
-            [20, 10], 1000, 1320 },
+        // only the race: 1000 + 1000 × 20 / 100
+        { "race only", ERaceFlags.ANIMAL, [EPoint.ATTACK_BONUS_ANIMAL], [20], 1000, 1200 },
+        // the original's chain of "else": an ELEC animal gets the element and never the race, 1000 → 1200 (it was
+        // 1200 → 1440 when they added up)
+        { "element and race: only the element", ELEC | ERaceFlags.ANIMAL,
+            [EPoint.ATTACK_BONUS_ELEC, EPoint.ATTACK_BONUS_ANIMAL], [20, 20], 1000, 1200 },
+        // the same with a dark undead and an earth insect: every element comes before every race
+        { "dark before undead", ERaceFlags.ATTACK_DARK | ERaceFlags.UNDEAD,
+            [EPoint.ATTACK_BONUS_DARK, EPoint.ATTACK_BONUS_UNDEAD], [10, 50], 1000, 1100 },
+        { "earth before tree", ERaceFlags.ATTACK_EARTH | ERaceFlags.TREE,
+            [EPoint.ATTACK_BONUS_EARTH, EPoint.ATTACK_BONUS_TREE], [10, 50], 1000, 1100 },
+        // an element monster with no bonus against its element still loses the race: 0 % → 1000
+        { "element at 0 still hides the race", ELEC | ERaceFlags.ANIMAL, [EPoint.ATTACK_BONUS_ANIMAL], [20], 1000,
+            1000 },
         // only the first race of the original's order: animal before undead
         { "first race", ERaceFlags.ANIMAL | ERaceFlags.UNDEAD,
             [EPoint.ATTACK_BONUS_ANIMAL, EPoint.ATTACK_BONUS_UNDEAD], [10, 50], 1000, 1100 },
         // only the first element of the original's order: lightning before wind
         { "first element", ELEC | ERaceFlags.ATTACK_WIND, [EPoint.ATTACK_BONUS_ELEC, EPoint.ATTACK_BONUS_WIND],
             [20, 50], 1000, 1200 },
-        // spec: ATT_FIRE uses point 50 as the other elements (the original: only the old FIRE race flag)
-        { "fire element", ERaceFlags.ATTACK_FIRE, [EPoint.ATTACK_BONUS_FIRE], [15], 1000, 1150 },
+        // as the original: ATT_FIRE and ATT_ICE give no attack bonus; points 50 and 51 go by the old FIRE/ICE race
+        { "fire element: nothing", ERaceFlags.ATTACK_FIRE, [EPoint.ATTACK_BONUS_FIRE], [15], 1000, 1000 },
         { "old fire race", ERaceFlags.FIRE, [EPoint.ATTACK_BONUS_FIRE], [15], 1000, 1150 },
-        { "fire element and fire race count once", ERaceFlags.ATTACK_FIRE | ERaceFlags.FIRE,
+        { "fire element and fire race: the race", ERaceFlags.ATTACK_FIRE | ERaceFlags.FIRE,
             [EPoint.ATTACK_BONUS_FIRE], [15], 1000, 1150 },
-        { "ice", ERaceFlags.ATTACK_ICE, [EPoint.ATTACK_BONUS_ICE], [10], 1000, 1100 },
+        { "ice element: nothing", ERaceFlags.ATTACK_ICE, [EPoint.ATTACK_BONUS_ICE], [10], 1000, 1000 },
+        { "old ice race", ERaceFlags.ICE, [EPoint.ATTACK_BONUS_ICE], [10], 1000, 1100 },
+        // ATT_FIRE is not in the chain, so it does not hide the race: 1000 + 1000 × 10 / 100
+        { "fire element animal: the race", ERaceFlags.ATTACK_FIRE | ERaceFlags.ANIMAL, [EPoint.ATTACK_BONUS_ANIMAL],
+            [10], 1000, 1100 },
         { "earth", ERaceFlags.ATTACK_EARTH, [EPoint.ATTACK_BONUS_EARTH], [10], 1000, 1100 },
         { "dark", ERaceFlags.ATTACK_DARK, [EPoint.ATTACK_BONUS_DARK], [10], 1000, 1100 },
         // 999 Ã— 7 / 100 = 69.93 â†’ 69: 1068; 1068 Ã— 3 / 100 = 32.04 â†’ 32: 1100
         { "truncated per step", ELEC, [EPoint.ATTACK_BONUS_ELEC, EPoint.ATTACK_BONUS_MONSTER], [7, 3], 999, 1100 },
+        // no limit in the calculation, as the original: 30 % (above the 20 % of Game:Battle:ElementApplyCap, which only
+        // warns at the start about an item_proto) still gives 1000 + 300
+        { "no cap on the element", ELEC, [EPoint.ATTACK_BONUS_ELEC], [30], 1000, 1300 },
+        // the element, then the bonus against monsters, on the value so far: 1000 → 1200 → 1320
+        { "element then monster", ELEC, [EPoint.ATTACK_BONUS_ELEC, EPoint.ATTACK_BONUS_MONSTER], [20, 10], 1000,
+            1320 },
     };
 
     [Theory]
@@ -255,6 +276,36 @@ public class AttackBonusTests
         Entity.SkillElementResist(1000, ESkillFlags.FIRE, mob).Should().Be(1300);
         Entity.SkillElementResist(1000, ESkillFlags.WIND, mob).Should().Be(800);
         Entity.SkillElementResist(1000, ESkillFlags.FIRE | ESkillFlags.WIND, mob).Should().Be(1040); // 1300 × 0.8
+    }
+
+    /// <summary>
+    /// The element path of a lightning skill on a real lightning monster with −30 lightning resistance (mob_proto,
+    /// signed): the original's skill damage runs CalcAttBonus first and the resistance after, each step truncated:
+    /// 999 + 999 × 20 / 100 = 999 + 199 = 1198; 1198 × (100 + 30) / 100 = 1557.4 → 1557
+    /// </summary>
+    [Fact]
+    public void ElementBonusThenNegativeResistance_OnARealMonster()
+    {
+        var monsters = Substitute.For<IMonsterManager>();
+        var resists = new byte[11];
+        resists[7] = unchecked((byte)(sbyte)-30); // MOB_RESIST_ELEC
+        monsters.GetMonster(101).Returns(new MonsterData
+        {
+            Id = 101, Hp = 100, Resists = resists, RaceFlag = (uint)(ELEC | ERaceFlags.ANIMAL),
+        });
+        using var services = new ServiceCollection().AddLogging().AddSingleton(monsters)
+            .AddSingleton(Substitute.For<IDropProvider>()).AddSingleton(Substitute.For<IAnimationManager>())
+            .AddSingleton(Substitute.For<IWorld>()).BuildServiceProvider();
+        var mob = new MonsterEntity(monsters, Substitute.For<IDropProvider>(), Substitute.For<IAnimationManager>(),
+            services, Substitute.For<IMap>(), NullLogger.Instance, 101, 0, 0);
+        var player = Fighter.Player(EPlayerClass.SHAMAN);
+        player[EPoint.ATTACK_BONUS_ELEC] = 20;
+        player[EPoint.ATTACK_BONUS_ANIMAL] = 20; // the monster is an animal too: not counted
+
+        var attack = player.CalculateAttackBonus(mob, 999);
+
+        attack.Should().Be(1198);
+        Entity.SkillElementResist(attack, ESkillFlags.ELEC, mob).Should().Be(1557);
     }
 
     [Fact]
