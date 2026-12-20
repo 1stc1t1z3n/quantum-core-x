@@ -79,6 +79,17 @@ public class ClientVersionPacketTests
 
         options.MinClientVersion.Should().Be(new System.Version(1, 2, 0));
         options.AllowLegacyClient.Should().BeFalse();
+        options.MinClientVersionIsValid.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("1.2", true)]
+    [InlineData("1.2.0", true)]
+    [InlineData("1.2.0.5", false)] // a client sends no revision: 1.2.0 is below 1.2.0.5, as is every other
+    public void MinClientVersion_WithARevision_IsNotValid(string version, bool valid)
+    {
+        new HostingOptions { MinClientVersion = System.Version.Parse(version) }.MinClientVersionIsValid.Should()
+            .Be(valid);
     }
 
     [Fact]

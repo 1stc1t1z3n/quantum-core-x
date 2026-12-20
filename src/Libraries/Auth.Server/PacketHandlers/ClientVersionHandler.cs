@@ -5,7 +5,7 @@ using QuantumCore.Auth.Packets;
 
 namespace QuantumCore.Auth.PacketHandlers;
 
-/// <summary>S2-26: keeps the version for the <see cref="LoginRequestHandler"/>, which checks it</summary>
+/// <summary>S2-26: keeps the version for the <see cref="AuthConnection"/>, which checks it before the login</summary>
 [PacketPhase(EPhase.AUTH)]
 public class ClientVersionHandler : IAuthPacketHandler<ClientVersion>
 {

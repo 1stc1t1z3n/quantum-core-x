@@ -30,4 +30,36 @@ public class HostingOptions
 
     /// <summary>Auth server (S2-26): an original client, which sends no version, can log in</summary>
     public bool AllowLegacyClient { get; set; } = true;
+
+    /// <summary>A client sends major.minor.patch: a minimum with a revision ("1.2.0.5") would refuse them all</summary>
+    public bool MinClientVersionIsValid => MinClientVersion is null || MinClientVersion.Revision < 0;
+
+    public const string MinClientVersionError =
+        "Hosting:MinClientVersion is major.minor.patch (\"1.2.0\"), without a revision: a client sends no revision";
+
+    /// <summary>S2-09: wrong logins on one auth connection (a wrong password, an unknown account, a login while
+    /// locked) before it closes. The client opens a new auth connection for every attempt, so this only stops a bot
+    /// that keeps one open; 0: no limit</summary>
+    public int MaxLoginFailuresPerConnection { get; set; } = 3;
+
+    /// <summary>S2-09: wrong logins from one IP address (IPv6: one /64), counted by the auth and every game core
+    /// together (wrong passwords, unknown accounts, refused TokenLogins), before the auth refuses its logins until
+    /// <see cref="LoginLockout"/> passes without another. 0: no limit</summary>
+    public int MaxLoginFailuresPerIp { get; set; } = 10;
+
+    /// <summary>S2-09: wrong passwords for one account, from any IP, before the auth refuses its logins until
+    /// <see cref="LoginLockout"/> passes without another. Well above <see cref="MaxLoginFailuresPerIp"/>: one IP
+    /// alone cannot lock someone else's account, it takes several. A correct login clears it; 0: no limit</summary>
+    public int MaxLoginFailuresPerAccount { get; set; } = 30;
+
+    /// <summary>S2-09: a login lock ends this long after the last failure that counted (the logins refused while
+    /// locked do not count)</summary>
+    public TimeSpan LoginLockout { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>The login limits are not negative and the lockout is above 0 (a PEXPIRE of 0 deletes the counter)</summary>
+    public bool LoginLimitsAreValid => MaxLoginFailuresPerConnection >= 0 && MaxLoginFailuresPerIp >= 0 &&
+                                       MaxLoginFailuresPerAccount >= 0 && LoginLockout > TimeSpan.Zero;
+
+    public const string LoginLimitsError =
+        "Hosting:MaxLoginFailuresPerConnection, PerIp and PerAccount cannot be negative and Hosting:LoginLockout must be above 0";
 }
