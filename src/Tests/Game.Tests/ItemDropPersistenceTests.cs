@@ -1099,6 +1099,54 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().BeEmpty();
     }
 
+    private const string FAIL_PLAYER_UPDATE =
+        "CREATE TRIGGER fail_items BEFORE UPDATE ON Players BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;";
+
+    // S1-62: the refused gold pickup put back the gold it read before the commit, so a gold change while the commit
+    // was awaited (the tick, a sale on another thread until S1-01) was undone with it. Now only the picked up gold
+    // goes back.
+    [Fact]
+    public async Task GoldPickup_Refused_TakesBackOnlyThePickedUpGold()
+    {
+        _player.Map = Substitute.For<IMap>();
+        _player.SetPoint(EPoint.GOLD, 100);
+        (await DbGoldAsync()).Should().Be(100);
+        var ground = Ground(new ItemInstance { ItemId = 1 }, 1000);
+        await FailOnAsync(FAIL_PLAYER_UPDATE);
+        void GoldChangesMeanwhile(uint _) => _player.SetPoint(EPoint.GOLD, _player.GetPoint(EPoint.GOLD) + 7);
+        Queue.PlayerDeadLettered += GoldChangesMeanwhile; // runs before the pickup's commit fails
+        try
+        {
+            var pickup = () => _player.PickupAsync(ground);
+
+            await pickup.Should().ThrowAsync<DeadLetterException>();
+        }
+        finally
+        {
+            Queue.PlayerDeadLettered -= GoldChangesMeanwhile;
+        }
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(107);
+        ground.TryClaim().Should().BeTrue("the gold was written to nobody");
+    }
+
+    // S1-62: an exception that is not a dead letter does not say the row was not written, so the claim stays: putting
+    // the gold back on the ground after a write would give it twice
+    [Fact]
+    public async Task GoldPickup_FailsWithoutADeadLetter_KeepsTheClaim()
+    {
+        _player.Map = Substitute.For<IMap>();
+        _player.SetPoint(EPoint.GOLD, 100);
+        await Queue.FlushAsync();
+        var ground = Ground(new ItemInstance { ItemId = 1 }, 1000);
+        await Queue.StopAsync(TestContext.Current.CancellationToken);
+
+        var pickup = () => _player.PickupAsync(ground);
+
+        (await pickup.Should().ThrowAsync<InvalidOperationException>()).Which.Should().NotBeOfType<DeadLetterException>();
+        ground.TryClaim().Should().BeFalse();
+    }
+
     [Fact]
     public async Task DropWholeStack_DatabaseFails_KeepsItem()
     {
