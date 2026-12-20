@@ -42,6 +42,8 @@ internal static class MapAttributeExtensions
         return false;
     }
     
+    public static Vector2 Position(this IEntity entity) => new(entity.PositionX, entity.PositionY);
+
     public static Coordinates Coordinates(this IEntity entity)
     {
         // TODO: entity position should be directly refactored as Coordinate instead?
