@@ -61,6 +61,17 @@ public class GameConnection : Connection, IGameConnection
         }
     }
 
+    /// <summary>
+    /// In the game a player still in the world: quit, logout, kick and warp took it out and saved it already (with
+    /// the played time; saving again counted that time twice). Loading and character select: always.
+    /// </summary>
+    private bool NeedsLogoutSave(IPlayerEntity player) => Phase switch
+    {
+        EPhase.GAME => ReferenceEquals(_world.GetPlayer(player.Name), player),
+        EPhase.LOADING or EPhase.SELECT => true,
+        _ => false
+    };
+
     private void StopPing()
     {
         lock (_pingLock)
@@ -76,26 +87,21 @@ public class GameConnection : Connection, IGameConnection
         // before any await: Close() does not wait for this method, and the ping must stop with the connection
         StopPing();
 
+        // Runs once per connection (Connection.Close is idempotent), for every way a connection ends: a lost
+        // connection, a handler's Close() (anti-cheat, bad phase), a command and the server shutdown. So it saves
+        // the player itself, whatever `expected` says: before, a handler's Close() only took the player out of the
+        // world, and the save came from the second Close of the read loop, racing with the tick.
         if (Player is not null)
         {
-            if (expected)
-            {
-                _world.DespawnEntity(Player);
-            }
-            else
+            if (NeedsLogoutSave(Player))
             {
                 if (Phase is EPhase.GAME or EPhase.LOADING)
                 {
                     await Player.CalculatePlayedTimeAsync();
                 }
 
-                // In case of unexpected disconnection, we need to save the player's state
-                if (Phase is EPhase.GAME or EPhase.LOADING or EPhase.SELECT)
-                {
-                    await _world.DespawnPlayerAsync(Player);
-                }
+                await _world.DespawnPlayerAsync(Player);
             }
-
 
             await _cacheManager.Server.DelAllAsync($"player:{Player!.Player.Id}");
         }

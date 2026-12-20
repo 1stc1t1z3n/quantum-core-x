@@ -26,6 +26,8 @@ public abstract class Connection : BackgroundService, IConnection
     private Stream? _stream;
     private ServerTimestamp _lastHandshakeTime;
     private CancellationTokenSource? _cts;
+    private int _closed;
+    private readonly TaskCompletionSource _closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public IPAddress BoundIpAddress { get; private set; } = IPAddress.Any;
     public IPAddress RemoteIpAddress { get; private set; } = IPAddress.None;
@@ -102,11 +104,40 @@ public abstract class Connection : BackgroundService, IConnection
         Close(false);
     }
 
+    /// <summary>
+    /// Closes once: the read loop, a handler, a command and the server shutdown can all call it, and only the first
+    /// call runs <see cref="OnCloseAsync"/> (it saves the player). It ran twice before (the read loop calls Close in
+    /// its catch and again after it), so two saves of one player raced with the tick disposing it.
+    /// </summary>
     public void Close(bool expected = true)
     {
+        if (Interlocked.Exchange(ref _closed, 1) == 1) return;
+
         _cts?.Cancel();
         _client?.Close();
-        _ = OnCloseAsync(expected);
+        _ = RunOnCloseAsync(expected);
+    }
+
+    /// <summary>Completes when <see cref="OnCloseAsync"/> of the first <see cref="Close"/> has ended (the server waits for it on shutdown)</summary>
+#pragma warning disable VSTHRD003 // completed by RunOnCloseAsync of this connection, never by the awaiter
+    public Task Closing => _closing.Task;
+#pragma warning restore VSTHRD003
+
+    private async Task RunOnCloseAsync(bool expected)
+    {
+        try
+        {
+            await OnCloseAsync(expected);
+        }
+        catch (Exception e)
+        {
+            // nobody awaited this before, so a failed logout save went unnoticed
+            _logger.LogError(e, "Closing connection {Id} failed", Id);
+        }
+        finally
+        {
+            _closing.TrySetResult();
+        }
     }
 
     protected virtual void Dispose(bool disposing)

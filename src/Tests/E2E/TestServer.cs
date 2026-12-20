@@ -71,6 +71,7 @@ public sealed class TestServer : IAsyncLifetime
     private readonly string _dataDir = Directory.CreateTempSubdirectory("qc-e2e-").FullName;
     private readonly CapturingLoggerProvider _logs = new();
     private IHost? _host;
+    private bool _stopped;
 
     public IServiceProvider Services => _host?.Services ?? throw new InvalidOperationException("Not started");
     public IPEndPoint Auth { get; private set; } = null!;
@@ -291,6 +292,14 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
+    /// <summary>Stops the host as a server shutdown does; its services stay readable until DisposeAsync</summary>
+    public async Task StopHostAsync()
+    {
+        using var cts = new CancellationTokenSource(StopTimeout);
+        _stopped = true;
+        await _host!.StopAsync(cts.Token);
+    }
+
     public async ValueTask DisposeAsync()
     {
         try
@@ -300,7 +309,7 @@ public sealed class TestServer : IAsyncLifetime
                 using var cts = new CancellationTokenSource(StopTimeout);
                 try
                 {
-                    await _host.StopAsync(cts.Token);
+                    if (!_stopped) await _host.StopAsync(cts.Token);
                 }
                 finally
                 {
