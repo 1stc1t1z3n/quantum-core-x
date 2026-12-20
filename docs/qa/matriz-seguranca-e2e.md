@@ -421,8 +421,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   N infrações, ligação fechada.
 - **Bot normal:** anda à sua velocidade, a reportar a posição a cada ~300 ms, sem correções durante 1 h
   (critério do S1-05).
-- **Defesa:** S1-05. **Hoje: falha até S1-05.** `src/Libraries/Game.Server/World/Entities/Entity.cs`:
-  `Wait` escreve a posição diretamente ("todo: Verify position possibility") e `Goto` aceita qualquer
+- **Defesa:** S1-05. **Hoje: deve passar (S1-05 feito no PR #40, `MovementValidator`).** Antes do S1-05,
+  `src/Libraries/Game.Server/World/Entities/Entity.cs`: `Wait` escrevia a posição diretamente ("todo: Verify position possibility") e `Goto` aceitava qualquer
   destino; `src/Libraries/Game.Server/PacketHandlers/Game/CharacterMoveHandler.cs` chama-os sem validar.
 - **Bot:** bruto, estado. open-mt2: `moveSpeedSecurity`.
 
@@ -431,8 +431,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   ou `OBJECT`; `MOVE` com destino fora dos limites do mapa.
 - **Esperado:** recusado; posição inalterada; registado.
 - **Bot normal:** anda junto a paredes e objetos sem ser corrigido.
-- **Defesa:** S1-05. **Hoje: falha até S1-05.** Em `src/Libraries/Game.Server/World/Entities/Entity.cs`,
-  `Wait` não verifica limites nem atributos e `Update` interpola até ao destino do `Goto` sem verificar
+- **Defesa:** S1-05. **Hoje: deve passar (S1-05 feito no PR #40, `MovementValidator`).** Antes do S1-05, em
+  `src/Libraries/Game.Server/World/Entities/Entity.cs`, `Wait` não verificava limites nem atributos e `Update` interpolava até ao destino do `Goto` sem verificar
   o caminho; só `PlayerEntity.Move` (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`)
   verifica atributos, e o movimento do client não passa por ele.
 - **Bot:** normal (com coordenadas à mão), estado.
@@ -694,15 +694,14 @@ drop **e** garantir a linha da BD no pickup. Cobre o SEC-23 e o SEC-52.
 
 ## Resumo por estado
 
-53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **24 devem passar já** e
-**29 falham** até um item (18 com item no BACKLOG, 11 com proposta).
+53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **26 devem passar já** e
+**27 falham** até um item (16 com item no BACKLOG, 11 com proposta).
 
 | Estado | Nº | Cenários |
 |---|---|---|
-| Deve passar já | 24 | SEC-01, 02, 05, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
+| Deve passar já | 26 | SEC-01, 02, 05, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 27, 28, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
 | Falha até S1-01 | 1 | SEC-09 |
 | Falha até S1-03 | 1 | SEC-14b |
-| Falha até S1-05 | 2 | SEC-27, 28 |
 | Falha até S1-06 | 4 | SEC-03, 04, 06, 07 |
 | Falha até S1-09 | 1 | SEC-36 |
 | Falha até S1-11 | 2 | SEC-43, 44 |

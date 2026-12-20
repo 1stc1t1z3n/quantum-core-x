@@ -52,8 +52,10 @@ public static class SerializerExtensions
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(buffer);
+        CheckSize(buffer, size);
         await stream.ReadExactlyAsync(buffer.AsMemory(0, size));
-        var length = buffer.AsSpan().IndexOf((byte)0);
+        // only this packet's bytes: past size the pooled buffer still holds older packets (other connections too)
+        var length = buffer.AsSpan(0, size).IndexOf((byte)0);
 
         // the string ends with the first null byte, after that garbage could be in the string
         if (length == -1)
@@ -69,8 +71,21 @@ public static class SerializerExtensions
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(buffer);
+        CheckSize(buffer, size);
         await stream.ReadExactlyAsync(buffer.AsMemory(0, size));
         return buffer[..size];
+    }
+
+    /// <summary>
+    /// A dynamic size comes from the client: above the packet buffer (or negative, when the declared size is
+    /// below the fixed part) the packet cannot be read and the stream cannot be resynchronised.
+    /// </summary>
+    private static void CheckSize(byte[] buffer, int size)
+    {
+        if ((uint)size > (uint)buffer.Length)
+        {
+            throw new InvalidDataException($"Packet field size {size} outside 0..{buffer.Length}");
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -12,7 +12,8 @@ Como trabalhas:
 1. Lês o pedido, o `docs/plan/ROADMAP.md` e o `docs/plan/BACKLOG.md`. Se o pedido for uma
    funcionalidade de jogo, pedes primeiro uma spec ao `game-designer`.
 2. Partes o trabalho em tarefas pequenas, cada uma com dono (agente), critério de aceitação
-   verificável e o teste que o prova. Escreves isso no BACKLOG.
+   verificável e o teste que o prova. Passas isso ao `producer`, que o escreve no BACKLOG num PR
+   `docs/...` (`CLAUDE.md`, "Fluxo de trabalho", ponto 4). Os PRs de código não mexem no BACKLOG.
 3. Decisões com impacto duradouro (threading, formato de dados, protocolo, dependências novas)
    ficam numa ADR nova em `docs/plan/ADR-NNN-*.md`: contexto, opções, decisão, consequências.
 4. Delegas aos engenheiros. Tarefas independentes podem correr em paralelo; tarefas que mexem
