@@ -194,7 +194,8 @@ internal sealed class MovementValidator
     {
         _score = Math.Max(0, _score - (nowMs - _scoreAtMs) / ScoreDecayMs) + points;
         _scoreAtMs = nowMs;
-        return _score >= DisconnectScore;
+        // fractions of it (1/50 for a too-fast hit) add up a hair under the score in doubles: 50 × 0.1 = 4.999...
+        return _score >= DisconnectScore - 1e-9;
     }
 
     /// <summary>

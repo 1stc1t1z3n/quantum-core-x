@@ -12,4 +12,7 @@ public interface IDbPlayerRepository : IPlayerRepository
     Task DeletePlayerAsync(PlayerData player);
     Task UpdateEmpireAsync(Guid accountId, uint playerId, EEmpire empire);
     Task SetPlayerAsync(PlayerData data);
+
+    /// <summary>The player's saved affects, as the database has them (flush the queue first)</summary>
+    Task<AffectData[]> GetAffectsAsync(uint playerId);
 }

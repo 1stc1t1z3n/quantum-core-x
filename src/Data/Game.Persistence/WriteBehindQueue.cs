@@ -18,6 +18,7 @@ namespace QuantumCore.Game.Persistence;
 /// one transaction and only then updates the cache. FIFO with a single consumer, so batches commit in the order
 /// the changes were made: a crash keeps a prefix of the changes, never a later change without an earlier one.
 /// Changes made inside <see cref="BeginUnit"/> (gold and item of a shop deal) are never split between batches.
+/// A player's affects are written whole (<see cref="SaveAffects"/>), coalesced like the player row.
 /// Stopping the host drains the queue (<see cref="StopAsync"/>); disposing without stopping does not.
 /// </summary>
 public sealed class WriteBehindQueue : IHostedService, IDisposable
@@ -47,11 +48,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     // Reused by the single consumer
     private readonly Dictionary<Guid, ItemOp> _items = new();
     private readonly Dictionary<uint, PlayerData> _players = new();
+    private readonly Dictionary<uint, AffectData[]> _affects = new();
     private readonly List<Op> _batch = new();
     private readonly List<TaskCompletionSource> _flushes = new();
     private readonly List<Guid> _deleteIds = new();
     private readonly List<Guid> _saveIds = new();
     private readonly List<uint> _playerIds = new();
+    private readonly List<uint> _affectPlayerIds = new();
 
     public WriteBehindQueue(IServiceScopeFactory scopeFactory, ILogger<WriteBehindQueue> logger)
     {
@@ -232,6 +235,22 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         Enqueue(new Op(default, player.Clone(), null, null, null));
     }
 
+    /// <summary>
+    /// Replaces the player's saved affects with <paramref name="affects"/> (all of them, as they are now; the array
+    /// is kept, so pass a new one). No I/O: safe in the tick. Discarded once the player is dead-lettered, as
+    /// <see cref="SavePlayer"/>.
+    /// </summary>
+    public void SaveAffects(uint playerId, AffectData[] affects)
+    {
+        ArgumentNullException.ThrowIfNull(affects);
+        if (_deadPlayers.ContainsKey(playerId))
+        {
+            return;
+        }
+
+        Enqueue(new Op(default, null, null, null, null, new AffectsOp(playerId, affects)));
+    }
+
     /// <summary>A new session of the player loaded it from the database: its changes are written again</summary>
     public void ForgetDeadLetter(uint playerId) => _deadPlayers.TryRemove(playerId, out _);
 
@@ -283,14 +302,19 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private static int Count(in Op op) => op.Unit?.Length ?? 1;
 
-    private static void Coalesce(in Op op, Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players)
+    private static void Coalesce(in Op op, Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
+        Dictionary<uint, AffectData[]> affects)
     {
         if (op.Unit is not null)
         {
             foreach (var inner in op.Unit)
             {
-                Coalesce(inner, items, players);
+                Coalesce(inner, items, players, affects);
             }
+        }
+        else if (op.Affects is not null)
+        {
+            affects[op.Affects.PlayerId] = op.Affects.Rows;
         }
         else if (op.Player is not null)
         {
@@ -325,7 +349,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                         continue;
                     }
 
-                    Coalesce(op, _items, _players);
+                    Coalesce(op, _items, _players, _affects);
                     _batch.Add(op);
                 }
 
@@ -345,6 +369,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
                 _items.Clear();
                 _players.Clear();
+                _affects.Clear();
                 _batch.Clear();
                 _flushes.Clear();
             }
@@ -381,7 +406,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// </summary>
     private async Task WriteWithRetryAsync(CancellationToken token)
     {
-        if (_items.Count == 0 && _players.Count == 0)
+        if (_items.Count == 0 && _players.Count == 0 && _affects.Count == 0)
         {
             return;
         }
@@ -390,7 +415,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         {
             try
             {
-                await WriteBatchAsync(_items, _players, token);
+                await WriteBatchAsync(_items, _players, _affects, token);
                 return;
             }
             catch (Exception e) when (!token.IsCancellationRequested)
@@ -427,12 +452,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
             var items = new Dictionary<Guid, ItemOp>();
             var players = new Dictionary<uint, PlayerData>();
-            Coalesce(unit, items, players);
+            var affects = new Dictionary<uint, AffectData[]>();
+            Coalesce(unit, items, players, affects);
             for (var attempt = 1;; attempt++)
             {
                 try
                 {
-                    await WriteBatchAsync(items, players, token);
+                    await WriteBatchAsync(items, players, affects, token);
                     unit.Done?.TrySetResult(); // committed: a kill before the rest of the batch must not fail it
                     break;
                 }
@@ -446,7 +472,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
                     if (e is DbUpdateException || await DatabaseAnswersAsync(token))
                     {
-                        DeadLetter(items, players, e);
+                        DeadLetter(items, players, affects, e);
                         unit.Done?.TrySetException(new DeadLetterException(
                             "The database refused this change (write-behind dead letter)", e));
                         break;
@@ -472,9 +498,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             return false;
         }
 
-        return op.Player is not null
-            ? _deadPlayers.ContainsKey(op.Player.Id)
-            : _deadPlayers.ContainsKey(op.Item.PlayerId);
+        return _deadPlayers.ContainsKey(op.Affects?.PlayerId ?? op.Player?.Id ?? op.Item.PlayerId);
     }
 
     /// <summary>
@@ -486,7 +510,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     {
         var items = new Dictionary<Guid, ItemOp>();
         var players = new Dictionary<uint, PlayerData>();
-        Coalesce(op, items, players);
+        var affects = new Dictionary<uint, AffectData[]>();
+        Coalesce(op, items, players, affects);
         _logger.LogError("Write-behind: discarded {Changes} queued changes of a dead-lettered player", Count(op));
 
         // Like a written batch: a unit is cached before it is committed (ItemExtensions.SetAsync), so its entries
@@ -499,7 +524,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             }
         }
 
-        Report(items, players);
+        Report(items, players, affects);
         op.Done?.TrySetException(new DeadLetterException(
             "Discarded: a change of this player was refused before (write-behind dead letter)"));
     }
@@ -526,22 +551,26 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// the changes (ids, vnums, counts, gold; nothing secret); its players are disconnected and nothing more of
     /// their session is written (<see cref="SavePlayer"/>, and the consumer discards what they had queued).
     /// </summary>
-    private void DeadLetter(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players, Exception error)
+    private void DeadLetter(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
+        Dictionary<uint, AffectData[]> affects, Exception error)
     {
         Interlocked.Increment(ref _deadLettered);
         DeadLetterCounter.Add(1);
         _logger.LogError(error, "Write-behind dead letter, not written: {Changes}",
             string.Join("; ", items.Values.Select(x => x.ToString())
                 .Concat(players.Values.Select(x =>
-                    $"player {x.Id} gold {x.Gold} level {x.Level} exp {x.Experience} at {x.PositionX},{x.PositionY}"))));
-        Report(items, players);
+                    $"player {x.Id} gold {x.Gold} level {x.Level} exp {x.Experience} at {x.PositionX},{x.PositionY}"))
+                .Concat(affects.Select(x => $"player {x.Key} affects {string.Join(",", x.Value.Select(a => a.Type))}"))));
+        Report(items, players, affects);
     }
 
     /// <summary>Marks the players of these changes dead-lettered and has them disconnected (once each)</summary>
-    private void Report(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players)
+    private void Report(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
+        Dictionary<uint, AffectData[]> affects)
     {
         var affected = new HashSet<uint>(players.Keys);
         affected.UnionWith(items.Values.Select(x => x.PlayerId));
+        affected.UnionWith(affects.Keys);
         affected.Remove(0);
         foreach (var pid in affected)
         {
@@ -562,7 +591,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     }
 
     private async Task WriteBatchAsync(Dictionary<Guid, ItemOp> items, Dictionary<uint, PlayerData> players,
-        CancellationToken token)
+        Dictionary<uint, AffectData[]> affects, CancellationToken token)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
@@ -649,6 +678,27 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 foreach (var entity in entities)
                 {
                     DbPlayerRepository.CopyTo(players[entity.Id], entity);
+                }
+            }
+
+            if (affects.Count > 0)
+            {
+                // the whole set of each player: what is not in it any more (expired, used up, removed) goes
+                _affectPlayerIds.Clear();
+                _affectPlayerIds.AddRange(affects.Keys);
+                await db.PlayerAffects.Where(x => _affectPlayerIds.Contains(x.PlayerId)).ExecuteDeleteAsync(token);
+                foreach (var (playerId, rows) in affects)
+                {
+                    foreach (var row in rows)
+                    {
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
+                        db.PlayerAffects.Add(new PlayerAffect
+                        {
+                            PlayerId = playerId, Type = row.Type, ApplyOn = row.ApplyOn, Value = row.Value,
+                            Flag = row.Flag, Duration = row.Duration, SpCost = row.SpCost,
+                        });
+#pragma warning restore VSTHRD103
+                    }
                 }
             }
 
@@ -775,11 +825,15 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         int[] Sockets,
         ItemAttribute[] Attributes);
 
+    /// <summary>All the affects of a player, replacing the saved ones</summary>
+    private sealed record AffectsOp(uint PlayerId, AffectData[] Rows);
+
     /// <summary>One change, a flush marker, or a unit of changes; <c>Done</c> completes when it is committed</summary>
     private readonly record struct Op(
         ItemOp Item,
         PlayerData? Player,
         TaskCompletionSource? Flush,
         Op[]? Unit,
-        TaskCompletionSource? Done);
+        TaskCompletionSource? Done,
+        AffectsOp? Affects = null);
 }

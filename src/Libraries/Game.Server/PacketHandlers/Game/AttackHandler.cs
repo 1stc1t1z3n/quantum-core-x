@@ -45,9 +45,10 @@ public class AttackHandler : IGamePacketHandler<Attack>
 
         // S2-04, in the original's order (battle_is_attackable, then the distance): a dead target is not an abuse,
         // and both stay out of the attack broadcast. Only a normal hit: a skill's (SkillMotion != 0, one packet per
-        // splash victim) goes through the original's ComputeSkill, without the 300
-        if (entity.Dead || (ctx.Packet.SkillMotion == 0 && attacker is PlayerEntity hitter &&
-                            !hitter.AcceptAttackTarget(entity)))
+        // splash victim) goes through the original's ComputeSkill, without the 300. Then the pace (IS_SPEED_HACK),
+        // which the original checks first: after the distance here, so a hit out of reach counts once, not twice
+        var hitter = ctx.Packet.SkillMotion == 0 ? attacker as PlayerEntity : null;
+        if (entity.Dead || (hitter is not null && (!hitter.AcceptAttackTarget(entity) || hitter.IsSpeedHack(entity))))
         {
             return;
         }
