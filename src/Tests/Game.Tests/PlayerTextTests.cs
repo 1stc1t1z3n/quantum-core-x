@@ -20,9 +20,18 @@ public class PlayerTextTests
 
     [Theory]
     [MemberData(nameof(ControlBytes))]
-    public void ControlByte_Goes(byte control)
+    public void ControlByte_GoesOrIsASpace(byte control)
     {
-        PlayerText.Clean(Read((byte)'a', control, (byte)'b', control)).Should().Be("ab");
+        // tab, line feed, vertical tab, form feed, carriage return: white space, as the command line splits them
+        var space = control is >= 0x09 and <= 0x0D;
+
+        PlayerText.Clean(Read((byte)'a', control, (byte)'b', control)).Should().Be(space ? "a b " : "ab");
+    }
+
+    [Fact]
+    public void NextLine_U0085_IsASpace()
+    {
+        PlayerText.Clean("a\u0085b").Should().Be("a b");
     }
 
     [Theory]
@@ -50,9 +59,9 @@ public class PlayerTextTests
     }
 
     [Fact]
-    public void LineBreaks_AndOnlyControls_Go()
+    public void LineBreaks_AreSpaces_AndOnlyOtherControls_Go()
     {
-        PlayerText.Clean("olá\r\nmundo\t!").Should().Be("olámundo!");
-        PlayerText.Clean("\r\n\u0081").Should().BeEmpty();
+        PlayerText.Clean("olá\r\nmundo\t!\u0081").Should().Be("olá  mundo !");
+        PlayerText.Clean("\u0001\u0081\u007F").Should().BeEmpty();
     }
 }

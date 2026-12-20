@@ -1055,6 +1055,27 @@ public class CommandTests : IAsyncLifetime
             .ContainEquivalentOf(new ChangeSkillGroup { SkillGroup = ESkillGroup.BRANCH_A });
     }
 
+    // A tab splits the arguments as a space does (the command line splits on char.IsWhiteSpace): the chat's clean
+    // makes it a space, it does not remove it ("/setjob1")
+    [Theory]
+    [InlineData("/setjob 1")]
+    [InlineData("/setjob\t1")]
+    [InlineData("/setjob\r\n1")]
+    public async Task SetJobCommand_FromTheChat_TabOrLineBreakSplitsAsASpaceAsync(string line)
+    {
+        _player.Player.SkillGroup = 0;
+        _player.Player.PlayerClass = 0;
+        _player.SetPoint(EPoint.LEVEL, 5);
+        var chat = ActivatorUtilities.CreateInstance<QuantumCore.Game.PacketHandlers.Game.ChatIncomingHandler>(_services);
+
+        await chat.ExecuteAsync(new GamePacketContext<ChatIncoming>
+        {
+            Connection = _connection, Packet = new ChatIncoming { MessageType = ChatMessageType.NORMAL, Message = line }
+        }, TestContext.Current.CancellationToken);
+
+        _player.Player.SkillGroup.Should().Be(ESkillGroup.BRANCH_A);
+    }
+
     [Fact]
     public async Task SetJobCommand_InvalidLevelAsync()
     {

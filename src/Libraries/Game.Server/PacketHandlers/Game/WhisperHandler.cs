@@ -18,6 +18,7 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
     {
         var sender = ctx.Connection.Player;
         if (sender is null) return Task.CompletedTask;
+        var message = PlayerText.Clean(ctx.Packet.Message);
 
         // case-insensitive, as the original's FindPC
         var target = sender.Map!.World.GetPlayer(ctx.Packet.NameTo);
@@ -34,11 +35,13 @@ public class WhisperHandler : IGamePacketHandler<WhisperIncoming>
             return Task.CompletedTask;
         }
 
+        if (message.Length == 0) return Task.CompletedTask; // as the original (buflen > 0): nothing to whisper
+
         target.Connection.Send(new WhisperOutcoming
         {
             Type = WhisperType.CHAT,
             NameFrom = sender.Name,
-            Message = PlayerText.Clean(ctx.Packet.Message)
+            Message = message
         });
         _logger.LogDebug("Player sent a message to {Target}", ctx.Packet.NameTo);
 
