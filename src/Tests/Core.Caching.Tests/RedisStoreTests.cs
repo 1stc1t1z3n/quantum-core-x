@@ -1,7 +1,12 @@
+﻿using System.Diagnostics;
 using AwesomeAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.API;
 using QuantumCore.Caching;
+using QuantumCore.Caching.Extensions;
 using QuantumCore.Tests;
 using StackExchange.Redis;
 using Testcontainers.Redis;
@@ -45,6 +50,37 @@ public sealed class RedisStoreTests(ValkeyFixture valkey) : RedisStoreContractTe
         (await Store.GetAsync<string>("good")).Should().Be("value");
         (await Store.IncrAsync("counter")).Should().Be(1);
     }
+
+    [Fact]
+    public async Task BothStores_ShareOneMultiplexerAsync()
+    {
+        // StackExchange.Redis: one multiplexer per process. Each one opens an interactive and a subscription
+        // connection, so one per store meant 4 connections per server instead of 2.
+        var before = await valkey.ClientCountAsync();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                { "Cache:Host", "127.0.0.1" }, { "Cache:Port", valkey.Port.ToString() },
+            })
+            .Build();
+        var started = Stopwatch.StartNew();
+        await using (var services = new ServiceCollection()
+                         .AddSingleton<IConfiguration>(config)
+                         .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
+                         .AddQuantumCoreCaching()
+                         .BuildServiceProvider())
+        {
+            var cache = services.GetRequiredService<ICacheManager>();
+            (await cache.Shared.PingAsync()).Should().BeTrue();
+            (await cache.Server.PingAsync()).Should().BeTrue();
+            cache.Server.Subscribe().Listen();
+            TestContext.Current.TestOutputHelper!.WriteLine($"both stores up in {started.ElapsedMilliseconds} ms");
+
+            (await valkey.ClientCountAsync() - before).Should().Be(2);
+        }
+
+        (await valkey.ClientCountAsync()).Should().Be(before, "the provider closes the multiplexer");
+    }
 }
 
 /// <summary>One Valkey container (see <see cref="LoopbackContainers"/>)</summary>
@@ -52,11 +88,18 @@ public sealed class ValkeyFixture : IAsyncLifetime
 {
     private RedisContainer _container = null!;
     private ConnectionMultiplexer _raw = null!;
+    private ConnectionMultiplexer _store = null!;
 
     public RedisStore Store { get; private set; } = null!;
 
     /// <summary>The same database as <see cref="Store"/>, without its serialization</summary>
     public IDatabase Raw { get; private set; } = null!;
+
+    public int Port { get; private set; }
+
+    /// <summary>Connections Valkey has open (CLIENT LIST), this fixture's included</summary>
+    public async Task<int> ClientCountAsync() =>
+        ((string)(await Raw.ExecuteAsync("CLIENT", "LIST"))!).Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
 
     public async ValueTask InitializeAsync()
     {
@@ -65,15 +108,16 @@ public sealed class ValkeyFixture : IAsyncLifetime
             .Build();
         await _container.StartAsync();
 
-        var port = _container.GetMappedPublicPort(RedisBuilder.RedisPort);
-        Store = new RedisStore(CacheStoreType.SERVER, NullLogger.Instance, new CacheOptions { Host = "127.0.0.1", Port = port });
-        _raw = await ConnectionMultiplexer.ConnectAsync($"127.0.0.1:{port}");
+        var port = Port = _container.GetMappedPublicPort(RedisBuilder.RedisPort);
+        _store = RedisStore.Connect(new CacheOptions { Host = "127.0.0.1", Port = port });
+        Store = new RedisStore(CacheStoreType.SERVER, NullLogger.Instance, _store);
+        _raw = await ConnectionMultiplexer.ConnectAsync($"127.0.0.1:{port},allowAdmin=true");
         Raw = _raw.GetDatabase((int)CacheStoreType.SERVER);
     }
 
     public async ValueTask DisposeAsync()
     {
-        Store.Dispose();
+        await _store.DisposeAsync();
         await _raw.DisposeAsync();
         await _container.DisposeAsync();
     }
