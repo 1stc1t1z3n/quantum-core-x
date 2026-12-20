@@ -281,10 +281,11 @@ internal sealed class ErrorCounter : ILoggerProvider, ILogger
     public IEnumerable<string> First => _first;
     public ILogger CreateLogger(string categoryName) => this;
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-    // every level the host lets through (Information and up): an exception logged at Information counts too (S1-130),
-    // what has none is dropped in Log. ponytail: Debug and Trace stay below the host's minimum; letting them through
-    // here would make every LogDebug of the tick allocate (the refused hits' allocation tests)
-    public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+    // The logger does not ask the provider's IsEnabled: Log gets every level the host lets through (Information and
+    // up), so an exception logged at Information counts too (S1-130). ponytail: Debug and Trace stay below the host's
+    // minimum and do not count; letting them through would make every LogDebug of the tick allocate (the refused
+    // hits' allocation tests), and an exception logged only in Debug is not an operational error
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning; // a warning may carry an exception
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
         Func<TState, Exception?, string> formatter)

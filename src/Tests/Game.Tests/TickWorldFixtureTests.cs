@@ -41,7 +41,8 @@ public class TickWorldFixtureTests
         player.GetPoint(EPoint.HP).Should().BeLessThan(int.MaxValue, "the monster answers");
     }
 
-    // S1-130: an exception logged below Warning (Information) counts as an error too; a message without one does not
+    // S1-130 pin: an exception logged below Warning (Information) counts as an error too, as it already did; a
+    // message without one does not
     [Fact]
     public void AnExceptionLoggedBelowWarning_Counts()
     {
