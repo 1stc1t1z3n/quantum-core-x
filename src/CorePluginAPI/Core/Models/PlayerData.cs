@@ -34,6 +34,12 @@ public sealed class PlayerData
     public uint MaxAttackDamage { get; set; }
     public uint MaxHp { get; set; }
     public uint MaxSp { get; set; }
+
+    /// <summary>HP drawn at each level-up so far (saved, so the max HP is not drawn again on every load).</summary>
+    public uint RandomHp { get; set; }
+
+    /// <summary>SP drawn at each level-up so far (saved, so the max SP is not drawn again on every load).</summary>
+    public uint RandomSp { get; set; }
     public EEmpire Empire { get; set; }
     public byte Slot { get; set; }
     public uint AvailableSkillPoints { get; set; }
