@@ -67,7 +67,7 @@ public class SyncPositionHandler : IGamePacketHandler<SyncPosition>
             if (map.GetEntity(vid) is not Entity victim) continue;
             // a MonsterEntity's Type is always MONSTER: an NPC, a warp or a goto is told by its proto
             if (victim is MonsterEntity { Proto.Type: EEntityType.NPC or EEntityType.WARP or EEntityType.GOTO }) continue;
-            if (!PushedBy(victim, owner, now, pvp)) continue;
+            if (!PushedBy(victim, owner, pvp)) continue;
             if (!TakeSync(victim, owner, now)) continue;
 
             if (Distance100(victim.PositionX - owner.PositionX, victim.PositionY - owner.PositionY) >
@@ -95,6 +95,7 @@ public class SyncPositionHandler : IGamePacketHandler<SyncPosition>
             if (!map.IsPositionInside(x, y)) continue;
 
             victim.LastSyncAt = now;
+            victim.KnockbackPending = false; // one sync for each hit
             victim.Sync(x, y);
             element.CopyTo(synced.AsSpan(length));
             length += ElementSize;
@@ -114,15 +115,14 @@ public class SyncPositionHandler : IGamePacketHandler<SyncPosition>
     /// in the last <see cref="KnockbackWindow"/>, once for each hit, and a player only while the owner may attack it.
     /// Without it a client that once stood next to anyone could drag them 2500 units every 50 ms (review of #173).
     /// </summary>
-    private static bool PushedBy(Entity victim, PlayerEntity owner, TimeSpan now, PvpManager pvp)
+    private static bool PushedBy(Entity victim, PlayerEntity owner, PvpManager pvp)
     {
-        if (!ReferenceEquals(victim.LastAttacker, owner) || victim.LastHitAt is not { } hit ||
-            now - hit > KnockbackWindow)
+        if (!victim.KnockbackPending || !ReferenceEquals(victim.LastAttacker, owner) ||
+            victim.LastHitAt is not { } hit || owner.HitClock - hit > KnockbackWindow)
         {
             return false;
         }
 
-        if (victim.LastSyncAt >= hit) return false; // that hit's knockback was synced already
         return victim is not PlayerEntity player || pvp.CanAttack(owner, player);
     }
 

@@ -33,22 +33,25 @@ public class SyncPositionRulesTests
     {
         using var world = new TickWorld(mobs: 1, players: 2, unpacedAttacks: true);
         var (owner, mob) = Fighters(world);
+        owner.Health = 1_000_000_000; // the mob, hit, hits back
         var x = mob.PositionX;
 
-        owner.QueueForTheTick(new PlayerInbox.Item(new Attack { Vid = mob.Vid }, 0, 0)).Should().BeTrue();
-        world.Tick(0);
+        // the mob, hit, goes for the owner on every tick: what was synced is what the watcher got
+        var watcher = world.Connections[1];
+        int Synced() => watcher.Log!.Count(t => t == typeof(SyncPositionOut));
+
+        HitAndPlace(world, owner, mob);
         Sync(world, owner, (mob, x + 100, mob.PositionY));
-        mob.PositionX.Should().Be(x + 100);
-        world.Connections[1].Log.Should().Contain(typeof(SyncPositionOut));
+        Synced().Should().Be(1);
 
         world.Tick(60); // past "too often"
-        Sync(world, owner, (mob, x + 200, mob.PositionY));
-        mob.PositionX.Should().Be(x + 100, "that hit's knockback was synced already");
+        (mob.PositionX, mob.PositionY) = (owner.PositionX, owner.PositionY);
+        Sync(world, owner, (mob, x + 100, mob.PositionY));
+        Synced().Should().Be(1, "that hit's knockback was synced already");
 
-        owner.QueueForTheTick(new PlayerInbox.Item(new Attack { Vid = mob.Vid }, 0, 0)).Should().BeTrue();
-        world.Tick(0);
-        Sync(world, owner, (mob, x + 200, mob.PositionY));
-        mob.PositionX.Should().Be(x + 200);
+        HitAndPlace(world, owner, mob);
+        Sync(world, owner, (mob, x + 100, mob.PositionY));
+        Synced().Should().Be(2);
         world.Connections[0].Closed.Should().BeFalse();
     }
 
@@ -60,11 +63,11 @@ public class SyncPositionRulesTests
         var other = world.Players[1];
         var x = mob.PositionX;
 
-        mob.RecordHit(other, Now(owner));
+        mob.RecordHit(other);
         Sync(world, owner, (mob, x + 100, mob.PositionY));
         mob.PositionX.Should().Be(x, "the last hit was another player's");
 
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
         world.Tick(SyncPositionHandler.KnockbackWindow.TotalMilliseconds + 1);
         Sync(world, owner, (mob, x + 100, mob.PositionY));
         mob.PositionX.Should().Be(x, "the hit was more than a second ago");
@@ -79,7 +82,7 @@ public class SyncPositionRulesTests
         var x = victim.PositionX;
 
         // as if a hit had landed: without a duel the owner may not attack it now
-        victim.RecordHit(owner, Now(owner));
+        victim.RecordHit(owner);
         Sync(world, owner, (victim, x + 100, victim.PositionY));
 
         victim.PositionX.Should().Be(x);
@@ -93,14 +96,14 @@ public class SyncPositionRulesTests
         using var world = new TickWorld(mobs: 1, players: 1);
         var (owner, mob) = Fighters(world);
         var x = mob.PositionX;
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
         Sync(world, owner, (mob, x + 10, mob.PositionY));
         mob.PositionX.Should().Be(x + 10);
 
         for (var i = 1; i <= 20; i++)
         {
             world.Tick(1); // each a new hit, 1 ms later: 21 ms in all, still under 50
-            mob.RecordHit(owner, Now(owner));
+            mob.RecordHit(owner);
             Sync(world, owner, (mob, x + 10 + i, mob.PositionY));
             world.Connections[0].Closed.Should().BeFalse($"forgiven ({i} of 20)");
         }
@@ -108,7 +111,7 @@ public class SyncPositionRulesTests
         mob.PositionX.Should().Be(x + 10, "a forgiven sync is skipped");
         owner.SyncHackCount.Should().Be(20);
         world.Tick(1);
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
         Sync(world, owner, (mob, x + 50, mob.PositionY));
         world.Connections[0].Closed.Should().BeTrue();
     }
@@ -120,12 +123,12 @@ public class SyncPositionRulesTests
         using var world = new TickWorld(mobs: 1, players: 1);
         var (owner, mob) = Fighters(world);
         var x = mob.PositionX;
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
         Sync(world, owner, (mob, x + 10, mob.PositionY)); // the owner now
         world.Tick(60);
 
         owner.PositionX += 360_000;
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
         Sync(world, owner, (mob, x + 20, mob.PositionY));
 
         mob.PositionX.Should().Be(x + 10);
@@ -140,7 +143,7 @@ public class SyncPositionRulesTests
         var (owner, mob) = Fighters(world);
         mob.Proto.AiFlag |= EAiFlags.NO_MOVE;
         var x = mob.PositionX;
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
 
         Sync(world, owner, (mob, x + 100, mob.PositionY));
 
@@ -157,7 +160,7 @@ public class SyncPositionRulesTests
         var (owner, mob) = Fighters(world);
         mob.Proto.Type = type;
         var x = mob.PositionX;
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
 
         Sync(world, owner, (mob, x + 100, mob.PositionY));
 
@@ -173,7 +176,7 @@ public class SyncPositionRulesTests
         foreach (var mob in mobs)
         {
             (mob.PositionX, mob.PositionY) = (owner.PositionX, owner.PositionY);
-            mob.RecordHit(owner, Now(owner));
+            mob.RecordHit(owner);
         }
 
         Sync(world, owner, [.. mobs.Select(m => (m, m.PositionX + 100, m.PositionY))]);
@@ -189,7 +192,7 @@ public class SyncPositionRulesTests
         using var world = new TickWorld(mobs: 1, players: 1);
         var (owner, mob) = Fighters(world);
         (owner.PositionX, mob.PositionX) = (1000, 1000);
-        mob.RecordHit(owner, Now(owner));
+        mob.RecordHit(owner);
 
         Sync(world, owner, (mob, -500, mob.PositionY)); // 1500 away, inside the 2500
 
@@ -206,7 +209,22 @@ public class SyncPositionRulesTests
         return (owner, mob);
     }
 
-    private static TimeSpan Now(PlayerEntity player) => player.Connection.Server.Clock.Elapsed;
+    /// <summary>
+    /// Normal hits on the tick until one lands (Damage recorded it; a roll can miss). The mob, hit, goes for the
+    /// owner: put next to it before each hit and after.
+    /// </summary>
+    private static void HitAndPlace(TickWorld world, PlayerEntity owner, MonsterEntity mob)
+    {
+        for (var hits = 0; !mob.KnockbackPending; hits++)
+        {
+            hits.Should().BeLessThan(20);
+            (mob.PositionX, mob.PositionY) = (owner.PositionX, owner.PositionY);
+            owner.QueueForTheTick(new PlayerInbox.Item(new Attack { Vid = mob.Vid }, 0, 0)).Should().BeTrue();
+            world.Tick(0);
+        }
+
+        (mob.PositionX, mob.PositionY) = (owner.PositionX, owner.PositionY);
+    }
 
     private static void Sync(TickWorld world, PlayerEntity owner, params (Entity Victim, int X, int Y)[] elements)
     {
