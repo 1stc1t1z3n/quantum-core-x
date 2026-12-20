@@ -38,6 +38,16 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## S2-07: convites de guilda com prazo
+
+- `IGuildManager.TrackInvite` passa a devolver `bool`: `false` quando a guild já tem um convite vivo para o
+  jogador (nada muda).
+- `IGuildManager.ClearInvite(inviteeId)` passa a `ClearInvite(inviteeId, guildId)`: há um convite por guild e por
+  jogador, como no original.
+- **Muda o comportamento:** o `GetPendingInvite` deixa de encontrar um convite com mais de
+  `GuildConstants.INVITE_TIMEOUT` (10 s, constante nova).
+- **Plugins:** quem implementa o `IGuildManager` ajusta os dois métodos; quem chama o `ClearInvite` passa a guild.
+
 ## #137 (F2-04): sash no slot 21
 
 - O `IEquipment` ganhou o `Sash` (slot 21, `EquipmentSlot.COSTUME_SASH`).

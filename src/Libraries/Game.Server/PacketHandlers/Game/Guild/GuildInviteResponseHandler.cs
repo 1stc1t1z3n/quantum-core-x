@@ -22,45 +22,21 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
         var guild = await _guildManager.GetGuildByIdAsync(guildId, token);
 
         var invitee = ctx.Connection.Player!;
-        if (guild is null)
-        {
-            invitee.SendChatInfo("Guild does not exist.");
-            return;
-        }
+        if (guild is null) return; // the original ignores an answer for a guild it does not find
 
-        if (invitee.Player.GuildId == guild.Id)
-        {
-            invitee.SendChatInfo("You are already member in the guild.");
-            return;
-        }
-
+        // no live invite (never sent, answered or older than 10 s): ignored, as the original
         var (inviteExists, inviterId) = _guildManager.GetPendingInvite(invitee.Player.Id, guildId);
-        if (!inviteExists)
-        {
-            invitee.SendChatInfo("You have not been invited to this guild.");
-            return;
-        }
-        _guildManager.ClearInvite(invitee.Player.Id);
+        if (!inviteExists) return;
+        _guildManager.ClearInvite(invitee.Player.Id, guildId);
 
         if (ctx.Packet.WantsToJoin)
         {
+            // checked again, as the original's InviteAccept: the guild may be full or the player in one by now
             var penalty = await _guildManager.GetJoinPenaltyAsync(invitee.Player.Id, token);
-            if (penalty.GetInviteRefusal() is { } refusal)
+            if (guild.GetJoinRefusal(invitee, penalty) is { } refusal)
             {
                 invitee.SendChatInfo(refusal);
                 return;
-            }
-
-            var status = guild.CanJoinGuild(invitee);
-
-            switch (status)
-            {
-                case EGuildJoinStatusCode.ALREADY_IN_ANY_GUILD:
-                    invitee.SendChatInfo("You are already in a guild.");
-                    return;
-                case EGuildJoinStatusCode.GUILD_FULL:
-                    invitee.SendChatInfo("The target guild is full.");
-                    return;
             }
 
             const byte RANK = GuildConstants.DEFAULT_JOIN_RANK;
@@ -90,7 +66,7 @@ public class GuildInviteResponseHandler : IGamePacketHandler<GuildInviteResponse
         else
         {
             var inviter = invitee.Map?.World.GetPlayerByPid(inviterId);
-            inviter?.SendChatInfo($"{invitee.Player.Name} declined your guild invitation.");
+            inviter?.SendChatInfo($"[Guild] {invitee.Player.Name} recusou o convite para a guild.");
         }
     }
 }

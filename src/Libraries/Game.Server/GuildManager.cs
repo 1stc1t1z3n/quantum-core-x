@@ -20,8 +20,11 @@ public class GuildManager : IGuildManager
     private readonly IGuildExperienceManager _experienceManager;
     private readonly TimeProvider _time;
     private readonly GuildOptions _options;
-    // static: GuildManager is scoped (one instance per packet), invites must outlive the scope
-    private static readonly ConcurrentDictionary<uint, (uint GuildId, uint InviterId)> _pendingInvites = new();
+    // static: GuildManager is scoped (one instance per packet), invites must outlive the scope. One per guild and
+    // invitee, as the original's map in each guild: two guilds may invite the same player.
+    // ponytail: an unanswered invite stays until that guild invites that player again; prune if it ever shows
+    private static readonly ConcurrentDictionary<(uint InviteeId, uint GuildId), (uint InviterId, DateTimeOffset Expiry)>
+        _pendingInvites = new();
 
     public GuildManager(GameDbContext db, IGuildExperienceManager experienceManager, TimeProvider time,
         IOptions<GameOptions> options)
@@ -285,16 +288,25 @@ public class GuildManager : IGuildManager
         return (await GetGuildByIdAsync(member.GuildId, token))!;
     }
 
-    public void TrackInvite(uint inviteeId, uint guildId, uint inviterId)
-        => _pendingInvites[inviteeId] = (guildId, inviterId);
-
-    public (bool Exists, uint InviterId) GetPendingInvite(uint inviteeId, uint guildId)
+    public bool TrackInvite(uint inviteeId, uint guildId, uint inviterId)
     {
-        if (_pendingInvites.TryGetValue(inviteeId, out var invite) && invite.GuildId == guildId)
-            return (true, invite.InviterId);
-        return (false, 0);
+        var now = _time.GetUtcNow();
+        var invite = (inviterId, now + GuildConstants.INVITE_TIMEOUT);
+        var key = (inviteeId, guildId);
+        // the original sends nothing while the first invite is pending; an expired one is replaced
+        while (true)
+        {
+            if (_pendingInvites.TryAdd(key, invite)) return true;
+            if (!_pendingInvites.TryGetValue(key, out var old)) continue;
+            if (old.Expiry > now) return false;
+            if (_pendingInvites.TryUpdate(key, invite, old)) return true;
+        }
     }
 
-    public void ClearInvite(uint inviteeId)
-        => _pendingInvites.TryRemove(inviteeId, out _);
+    public (bool Exists, uint InviterId) GetPendingInvite(uint inviteeId, uint guildId) =>
+        _pendingInvites.TryGetValue((inviteeId, guildId), out var invite) && invite.Expiry > _time.GetUtcNow()
+            ? (true, invite.InviterId)
+            : (false, 0);
+
+    public void ClearInvite(uint inviteeId, uint guildId) => _pendingInvites.TryRemove((inviteeId, guildId), out _);
 }

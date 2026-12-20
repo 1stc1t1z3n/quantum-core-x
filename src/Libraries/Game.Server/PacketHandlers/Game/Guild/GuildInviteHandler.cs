@@ -7,6 +7,7 @@ using QuantumCore.Game.Extensions;
 
 namespace QuantumCore.Game.PacketHandlers.Game.Guild;
 
+/// <summary>The original's guild invite (CGuild::Invite), in its order and with its messages</summary>
 public class GuildInviteHandler : IGamePacketHandler<GuildInviteIncoming>
 {
     private readonly IGuildManager _guildManager;
@@ -21,56 +22,56 @@ public class GuildInviteHandler : IGamePacketHandler<GuildInviteIncoming>
         var inviter = ctx.Connection.Player;
         var invitee = inviter!.Map!.World.GetPlayerById(ctx.Packet.InvitedPlayerId);
 
-        if (invitee is null)
-        {
-            inviter.SendChatInfo("Target not found.");
-            return;
-        }
-
         if (inviter.Player.GuildId is null)
         {
-            inviter.SendChatInfo("You are not in any guild.");
+            inviter.SendChatInfo("[Guild] Não pertences a nenhuma guild.");
             return;
         }
 
-        // TODO check if player is in active quest where invite cannot be accepted
-        // TODO check if player blocks guild invites
+        if (invitee is null)
+        {
+            inviter.SendChatInfo("[Guild] Esse jogador não foi encontrado.");
+            return;
+        }
+
+        // the original's message, though it is the inviter who is busy with a quest
+        if (inviter.CurrentQuest is not null)
+        {
+            inviter.SendChatInfo("[Guild] O outro jogador não pode receber convites neste momento.");
+            return;
+        }
+
+        if (invitee.CurrentQuest is not null) return; // the original says nothing here
+
+        // TODO check if player blocks guild invites (no block mode yet)
 
         if (!await _guildManager.HasPermissionAsync(inviter.Player.Id, GuildRankPermissions.ADD_MEMBER,
                 token))
         {
-            inviter.SendChatInfo("You do not have permission to invite members.");
+            inviter.SendChatInfo("[Guild] Não tens permissão para convidar membros.");
             return;
         }
 
         if (inviter.Player.Empire != invitee.Empire)
         {
-            inviter.SendChatInfo("You cannot invite people from other empires.");
-            return;
-        }
-
-        var penalty = await _guildManager.GetJoinPenaltyAsync(invitee.Player.Id, token);
-        if (penalty.GetInviteRefusal() is { } refusal)
-        {
-            inviter.SendChatInfo(refusal);
+            inviter.SendChatInfo("[Guild] Não podes convidar jogadores de outro império.");
             return;
         }
 
         var guildId = inviter.Player.GuildId.Value;
         var guild = await _guildManager.GetGuildByIdAsync(guildId, token);
-        var status = guild!.CanJoinGuild(invitee);
-        switch (status)
+        if (guild is null) return;
+
+        var penalty = await _guildManager.GetJoinPenaltyAsync(invitee.Player.Id, token);
+        if (guild.GetJoinRefusal(invitee, penalty) is { } refusal)
         {
-            case EGuildJoinStatusCode.GUILD_FULL:
-                inviter.SendChatInfo("The guild is already full.");
-                return;
-            case EGuildJoinStatusCode.ALREADY_IN_ANY_GUILD:
-                inviter.SendChatInfo("The other player already belongs to another guild.");
-                return;
+            inviter.SendChatInfo(refusal);
+            return;
         }
 
-        _guildManager.TrackInvite(invitee.Player.Id, guildId, inviter.Player.Id);
+        // one live invite per guild and player; it expires after 10 s like the original's invite event
+        if (!_guildManager.TrackInvite(invitee.Player.Id, guildId, inviter.Player.Id)) return;
 
-        invitee.Connection.Send(new GuildInviteOutgoing { GuildId = guildId, GuildName = guild!.Name });
+        invitee.Connection.Send(new GuildInviteOutgoing { GuildId = guildId, GuildName = guild.Name });
     }
 }
