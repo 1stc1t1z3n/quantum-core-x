@@ -42,6 +42,11 @@ public static class GameEventManager
     public static async Task OnNpcClickAsync(uint npcId, IPlayerEntity player, uint entityVid)
     {
         ArgumentNullException.ThrowIfNull(player);
+        if (player.CurrentQuest is not null)
+        {
+            return; // a dialog still waits for this player's answer (see Quest.WaitAsync)
+        }
+
         var events = new List<NpcClickEvent>();
         if (NpcClickEvents.TryGetValue(npcId, out var shared))
         {
@@ -90,6 +95,11 @@ public static class GameEventManager
     public static async Task OnNpcGiveAsync(uint npcId, IPlayerEntity player, ItemInstance item, byte count)
     {
         ArgumentNullException.ThrowIfNull(player);
+        if (player.CurrentQuest is not null)
+        {
+            return; // a dialog still waits for this player's answer (see Quest.WaitAsync)
+        }
+
         var events = new List<NpcGiveEvent>();
         if (NpcGiveEvents.TryGetValue(npcId, out var shared))
         {
@@ -138,7 +148,8 @@ public static class GameEventManager
     /// whole event in the handler would wait for an answer that this loop itself has to read (a deadlock).
     /// </summary>
     // ponytail: an event that awaits real I/O resumes on the thread pool, beside the connection's next packets;
-    // ADR-001 step 1 (handlers in the tick) runs these continuations in the tick instead
+    // ADR-001 step 1 (handlers in the tick) runs these continuations in the tick instead. Until then a quest that
+    // consumes a given item checks and takes it in one step, with no await in between (TakeItemAsync).
     internal static void RunWithoutWaiting(Task npcEvent, ILogger logger)
     {
         if (npcEvent.IsCompletedSuccessfully || npcEvent.IsCanceled)
@@ -146,9 +157,22 @@ public static class GameEventManager
             return;
         }
 
-        _ = npcEvent.ContinueWith(t => logger.LogError(t.Exception, "NPC event failed"), CancellationToken.None,
+        _ = npcEvent.ContinueWith(t => LogFailure(t.Exception!, logger), CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+    }
+
+    // ponytail: one error per 10 s for the whole server (a client can repeat a failing click), like QuestAnswerHandler
+    private static long _lastFailureAt = -10_000;
+
+    private static void LogFailure(AggregateException exception, ILogger logger)
+    {
+        var now = Environment.TickCount64;
+        var last = Interlocked.Read(ref _lastFailureAt);
+        if (now - last >= 10_000 && Interlocked.CompareExchange(ref _lastFailureAt, now, last) == last)
+        {
+            logger.LogError(exception, "NPC event failed");
+        }
     }
 
     /// <summary>Process-wide event for every player (e.g. a shop). Per-player events belong on a quest.</summary>

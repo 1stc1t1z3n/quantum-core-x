@@ -33,6 +33,7 @@ public class ItemGiveHandlerTests
     {
         _player.Map.Returns(_map);
         _player.Quests.Returns(new Dictionary<string, IQuest>());
+        _player.CurrentQuest = null; // not a substitute IQuest: no dialog waits
         _player.PositionX.Returns(1000);
         _player.PositionY.Returns(1000);
         _player.GetItem(WindowType.INVENTORY, SLOT).Returns(_item);

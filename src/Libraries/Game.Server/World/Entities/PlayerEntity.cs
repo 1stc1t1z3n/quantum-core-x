@@ -552,6 +552,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
         base.Die();
 
         var dead = new CharacterDead { Vid = Vid };
@@ -1476,6 +1477,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     public override void OnDespawn()
     {
+        CurrentQuest?.Cancel(); // nobody is left to answer the dialog
         ClearAffects();
         Shop?.Close(this); // logout, lost connection and map change (warp) all end here
         _pvp.Leave(this);
@@ -1638,6 +1640,34 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         RemoveItem(item);
         this.SendRemoveItem(item.Window, (ushort)item.Position);
         await item.DestroyAsync(_cacheManager);
+        return true;
+    }
+
+    public async Task<bool> TakeItemAsync(ItemInstance item, byte count)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        // Only the inventory: an equipped item is worn, not handed over
+        if (Dead || count == 0 || count > item.Count || item.Window != WindowType.INVENTORY ||
+            item.Position >= Inventory.Size || !ReferenceEquals(Inventory.GetItem((ushort)item.Position), item))
+        {
+            return false;
+        }
+
+        if (count == item.Count)
+        {
+            // Like ItemDestroyHandler: out of the inventory now, then the database and the cache
+            RemoveItem(item);
+            this.SendRemoveItem(item.Window, (ushort)item.Position);
+            await item.DestroyAsync(_cacheManager, _itemRepository);
+        }
+        else
+        {
+            item.Count -= count;
+            this.SendItem(item);
+            await _itemRepository.SaveItemAsync(item);
+            await item.CacheAsync(_cacheManager);
+        }
+
         return true;
     }
 

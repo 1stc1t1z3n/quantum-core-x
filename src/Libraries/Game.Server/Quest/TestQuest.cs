@@ -20,7 +20,7 @@ public class TestQuest : Quest
     public override void Init()
     {
         RegisterNpcClickEvent("Test Quest", 20354, (player, _) => TestAsync(player));
-        RegisterNpcGiveEvent("Test Quest", 20016, async (player, item, _) => { await TestGiveAsync(player, item); });
+        RegisterNpcGiveEvent("Test Quest", 20016, (player, item, count) => TestGiveAsync(player, item, count));
     }
 
     private async Task TestAsync(IPlayerEntity player)
@@ -38,7 +38,7 @@ public class TestQuest : Quest
         Done();
     }
 
-    private async Task TestGiveAsync(IPlayerEntity player, ItemInstance item)
+    private async Task TestGiveAsync(IPlayerEntity player, ItemInstance item, byte count)
     {
         var proto = _itemManager.GetItem(item.ItemId);
 
@@ -46,10 +46,13 @@ public class TestQuest : Quest
         {
             Text("Failure: Could not find item.");
         }
-        else
+        else if (await player.TakeItemAsync(item, count))
         {
             Text($"Thanks for giving me the item {proto.TranslatedName}.");
-            await player.Inventory.PlaceItemAsync(item);
+        }
+        else
+        {
+            Text("You no longer have that item.");
         }
 
         Done();

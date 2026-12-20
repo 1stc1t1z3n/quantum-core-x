@@ -36,6 +36,7 @@ public class QuestEventTests
         var player = Substitute.For<IPlayerEntity>();
         player.Vid.Returns(vid);
         player.Quests.Returns(new Dictionary<string, IQuest>());
+        player.CurrentQuest = null; // not a substitute IQuest: no dialog waits yet
         return player;
     }
 
@@ -120,17 +121,75 @@ public class QuestEventTests
         var player = Player(1);
         quests.InitializePlayer(player);
         var dialog = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99); // a [NEXT] page, then 2 options
-        player.CurrentQuest!.Answer(0).Should().BeFalse("no choice is waiting yet, only the [NEXT] page");
-        player.CurrentQuest.Answer(254).Should().BeTrue();
+        var quest = player.CurrentQuest!;
+        quest.Answer(0).Should().BeFalse("no choice is waiting yet, only the [NEXT] page");
+        quest.Answer(254).Should().BeTrue();
 
-        player.CurrentQuest.Answer(2).Should().BeFalse("only options 0 and 1 were offered");
-        player.CurrentQuest.Answer(250).Should().BeFalse();
+        quest.Answer(2).Should().BeFalse("only options 0 and 1 were offered");
+        quest.Answer(250).Should().BeFalse();
         dialog.IsCompleted.Should().BeFalse();
 
-        player.CurrentQuest.Answer(1).Should().BeTrue();
+        quest.Answer(1).Should().BeTrue();
         dialog.IsCompletedSuccessfully.Should().BeTrue();
+        player.CurrentQuest.Should().BeNull("no dialog waits anymore");
         // a second answer (double click, or forged) must not throw on the completed choice
-        player.CurrentQuest.Answer(0).Should().BeFalse();
+        quest.Answer(0).Should().BeFalse();
+    }
+
+    // PR #79 review: a second NPC click while a dialog waits would take over the answers of the first one
+    [Fact]
+    public void NpcClick_WhileADialogWaits_IsIgnored()
+    {
+        var quests = Quests();
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        var first = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99); // waits on the [NEXT] page
+        var quest = player.CurrentQuest!;
+
+        var second = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99);
+
+        second.IsCompletedSuccessfully.Should().BeTrue();
+        player.Connection.Received(1).Send(Arg.Any<QuestScript>());
+        quest.Answer(254).Should().BeTrue();
+        quest.Answer(0).Should().BeTrue();
+        first.IsCompletedSuccessfully.Should().BeTrue("the first dialog got its own answers");
+
+        // once it ended the player can talk to an NPC again
+        _ = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99);
+        player.CurrentQuest.Should().BeSameAs(quest);
+    }
+
+    [Fact]
+    public async Task NpcGive_WhileADialogWaits_IsIgnoredAsync()
+    {
+        var npc = 4_100_000_001u;
+        var given = 0;
+        GameEventManager.RegisterNpcGiveEvent("give", npc, (_, _, _) => { given++; return Task.CompletedTask; });
+        var quests = Quests();
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        _ = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99);
+
+        await GameEventManager.OnNpcGiveAsync(npc, player, new QuantumCore.API.Core.Models.ItemInstance(), 1);
+
+        given.Should().Be(0);
+    }
+
+    [Fact]
+    public void Cancel_EndsTheWaitingDialog()
+    {
+        var quests = Quests();
+        var player = Player(1);
+        quests.InitializePlayer(player);
+        var dialog = GameEventManager.OnNpcClickAsync(ClickNpc, player, 99);
+        var quest = player.CurrentQuest!;
+        quest.Answer(254).Should().BeTrue(); // now in the choice
+
+        quest.Cancel();
+
+        dialog.IsCanceled.Should().BeTrue();
+        player.CurrentQuest.Should().BeNull();
+        quest.Answer(0).Should().BeFalse();
     }
 
     [Theory]
