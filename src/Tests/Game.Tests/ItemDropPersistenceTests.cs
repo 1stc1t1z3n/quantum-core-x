@@ -369,4 +369,68 @@ public class ItemDropPersistenceTests : IAsyncLifetime
 
         _player.Inventory.Items.Any(i => i.Id == item.Id).Should().Be(!sold);
     }
+
+    // S1-37
+    [Fact]
+    public void ShopOpenTwice_OneVisitor()
+    {
+        var (shop, _) = OpenShopAtNpc();
+
+        shop.Open(_player, 77);
+
+        shop.Visitors.Should().ContainSingle();
+    }
+
+    // S1-37: lost connection, logout and warp all despawn the player through the map.
+    [Fact]
+    public void PlayerDespawn_LeavesShop()
+    {
+        var (shop, _) = OpenShopAtNpc();
+
+        _player.OnDespawn();
+
+        shop.Visitors.Should().BeEmpty();
+        _player.Shop.Should().BeNull();
+    }
+
+    // S1-37
+    [Fact]
+    public void OpenOtherShop_LeavesPrevious()
+    {
+        var (first, _) = OpenShopAtNpc();
+        var second = new Shop(_itemManager, NullLogger.Instance);
+
+        second.Open(_player, 77);
+
+        first.Visitors.Should().BeEmpty();
+        second.Visitors.Should().ContainSingle();
+    }
+
+    // S1-37: Open/Close come from the connection threads.
+    [Fact]
+    public async Task ShopOpenCloseInParallel_NoVisitorLeft()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        shop.Close(_player);
+        var players = Enumerable.Range(10, 8).Select(id =>
+        {
+            var p = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+                new PlayerData { Id = (uint)id, Name = $"P{id}", Empire = EEmpire.CHUNJO },
+                Substitute.For<IGameConnection>());
+            p.Map = _player.Map;
+            return p;
+        }).ToArray();
+
+        await Task.WhenAll(players.Select(p => Task.Run(() =>
+        {
+            for (var i = 0; i < 500; i++)
+            {
+                shop.Open(p, 77);
+                shop.Close(p);
+            }
+        }, TestContext.Current.CancellationToken)));
+
+        shop.Visitors.Should().BeEmpty();
+        foreach (var p in players) p.Dispose();
+    }
 }

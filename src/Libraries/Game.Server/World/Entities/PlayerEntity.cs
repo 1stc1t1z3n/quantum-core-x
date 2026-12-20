@@ -1156,12 +1156,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// Stops the affect timers; every despawn (logout, quit, kick, phase select, warp, lost connection) ends
+    /// Stops the affect timers and leaves the open shop; every despawn (logout, quit, kick, phase select, warp, lost connection) ends
     /// here through the map. To persist the player use <see cref="OnDespawnAsync"/>
     /// </summary>
     public override void OnDespawn()
     {
         ClearAffects();
+        Shop?.Close(this); // logout, lost connection and map change (warp) all end here
     }
 
     public async Task OnDespawnAsync()
