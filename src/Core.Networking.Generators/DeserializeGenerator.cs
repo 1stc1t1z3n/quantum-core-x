@@ -74,6 +74,26 @@ internal class DeserializeGenerator
             var dynamicField = fieldsCopy.FirstOrDefault(x => x.SizeFieldName == field.Name);
             var nullTermOffset = dynamicField is {IsArray: false, SemanticType.Name: "String"} ? 1 : 0;
             var staticSizeString = isDynamicSizeField ? $" - {typeStaticSize + nullTermOffset}" : "";
+            string? elementCount = null;
+            if (dynamicField is {IsArray: true, SemanticType: IArrayTypeSymbol {ElementType.Name: not "Byte"} arr})
+            {
+                // The size is the whole packet's (header included), so the elements are what is left after the
+                // static part, divided by the element size. Checked before subtracting (a uint size would wrap) and
+                // capped like CheckSize caps byte arrays: a size below the static part, above the buffer or not a
+                // whole number of elements is refused.
+                var wireStaticSize = GeneratorContext.GetStaticSizeOfType(fields) + 1 +
+                                     (_context.GetSubHeaderForType(type) is null ? 0 : 1) +
+                                     (_context.HasTypeSequence(type) ? 1 : 0);
+                line = $"(int)({line})"; // a uint above int.MaxValue turns negative, below the static part
+                staticSizeString = "";
+                var count = GetVariableNameForExpression(field.Name);
+                elementCount =
+                    $"{indentPrefix}if ({count} < {wireStaticSize} || {count} > NetworkingConstants.BufferSize || " +
+                    $"({count} - {wireStaticSize}) % {dynamicField.ElementSize} != 0) throw new InvalidDataException(" +
+                    $"\"{type.Identifier.Text}: size is not a whole number of {arr.ElementType.Name}\");\n" +
+                    $"{indentPrefix}{count} = ({count} - {wireStaticSize}) / {dynamicField.ElementSize};";
+            }
+
             sb.Append($"{indentPrefix}var {GetVariableNameForExpression(field.Name)} = {line}{staticSizeString}");
             if (field is not {IsArray: true, HasDynamicLength: true} || (field.IsArray &&
                                                                          (field.SemanticType as IArrayTypeSymbol)
@@ -85,6 +105,11 @@ internal class DeserializeGenerator
             else
             {
                 sb.AppendLine();
+            }
+
+            if (elementCount is not null)
+            {
+                sb.AppendLine(elementCount);
             }
         }
 
@@ -415,8 +440,10 @@ internal class DeserializeGenerator
             sb.AppendLine($"{indent}for (var i = 0; i < {GetVariableNameForExpression(field.SizeFieldName!)}; i++)");
             sb.AppendLine($"{indent}{{");
             var variableName = GetVariableNameForExpression(field.Name);
+            var arrayStart = offset;
             if (GeneratorContext.IsCustomType(arr.ElementType))
             {
+                sb.AppendLine($"{indent}    {variableName}[i] = new {arr.ElementType.GetFullName()}();");
                 var type = _context.GetTypeDeclaration(arr.ElementType);
                 var subFields = _context.GetFieldsOfType(type);
                 foreach (var subField in subFields)
@@ -434,9 +461,11 @@ internal class DeserializeGenerator
             }
 
             sb.Append($"{indent}}}");
-        }
 
-        dynamicOffset.Append($" + {GetVariableNameForExpression(field.SizeFieldName!)}");
+            // the fields after the array start after all of its elements (the loop above moved offset by one)
+            offset = arrayStart;
+            dynamicOffset.Append($" + {field.ElementSize} * {GetVariableNameForExpression(field.SizeFieldName!)}");
+        }
 
         return sb.ToString();
     }
