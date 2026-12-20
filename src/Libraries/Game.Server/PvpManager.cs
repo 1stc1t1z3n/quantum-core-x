@@ -30,6 +30,10 @@ public sealed class PvpManager
 
         public bool IsFight => HighAgrees && LowAgrees;
 
+        /// <summary>The packet's mode, and whether High is its src (the one who agrees). Read it under the lock.</summary>
+        public (byte Mode, bool HighIsSrc) State =>
+            IsFight ? (MODE_FIGHT, true) : (Revenge ? MODE_REVENGE : MODE_AGREE, HighAgrees);
+
         public void Agree(uint pid)
         {
             if (pid == High) HighAgrees = true;
@@ -62,6 +66,7 @@ public sealed class PvpManager
 
         bool started;
         Duel duel;
+        (byte, bool) state;
         lock (_lock)
         {
             if (_duels.TryGetValue(Key(fromPid, toPid), out var existing))
@@ -81,12 +86,14 @@ public sealed class PvpManager
                 _duels[(high, low)] = duel;
                 started = false;
             }
+
+            state = duel.State;
         }
 
         // Outside our lock: Expire runs under the EventSystem's lock and then takes ours.
         if (!started) _events.EnqueueEvent(() => Expire(duel), Expiry);
 
-        Broadcast(duel, delete: false);
+        Broadcast(duel, state);
         if (started)
         {
             from.SendChatInfo($"Duel with {to.Name} started!");
@@ -135,6 +142,7 @@ public sealed class PvpManager
         if (killer is null) return;
 
         Duel duel;
+        (byte, bool) state;
         lock (_lock)
         {
             if (!_duels.TryGetValue(Key(victim.Player.Id, killer.Player.Id), out var found) || !found.IsFight)
@@ -147,9 +155,10 @@ public sealed class PvpManager
             duel.Revenge = true;
             if (victim.Player.Id == duel.High) duel.HighAgrees = false;
             else duel.LowAgrees = false;
+            state = duel.State;
         }
 
-        Broadcast(duel, delete: false);
+        Broadcast(duel, state);
     }
 
     /// <summary>
@@ -173,7 +182,7 @@ public sealed class PvpManager
         }
 
         if (ended is null) return;
-        foreach (var duel in ended) Broadcast(duel, delete: true, leaving: player);
+        foreach (var duel in ended) Broadcast(duel, Ended, leaving: player);
     }
 
     internal bool IsFight(uint pidA, uint pidB)
@@ -195,7 +204,7 @@ public sealed class PvpManager
             _duels.Remove((duel.High, duel.Low));
         }
 
-        Broadcast(duel, delete: true);
+        Broadcast(duel, Ended);
         return TimeSpan.Zero;
     }
 
@@ -203,26 +212,23 @@ public sealed class PvpManager
     /// Like CPVP::Packet: every player in the game sees the duel state (name colours, attack keys). A leaving
     /// player is already out of the world's list, so it is passed in for its VID.
     /// </summary>
-    private void Broadcast(Duel duel, bool delete, IPlayerEntity? leaving = null)
+    private static readonly (byte Mode, bool HighIsSrc) Ended = (MODE_NONE, true);
+
+    /// <summary>
+    /// <paramref name="state"/> was read under the lock (<see cref="Duel.State"/>): High and Low never change, the
+    /// rest of the duel may change on another thread while this sends.
+    /// </summary>
+    private void Broadcast(Duel duel, (byte Mode, bool HighIsSrc) state, IPlayerEntity? leaving = null)
     {
         var high = leaving?.Player.Id == duel.High ? leaving : _world.GetPlayerByPid(duel.High);
         var low = leaving?.Player.Id == duel.Low ? leaving : _world.GetPlayerByPid(duel.Low);
         if (high is null || low is null) return;
 
-        Pvp packet;
-        if (delete) packet = new Pvp { VidSrc = high.Vid, VidDst = low.Vid, Mode = MODE_NONE };
-        else if (duel.IsFight) packet = new Pvp { VidSrc = high.Vid, VidDst = low.Vid, Mode = MODE_FIGHT };
-        else
-        {
-            // src is the one who agrees (asked, or won and waits for the revenge)
-            var (src, dst) = duel.HighAgrees ? (high, low) : (low, high);
-            packet = new Pvp { VidSrc = src.Vid, VidDst = dst.Vid, Mode = duel.Revenge ? MODE_REVENGE : MODE_AGREE };
-        }
-
+        var (src, dst) = state.HighIsSrc ? (high, low) : (low, high);
+        var packet = new Pvp { VidSrc = src.Vid, VidDst = dst.Vid, Mode = state.Mode };
         foreach (var player in _world.GetPlayers())
         {
             player.Connection.Send(packet);
         }
-
     }
 }
