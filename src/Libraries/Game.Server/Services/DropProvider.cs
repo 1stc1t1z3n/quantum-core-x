@@ -318,13 +318,6 @@ internal sealed class DropProvider : IDropProvider, ILoadable
             return [];
         }
 
-        var goldProto = _itemManager.GetItem(GOLD_VNUM);
-        if (goldProto is null)
-        {
-            _logger.LogWarning("Could not find item proto for gold ({ItemProtoId})", GOLD_VNUM);
-            return [];
-        }
-
         long multiplier = 1;
         if (Roll(1, 50_000) == 1)
             multiplier *= 10;
@@ -341,8 +334,9 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         {
             if (amount > 0)
             {
-                drops.Add(new GoldDrop(_itemManager.CreateItem(goldProto), (uint)Math.Min(amount, uint.MaxValue),
-                    offsetX, offsetY));
+                // gold needs no proto: it never becomes an inventory item, the pickup adds the amount to the gold
+                drops.Add(new GoldDrop(new ItemInstance { ItemId = GOLD_VNUM, Count = 1 },
+                    (uint)Math.Min(amount, uint.MaxValue), offsetX, offsetY));
             }
         }
 

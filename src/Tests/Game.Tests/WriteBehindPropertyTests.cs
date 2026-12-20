@@ -336,7 +336,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 Buy { Position: 0 } => new[] { (0L, 0L, 0L), (-10L, 1L, 0L) },
                 Buy => [(0L, 0L, 0L), (-50L, 0L, 5L)],
-                Sell => [(0L, 0L, 0L), (10L, -1L, 0L), .. Enumerable.Range(1, 5).Select(c => (50L, 0L, -(long)c))],
+                // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
+                Sell => [(0L, 0L, 0L), (2L, -1L, 0L), (10L, 0L, -1L), (20L, 0L, -2L), (30L, 0L, -3L), (39L, 0L, -4L),
+                    (49L, 0L, -5L)],
                 _ => [(0L, 0L, 0L)],
             };
             allowed.Should().Contain(delta, "{0} moves value only as the shop prices it ({1} -> {2})", op, before, this);
