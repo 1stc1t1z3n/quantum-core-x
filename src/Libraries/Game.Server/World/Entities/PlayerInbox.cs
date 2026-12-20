@@ -92,7 +92,20 @@ internal sealed class PlayerInbox
         if (IsEmpty && Interlocked.Exchange(ref _waiting, 0) == 1) return Task.FromResult(true);
 
         // not empty, or the tick already took the flag and releases (or released) the semaphore: wait for it
-        return _emptied.WaitAsync(EmptyTimeout);
+        return WaitForTheTickAsync();
+    }
+
+    private async Task<bool> WaitForTheTickAsync()
+    {
+        if (await _emptied.WaitAsync(EmptyTimeout)) return true;
+
+        // Timed out: take the request back. Left set, the tick's late Release stayed in the semaphore, the next wait
+        // passed at once with packets still queued (out of order), and a second late Release threw SemaphoreFull on
+        // the tick (S1-116)
+        if (Interlocked.Exchange(ref _waiting, 0) == 1) return false;
+
+        await _emptied.WaitAsync(); // the tick took the flag just now: its Release is on its way, and it is empty
+        return true;
     }
 }
 #pragma warning restore CA1001
