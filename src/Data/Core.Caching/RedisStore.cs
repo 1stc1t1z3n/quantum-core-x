@@ -79,10 +79,16 @@ public sealed class RedisStore : IRedisStore
     /// </summary>
     public async ValueTask<string[]> KeysAsync(string key)
     {
+        var servers = _connection.GetServers();
+        // the primaries; connected to replicas only, one of them, as KEYS through IDatabase did (skipping them all
+        // returned nothing, without an error). A server that is down throws on the scan.
+        IServer[] scanned = [.. servers.Where(x => !x.IsReplica)];
+        if (scanned.Length == 0) scanned = [.. servers.Where(x => x.IsConnected).Take(1)];
+        if (scanned.Length == 0) scanned = [.. servers.Take(1)];
+
         var keys = new HashSet<string>();
-        foreach (var server in _connection.GetServers())
+        foreach (var server in scanned)
         {
-            if (server.IsReplica) continue;
             await foreach (var k in server.KeysAsync(_db.Database, key)) keys.Add(k!);
         }
 
