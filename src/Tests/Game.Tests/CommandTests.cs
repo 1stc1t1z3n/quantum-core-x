@@ -966,6 +966,89 @@ public class CommandTests : IAsyncLifetime
             .NotContain(x => x.Message.StartsWith("Failed to execute command"));
     }
 
+    // Leadership (vnum 121), a passive skill outside the skill groups
+    private void PrepareLeadership(ESkillGroup skillGroup)
+    {
+        _skillManager.GetSkill(ESkill.LEADERSHIP).Returns(new SkillData
+        {
+            Id = ESkill.LEADERSHIP, Type = ESkillCategoryType.PASSIVE_SKILLS, MaxLevel = 40
+        });
+        _player.SetPoint(EPoint.LEVEL, 10);
+        _player.Player.PlayerClass = 0;
+        if (skillGroup == ESkillGroup.UNKNOWN) _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        else _player.Skills.SetSkillGroup(skillGroup);
+    }
+
+    private ESkillLevel LeadershipLevel => _player.Skills[ESkill.LEADERSHIP]?.Level ?? ESkillLevel.UNLEARNED;
+
+    [Fact]
+    public async Task SkillUpCommand_PassiveWithoutSkillGroup_DoesNotGoUpAsync()
+    {
+        // the original's SkillLevelUp returns before anything goes up while the skill group is 0
+        PrepareLeadership(ESkillGroup.UNKNOWN);
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)ESkill.LEADERSHIP}");
+
+        LeadershipLevel.Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Fact]
+    public async Task SkillUpCommand_PassiveWithSkillGroup_GoesUpAsync()
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_B);
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)ESkill.LEADERSHIP}");
+
+        LeadershipLevel.Should().Be(ESkillLevel.NORMAL01);
+    }
+
+    [Fact]
+    public void LearnSkillByBook_WithoutSkillGroup_IsRefusedBeforeCostingExperience()
+    {
+        PrepareLeadership(ESkillGroup.UNKNOWN);
+        _player.Player.Experience = 30000;
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeFalse();
+
+        _player.Player.Experience.Should().Be(30000);
+        LeadershipLevel.Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Fact]
+    public async Task SkillUp_SkillOfTheOtherGroup_DoesNotGoUpAsync()
+    {
+        // warrior in group A (body); Shockwave is the first skill of group B (mental)
+        _skillManager.GetSkill(ESkill.SHOCKWAVE).Returns(new SkillData
+        {
+            Id = ESkill.SHOCKWAVE, Type = ESkillCategoryType.WARRIOR_SKILLS, Flags = ESkillFlags.ATTACK
+        });
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        _player.Skills.SetSkillGroup(ESkillGroup.BRANCH_A);
+
+        await _commandManager.HandleAsync(_connection, $"/skillup {(uint)ESkill.SHOCKWAVE}");
+        _player.Skills.SkillUp(ESkill.SHOCKWAVE);
+
+        (_player.Skills[ESkill.SHOCKWAVE]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(ESkillLevel.UNLEARNED);
+    }
+
+    [Fact]
+    public void LearnSkillByBook_ClassSkillWithoutSkillGroup_IsRefused()
+    {
+        _skillManager.GetSkill(ESkill.THREE_WAY_CUT).Returns(new SkillData
+        {
+            Id = ESkill.THREE_WAY_CUT, Type = ESkillCategoryType.WARRIOR_SKILLS, Flags = ESkillFlags.ATTACK
+        });
+        _player.SetPoint(EPoint.LEVEL, 5);
+        _player.Player.PlayerClass = 0;
+        _player.Player.SkillGroup = ESkillGroup.UNKNOWN;
+        _player.Player.Experience = 30000;
+
+        _player.Skills.LearnSkillByBook(ESkill.THREE_WAY_CUT).Should().BeFalse();
+
+        _player.Player.Experience.Should().Be(30000);
+    }
+
     // First skill of group A per job (warrior, ninja, sura, shaman)
     private static readonly ESkill[] FirstSkillOfJob =
         [ESkill.THREE_WAY_CUT, ESkill.AMBUSH, ESkill.FINGER_STRIKE, ESkill.FLYING_TALISMAN];
