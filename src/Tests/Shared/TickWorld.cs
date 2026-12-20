@@ -204,6 +204,11 @@ internal sealed class TickWorld : IDisposable
 
     public void Tick(double elapsedMilliseconds = 0.2) => _world.Update(Context(elapsedMilliseconds));
 
+    /// <summary>A monster on the map, for tests that move one by hand (no dice).</summary>
+    public IEntity AnyMonster => _world.GetMapAt(0, 0)!.Entities.First(e => e.Type == EEntityType.MONSTER);
+
+    public ServerTimestamp Now => _clock.Now;
+
     private TickContext Context(double elapsedMilliseconds)
     {
         var delta = TimeSpan.FromMilliseconds(elapsedMilliseconds);
