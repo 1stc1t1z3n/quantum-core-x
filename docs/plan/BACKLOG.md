@@ -111,7 +111,7 @@ Os PRs de código não mexem neste ficheiro: o `producer` atualiza os estados em
 
 Em curso, ainda sem PR: o S1-78 (`TakeItemAsync` com a cache à frente da BD) e o AR-01 (client em PT-PT, no workspace privado).
 
-Nota, sem ID: a seed `b0vAzAwx7425` do `WriteBehindPropertyTests.WithCrashesAndDatabaseFailures_NoLossNoDupe` falha sempre, tanto no `main` como no branch do #85 (encontrada na revisão do #85); está a ser investigada.
+Nota, sem ID: a seed `b0vAzAwx7425` do `WriteBehindPropertyTests.WithCrashesAndDatabaseFailures_NoLossNoDupe` falhava sempre no `main` de antes do #92 (encontrada na revisão do #85); passa no `main` `b23ea80e`, por isso ficou resolvida pelo #92 (S1-77).
 
 Corridas de carga pendentes, só com o Hélder ao PC: S1-46, S1-53 (50 bots sem `--concurrent-logins`) e S1-59 (inclui os 250 bots do S0-06).
 
