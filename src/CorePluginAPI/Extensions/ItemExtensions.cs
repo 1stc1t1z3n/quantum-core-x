@@ -208,7 +208,8 @@ public static class ItemExtensions
         }
 
         /// <summary>
-        /// Sets the item position, window, and owner, persists the item and refreshes its cache entry
+        /// Sets the item position, window, and owner, persists the item and removes its cache entry (the write-behind
+        /// queue writes it again after the commit)
         /// </summary>
         public async Task SetAsync(ICacheManager cacheManager, uint owner, WindowType window,
             uint pos, IItemRepository itemRepository)

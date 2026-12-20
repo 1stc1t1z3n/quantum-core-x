@@ -12,6 +12,7 @@ using NSubstitute;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.Types;
@@ -47,8 +48,12 @@ internal sealed class TickWorld : IDisposable
     private readonly SqliteConnection _db = new($"Data Source=qc-tick-{Guid.NewGuid():N};Mode=Memory;Cache=Shared");
 
     public IReadOnlyList<FakeConnection> Connections { get; }
+    public IReadOnlyList<PlayerEntity> Players { get; }
 
-    public TickWorld(int mobs, int players)
+    /// <param name="mobs">Monsters</param>
+    /// <param name="players">Players among them</param>
+    /// <param name="affectsPerPlayer">Endless affects on each player (what GetPoint and GetBonus walk)</param>
+    public TickWorld(int mobs, int players, int affectsPerPlayer = 0)
     {
         _db.Open();
         var config = new ConfigurationBuilder()
@@ -152,6 +157,7 @@ internal sealed class TickWorld : IDisposable
 #pragma warning restore VSTHRD002
 
         var connections = new List<FakeConnection>();
+        var entities = new List<PlayerEntity>();
         foreach (var i in Enumerable.Range(0, players))
         {
             var player = new PlayerData
@@ -166,6 +172,17 @@ internal sealed class TickWorld : IDisposable
             var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(services, _world, player, conn);
 #pragma warning restore CA2000
             conn.Player = entity;
+            for (var a = 0; a < affectsPerPlayer; a++)
+            {
+                // half on the max HP/SP the regeneration reads, half elsewhere: both are walked by GetBonus
+                var applyOn = (a % 4) switch
+                {
+                    0 => EApplyType.MAX_HP, 1 => EApplyType.MAX_SP_PCT, 2 => EApplyType.ATTACK_SPEED, _ => EApplyType.STR
+                };
+                entity.AddAffect((uint)(200 + a), applyOn, 1, 0, 0, 0);
+            }
+
+            entities.Add(entity);
             _world.SpawnEntity(entity);
         }
 
@@ -182,6 +199,7 @@ internal sealed class TickWorld : IDisposable
             throw new InvalidOperationException($"{spawned} entities on the map, expected {mobs + players}");
         }
         Connections = connections;
+        Players = entities;
     }
 
     public void Tick(double elapsedMilliseconds = 0.2) => _world.Update(Context(elapsedMilliseconds));
