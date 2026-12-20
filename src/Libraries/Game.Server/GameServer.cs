@@ -17,18 +17,23 @@ namespace QuantumCore.Game;
 public class GameServer : ServerBase<GameConnection>, IGameServer
 {
     public static readonly Meter Meter = new Meter("QuantumCore:Game");
-    private readonly Histogram<double> _serverTimes = Meter.CreateHistogram<double>("TickTime", "ms");
 
     /// <summary>Time spent in the fixed updates of one tick, without the sleep (Tools/QuantumCore.LoadTest)</summary>
     private readonly Histogram<double> _tickDuration =
         Meter.CreateHistogram<double>("TickDuration", "ms", "Time spent in the fixed updates of one tick");
+
+    private readonly Histogram<double> _tickPeriod =
+        Meter.CreateHistogram<double>("TickPeriod", "ms", "Time between the starts of two ticks");
+
+    private readonly Counter<long> _ticksLate =
+        Meter.CreateCounter<long>("TicksLate", description: "Ticks that started one or more periods late");
+
     private readonly ILogger<GameServer> _logger;
     private readonly ICommandManager _commandManager;
     private readonly IWorld _world;
     private readonly EventSystem _events;
 
-    private ServerTimestamp _lastTick;
-    private TimeSpan _accumulatedElapsedTime;
+    private ServerTimestamp? _lastTick;
     private readonly TimeSpan _targetElapsedTime = TimeSpan.FromTicks(100000); // 100hz
     private readonly TimeSpan _maxElapsedTime = TimeSpan.FromMilliseconds(500);
 
@@ -46,8 +51,8 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         _commandManager = commandManager;
         _world = world;
         _events = events;
-        _lastTick = Clock.Now;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
+        Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
     }
 
     private void Update(TickContext ctx)
@@ -91,68 +96,58 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
         StartListening();
 
-        _lastTick = Clock.Now;
-
-        while (!stoppingToken.IsCancellationRequested)
+        // The tick runs on its own thread, not on the thread pool, so a busy pool (handlers, sends, I/O) can't
+        // delay it. ExecuteAsync ends when the thread does, so StopAsync waits for the last tick.
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
         {
             try
             {
-                await TickAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                // Normal shutdown, don't log as error
-                break;
+                RunTicks(stoppingToken);
+                stopped.SetResult();
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "Tick failed");
+                stopped.SetException(e);
             }
-        }
+        }) { IsBackground = true, Name = "Game tick" };
+        thread.Start();
+        await stopped.Task.ConfigureAwait(false);
     }
 
-    private async ValueTask TickAsync(CancellationToken stoppingToken)
+    private void RunTicks(CancellationToken stoppingToken)
     {
-        var currentTick = Clock.Now;
-        var elapsedTime = Clock.ElapsedBetween(_lastTick, currentTick);
-        _lastTick = currentTick;
+        using var sleeper = new TickSleeper();
+        _logger.LogInformation("Tick thread started at {Hz} Hz (high resolution timer: {HighResolution})",
+            TimeSpan.FromSeconds(1) / _targetElapsedTime, sleeper.HighResolution);
+        new TickLoop(Clock.TimeProvider, _targetElapsedTime, _maxElapsedTime, sleeper.Sleep)
+            .Run(Tick, stoppingToken);
+    }
 
-        _serverTimes.Record(elapsedTime.TotalMilliseconds);
-        _accumulatedElapsedTime += elapsedTime;
+    /// <param name="delta">One period, or more when this tick is late (see <see cref="TickLoop"/>)</param>
+    private void Tick(TimeSpan delta)
+    {
+        var start = Clock.Now;
+        if (_lastTick is { } last) _tickPeriod.Record(Clock.ElapsedBetween(last, start).TotalMilliseconds);
+        _lastTick = start;
 
-        if (_accumulatedElapsedTime < _targetElapsedTime)
+        if (delta > _targetElapsedTime)
         {
-            var sleepTime = _targetElapsedTime - _accumulatedElapsedTime;
-            await Task.Delay(sleepTime, Clock.TimeProvider, stoppingToken).ConfigureAwait(false);
-            return;
+            _ticksLate.Add(1);
+            if (delta >= _maxElapsedTime)
+                _logger.LogWarning("Server is running slow: tick {Delay}ms late, game time clamped",
+                    delta.TotalMilliseconds);
         }
 
-        // Spiral of death prevention: https://gafferongames.com/post/fix_your_timestep/
-        // clamp at a maximum elapsed interval per tick
-        if (_accumulatedElapsedTime > _maxElapsedTime)
+        try
         {
-            _logger.LogWarning("Server is running slow: tick delayed by {TotalMilliseconds:F2}ms",
-                (_accumulatedElapsedTime - _maxElapsedTime).TotalMilliseconds);
-            _accumulatedElapsedTime = _maxElapsedTime;
+            Update(new TickContext(Clock, delta, start));
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Tick failed");
         }
 
-        var stepCount = 0;
-        var updateStart = Clock.Now;
-
-        // Catch-up loop: may run multiple fixed updates if we fell behind
-        while (_accumulatedElapsedTime >= _targetElapsedTime)
-        {
-            _accumulatedElapsedTime -= _targetElapsedTime;
-            ++stepCount;
-
-            var stepTimestamp = Clock.Rewind(currentTick, _accumulatedElapsedTime);
-
-            //_logger.LogDebug($"Update... ({stepCount})");
-            Update(new TickContext(Clock, _targetElapsedTime, stepTimestamp));
-        }
-
-        _tickDuration.Record(Clock.ElapsedBetween(updateStart, Clock.Now).TotalMilliseconds);
-
-        // todo detect lags
+        _tickDuration.Record(Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds);
     }
 }

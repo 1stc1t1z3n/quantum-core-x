@@ -80,6 +80,51 @@ public class GameServerStartupTests
         }
     }
 
+    [Fact]
+    public async Task StartAsync_TicksOnADedicatedThreadThatStopAsyncEndsAsync()
+    {
+        // S1-01 (ADR-001 step 1): the tick has its own thread, off the thread pool, and stops with the server
+        var ct = TestContext.Current.CancellationToken;
+        var ticked = new TaskCompletionSource<(Thread Thread, bool Pool, bool Background)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ticks = 0;
+        var world = Substitute.For<IWorld>();
+        world.InitAsync().Returns(Task.CompletedTask);
+        world.When(x => x.Update(Arg.Any<TickContext>())).Do(_ =>
+        {
+            Interlocked.Increment(ref ticks);
+            var thread = Thread.CurrentThread;
+            ticked.TrySetResult((thread, thread.IsThreadPoolThread, thread.IsBackground));
+        });
+        var provider = new ServiceCollection()
+            .AddKeyedSingleton(HostingOptions.MODE_GAME, Substitute.For<IPacketManager>())
+            .AddSingleton(Substitute.For<ICommandManager>())
+            .AddSingleton(world)
+            .AddSingleton(new ServerClock(TimeProvider.System))
+            .AddSingleton<EventSystem>()
+            .AddOptions<HostingOptions>(HostingOptions.MODE_GAME)
+            .Configure(options =>
+            {
+                options.Port = GetFreePort();
+                options.IpAddress = "127.0.0.1";
+            })
+            .Services
+            .AddQuantumCoreTestLogger()
+            .BuildServiceProvider();
+        using var server = ActivatorUtilities.CreateInstance<GameServer>(provider);
+
+        await server.StartAsync(ct);
+        var (thread, pool, background) = await ticked.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await server.StopAsync(ct);
+
+        pool.Should().BeFalse();
+        background.Should().BeTrue();
+        // the thread completes ExecuteAsync as its last step, so it is gone right after
+        thread.Join(TimeSpan.FromSeconds(1)).Should().BeTrue("StopAsync waits for the tick thread to end");
+        var stoppedAt = Volatile.Read(ref ticks);
+        await Task.Delay(50, ct);
+        Volatile.Read(ref ticks).Should().Be(stoppedAt, "no tick runs after StopAsync");
+    }
+
     private static ushort GetFreePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
