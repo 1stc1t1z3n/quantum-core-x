@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Data.Sqlite;
@@ -11,6 +12,7 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
@@ -50,6 +52,12 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>Item of the <c>item_proto</c> seed: Sword+0, one per slot</summary>
     public const uint Sword = 10;
+
+    /// <summary>
+    /// A weapon metin stone (5 % penetration) that the <c>item_proto</c> seed does not have: <see cref="SeedItems"/>
+    /// adds it (F2-17)
+    /// </summary>
+    public const uint PenetrationStone = 28030;
 
     /// <summary>
     /// <c>mob_drop_item.txt</c>: the dog's drop group, 3 of an item that is not in the <c>item_proto</c> seed. A kill
@@ -198,7 +206,34 @@ public sealed class TestServer : IAsyncLifetime
             Hosting(HostingOptions.MODE_AUTH, opts);
         });
         builder.Logging.AddProvider(_logs);
+        var items = builder.Services.Single(x => x.ServiceType == typeof(IItemManager) && !x.IsKeyedService);
+        builder.Services.Remove(items);
+        builder.Services.AddSingleton<IItemManager>(provider =>
+            new SeedItems((IItemManager)ActivatorUtilities.CreateInstance(provider, items.ImplementationType!)));
         return builder.Build();
+    }
+
+    /// <summary>The server's item protos plus the ones the tests need beyond the seed (still loaded as ILoadable)</summary>
+    private sealed class SeedItems(IItemManager items) : IItemManager, ILoadable
+    {
+        private static readonly ItemData Stone = new()
+        {
+            Id = PenetrationStone, Name = "Stone of Penetration+0", Size = 1, Type = (byte)EItemType.METIN,
+            WearFlags = (uint)EWearFlags.WEAPON, Values = [0, 0, 0, 0, 0, 3],
+            Applies = [new ItemApplyData { Type = (byte)EApplyType.PENETRATE_PCT, Value = 5 }],
+        };
+
+        public ItemData? GetItem(uint id) => id == PenetrationStone ? Stone : items.GetItem(id);
+
+        public bool TryGetItem(uint id, [NotNullWhen(true)] out ItemData? itemData)
+        {
+            itemData = GetItem(id);
+            return itemData is not null;
+        }
+
+        public ItemData? GetItemByName(ReadOnlySpan<char> name) => items.GetItemByName(name);
+        public Task LoadAsync(CancellationToken token = default) => items.LoadAsync(token);
+        public ItemInstance CreateItem(ItemData proto, byte count = 1) => items.CreateItem(proto, count);
     }
 
     /// <summary>Creates an auth account with <see cref="Password"/></summary>

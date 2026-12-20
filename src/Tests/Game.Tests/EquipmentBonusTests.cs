@@ -32,6 +32,8 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
     private const uint HELMET = 12010;
     private const uint SHOES = 15010;
     private const uint NECKLACE = 16010;
+    private const uint STONE = 28030; // a weapon stone: 5 % penetration, kind 3 (value 5)
+    private const uint ARMOUR_STONE = 28130; // a body armour stone: +200 HP
 
     private static readonly Dictionary<uint, ItemData> Protos = new()
     {
@@ -44,6 +46,9 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
         [SHOES] = Proto(SHOES, EItemType.ARMOR, EWearFlags.SHOES, [0, 5, 0, 0, 0, 0], (EApplyType.DODGE, 5)),
         [NECKLACE] = Proto(NECKLACE, EItemType.ARMOR, EWearFlags.NECKLACE, [0, 0, 0, 0, 0, 0],
             (EApplyType.MAX_SP, 50), (EApplyType.CRITICAL_PCT, 3)),
+        [STONE] = Proto(STONE, EItemType.METIN, EWearFlags.WEAPON, [0, 0, 0, 0, 0, 3], (EApplyType.PENETRATE_PCT, 5)),
+        [ARMOUR_STONE] = Proto(ARMOUR_STONE, EItemType.METIN, EWearFlags.BODY, [0, 0, 0, 0, 0, 4],
+            (EApplyType.MAX_HP, 200)),
     };
 
     private readonly ServiceProvider _services;
@@ -162,6 +167,32 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
         this[EPoint.MAX_SP].Should().Be(10_000 + 800, "10 % of 10000 is 1000, capped at 800");
     }
 
+    /// <summary>
+    /// F2-17: the stones in the sockets of a worn weapon or armour count, by the same recalculation (ModifyPoints).
+    /// Sword with the penetration stone and an open socket, armour with the HP stone: penetration 0 + 5 = 5, max HP
+    /// 1000 + 200 = 1200. Not a stone (the sword's own vnum in a socket), an open socket and a broken stone count
+    /// nothing; neither does a stone in an accessory, whose sockets hold other values.
+    /// </summary>
+    [Fact]
+    public void StonesInTheSockets_CountWhenWorn()
+    {
+        var sword = Piece(WEAPON);
+        sword.Sockets = [(int)STONE, 1, (int)WEAPON];
+        var armour = Piece(ARMOR);
+        armour.Sockets = [(int)ARMOUR_STONE, 2, 28960];
+        var necklace = Piece(NECKLACE);
+        necklace.Sockets = [(int)STONE, 0, 0];
+
+        Wear(sword);
+        Wear(armour);
+        Wear(necklace);
+
+        this[EPoint.PENETRATE_PERCENTAGE].Should().Be(5);
+        this[EPoint.MAX_HP].Should().Be(1200);
+        TakeOff(sword);
+        this[EPoint.PENETRATE_PERCENTAGE].Should().Be(0);
+    }
+
     /// <summary>Taking off an item with max HP leaves HP at most at the new max</summary>
     [Fact]
     public void TakingOffMaxHp_ClampsHp()
@@ -196,9 +227,28 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
             genBonus.Array[0, 3], genBonus.Array[0, 3],
             (a, b, c, d, e) => new[] { Piece(WEAPON, a), Piece(ARMOR, b), Piece(HELMET, c), Piece(SHOES, d),
                 Piece(NECKLACE, e) });
+        var genWithStones = Gen.Select(genItems, Gen.Bool, Gen.Bool, (items, sword, armour) =>
+        {
+            if (sword) items[0].Sockets = [(int)STONE, 1, 0];
+            if (armour) items[1].Sockets = [1, (int)ARMOUR_STONE, 0];
+            return items;
+        });
+
+        // the points that are only the sum of what is worn: a recalculation that does not run (or adds twice) fails
+        var summed = new[]
+        {
+            (EPoint.CRITICAL_PERCENTAGE, EApplyType.CRITICAL_PCT), (EPoint.PENETRATE_PERCENTAGE, EApplyType.PENETRATE_PCT),
+            (EPoint.RESIST_FIRE, EApplyType.RESIST_FIRE), (EPoint.ATTACK_BONUS_ORC, EApplyType.ATTACK_BONUS_ORC),
+        };
+        long Sum(IEnumerable<ItemInstance> worn, EApplyType type) => worn.Sum(item =>
+            Protos[item.ItemId].Applies.Concat(item.Sockets.Where(s => s > 0 && Protos.ContainsKey((uint)s))
+                    .SelectMany(s => item.ItemId != NECKLACE && Protos[(uint)s].Type == (byte)EItemType.METIN
+                        ? Protos[(uint)s].Applies : []))
+                .Where(a => a.Type == (byte)type).Sum(a => (long)a.Value) +
+            item.Attributes.Where(a => a.Type == (byte)type).Sum(a => (long)a.Value));
 
         var baseline = AllPoints();
-        Gen.Select(genItems, Gen.Int[0, 4].Array[1, 40]).Sample((items, toggles) =>
+        Gen.Select(genWithStones, Gen.Int[0, 4].Array[1, 40]).Sample((items, toggles) =>
         {
             var worn = new bool[items.Length];
             var pointsBySet = new Dictionary<int, uint[]> { [0] = baseline };
@@ -211,6 +261,8 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
                 // the same worn set always gives the same points, whatever came before
                 var set = Enumerable.Range(0, items.Length).Where(x => worn[x]).Sum(x => 1 << x);
                 var now = AllPoints();
+                var wornItems = items.Where((_, x) => worn[x]).ToArray();
+                foreach (var (point, type) in summed) this[point].Should().Be((uint)Sum(wornItems, type), "{0}", point);
                 if (pointsBySet.TryGetValue(set, out var before)) now.Should().Equal(before);
                 else pointsBySet[set] = now;
             }
