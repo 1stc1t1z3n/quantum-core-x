@@ -184,10 +184,12 @@ internal class CommandManager : ICommandManager, ILoadable
         {
             // special case for help
 
+            // only what this player may use: a player never learns the GM commands from it (S1-41)
             connection.Player.SendChatMessage("The following commands are available:");
             foreach (var handler in _commandHandlers)
             {
-                connection.Player.SendChatInfo($"- /{handler.Key}");
+                if (CanUseCommand(connection.Player, handler.Key))
+                    connection.Player.SendChatInfo($"- /{handler.Key}");
             }
         }
         else
