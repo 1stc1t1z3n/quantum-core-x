@@ -8,9 +8,9 @@ gráfico. Um "bot" fala o protocolo do Metin2 exatamente como o client real.
 ### 1. `src/Tools/QuantumCore.HeadlessClient` (biblioteca)
 Dono: `protocol-engineer`.
 
-- Reutiliza as classes de `CorePluginAPI/Packets` com a direção invertida: o bot serializa os
+- Reutiliza as classes de `Libraries/QuantumCore.Protocol/Packets/Game` com a direção invertida: o bot serializa os
   pacotes `INCOMING` e desserializa os `OUTGOING`. Se o gerador só gerar um sentido, acrescenta-se
-  uma opção ao `Core.Networking.Generators` para gerar os dois (ativa só neste projeto).
+  uma opção ao `QuantumCore.Protocol.Generators` para gerar os dois (ativa só neste projeto).
 - Implementa o fluxo real: handshake (com o acerto de tempo), login na auth (`LoginRequest`
   com a chave XTEA), `TokenLogin` no jogo, lista de personagens, criação, seleção, `EnterGame`,
   bytes de sequência nos pacotes com `Sequence = true`, resposta a `Ping`.

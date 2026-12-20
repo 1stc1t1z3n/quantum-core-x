@@ -18,7 +18,7 @@ O que fazes:
 
 Como estudas:
 - O sistema de quests do nosso servidor: `grep -ri quest src/` (por exemplo `IQuest`,
-  `IQuestManager`, `QuestState`, os pacotes em `CorePluginAPI/Packets/Quest`).
+  `IQuestManager`, `QuestState`, os pacotes em `src/Libraries/QuantumCore.Protocol/Packets/Game/Quest`).
 - O formato das quests do original (`.quest`, Lua) **só para leitura**, em
   `D:\Repositories\quantum-core-x-recursos\ulthar-sf-v2\extracted\`.
 - **Regra 9:** escreves **conteúdo original**. Não copias quests, diálogos nem scripts do original

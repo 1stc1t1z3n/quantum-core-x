@@ -658,6 +658,7 @@ public class CommandTests : IAsyncLifetime
 
         var messages = (_connection as MockedGameConnection).SentMessages;
         messages.Should().HaveCountGreaterThan(1);
+        messages.Select(x => x.Message).Should().Contain(["- /stat_reset", "- /stat_reset_full", "- /stat-"]);
         messages[0].Should().BeEquivalentTo(
             new ChatOutcoming { Message = "The following commands are available", MessageType = ChatMessageType.INFO },
             cfg => cfg
@@ -926,6 +927,127 @@ public class CommandTests : IAsyncLifetime
 
         _player.GetPoint(EPoint.HT).Should().Be(2);
         _player.GetPoint(EPoint.STATUS_POINTS).Should().Be((uint)int.MaxValue);
+    }
+
+    // S2-06: like the original, any count at once (no limit of 10), only the points left
+    [Fact]
+    public async Task StatVal_MoreThanTenAtOnceAsync()
+    {
+        _player.Player.AvailableStatusPoints = 30;
+
+        await _commandManager.HandleAsync(_connection, "/stat_val ht 25");
+        await _commandManager.HandleAsync(_connection, "/stat_val st 40");
+
+        _player.GetPoint(EPoint.HT).Should().Be(26);
+        _player.GetPoint(EPoint.ST).Should().Be(6, "only 5 points were left");
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // S2-06: the original's MAX_STAT is 90 (it was 99 here)
+    [Fact]
+    public async Task StatVal_StopsAtNinetyAsync()
+    {
+        _player.Player.AvailableStatusPoints = 20;
+        _player.Player.Ht = 85;
+
+        await _commandManager.HandleAsync(_connection, "/stat_val ht 10");
+        await _commandManager.HandleAsync(_connection, "/stat ht");
+
+        _player.GetPoint(EPoint.HT).Should().Be(90);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(15, "only the 5 points up to 90 are used");
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-3")]
+    public async Task StatVal_ZeroOrLess_DoesNothingAsync(string count)
+    {
+        _player.Player.AvailableStatusPoints = 5;
+
+        await _commandManager.HandleAsync(_connection, $"/stat_val ht {count}");
+
+        _player.GetPoint(EPoint.HT).Should().Be(1);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(5);
+    }
+
+    // S2-06: like the original, no status point moves while transformed (polymorph), with a message
+    [Theory]
+    [InlineData("/stat ht")]
+    [InlineData("/stat_val ht 5")]
+    [InlineData("/stat- ht")]
+    public async Task StatCommands_Polymorphed_AreRefusedAsync(string command)
+    {
+        _player.Player.AvailableStatusPoints = 5;
+        _player.Player.StatResetCount = 1;
+        _player.Player.Ht = 10;
+        ((PlayerEntity)_player).AddAffect(PlayerEntity.AFFECT_POLYMORPH, EApplyType.NONE, 0, 0, 10, 0, evenIfZero: true);
+
+        await _commandManager.HandleAsync(_connection, command);
+
+        _player.GetPoint(EPoint.HT).Should().Be(10);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(5);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
+        ((MockedGameConnection)_connection).SentMessages.Should()
+            .Contain(m => m.Message == StatValCommand.PolymorphedMessage);
+    }
+
+    // S2-06: /stat- gives the point back and uses one reset; HT takes the max HP down with it
+    [Fact]
+    public async Task StatMinus_GivesThePointBackAndUsesOneResetAsync()
+    {
+        _player.Player.StatResetCount = 2;
+        _player.Player.AvailableStatusPoints = 0;
+        _player.AddPoint(EPoint.HT, 4); // 5
+        var maxHp = _player.Player.MaxHp;
+
+        await _commandManager.HandleAsync(_connection, "/stat- ht");
+
+        _player.GetPoint(EPoint.HT).Should().Be(4);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(1);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
+        _player.Player.MaxHp.Should().BeLessThan(maxHp);
+    }
+
+    [Fact]
+    public async Task StatMinus_WithoutResets_DoesNothingAsync()
+    {
+        _player.Player.StatResetCount = 0;
+        _player.Player.AvailableStatusPoints = 0;
+        _player.Player.St = 5;
+
+        await _commandManager.HandleAsync(_connection, "/stat- st");
+
+        _player.GetPoint(EPoint.ST).Should().Be(5);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // like the original: never below the job's start value
+    [Fact]
+    public async Task StatMinus_AtTheJobsStartValue_DoesNothingAsync()
+    {
+        var job = _services.GetRequiredService<IJobManager>().Get(_player.Player.PlayerClass)!;
+        job.Dx = 5;
+        _player.Player.StatResetCount = 1;
+        _player.Player.AvailableStatusPoints = 0;
+        _player.Player.Dx = 5;
+
+        await _commandManager.HandleAsync(_connection, "/stat- dx");
+
+        _player.GetPoint(EPoint.DX).Should().Be(5);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task StatMinus_OnlyTheBaseStatsAsync()
+    {
+        _player.Player.StatResetCount = 1;
+        _player.Player.AvailableStatusPoints = 0;
+
+        await _commandManager.HandleAsync(_connection, "/stat- level");
+
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
     }
 
     private async Task<IWorld> PrepareWorldAsync()
@@ -1966,7 +2088,39 @@ public class CommandTests : IAsyncLifetime
         _player.Player.MaxSp.Should().Be(200 + 9 * 22 + 20);
     }
 
-    // S1-55: /stat_reset puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
+    // like the original's do_stat_reset (GM): the /stat- resets become 12, the stats stay
+    [Fact]
+    public async Task StatReset_SetsTwelveResetsAsync()
+    {
+        _player.Player.StatResetCount = 3;
+        _player.Player.Ht = 10;
+        _player.Player.AvailableStatusPoints = 0;
+
+        await _commandManager.HandleAsync(_connection, "/stat_reset");
+
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(12);
+        _player.GetPoint(EPoint.HT).Should().Be(10);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // S1-67: like the original's point reset (ResetPoint), /stat_reset_full fills HP and SP up to the new max
+    [Fact]
+    public async Task StatReset_FillsHpAndSpAsync()
+    {
+        _player.AddPoint(EPoint.HT, 10);
+        _player.AddPoint(EPoint.IQ, 10);
+        _player.Health = 1;
+        _player.Mana = 1;
+
+        await _commandManager.HandleAsync(_connection, "/stat_reset_full");
+
+        _player.Health.Should().Be(_player.GetPoint(EPoint.MAX_HP));
+        _player.Mana.Should().Be(_player.GetPoint(EPoint.MAX_SP));
+        _player.Health.Should().BeGreaterThan(1);
+        _player.Mana.Should().BeGreaterThan(1);
+    }
+
+    // S1-55: /stat_reset_full puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
     [Fact]
     public async Task StatReset_RecalculatesMaxHpAndSpAsync()
     {
@@ -1978,7 +2132,7 @@ public class CommandTests : IAsyncLifetime
         _player.Health = _player.Player.MaxHp;
         _player.Mana = _player.Player.MaxSp;
 
-        await _commandManager.HandleAsync(_connection, "/stat_reset");
+        await _commandManager.HandleAsync(_connection, "/stat_reset_full");
 
         ranges.Should().HaveCount(2, "the reset draws nothing");
         _player.Player.Ht.Should().Be(job.Ht);

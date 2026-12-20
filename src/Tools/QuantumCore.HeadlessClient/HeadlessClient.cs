@@ -4,16 +4,12 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Packets;
-using QuantumCore.Auth;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Core.Packets;
-using QuantumCore.Extensions;
-using QuantumCore.Game;
 using QuantumCore.Networking;
 
 namespace QuantumCore.HeadlessClient;
@@ -29,13 +25,22 @@ public sealed class HeadlessClient : IAsyncDisposable
 
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
 
-    // Same packet locations and reader as the server, with the direction flipped
+    /// <summary>Key of the reader for what the auth server sends</summary>
+    internal const string MODE_AUTH = "auth";
+
+    /// <summary>Key of the reader for what the game server sends</summary>
+    internal const string MODE_GAME = "game";
+
+    // Same packets and reader as the server (QuantumCore.Protocol), with the direction flipped
     private static readonly ServiceProvider PacketServices = new ServiceCollection()
         .AddLogging()
         .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
-        .AddSingleton<IHostEnvironment>(new HostingEnvironment { EnvironmentName = Environments.Production })
-        .AddPacketProvider<AuthPacketLocationProvider>(HostingOptions.MODE_AUTH, EDirection.OUTGOING)
-        .AddPacketProvider<GamePacketLocationProvider>(HostingOptions.MODE_GAME, EDirection.OUTGOING)
+        .AddKeyedSingleton<IPacketManager>(MODE_AUTH, (provider, _) => new PacketManager(
+            provider.GetRequiredService<ILogger<PacketManager>>(), ProtocolPackets.Auth(EDirection.OUTGOING)))
+        .AddKeyedSingleton<IPacketManager>(MODE_GAME, (provider, _) => new PacketManager(
+            provider.GetRequiredService<ILogger<PacketManager>>(), ProtocolPackets.Game(EDirection.OUTGOING)))
+        .AddKeyedSingleton<IPacketReader, PacketReader>(MODE_AUTH)
+        .AddKeyedSingleton<IPacketReader, PacketReader>(MODE_GAME)
         .BuildServiceProvider();
 
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -117,7 +122,7 @@ public sealed class HeadlessClient : IAsyncDisposable
         RandomNumberGenerator.Fill(MemoryMarshal.AsBytes(xteaKey.AsSpan()));
 
         uint token;
-        await using (var auth = await ConnectAsync("auth", authEndpoint, HostingOptions.MODE_AUTH, cancellationToken))
+        await using (var auth = await ConnectAsync("auth", authEndpoint, MODE_AUTH, cancellationToken))
         {
             await auth.WaitForAsync<GcPhase>(p => p.Phase == EPhase.AUTH, _timeout, cancellationToken);
             await auth.SendAsync(new LoginRequest { Username = Username, Password = password, EncryptKey = xteaKey },
@@ -132,7 +137,7 @@ public sealed class HeadlessClient : IAsyncDisposable
             token = ((LoginSuccess)reply).Key;
         }
 
-        _game = await ConnectAsync("game", gameEndpoint, HostingOptions.MODE_GAME, cancellationToken);
+        _game = await ConnectAsync("game", gameEndpoint, MODE_GAME, cancellationToken);
         await _game.WaitForAsync<GcPhase>(p => p.Phase == EPhase.LOGIN, _timeout, cancellationToken);
         await _game.SendAsync(new TokenLogin { Username = Username, Key = token, Xteakeys = xteaKey },
             cancellationToken);
@@ -257,7 +262,7 @@ public sealed class HeadlessClient : IAsyncDisposable
         return Game.WaitForAsync(predicate, timeout, cancellationToken);
     }
 
-    /// <summary>Reader for the packets the auth (<see cref="HostingOptions.MODE_AUTH"/>) or game server sends</summary>
+    /// <summary>Reader for the packets the auth (<see cref="MODE_AUTH"/>) or game server sends</summary>
     internal static IPacketReader GetPacketReader(string mode) =>
         PacketServices.GetRequiredKeyedService<IPacketReader>(mode);
 

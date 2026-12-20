@@ -486,6 +486,9 @@ partial class _20261220150000_AddPlayerAlignment
                 b.Property<long>("Stamina")
                     .HasColumnType("INTEGER");
 
+                b.Property<uint>("StatResetCount")
+                    .HasColumnType("INTEGER");
+
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
                     .HasColumnType("TEXT")
@@ -529,6 +532,7 @@ partial class _20261220150000_AddPlayerAlignment
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,
+                        StatResetCount = 0u,
                         UpdatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified)
                     });
             });

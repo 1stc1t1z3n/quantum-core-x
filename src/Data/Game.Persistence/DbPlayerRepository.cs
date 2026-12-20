@@ -74,6 +74,7 @@ public class DbPlayerRepository : IDbPlayerRepository
             RandomHp = player.RandomHp,
             RandomSp = player.RandomSp,
             Alignment = player.Alignment,
+            StatResetCount = player.StatResetCount,
             Empire = player.Empire,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
@@ -151,6 +152,7 @@ public class DbPlayerRepository : IDbPlayerRepository
         entity.RandomHp = data.RandomHp;
         entity.RandomSp = data.RandomSp;
         entity.Alignment = data.Alignment;
+        entity.StatResetCount = data.StatResetCount;
     }
 
     public async Task<PlayerData?> GetPlayerAsync(uint playerId)
