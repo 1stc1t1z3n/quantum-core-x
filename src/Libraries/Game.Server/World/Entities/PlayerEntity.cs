@@ -219,6 +219,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private uint _attackLogVid;
     private double _attackLogMs = double.NegativeInfinity;
     private ServerTimestamp? _lastSnapshot;
+    private ServerTimestamp? _alignmentMinuteStart; // the minute of play the alignment has not counted yet
 
     // S2-10: on the tick only (since #160 the chat and whisper handlers run there, one packet after the other)
     private readonly ChatOptions _chat;
@@ -660,10 +661,45 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var dealt = base.Damage(attacker, damageType, damage);
         if (!wasDead && Dead && attacker is IPlayerEntity killer)
         {
-            _pvp.Died(this, killer);
+            PunishMurder(killer, duel: _pvp.Died(this, killer));
         }
 
         return dealt;
+    }
+
+    /// <summary>
+    /// The original's CHARACTER::Dead for a player killed by a player: killing one of the same empire outside a
+    /// duel, who has no negative alignment, costs 20000, unless the roll spares it (32 %, or 19 % for a killer
+    /// with a negative alignment). In a party, the members near the killer (him included) share it.
+    /// </summary>
+    // ponytail: no guild war, arena, three-way war nor killer mode yet; each of them makes a death no murder
+    internal void PunishMurder(IPlayerEntity killer, bool duel)
+    {
+        if (!AlignmentRules.IsMurder(killer.Empire == Empire, duel, Alignment)) return;
+        if (AlignmentRules.Spared(RollInclusive(1, 100), killer.Alignment))
+        {
+            killer.SendChatInfo("Luck was with you: your rank did not fall.");
+            return;
+        }
+
+        var near = new List<IPlayerEntity>();
+        foreach (var member in killer.Party?.Members ?? [])
+        {
+            var online = _world.GetPlayerByPid(member.Id);
+            if (online is null || online.Map != killer.Map) continue;
+            if (MathUtils.DistanceApprox(online.PositionX - killer.PositionX, online.PositionY - killer.PositionY)
+                >= AlignmentRules.PartyRange) continue;
+            near.Add(online);
+        }
+
+        if (near.Count == 0)
+        {
+            killer.AddAlignment(AlignmentRules.MurderPenalty);
+            return;
+        }
+
+        var share = AlignmentRules.PartyShare(near.Count);
+        foreach (var member in near) member.AddAlignment(share);
     }
 
     public async Task ReloadPermissionsAsync()
@@ -1485,6 +1521,17 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SavePlayerSnapshot();
         }
 
+        // the original counts the whole minutes at each save, with the position at that moment; here each whole
+        // minute on the tick, the rest carried to the next
+        _alignmentMinuteStart ??= ctx.Timestamp;
+        var minutes = (int)ctx.ElapsedSince(_alignmentMinuteStart.Value).TotalMinutes;
+        if (minutes > 0)
+        {
+            _alignmentMinuteStart = ctx.Clock.Advance(_alignmentMinuteStart.Value, TimeSpan.FromMinutes(minutes));
+            AddAlignment(AlignmentRules.PlayTime(minutes, Alignment,
+                HasUniqueItemEquipped(AlignmentRules.FasterByTimeItem), this.PositionIsAttr(EMapAttributes.NON_PVP)));
+        }
+
         RemoveExpired();
         if (ctx.ElapsedSince(_lastExpiryCheck) >= ExpiryCheckInterval)
         {
@@ -1695,6 +1742,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var item = _itemManager.GetItem(weapon.ItemId);
         if (item is null) return 0;
         return item.Values[5];
+    }
+
+    public int Alignment => Player.Alignment;
+
+    public void AddAlignment(int amount)
+    {
+        var before = Player.Alignment;
+        Player.Alignment = AlignmentRules.Clamp((long)before + amount);
+        if (before / 10 != Player.Alignment / 10)
+        {
+            this.SendCharacterUpdate();
+        }
     }
 
     public override void AddPoint(EPoint point, int value)

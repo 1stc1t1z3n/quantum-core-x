@@ -710,6 +710,11 @@ public abstract class Entity : IEntity
                 var exp = CalculateExperience(attackerPlayer.GetPoint(EPoint.LEVEL));
                 attackerPlayer.AddPoint(EPoint.EXPERIENCE, exp);
                 attackerPlayer.SendPoints();
+                // ponytail: the original rewards the one who dealt the most damage (DistributeExp); here the killer,
+                // who also gets the experience. Track damage per attacker when the exp is split like the original.
+                attackerPlayer.AddAlignment(AlignmentRules.MonsterKill((int)GetPoint(EPoint.LEVEL),
+                    (int)attackerPlayer.GetPoint(EPoint.LEVEL), attackerPlayer.Alignment,
+                    attackerPlayer.HasUniqueItemEquipped(AlignmentRules.FasterByKillItem)));
             }
         }
 
