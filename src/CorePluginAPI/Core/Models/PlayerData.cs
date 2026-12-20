@@ -29,6 +29,12 @@ public sealed class PlayerData
 
     /// <summary>The sash's look for the character select (F2-04): vnum − 85000, + 1000 from 19 %; 0 without one</summary>
     public uint SashPart { get; set; }
+
+    /// <summary>
+    /// Unix seconds before which no soul stone can be read (the original's quest flag next_time of
+    /// training_grandmaster_skill): one wait for all the skills, 8 to 12 hours after a read
+    /// </summary>
+    public int GrandMasterNextReadTime { get; set; }
     public uint GivenStatusPoints { get; set; }
     public uint AvailableStatusPoints { get; set; }
 

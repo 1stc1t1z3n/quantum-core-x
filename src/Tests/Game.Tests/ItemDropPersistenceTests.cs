@@ -840,6 +840,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         await _player.DropGoldAsync(40);
         _player.Teleport(500, 500);
+        await Warps.DoneAsync(_world, _player);
 
         (await DbGoldNowAsync()).Should().Be(60);
     }
@@ -854,6 +855,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         await shop.BuyAsync(_player, 0, 1);
         _player.Teleport(500, 500);
+        await Warps.DoneAsync(_world, _player);
 
         (await DbGoldNowAsync()).Should().Be(990);
         (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync(TestContext.Current.CancellationToken)).Should().ContainSingle();

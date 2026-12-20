@@ -47,6 +47,18 @@ Dono: `qa-performance`.
   falar de vez em quando) durante T minutos e produz um relatório: tick médio/p99, ticks
   atrasados, CPU, memória, GC, bytes por jogador, erros e desligamentos inesperados.
 - Corre contra o `Single` local ou contra a stack Aspire/Docker.
+- Cenário (S2-29). Em cada passo (`--move-ms`, 1 s em média), o bot escolhe uma ação pelos pesos de
+  `--mix` (por omissão `move=60,attack=25,chat=10,shop=5`):
+  - **Andar:** um passo aleatório perto de onde entrou.
+  - **Lutar:** corre até um cão à vista e bate-lhe ao ritmo de um jogador (400 ms entre golpes). Se o
+    cão fugir, vai atrás dele até três vezes. Quando morre, faz `/restart_here` ao fim de 3 s.
+  - **Falar:** um chat, no mínimo `--chat-ms` depois do anterior. O mínimo é 1 s, e o limite do S2-10 é de
+    10 mensagens por segundo.
+  - **Loja:** clica num cão, compra uma espada e fecha a loja, no mínimo `--shop-ms` depois da última vez.
+  - Um chat ou uma loja pedidos antes do tempo mínimo passam a andar.
+- O servidor filho tem os protos de teste e `--monsters` cães à volta do início, que o mapa faz renascer
+  (`regen.txt`). Cada cão abre a mesma loja, e o clique repõe o ouro do bot.
+- O servidor filho espera pelo `IServerBase.Listening` dos dois servidores e não por uma linha de log.
 
 ## Como correr
 

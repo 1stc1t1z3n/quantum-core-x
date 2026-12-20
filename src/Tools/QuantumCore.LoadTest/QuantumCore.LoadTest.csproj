@@ -13,4 +13,10 @@
         <ProjectReference Include="..\QuantumCore.HeadlessClient\QuantumCore.HeadlessClient.csproj"/>
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- the one-entry protos of the tests (wild dog, Sword+0), for the monsters and the shop of the scenario -->
+        <None Include="..\..\Tests\Game.Tests\Fixtures\item_proto;..\..\Tests\Game.Tests\Fixtures\mob_proto" LinkBase="Seed" CopyToOutputDirectory="PreserveNewest" />
+        <InternalsVisibleTo Include="LoadTest.Tests"/>
+    </ItemGroup>
+
 </Project>
