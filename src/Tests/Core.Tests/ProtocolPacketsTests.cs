@@ -1,8 +1,11 @@
 using System.Reflection;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore;
+using QuantumCore.API.Core.Models;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Core.Packets;
+using QuantumCore.Game;
 using QuantumCore.Networking;
 using Xunit;
 
@@ -47,6 +50,23 @@ public class ProtocolPacketsTests
         _ = new PacketManager(NullLogger<PacketManager>.Instance, ProtocolPackets.Auth(direction));
         _ = new PacketManager(NullLogger<PacketManager>.Instance, ProtocolPackets.Game(direction));
     }
+
+    /// <summary>
+    /// The servers read only the packets of <see cref="ProtocolPackets"/>: a packet declared elsewhere would never be
+    /// registered, without a warning. The auth server's assembly is checked in Auth.Tests.
+    /// </summary>
+    [Fact]
+    public void NoPacket_OutsideTheProtocol()
+    {
+        PacketsIn(typeof(ItemData).Assembly, typeof(GameServer).Assembly, typeof(QuantumCoreHost).Assembly)
+            .Should().BeEmpty("packets live in QuantumCore.Protocol (ProtocolPackets)");
+    }
+
+    /// <summary>Types with <see cref="PacketAttribute"/> in the assemblies</summary>
+    public static IEnumerable<string> PacketsIn(params Assembly[] assemblies) =>
+        assemblies.SelectMany(x => x.GetTypes())
+            .Where(x => x.GetCustomAttribute<PacketAttribute>() != null)
+            .Select(x => x.FullName!);
 
     [Fact]
     public void Protocol_DependsOnNothingOfTheServers()
