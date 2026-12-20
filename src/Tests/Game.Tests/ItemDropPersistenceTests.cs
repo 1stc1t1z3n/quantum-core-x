@@ -1591,6 +1591,32 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
     }
 
     /// <summary>
+    /// After #133: a quest takes the item given to it later, after its dialog (TakeItemAsync), and the item may expire
+    /// meanwhile. Expired, it is not taken, whole or part: nothing is written, and the quest gives no reward (it rewards
+    /// only a take that returns true).
+    /// </summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(1)]
+    public async Task ExpiredItem_QuestTakeRefused_NothingWritten(byte count)
+    {
+        var item = new ItemInstance { ItemId = TIMED_COSTUME, Count = 3 };
+        (await _player.Inventory.PlaceItemAsync(item)).Should().BeTrue();
+        var slot = item.Position;
+        item.Sockets[0] = (int)UnixNow - 1;
+        await Queue.FlushAsync();
+        var committed = Queue.Committed;
+
+        (await _player.TakeItemAsync(item, count)).Should().BeFalse();
+        await Queue.FlushAsync();
+
+        item.Count.Should().Be(3);
+        _player.Inventory.GetItem((ushort)slot).Should().BeSameAs(item);
+        Queue.Committed.Should().Be(committed, "nothing was written");
+        (await RowAsync(item)).Count.Should().Be(3);
+    }
+
+    /// <summary>
     /// Review of #133: an item with REAL_TIME made before this change has socket 0 at 0 in the database (no end).
     /// After the login and a tick it is still there, in memory and in the database: its clock starts now, with the
     /// limit's duration (the original writes the end when the item is made; reading 0 as "ended" would destroy it).

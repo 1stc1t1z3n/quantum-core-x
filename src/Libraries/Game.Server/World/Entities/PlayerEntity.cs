@@ -1061,7 +1061,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>
     /// Past the end of its duration: it only leaves through the expiry (<see cref="CheckExpiry"/>). Moving, using,
-    /// dropping, selling or giving it is refused, from its end on and while its delete is in flight, so no write puts
+    /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
     /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
     /// </summary>
     internal bool IsExpired(ItemInstance item)
@@ -2082,9 +2082,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> TakeItemAsync(ItemInstance item, byte count)
     {
         ArgumentNullException.ThrowIfNull(item);
-        // Only the inventory: an equipped item is worn, not handed over
+        // Only the inventory: an equipped item is worn, not handed over. An expired one only leaves through the expiry
+        // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits
         if (Dead || count == 0 || count > item.Count || item.Window != WindowType.INVENTORY ||
-            item.Position >= Inventory.Size || !ReferenceEquals(Inventory.GetItem((ushort)item.Position), item))
+            item.Position >= Inventory.Size || !ReferenceEquals(Inventory.GetItem((ushort)item.Position), item) ||
+            IsExpired(item))
         {
             return false;
         }
