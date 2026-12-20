@@ -17,6 +17,7 @@ namespace Game.Tests;
 /// shared by every player in view; the connection queues the object, so it cannot be reused) and nothing else.
 /// Each count is taken with no GC in between (<see cref="AllocatedWithoutGc"/>).
 /// </summary>
+[Collection(nameof(TickAllocationTests))]
 public class TickAllocationTests
 {
     private const long NO_GC_BUDGET = 256 * 1024 * 1024; // what the whole process may allocate while one count runs
@@ -33,12 +34,22 @@ public class TickAllocationTests
         for (var attempt = 1;; attempt++)
         {
             var started = GC.TryStartNoGCRegion(NO_GC_BUDGET);
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            run();
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            if (started && GCSettings.LatencyMode == GCLatencyMode.NoGCRegion)
+            long allocated;
+            bool held;
+            try
             {
-                GC.EndNoGCRegion();
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                run();
+                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+            finally
+            {
+                // also when run throws: a region left open makes every later TryStartNoGCRegion throw
+                held = EndRegion() && started;
+            }
+
+            if (held)
+            {
                 return allocated;
             }
 
@@ -49,12 +60,36 @@ public class TickAllocationTests
         }
     }
 
+    /// <summary>
+    /// Ends the region; false if a GC ended it first. Checking the latency mode before is not enough: a GC.Collect
+    /// of another test or the budget running out can end it between the check and EndNoGCRegion, which then throws.
+    /// </summary>
+    private static bool EndRegion()
+    {
+        if (GCSettings.LatencyMode != GCLatencyMode.NoGCRegion)
+        {
+            return false;
+        }
+
+        try
+        {
+            GC.EndNoGCRegion();
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false; // ended by a GC since the check: lost
+        }
+    }
+
     [Fact]
     public void IdleTicksAllocateNothing()
     {
         using var world = new TickWorld(mobs: 1000, players: 10);
         // a mob takes its first random step 10-20 s after it spawns: the counts below stay before it
-        // 1 s of warm-up, then 0.5 s measured, counted again up to 8 times: 5 s at most, still before the first step
+        // 1 s of warm-up, then 0.5 s measured, counted again up to 8 times: 5 s at most, still before the first step.
+        // 0.5 s holds the work of every tick only (1000 mobs, 10 players): the once-a-second work (the expiry check,
+        // the snapshot) is not in it; the expiry check is counted by ExpiryCheckAllocatesNothing (7 s)
         for (var i = 0; i < 5_000; i++) world.Tick();
 
         var sentBefore = world.Connections[0].Sent;
@@ -162,3 +197,10 @@ public class TickAllocationTests
             $"{MOVES} mob moves allocated {allocated} B ({(double)allocated / MOVES:F1} B per move)");
     }
 }
+
+/// <summary>
+/// The counts run alone: the other tests allocating beside them fill the no GC budget and call GC.Collect, so
+/// counts were taken again more often, and the process grew while they ran
+/// </summary>
+[CollectionDefinition(nameof(TickAllocationTests), DisableParallelization = true)]
+public sealed class TickAllocationCollection;
