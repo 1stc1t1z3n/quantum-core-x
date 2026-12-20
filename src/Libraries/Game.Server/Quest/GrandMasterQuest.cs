@@ -98,17 +98,30 @@ public class GrandMasterQuest : Quest
             return;
         }
 
-        // One stone, written first with the affects the read uses up (one unit): if the database refuses (dead
-        // letter) the stone and the affects stay and nothing is read
+        // One stone, the read (the skill row, the wait) and the affects it uses up in one unit (#181): a crash keeps
+        // all or none, and if the database refuses (dead letter) the stone and the affects stay and nothing is read
         uint[] usedUp =
         [
             .. waiting ? [PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY] : Array.Empty<uint>(),
             .. player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS) ? [PlayerSkills.AFFECT_SKILL_BOOK_BONUS] : Array.Empty<uint>(),
         ];
+        var skill = (Skill)skills[skillId]!;
+        var before = (skill.Level, skill.MasterType, skill.ReadsRequired, skill.NextReadTime, skill.GrandMasterReads,
+            player.Player.GrandMasterNextReadTime);
+        var up = false;
         try
         {
             await player.UseOneAsync(stone,
-                usedUp.Length == 0 ? null : [.. player.AffectsToSave().Where(x => !usedUp.Contains(x.Type))]);
+                usedUp.Length == 0 ? null : [.. player.AffectsToSave().Where(x => !usedUp.Contains(x.Type))],
+                () =>
+                {
+                    player.Player.GrandMasterNextReadTime = (int)now + player.Random.Next(8, 13) * 3600;
+                    up = skills.ReadGrandMaster(skillId, now);
+                    Alignment.Charge(player, level, up);
+                    player.SaveSkill(skill);
+                },
+                () => (skill.Level, skill.MasterType, skill.ReadsRequired, skill.NextReadTime, skill.GrandMasterReads,
+                    player.Player.GrandMasterNextReadTime) = before);
         }
         catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
         {
@@ -116,10 +129,7 @@ public class GrandMasterQuest : Quest
             throw;
         }
 
-        if (waiting) player.RemoveAffects(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
-        player.Player.GrandMasterNextReadTime = (int)now + player.Random.Next(8, 13) * 3600;
-        var up = skills.ReadGrandMaster(skillId, now);
-        Alignment.Charge(player, level, up);
+        foreach (var type in usedUp) player.RemoveAffects(type); // already saved without them, with the stone
 
         if (up)
         {
@@ -156,7 +166,8 @@ public class GrandMasterQuest : Quest
     /// <item>a success costs need (AddAlignment(−need × 10)), a failure Random(need / 3, need / 2) of it;</item>
     /// <item>from 0 to need the original also asks the player to type a confirmation (a Quest input, with this).</item>
     /// </list>
-    /// The only place the read touches the alignment.
+    /// The only place the read touches the alignment. Charge runs in the stone's write unit (UseOneAsync's effect):
+    /// once it changes the alignment, the undo there has to give it back, and it must not throw.
     /// </summary>
     private static class Alignment
     {

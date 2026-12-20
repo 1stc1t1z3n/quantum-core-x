@@ -831,8 +831,9 @@ public class PlayerSkills : IPlayerSkills
     }
 
     /// <summary>
-    /// A soul stone read (the original's LearnGrandMasterSkill), once the stone is used up (committed): one more
-    /// read counted; AFFECT_SKILL_BOOK_BONUS, if on, halves the book count (rounded up) and is used up; the roll
+    /// A soul stone read (the original's LearnGrandMasterSkill), in the stone's write unit: one more read counted;
+    /// AFFECT_SKILL_BOOK_BONUS, if on, halves the book count (rounded up), and the caller takes it off once the
+    /// stone's use is committed (as ReadSkillBook with useUpAffects false); the roll
     /// is number(1, count) == 2, false below the grade's minimum reads and true above its maximum; a success is
     /// one grade (G10 goes to P). The skill's own wait is set as the original does (8 to 12 hours).
     /// </summary>
@@ -849,7 +850,7 @@ public class PlayerSkills : IPlayerSkills
         var grade = Math.Min(9, (int)(skill.Level - ESkillLevel.GRAND_MASTER_G1));
         var reads = ++skill.GrandMasterReads;
         var count = GrandMasterBookCount[grade];
-        if (_player.RemoveAffects(AFFECT_SKILL_BOOK_BONUS)) count = (count + 1) / 2;
+        if (_player.HasAffect(AFFECT_SKILL_BOOK_BONUS)) count = (count + 1) / 2;
 
         var success = _player.Random.Next(1, count + 1) == 2;
         if (reads < GrandMasterMinReads[grade]) success = false;
