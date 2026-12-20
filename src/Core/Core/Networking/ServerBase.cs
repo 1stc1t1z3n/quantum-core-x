@@ -35,6 +35,8 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private long _outOfPhaseLastLog;
     private long _noHandlerCount;
     private long _noHandlerLastLog;
+    private long _handlerErrorCount;
+    private long _handlerErrorLastLog;
 
     public ServerClock Clock { get; }
     public ushort Port { get; }
@@ -173,8 +175,14 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Failed to execute packet handler");
-            connection.Close();
+            // The packet was read whole, so the stream is still in sync: drop this request and keep the
+            // connection (SEC-07). A handler that must end the connection closes it itself.
+            var count = Interlocked.Increment(ref _handlerErrorCount);
+            if (ShouldLog(ref _handlerErrorLastLog))
+            {
+                _logger.LogError(e, "Handler {HandlerType} failed on connection {ConnectionId} ({Count} since start)",
+                    details.PacketHandlerType.Name, connection.Id, count);
+            }
         }
     }
 
