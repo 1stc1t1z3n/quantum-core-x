@@ -100,7 +100,7 @@ public class SimpleBehaviour : IBehaviour
 
             var delta = new Vector2((float)(distance * angleDx), (float)(distance * angleDy));
 
-            if (TryGoto(_entity.Coordinates() + delta, startAt))
+            if (TryGoto(_entity.Position() + delta, startAt))
             {
                 return;
             }
@@ -140,14 +140,14 @@ public class SimpleBehaviour : IBehaviour
         var baseRange = Math.Max(_proto.AttackRange * 0.75, 50);
 
         var targetDelta = new Vector2((float)(directionX * baseRange), (float)(directionY * baseRange));
-        if (TryGoto(target.Coordinates() + targetDelta, ctx.Timestamp))
+        if (TryGoto(target.Position() + targetDelta, ctx.Timestamp))
         {
             return;
         }
 
         var stepDelta = new Vector2((float)(directionX * (directionLength - minDistance)),
             (float)(directionY * (directionLength - minDistance)));
-        TryGoto(target.Coordinates() + stepDelta, ctx.Timestamp);
+        TryGoto(target.Position() + stepDelta, ctx.Timestamp);
     }
 
     private void FleeFrom(IEntity threat, TickContext ctx)
@@ -162,11 +162,8 @@ public class SimpleBehaviour : IBehaviour
         dx /= dist;
         dy /= dist;
 
-        var fleeTarget = new Coordinates(
-            (uint)Math.Clamp(_entity.PositionX + (int)(dx * FLEE_DISTANCE), 0, int.MaxValue),
-            (uint)Math.Clamp(_entity.PositionY + (int)(dy * FLEE_DISTANCE), 0, int.MaxValue));
-
-        TryGoto(fleeTarget, ctx.Timestamp);
+        TryGoto(_entity.Position() + new Vector2((float)(dx * FLEE_DISTANCE), (float)(dy * FLEE_DISTANCE)),
+            ctx.Timestamp);
     }
 
     public void Update(TickContext ctx)
@@ -185,7 +182,7 @@ public class SimpleBehaviour : IBehaviour
             {
                 _fleeTarget = null;
                 _fleeUntil = null;
-                TryGoto(new Coordinates((uint)_spawnX, (uint)_spawnY), ctx.Timestamp);
+                TryGoto(new Vector2(_spawnX, _spawnY), ctx.Timestamp);
             }
             else if (_entity.State == EEntityState.IDLE)
             {
@@ -235,7 +232,7 @@ public class SimpleBehaviour : IBehaviour
                 {
                     _lastAttackTime = null;
                     ResetChangeAttackPositionTimer(ctx);
-                    TryGoto(new Coordinates((uint)_spawnX, (uint)_spawnY), ctx.Timestamp);
+                    TryGoto(new Vector2(_spawnX, _spawnY), ctx.Timestamp);
                 }
             }
 
@@ -284,9 +281,26 @@ public class SimpleBehaviour : IBehaviour
         }
     }
 
-    private bool TryGoto(Coordinates target, ServerTimestamp startAt)
+    /// <summary>
+    /// Sends the entity to <paramref name="destination"/> when it is a place it can walk to. A destination off the
+    /// map (negative included) is refused like a blocked one, as the original's IsMovablePosition does.
+    /// </summary>
+    private bool TryGoto(Vector2 destination, ServerTimestamp startAt)
     {
         if (_entity is null)
+        {
+            return false;
+        }
+
+        // checked before any uint conversion: Coordinates throws on a negative value
+        if (!(destination.X >= 0 && destination.Y >= 0 && destination.X <= int.MaxValue && destination.Y <= int.MaxValue))
+        {
+            return false;
+        }
+
+        var target = new Coordinates((uint)destination.X, (uint)destination.Y);
+
+        if (_entity.Map is { } map && !map.IsPositionInside((int)target.X, (int)target.Y))
         {
             return false;
         }
@@ -295,11 +309,6 @@ public class SimpleBehaviour : IBehaviour
         {
             _entity.Goto((int)target.X, (int)target.Y, startAt);
             return true;
-        }
-
-        if (!localMap.IsPositionInside((int)target.X, (int)target.Y))
-        {
-            return false;
         }
 
         if (localMap.IsAttr(target, EMapAttributes.BLOCK | EMapAttributes.OBJECT))
@@ -346,7 +355,7 @@ public class SimpleBehaviour : IBehaviour
             var (angleDx, angleDy) = MathUtils.GetDeltaByDegree(angle);
             var delta = new Vector2((float)(approachDistance * angleDx), (float)(approachDistance * angleDy));
 
-            if (TryGoto(target.Coordinates() + delta, now))
+            if (TryGoto(target.Position() + delta, now))
             {
                 return true;
             }
