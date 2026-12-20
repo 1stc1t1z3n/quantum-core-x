@@ -872,6 +872,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>Another client's sync (knockback) also moves the start of this client's movement check</summary>
+    internal override void Sync(int x, int y) => Place(x, y);
+
+    /// <summary>S2-08: refused syncs forgiven so far (the original's m_iSyncHackCount, never reset). Tick only.</summary>
+    internal int SyncHackCount { get; set; }
+
+    /// <summary>
+    /// S2-08: the time of this player's hits (<see cref="Entity.RecordHit"/>), from the injected TimeProvider and not
+    /// the connection's server clock, which test doubles of the connection do not have
+    /// </summary>
+    internal TimeSpan HitClock => _time.GetElapsedTime(0);
+
     private void Place(int x, int y)
     {
         _simulation?.AssertTick();

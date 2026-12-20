@@ -78,11 +78,12 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 ### SEC-02 · Pacote implementado sem efeito no meio do tráfego
 - **Bot batoteiro:** `SyncPosition` (que o client real envia ao limpar a lista de vítimas) seguido de
   um `ItemMove` no mesmo write; depois o mesmo `SyncPosition` partido em dois writes.
-- **Esperado:** o `SyncPosition` é lido e ignorado; o `ItemMove` que vem atrás é executado; ligação mantida.
+- **Esperado:** o `SyncPosition` é lido (desde o S2-08 é verificado e reenviado a quem está perto; um VID que não existe é
+  ignorado); o `ItemMove` que vem atrás é executado; ligação mantida.
 - **Bot normal:** combate normal com `SyncPosition` periódicos não perde movimentos nem ataques.
 - **Defesa:** S1-06. **Hoje: deve passar já.** Em `src/Libraries/Game.Server/PacketHandlers/Game/`,
-  `SyncPositionHandler`, `ShootHandler`, `FlyTargetingHandler` e `CharacterPositionHandler` existem e
-  não fazem nada; um pacote definido sem handler só dá um aviso em
+  `ShootHandler`, `FlyTargetingHandler` e `CharacterPositionHandler` existem e não fazem nada (o
+  `SyncPositionHandler` faz desde o S2-08); um pacote definido sem handler só dá um aviso em
   `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, e a leitura continua.
 - **Bot:** bruto. open-mt2: `unimplementedHeaderResyncSecurity`.
 

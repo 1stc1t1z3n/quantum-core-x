@@ -176,6 +176,19 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
         (await _db.Items.CountAsync(x => x.ItemId == VNUM, TestContext.Current.CancellationToken)).Should().Be(2_000);
     }
 
+    [Fact] // S1-63: a write-behind that never drains fails the test that disposes it, instead of hanging it
+    public async Task DisposeDrained_StuckQueue_FailsAfterTheTimeoutAsync()
+    {
+        _queue.RetryBaseDelay = TimeSpan.FromHours(1);
+        _writeFailures.When(WriteFailures.Matches("INSERT", "Items"));
+        _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[0], Count = 1 });
+
+        var dispose = () => _services.DisposeDrainedAsync(TimeSpan.FromMilliseconds(200)).AsTask();
+
+        await dispose.Should().ThrowAsync<TimeoutException>();
+        _queue.Committed.Should().Be(0);
+    }
+
     /// <summary>
     /// A kill right after the start (a crash during startup, or the property test's crash): the consumer read the
     /// kill token only once its task ran, so a <c>Dispose</c> first made it throw <see cref="ObjectDisposedException"/>
