@@ -23,6 +23,7 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 ## O que cada benchmark cobre
 
 - `WorldUpdateBenchmark.World_Tick`: um tick do `World.Update`, que chama o `Map.Update` (spawns, IA e movimento dos mobs, atualização das entidades). Com jogadores no meio dos mobs, cobre também o broadcast dos movimentos às ligações próximas. O mundo vem de `Tests/Shared/TickWorld.cs`, partilhado com o teste de guarda. O servidor e as ligações são fakes escritos à mão (`FakeServer`, `FakeConnection`), que não alocam: a ligação descarta o pacote, por isso não há socket nem serialização.
+- `PlayerMoveBenchmark.Player_Move`: um jogador a andar no meio de 10 ou 50 outros. Mede o `CharacterMoveHandler` (validação e broadcast a todos os jogadores à vista) e o tick a seguir (o `Map.Update` volta a ver quem está à vista do jogador que se mexeu).
 - `PacketSerializationBenchmark`: serialização de `CharacterMoveOut` (custo por pacote do broadcast) e de `ShopOpen` (o maior pacote: 40 itens com 7 bónus cada), e desserialização de `CharacterMove` a partir de um stream (o caminho de leitura).
 
 ## Resultados
@@ -49,6 +50,15 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 | World_Tick | 1000       | 1             | 18,221.52 ns | 61,729.79 ns | 3,383.618 ns |       1 B |
 | World_Tick | 1000       | 10            | 13,567.67 ns | 38,283.59 ns | 2,098.453 ns |       1 B |
 
+### PlayerMoveBenchmark
+
+Corrida à parte, no branch `perf/nearby-sem-boxing` (2026-12-20, mesma máquina, `--job short`). Os tempos têm o `Error` largo do `ShortRun`.
+
+| Method      | _playerAmount | Mean     | Error    | StdDev   | Gen0   | Allocated |
+|------------ |-------------- |---------:|---------:|---------:|-------:|----------:|
+| Player_Move | 10            | 516.6 ns | 821.6 ns | 45.03 ns | 0.0048 |      40 B |
+| Player_Move | 50            | 4,238 ns | 2,562 ns | 140.4 ns |      - |      40 B |
+
 ## Notas
 
 - **Alocações do `World_Tick` (S1-82).** Antes do S1-82, os até 87 B por tick vinham quase todos dos substitutos do NSubstitute, que registam cada chamada recebida. Eram o `IServerBase.Clock`, lido em cada movimento de um mob, e o `Send` de cada ligação. Com 1000 mobs e 10 jogadores, eram ~70 de ~71 B por tick.
@@ -58,4 +68,5 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 
   O `BenchmarkDotNet` arredonda isto para 1 B. O `Game.Tests/TickAllocationTests` guarda este valor no CI, com um teto de 0,8 B por tick.
 - **Correção no S1-82:** o broadcast do movimento dos mobs (`MonsterEntity.Goto`) percorria `NearbyEntities` pela interface e alocava um enumerador (~40 B) por movimento. Passou a percorrer a lista diretamente.
+- O `Player_Move` (um jogador a andar no meio de outros, com o pacote de movimento e o tick a seguir) aloca só o seu `CharacterMoveOut` (40 B, partilhado por todos os jogadores à vista).
 - O `Deserialize_CharacterMoveFromStreamAsync` aloca 32 B por chamada: a máquina de estados do `async`.
