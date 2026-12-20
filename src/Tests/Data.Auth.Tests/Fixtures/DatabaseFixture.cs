@@ -24,13 +24,14 @@ public class DatabaseFixture : IAsyncLifetime
             .WithDatabase(DATABASE)
             .WithPassword(PASSWORD)
             .WithUsername(USER_NAME)
+            .WithCommand(LoopbackContainers.MysqlNoNativeAio)
             .OnLoopbackOnly()
             .Build();
     }
 
     public async ValueTask InitializeAsync()
     {
-        await Container.StartAsync();
+        await Container.StartWithLogAsync();
         var connectionString = Container.GetConnectionString();
         var provider = new ServiceCollection()
             .AddLogging(x =>
