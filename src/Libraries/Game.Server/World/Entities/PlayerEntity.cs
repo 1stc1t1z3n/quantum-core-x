@@ -215,6 +215,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
     private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
+    // read at login, put on at EnterGame (RestoreAffects); until then nothing saves the affects over them
+    private AffectData[]? _loadedAffects;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
     private readonly IItemManager _itemManager;
     private readonly IJobManager _jobManager;
@@ -506,21 +508,27 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// before the client and the cache follow. A refusal leaves the item as it was and throws
     /// <see cref="DeadLetterException"/>, so the caller does nothing either.
     /// </summary>
-    internal async Task UseOneAsync(ItemInstance used)
+    /// <param name="affects">the affects as they will be once the item did its work (an affect added or used up),
+    /// written in the same unit: a crash never keeps the item's use without its affect, nor the other way</param>
+    internal async Task UseOneAsync(ItemInstance used, AffectData[]? affects = null)
     {
         ArgumentNullException.ThrowIfNull(used);
         var count = used.Count;
         try
         {
+            using var unit = BeginWriteUnit();
             if (count == 1)
             {
-                await _itemRepository.DeleteItemAsync(used);
+                await _itemRepository.DeleteItemAsync(used); // in the unit: queued, committed with it below
             }
             else
             {
                 used.Count--;
                 await _itemRepository.SaveItemToDatabaseAsync(used);
             }
+
+            if (affects is not null) QueueAffects(affects);
+            await unit.CommitAsync();
         }
         catch
         {
@@ -568,6 +576,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Mana = (int)GetPoint(EPoint.MAX_SP);
         await LoadPermGroupsAsync();
         await Skills.LoadAsync();
+        // after the flush above: what the last session saved (the logout or the warp) is committed
+        var players = _scope.ServiceProvider.GetService<IDbPlayerRepository>();
+        _loadedAffects = players is null ? [] : await players.GetAffectsAsync(Player.Id) ?? [];
         var guildManager = _scope.ServiceProvider.GetRequiredService<IGuildManager>();
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
         Player.GuildId = Guild?.Id;
@@ -690,6 +701,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
         // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
         SavePlayerSnapshot();
+        SaveAffects(); // with the time left now: the destination puts them on again
         if (_writeBehind is not null)
         {
             // not on the caller's context: Warp blocks it until this completes
@@ -1681,6 +1693,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Player.PositionY = PositionY;
 
             await Skills.PersistAsync();
+            // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
+            // ponytail: reads the affects off the tick, which may change them meanwhile (as the items) until S1-53
+            SaveAffects();
 
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
             await playerManager.SetPlayerAsync(Player);
@@ -2480,20 +2495,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var affect = new ActiveAffect
         {
             Type = type, ApplyOn = applyOn, Value = value, Flag = flag,
-            SpCost = spCost, IsPassive = isPassive
+            SpCost = spCost, IsPassive = isPassive, Duration = duration,
         };
 
         if (spCost > 0)
         {
             // An affect with an SP cost drains it every second and ends when the SP runs out or the time is up
-            var secondsLeft = duration > 0 ? duration : int.MaxValue;
+            affect.SecondsLeft = duration > 0 ? duration : int.MaxValue;
             affect.ExpiryEventId = _events.EnqueueEvent(() =>
             {
                 if (Mana >= spCost)
                 {
                     Mana -= spCost;
                     this.SendPoints();
-                    if (--secondsLeft > 0) return OneSecond;
+                    if (--affect.SecondsLeft > 0) return OneSecond;
                 }
 
                 RemoveAffect(affect);
@@ -2524,9 +2539,63 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Recalculate defence if the affect modifies it
         if (applyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        if (!isPassive) SaveAffects();
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The saved affects back, once in the game: the original also waits for the game phase (LoadAffect), the
+    /// client drops them while it loads. Their time goes on from what was left: it counts while online only.
+    /// </summary>
+    public void RestoreAffects()
+    {
+        if (_loadedAffects is not { } saved) return;
+        foreach (var a in saved)
+        {
+            AddAffect(a.Type, (EApplyType)a.ApplyOn, a.Value, a.Flag, a.Duration, a.SpCost, evenIfZero: true);
+        }
+
+        _loadedAffects = null; // from now on every change is saved
+    }
+
+    /// <summary>
+    /// The affects as the original saves them (SaveAffect): not the passive skills (set again at login), nor the
+    /// ones it never saves (IS_NO_SAVE_AFFECT: the war flag, the revive invisibility, premium) nor Muyeong, which its
+    /// load drops. Each with the seconds it has left.
+    /// </summary>
+    internal List<AffectData> AffectsToSave()
+    {
+        var rows = new List<AffectData>();
+        foreach (var a in _activeAffects)
+        {
+            if (a.IsPassive || a.Type is AFFECT_REVIVE_INVISIBLE or AFFECT_WAR_FLAG or (uint)ESkill.FLAME_SPIRIT ||
+                a.Type is >= AFFECT_PREMIUM_START and <= AFFECT_PREMIUM_END)
+            {
+                continue;
+            }
+
+            var left = a.Duration <= 0 ? 0
+                : a.SpCost > 0 ? a.SecondsLeft
+                : _events.Remaining(a.ExpiryEventId) is { } time ? Math.Max(1, (int)Math.Ceiling(time.TotalSeconds)) : 1;
+            rows.Add(new AffectData(a.Type, (byte)a.ApplyOn, a.Value, a.Flag, left, a.SpCost));
+        }
+
+        return rows;
+    }
+
+    private const uint AFFECT_REVIVE_INVISIBLE = 215, AFFECT_WAR_FLAG = 222; // the original's affect.h
+    private const uint AFFECT_PREMIUM_START = 500, AFFECT_PREMIUM_END = 509;
+
+    /// <summary>Queues the affects as they are now (no I/O: also from the tick, when one ends)</summary>
+    private void SaveAffects() => QueueAffects([.. AffectsToSave()]);
+
+    private void QueueAffects(AffectData[] affects)
+    {
+        // not before RestoreAffects: an empty list would delete what the last session saved
+        if (_deadLettered || _loadedAffects is not null) return;
+        _writeBehind?.SaveAffects(Player.Id, affects);
+    }
 
     /// <summary>The original's FindAffect: an affect of this type, on <paramref name="applyOn"/> if given</summary>
     internal bool HasAffect(uint type, EApplyType? applyOn = null) =>
@@ -2566,6 +2635,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Connection.Send(new AffectRemove { Type = affect.Type, ApplyOn = (byte)affect.ApplyOn });
 
         if (affect.ApplyOn is EApplyType.DEF_GRADE_BONUS or EApplyType.DEF_GRADE) CalculateDefence();
+        if (!affect.IsPassive) SaveAffects(); // ended, used up or removed: not back at the next login
     }
 
     /// <summary>

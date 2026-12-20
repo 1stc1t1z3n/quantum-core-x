@@ -174,17 +174,20 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             }
 
             // Like the original, the book is used up whenever the checks pass, the read may still fail. One of the
-            // stack, written first: if the database refuses (dead letter) the book stays and nothing is read.
+            // stack, written first: if the database refuses (dead letter) the book stays and nothing is read. The
+            // book affects the read uses up go in the same unit: a crash keeps both or neither.
             if (player is not PlayerEntity entity || entity.Skills is not PlayerSkills skills ||
                 !skills.CanLearnSkillByBook(skill, out var learned))
             {
                 return;
             }
 
-            await entity.UseOneAsync(item);
-            skills.ReadSkillBook(skill, learned);
-
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var usedUp = skills.AffectsUsedUpByRead(learned, currentTime);
+            await entity.UseOneAsync(item,
+                usedUp.Length == 0 ? null : [.. entity.AffectsToSave().Where(x => !usedUp.Contains(x.Type))]);
+            skills.ReadSkillBook(skill, learned, currentTime);
+
             var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin, _skillsOptions.SkillBookDelayMax + 1);
             skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
         }
@@ -194,8 +197,8 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             // The original's USE_AFFECT (char_item.cpp): values are the affect type, its apply, value and duration (the
             // book affects: 512 or 513, none, 0, 536870911 s). Only the book affects for now: the others (510 mall
             // stats, 511 no death penalty) do nothing here yet, so their items are not used up. Once per type and
-            // apply; one of the stack, written first: if the database refuses (dead letter) the item stays and nothing
-            // is added. ponytail: affects are not saved, so they are lost at relog (the original saves 512 and 513).
+            // apply; one of the stack and the affect written first, in one unit: if the database refuses (dead
+            // letter) the item stays and nothing is added, and a crash keeps both or neither.
             var type = (uint)itemProto.Values[0];
             var applyOn = (EApplyType)itemProto.Values[1];
             if (user.HasAffect(type, applyOn))
@@ -204,8 +207,10 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                 return;
             }
 
-            await user.UseOneAsync(item);
-            user.AddAffect(type, applyOn, itemProto.Values[2], 0, itemProto.Values[3], 0, evenIfZero: true);
+            var (value, duration) = (itemProto.Values[2], itemProto.Values[3]);
+            await user.UseOneAsync(item,
+                [.. user.AffectsToSave(), new AffectData(type, (byte)applyOn, value, 0, Math.Max(0, duration), 0)]);
+            user.AddAffect(type, applyOn, value, 0, duration, 0, evenIfZero: true);
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
         {

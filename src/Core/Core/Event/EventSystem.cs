@@ -87,6 +87,15 @@ public sealed class EventSystem
         }
     }
 
+    /// <summary>Time until the event runs next, or null if it is not pending</summary>
+    public TimeSpan? Remaining(long eventId)
+    {
+        lock (_lock)
+        {
+            return _pendingEvents.TryGetValue(eventId, out var evt) ? evt.Time : null;
+        }
+    }
+
     /// <summary>
     /// Cancels the given event for further execution.
     /// </summary>

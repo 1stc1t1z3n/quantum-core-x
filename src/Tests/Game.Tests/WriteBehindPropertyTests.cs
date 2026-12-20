@@ -49,7 +49,8 @@ namespace Game.Tests;
 /// <summary>
 /// S1-48: property tests (CsCheck) of the write-behind queue (ADR-003) through the game's own code paths: random
 /// sequences of buy, sell, drop, gold drop, pickup, move and warp, with crashes (and, in the second test, database
-/// failures) in between, on a real SQLite database.
+/// failures) in between, on a real SQLite database. The saved state has the affects too: a scroll (513) put on and
+/// a skill book read during the wait using it up, each in one unit with its item.
 /// <list type="bullet">
 /// <item>Bought singles carry sockets and bonuses (F2-01), and <c>Enchant</c> changes them: the saved state
 /// compares them too.</item>
@@ -185,6 +186,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Take(int Index, byte Count) : Op; // a quest takes part or all of a stack
     private sealed record Destroy(int Index) : Op; // the client destroys an item, worn or in the bag (ItemDestroy)
     private sealed record Read(int Index) : Op; // a skill book: one of the stack used up, the read may fail
+    private sealed record Scroll(int Index) : Op; // a USE_AFFECT scroll: used up and its affect (513) on, once
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
@@ -199,7 +201,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (1, PlayerOp.Select(x => (Op)new Shutdown(x))));
 
     private static Gen<Op> PlayerOp => Gen.Frequency<Op>(
-        (4, Gen.Byte[0, 5].Select(x => (Op)new Buy(x))),
+        (4, Gen.Byte[0, 6].Select(x => (Op)new Buy(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
@@ -211,7 +213,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Bonus(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (1, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
-        (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))));
+        (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))),
+        (1, Gen.Int[0, 30].Select(x => (Op)new Scroll(x))));
 
     private static Gen<Op> WithDatabaseFailures => Gen.Frequency<Op>(
         (12, GameOp),
@@ -231,6 +234,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (2, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
         (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))),
+        (1, Gen.Const<Op>(new Buy(6))),
+        (1, Gen.Int[0, 30].Select(x => (Op)new Scroll(x))),
         (1, Gen.Const<Op>(new Flush())),
         (3, Gen.Int[1, 3].Select(x => (Op)new DatabaseFails(x))));
 
@@ -452,6 +457,149 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         await world.FailItemsAsync(false);
         player.Dispose();
     }
+
+    /// <summary>The player leaves as the game does it: saved (OnDespawnAsync), then out of the map (OnDespawn)</summary>
+    private static async Task LogoutAsync(PlayerEntity player)
+    {
+        await player.OnDespawnAsync();
+#pragma warning disable VSTHRD103, CA1849 // not the same call: the map's despawn (stops the affect timers) after the save
+        player.OnDespawn();
+#pragma warning restore VSTHRD103, CA1849
+        player.Dispose();
+    }
+
+    private async Task<Dictionary<uint, int>> SavedAffectsAsync()
+    {
+        await _world!.Queue.FlushAsync();
+        await using var scope = _world.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<GameDbContext>().PlayerAffects
+            .Where(x => x.PlayerId == PID).ToDictionaryAsync(x => x.Type, x => x.Duration);
+    }
+
+    private const uint BUFF = 94; // a timed buff (a skill's affect: its type is the skill), 60 s on attack speed
+
+    // The affects survive a relog (the original's affect table): the book affect (512, 536870911 s) and a timed buff
+    // with the time it had left at the logout. The time counts while online only, as the original's (ProcessAffect
+    // counts it down each second, SaveAffect writes what is left): an hour offline takes nothing off.
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task Affects_Relog_KeptWithTheirTimeLeft_OfflineTimeNotCounted(DatabaseProvider provider)
+    {
+        _provider.Should().Be(provider);
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0, evenIfZero: true);
+        player.AddAffect(BUFF, EApplyType.ATTACK_SPEED, 10, 0, 60, 0);
+        for (var i = 0; i < 20; i++) world.Tick(); // 20 s online
+
+        await LogoutAsync(player);
+        (await SavedAffectsAsync()).Should().BeEquivalentTo(new Dictionary<uint, int>
+        {
+            [PlayerSkills.AFFECT_SKILL_BOOK_BONUS] = 536870911 - 20, [BUFF] = 40,
+        });
+        world.Tick(3600); // offline
+
+        var next = await world.LoginAsync();
+        next.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+        next.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(10);
+        next.AffectsToSave().Should().Contain(new AffectData(BUFF, (byte)EApplyType.ATTACK_SPEED, 10, 0, 40, 0));
+        for (var i = 0; i < 39; i++) world.Tick();
+        next.HasAffect(BUFF).Should().BeTrue("40 s were left");
+        world.Tick(2);
+        next.HasAffect(BUFF).Should().BeFalse();
+        next.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(0);
+        (await SavedAffectsAsync()).Keys.Should().Equal(PlayerSkills.AFFECT_SKILL_BOOK_BONUS);
+        next.Dispose();
+    }
+
+    // An affect whose time ran out while playing is deleted when it ends: the next login does not bring it back (also
+    // after a crash, which does not get to the logout save)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Affect_ExpiredWhilePlaying_NotBackAfterTheRelog(bool crash)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        player.AddAffect(BUFF, EApplyType.ATTACK_SPEED, 10, 0, 5, 0);
+        (await SavedAffectsAsync()).Should().ContainKey(BUFF);
+        for (var i = 0; i < 6; i++) world.Tick();
+        player.HasAffect(BUFF).Should().BeFalse();
+        await world.Queue.FlushAsync();
+
+        if (crash)
+        {
+            player.Dispose();
+            await world.KillAsync();
+            _world = world = CreateWorld();
+        }
+        else
+        {
+            await LogoutAsync(player);
+        }
+
+        var next = await world.LoginAsync();
+        next.HasAffect(BUFF).Should().BeFalse();
+        (await SavedAffectsAsync()).Should().BeEmpty();
+        next.Dispose();
+    }
+
+    // Before EnterGame put the saved affects back, nothing saves the affects: a session that ends while it loads (or
+    // a passive skill set at the load) does not delete them
+    [Fact]
+    public async Task Affects_LeftWhileLoading_StaySaved()
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0, evenIfZero: true);
+        await LogoutAsync(player);
+
+        var data = await world.Services.GetRequiredService<IDbPlayerRepository>().GetPlayerAsync(PID);
+        var loading = ActivatorUtilities.CreateInstance<PlayerEntity>(world.Services, data!,
+            Substitute.For<IGameConnection>());
+        await loading.LoadAsync(); // no EnterGame
+        await LogoutAsync(loading);
+
+        (await SavedAffectsAsync()).Keys.Should().Equal(PlayerSkills.AFFECT_SKILL_BOOK_BONUS);
+    }
+
+    // The database refuses the affects (dead letter): the player is disconnected and the next login has the affects
+    // the database had, not the refused one
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AffectRefused_DeadLetter_NextLoginHasTheSavedOnes(DatabaseProvider provider)
+    {
+        _provider.Should().Be(provider);
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0, evenIfZero: true);
+        await world.Queue.FlushAsync();
+        var deadLettered = world.Queue.DeadLettered;
+        await world.FailItemsAsync(true);
+
+        player.AddAffect(BUFF, EApplyType.ATTACK_SPEED, 10, 0, 60, 0);
+        await world.Queue.FlushAsync();
+        await world.FailItemsAsync(false);
+
+        world.Queue.DeadLettered.Should().Be(deadLettered + 1);
+        player.Connection.Received().Close();
+        await LogoutAsync(player); // saves nothing after the dead letter
+        (await SavedAffectsAsync()).Keys.Should().Equal(PlayerSkills.AFFECT_SKILL_BOOK_BONUS);
+        var next = await world.LoginAsync();
+        next.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+        next.HasAffect(BUFF).Should().BeFalse();
+        next.Dispose();
+    }
+
+    // The book read during the wait uses up the scroll's affect (513) in the unit that uses up the book: a crash
+    // right after keeps both or neither (the property tests above crash at every point; this one shrunk by hand)
+    [Fact]
+    public Task ScrollThenReadDuringTheWait_ThenCrash_BookAndAffectTogether() =>
+        RunAsync([new Buy(5), new Read(0), new Buy(6), new Scroll(0), new Flush(), new Read(0), new Crash()]);
 
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
@@ -704,6 +852,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             case Read read when items.Where(x => x.ItemId == BOOK).ToArray() is { Length: > 0 } books:
                 await world.UseAsync(session, books[read.Index % books.Length]);
                 break;
+            case Scroll scroll when items.Where(x => x.ItemId == NO_BOOK_DELAY).ToArray() is { Length: > 0 } scrolls:
+                await world.UseAsync(session, scrolls[scroll.Index % scrolls.Length]);
+                break;
             case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
                 item.Sockets[1] = enchant.Value; // never the open socket 2, where a stone goes
                 item.Attributes[6] = new ItemAttribute(7, enchant.Value);
@@ -728,7 +879,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         return session;
     }
 
-    /// <summary>What the player has (as saved: inventory and gold) and what is on the ground</summary>
+    /// <summary>What the player has (as saved: inventory, gold and affects) and what is on the ground</summary>
     // Usables: stones (in the bag, on the ground or in a socket) and bonus items, used up one by one, never sold
     private sealed record State(string Saved, string Ground, long Gold, long Singles, long Stacks, long Usables)
     {
@@ -738,7 +889,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var ground = World.Ground(map);
             var gold = (long)player.GetPoint(EPoint.GOLD);
             return new State(
-                SavedKey(inventory, gold),
+                SavedKey(inventory, gold, player.AffectsToSave().Select(x => x.Type)),
                 GroundKey(ground),
                 gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
                 Count(SINGLE), Count(STACK), Count(STONE) + Count(ADD_BONUS) + Count(CHANGE_BONUS) + Count(BOOK));
@@ -753,9 +904,13 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         public static string GroundKey(IEnumerable<GroundItem> ground) => string.Join(",",
             ground.Select(x => x.Item.ItemId == GOLD_VNUM ? $"g{x.Amount}" : $"{x.Item.ItemId}x{x.Item.Count}{Slots(x.Item)}").Order());
 
-        /// <summary>Gold and items, each with its <see cref="ItemInstance.Id"/> (a row is one instance)</summary>
-        public static string SavedKey(IEnumerable<ItemInstance> items, long gold) =>
-            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}#{x.Id:N}{Slots(x)}").Order());
+        /// <summary>
+        /// Gold, items, each with its <see cref="ItemInstance.Id"/> (a row is one instance), and the affect types (their
+        /// time goes by with the ticks, so it is not compared)
+        /// </summary>
+        public static string SavedKey(IEnumerable<ItemInstance> items, long gold, IEnumerable<uint> affects) =>
+            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}#{x.Id:N}{Slots(x)}").Order()) +
+            " affects " + string.Join(",", affects.Order());
 
         // Sockets and bonuses (F2-01): an item that lost or mixed them up is not the same item
         private static string Slots(ItemInstance item) =>
@@ -770,6 +925,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 Buy { Position: 0 } => new[] { (0L, 0L, 0L, 0L), (-10L, 1L, 0L, 0L) },
                 Buy { Position: 1 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 5L, 0L)],
                 Buy { Position: 5 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 0L, 5L)], // 5 books
+                Buy { Position: 6 } => [(0L, 0L, 0L, 0L), (-10L, 0L, 0L, 0L)], // a scroll: not counted, used up for its affect
                 Buy => [(0L, 0L, 0L, 0L), (-20L, 0L, 0L, 1L)], // a stone or a bonus item
                 Bonus or Read => [(0L, 0L, 0L, 0L), (0L, 0L, 0L, -1L)], // refused, or one used (worked or not)
                 // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
@@ -819,7 +975,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(CHANGE_BONUS, 1, 20); // position 3
             Shop.AddItem(ADD_BONUS, 1, 20); // position 4
             Shop.AddItem(BOOK, 5, 50); // position 5
-            Shop.AddItem(NO_BOOK_DELAY, 1, 10); // position 6: not in the generated operations
+            Shop.AddItem(NO_BOOK_DELAY, 1, 10); // position 6
             Shop.AddItem(NO_DEATH_PENALTY, 1, 10); // position 7: not in the generated operations
         }
 
@@ -904,6 +1060,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             await using var scope = Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
             await db.Items.ExecuteDeleteAsync();
+            await db.PlayerAffects.ExecuteDeleteAsync();
             await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x
                 .SetProperty(p => p.Gold, START_GOLD)
                 .SetProperty(p => p.Experience, 10_000_000u) // a book read costs 20 000
@@ -948,6 +1105,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             connection.Player.Returns(player);
             player.RollInclusive = (min, max) => min + ++_rolls * 37 % (max - min + 1); // stones hold or break, replayable
             await player.LoadAsync();
+            player.RestoreAffects(); // as EnterGame
             player.PositionX = 0;
             player.PositionY = 0;
 
@@ -969,7 +1127,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 .Where(x => x.PlayerId == PID && x.Window == (byte)WindowType.INVENTORY)
                 .SelectInstance().ToListAsync();
             var gold = await db.Players.Where(x => x.Id == PID).Select(x => x.Gold).SingleAsync();
-            return State.SavedKey(items, gold);
+            var affects = await db.PlayerAffects.Where(x => x.PlayerId == PID).Select(x => x.Type).ToListAsync();
+            return State.SavedKey(items, gold, affects);
         }
 
         /// <summary>The database is one of these states (and the ground too, if asked), the newest first</summary>
@@ -984,9 +1143,10 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
         private static readonly Func<System.Data.Common.DbCommand, bool>[] ItemChanges =
             [WriteFailures.Matches("INSERT", "Items"), WriteFailures.Matches("UPDATE", "Items"),
-                WriteFailures.Matches("DELETE", "Items")];
+                WriteFailures.Matches("DELETE", "Items"), WriteFailures.Matches("INSERT", "PlayerAffects"),
+                WriteFailures.Matches("DELETE", "PlayerAffects")];
 
-        /// <summary>The database refuses every change of the items table (it still answers SELECT 1)</summary>
+        /// <summary>The database refuses every change of the items and affects tables (it still answers SELECT 1)</summary>
         public Task FailItemsAsync(bool fail)
         {
             _writeFailures.When(fail ? command => ItemChanges.Any(x => x(command)) : null);
