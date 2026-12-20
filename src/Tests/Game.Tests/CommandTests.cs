@@ -1090,6 +1090,23 @@ public class CommandTests : IAsyncLifetime
         (_player.Skills[ESkill.HORSE_CHARGE]?.Level ?? ESkillLevel.UNLEARNED).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LearnSkillByBook_ReadsOneTimeInTwo_AndAlwaysCostsTheExperience(bool lucky)
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000;
+        ((PlayerEntity)_player).Random = lucky ? FixedRandom.Lowest : FixedRandom.Highest; // 1 in [1, 2] reads
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
+
+        _player.Player.Experience.Should().BeLessThan(30000);
+        var failed = ((MockedGameConnection)_connection).SentMessages.OfType<ChatOutcoming>()
+            .Any(m => m.Message == "Failed to read the skill book.");
+        failed.Should().Be(!lucky);
+    }
+
     [Fact]
     public void LearnSkillByBook_ClassSkillWithoutSkillGroup_IsRefused()
     {

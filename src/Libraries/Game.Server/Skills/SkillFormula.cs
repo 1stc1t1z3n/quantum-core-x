@@ -1,6 +1,8 @@
 using System.Globalization;
 using QuantumCore.Core.Utils;
 
+#pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
+
 namespace QuantumCore.Game.Skills;
 
 /// <summary>
@@ -42,13 +44,15 @@ public static class SkillFormula
     /// Evaluates <paramref name="formula"/>. Empty and "none" evaluate to 0. Returns false for a formula that
     /// does not parse or does not give a finite number.
     /// </summary>
-    public static bool TryEvaluate(ReadOnlySpan<char> formula, in SkillFormulaVariables variables, out double result)
+    /// <param name="random">the dice of number(a,b); <see cref="SecureRandom"/> when null</param>
+    public static bool TryEvaluate(ReadOnlySpan<char> formula, in SkillFormulaVariables variables, out double result,
+        Random? random = null)
     {
         result = 0;
         var trimmed = formula.Trim();
         if (trimmed.IsEmpty || trimmed.Equals("none", StringComparison.OrdinalIgnoreCase)) return true;
 
-        var parser = new Parser(trimmed, variables);
+        var parser = new Parser(trimmed, variables, random ?? SecureRandom.Instance);
         if (!parser.TryParse(out var value) || !double.IsFinite(value)) return false;
 
         result = value;
@@ -79,15 +83,17 @@ public static class SkillFormula
     {
         private readonly ReadOnlySpan<char> _s;
         private readonly SkillFormulaVariables _vars;
+        private readonly Random _random;
         private const int MaxDepth = 64;
         private int _pos;
         private int _depth;
         private bool _failed;
 
-        public Parser(ReadOnlySpan<char> s, SkillFormulaVariables vars)
+        public Parser(ReadOnlySpan<char> s, SkillFormulaVariables vars, Random random)
         {
             _s = s;
             _vars = vars;
+            _random = random;
         }
 
         public bool TryParse(out double value)
@@ -241,11 +247,11 @@ public static class SkillFormula
 
         private double RandomBetween(double a, double b)
         {
-            // GenerateInt32 takes an exclusive upper bound, so max + 1 must still fit in an int
+            // Next takes an exclusive upper bound, so max + 1 must still fit in an int
             if (!(a >= int.MinValue && a < int.MaxValue && b >= int.MinValue && b < int.MaxValue)) return Fail();
             var min = (int)Math.Min(a, b);
             var max = (int)Math.Max(a, b);
-            return CoreRandom.GenerateInt32(min, max + 1);
+            return _random.Next(min, max + 1);
         }
 
         private double Close(double value) => Accept(')') ? value : Fail();

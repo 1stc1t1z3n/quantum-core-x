@@ -11,6 +11,8 @@ using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.World.Entities;
 
+#pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
+
 namespace QuantumCore.Game.PacketHandlers.Game;
 
 internal class ItemUseHandler : IGamePacketHandler<ItemUse>
@@ -160,7 +162,7 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             if (!player.Skills.LearnSkillByBook(skill)) return;
 
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var delay = CoreRandom.GenerateInt32(_skillsOptions.SkillBookDelayMin,
+            var delay = ((player as Entity)?.Random ?? SecureRandom.Instance).Next(_skillsOptions.SkillBookDelayMin,
                 _skillsOptions.SkillBookDelayMax + 1);
 
             player.Skills.SetSkillNextReadTime(skill, (int)currentTime + delay);

@@ -17,6 +17,8 @@ using QuantumCore.Game.Persistence;
 using QuantumCore.Game.World.Entities;
 using static QuantumCore.API.Game.Types.Skills.ESkillLevelUtils;
 
+#pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
+
 namespace QuantumCore.Game.Skills;
 
 public class PlayerSkills : IPlayerSkills
@@ -368,7 +370,7 @@ public class PlayerSkills : IPlayerSkills
                         //todo: implement reset scroll quest flag
                         var effectiveLevel = Min(ESkillLevel.MASTER_M1, GetSkillLevel(proto.Id));
                         var levelsUnder = ESkillLevel.MASTER_M2 - effectiveLevel;
-                        var random = CoreRandom.GenerateInt32(1, levelsUnder + 1);
+                        var random = _player.Random.Next(1, levelsUnder + 1);
                         if (random == 1)
                         {
                             SetLevel(proto.Id, ESkillLevel.MASTER_M1);
@@ -381,7 +383,7 @@ public class PlayerSkills : IPlayerSkills
                     {
                         var effectiveLevel = Min(ESkillLevel.GRAND_MASTER_G1, GetSkillLevel(proto.Id));
                         var levelsUnder = ESkillLevel.GRAND_MASTER_G2 - effectiveLevel;
-                        var random = CoreRandom.GenerateInt32(1, levelsUnder + 1);
+                        var random = _player.Random.Next(1, levelsUnder + 1);
                         if (random == 1)
                         {
                             SetLevel(proto.Id, ESkillLevel.GRAND_MASTER_G1);
@@ -651,7 +653,7 @@ public class PlayerSkills : IPlayerSkills
     /// <summary>Evaluates a skill formula truncated to an integer; logs and returns false if it is invalid.</summary>
     private bool TryEvaluate(string formula, in SkillFormulaVariables vars, out int value)
     {
-        if (SkillFormula.TryEvaluate(formula, vars, out var result))
+        if (SkillFormula.TryEvaluate(formula, vars, out var result, _player.Random))
         {
             value = (int)result;
             return true;
@@ -712,7 +714,7 @@ public class PlayerSkills : IPlayerSkills
 
         var previousLevel = skill.Level;
 
-        var readSuccess = CoreRandom.GenerateInt32(1, 3) == 1;
+        var readSuccess = _player.Random.Next(1, 3) == 1;
 
         if (readSuccess)
         {
