@@ -73,9 +73,36 @@ public class OriginalPacketSizeTests
     private static ushort U16(byte[] b, int o) => BitConverter.ToUInt16(b, o);
     private static short I16(byte[] b, int o) => BitConverter.ToInt16(b, o);
 
+    // TPacketGCSyncPosition (S2-08): the same layout as the CG one, header 0x05 and no sequence byte
+    [Fact]
+    public void SyncPositionOut_Is3Plus12PerElement()
+    {
+        var data = BitConverter.GetBytes(0x11223344u).Concat(BitConverter.GetBytes(-1000)).Concat(BitConverter.GetBytes(2000))
+            .ToArray();
+        var packet = new SyncPositionOut { Data = data };
+        var bytes = Serialize(packet, 3 + 12, header: 0x05, sequence: false);
+
+        U16(bytes, 1).Should().Be(3 + 12, "wSize counts the header");
+        U32(bytes, 3).Should().Be(0x11223344u);
+        I32(bytes, 7).Should().Be(-1000);
+        I32(bytes, 11).Should().Be(2000);
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketGCOwnership (S2-08): header, DWORD dwOwnerVID, DWORD dwVictimVID
+    [Fact]
+    public void SyncOwnership_Is9()
+    {
+        var packet = new SyncOwnership { OwnerVid = 0x01020304, VictimVid = 0x0A0B0C0D };
+        var bytes = Serialize(packet, 9, header: 0x3E, sequence: false);
+
+        U32(bytes, 1).Should().Be(0x01020304u);
+        U32(bytes, 5).Should().Be(0x0A0B0C0Du);
+        ReadsBack(packet, bytes);
+    }
+
     // TPacketCGSyncPosition: header, WORD wSize, then N x {DWORD dwVID, long lX, long lY}
-    // Data is opaque in the fork (the handler ignores it), so only wSize and the total size prove anything;
-    // the element offsets below just show the bytes pass through unchanged.
+    // The handler reads the elements itself (SyncPositionHandler); the offsets below are the ones it reads.
     [Fact]
     public void SyncPosition_Is3Plus12PerElement()
     {

@@ -11,6 +11,8 @@ public static class GuildConstants
     public const int NAME_MAX_LENGTH = 12;
     public const byte MEMBERS_MAX_DEFAULT = 32;
     public const byte DEFAULT_JOIN_RANK = 15;
+    /// <summary>An invite not answered by then is gone, as in the original</summary>
+    public static readonly TimeSpan INVITE_TIMEOUT = TimeSpan.FromSeconds(10);
     public const int MAX_LEVEL = 20;
     public const ushort MEMBERS_MAX = 70;
 }

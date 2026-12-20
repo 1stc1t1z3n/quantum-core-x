@@ -13,6 +13,9 @@ public readonly record struct PacketInfo
     public bool HasStaticSize { get; }
     public bool HasSequence { get; }
     public Type PacketType { get; }
+
+    /// <summary>The header byte (of <see cref="PacketType"/>)</summary>
+    public byte Header { get; init; }
     public Type? PacketHandlerType { get; }
 
     /// <summary>Other handlers of this packet that <see cref="PacketHandlerType"/> replaced (a plugin), in order</summary>

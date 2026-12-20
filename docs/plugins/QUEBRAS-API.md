@@ -38,6 +38,25 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## #177: alinhamento (rank)
+
+- Membros novos no `IPlayerEntity`: `Alignment` (`int`, o valor interno, entre −200000 e 200000) e
+  `AddAlignment(int amount)`. Quem implementa a interface tem de os acrescentar.
+- Propriedade nova `PlayerData.Alignment` (`int`).
+- Extensão nova `PlayerExtensions.ShownAlignment()`, que devolve o valor que o client vê (um décimo do interno).
+
+## #169 (S1-10): expiração do convite de grupo
+
+- O `TryAddPendingInvite` ganhou o `out long invite`, que identifica o convite. O `IPartyManager` ganhou o
+  `ExpireInvite(inviteeId, leaderId, invite)`. É o temporizador desse convite: tira-o quando este tem 10 s e
+  devolve `TimeSpan.Zero`; quando é mais novo, devolve o tempo que lhe falta; quando já não existe (respondido,
+  logout ou substituído por um convite novo), devolve `null`.
+- O construtor do `PartyInviteHandler` ganhou o `EventSystem`.
+- **Muda o comportamento:** as mensagens de grupo passam a PT-PT, com o prefixo `<Grupo>`. Um convite sem resposta
+  avisa o líder aos 10 s ("X recusou o convite para o grupo."), como no original.
+- **Plugins:** quem implementa o `IPartyManager` acrescenta o `ExpireInvite` e o `out` do `TryAddPendingInvite`;
+  quem o chama passa o `out`.
+
 ## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
 
 Os pacotes, o serializer e os tipos que os pacotes levam passaram para um assembly novo, `QuantumCore.Protocol`
@@ -63,6 +82,19 @@ bytes de cada pacote também não.
 - **Fora do `CorePluginAPI`:** o `IPacketLocationProvider` (em `Core`) ganhou o `GetPacketTypes(EDirection)`. Os
   pacotes de cada servidor vêm agora do `ProtocolPackets` e não do scan dos assemblies; o
   `GetPacketAssemblies()` fica só para os handlers.
+
+## #167 (S2-07): convites de guilda com prazo
+
+- `IGuildManager.TrackInvite` passa a devolver `bool`: `false` quando a guild já tem um convite vivo para o
+  jogador (nada muda).
+- `IGuildManager.ClearInvite(inviteeId)` passa a `ClearInvite(inviteeId, guildId)`: há um convite por guild e por
+  jogador, como no original.
+- `IGuildManager.AddMemberAsync` passa a devolver `Task<bool>`: `false` quando a guild está cheia (contado na mesma
+  transação da escrita, com a linha da guild bloqueada) ou já não existe; nada muda nesse caso.
+- **Muda o comportamento:** o `GetPendingInvite` deixa de encontrar um convite com mais de
+  `GuildConstants.INVITE_TIMEOUT` (10 s, constante nova).
+- **Plugins:** quem implementa o `IGuildManager` ajusta os três métodos; quem chama o `ClearInvite` passa a guild;
+  quem chama o `AddMemberAsync` trata o `false` (guild cheia).
 
 ## #137 (F2-04): sash no slot 21
 

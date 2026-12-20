@@ -74,6 +74,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             : IpAddress;
         Listener = new TcpListener(IpAddress, Port);
         _perIp = new ConnectionLimiter(hostingOptions.MaxConnectionsPerIp);
+        _ = hostingOptions.PacketLimits.HeaderLimits(); // S2-35: a bad header key fails the start, not each connection
         _phases = packetManager.Packets
             .Where(x => x.PacketHandlerType is not null)
             .ToFrozenDictionary(x => x.PacketType, GetPhases);

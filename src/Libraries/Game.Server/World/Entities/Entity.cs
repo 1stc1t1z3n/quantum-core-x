@@ -120,7 +120,13 @@ public abstract class Entity : IEntity
     private int _positionY;
     private float _rotation;
     private bool _positionChanged;
-    protected PlayerEntity? LastAttacker { get; private set; }
+    protected internal PlayerEntity? LastAttacker { get; private set; }
+
+    /// <summary>When <see cref="LastAttacker"/> last hit this entity, on its <see cref="PlayerEntity.HitClock"/></summary>
+    internal TimeSpan? LastHitAt { get; private set; }
+
+    /// <summary>S2-08: the knockback of that hit may still be synced (once). Tick only.</summary>
+    internal bool KnockbackPending { get; set; }
 
     /// <summary>The dice of this entity's combat rolls: the DI's one for monsters and players (S1-81).</summary>
     internal Random Random { get; set; } = SecureRandom.Instance;
@@ -246,6 +252,28 @@ public abstract class Entity : IEntity
     {
         State = EEntityState.IDLE;
         MovementDuration = 0;
+    }
+
+    // S2-08, the original's SetSyncOwner: the player whose client syncs this entity's position (knockback), since
+    // when, and the last sync it sent. Tick only.
+    internal uint SyncOwnerVid { get; set; }
+    internal TimeSpan? SyncOwnerAt { get; set; }
+    internal TimeSpan? LastSyncAt { get; set; }
+
+    /// <summary>A hit of <paramref name="attacker"/> that landed (damage dealt), now. Tick only.</summary>
+    internal void RecordHit(PlayerEntity attacker)
+    {
+        LastAttacker = attacker;
+        LastHitAt = attacker.HitClock;
+        KnockbackPending = true;
+    }
+
+    /// <summary>Puts the entity where a client synced it (the original's <c>CHARACTER::Sync</c>). Tick only.</summary>
+    internal virtual void Sync(int x, int y)
+    {
+        Stop();
+        PositionX = x;
+        PositionY = y;
     }
 
     public abstract EBattleType GetBattleType();
@@ -659,7 +687,7 @@ public abstract class Entity : IEntity
             if (attackerPlayer is not null)
             {
                 attackerPlayer.Connection.Send(damageInfo);
-                LastAttacker = attackerPlayer;
+                RecordHit(attackerPlayer);
             }
         }
 
@@ -682,6 +710,11 @@ public abstract class Entity : IEntity
                 var exp = CalculateExperience(attackerPlayer.GetPoint(EPoint.LEVEL));
                 attackerPlayer.AddPoint(EPoint.EXPERIENCE, exp);
                 attackerPlayer.SendPoints();
+                // ponytail: the original rewards the one who dealt the most damage (DistributeExp); here the killer,
+                // who also gets the experience. Track damage per attacker when the exp is split like the original.
+                attackerPlayer.AddAlignment(AlignmentRules.MonsterKill((int)GetPoint(EPoint.LEVEL),
+                    (int)attackerPlayer.GetPoint(EPoint.LEVEL), attackerPlayer.Alignment,
+                    attackerPlayer.HasUniqueItemEquipped(AlignmentRules.FasterByKillItem)));
             }
         }
 

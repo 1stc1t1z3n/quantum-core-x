@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Packets;
+using QuantumCore.Game;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Tests;
 
@@ -25,6 +26,9 @@ public class PlayerMoveAllocationTests
         var handler = new CharacterMoveHandler(NullLogger<CharacterMoveHandler>.Instance);
         var mover = world.Connections[0];
         var move = new CharacterMove { MovementType = CharacterMovementType.MOVE, PositionY = 50000 };
+        // the 18 minutes played raise the alignment, and each new tenth is a CharacterUpdate to the players in view;
+        // at the limit it stays put and only the moves are counted
+        foreach (var player in world.Players) player.Player.Alignment = AlignmentRules.Max;
 
         // not async: in Debug every async call allocates its state machine, which would count here
         void Move(int i)
