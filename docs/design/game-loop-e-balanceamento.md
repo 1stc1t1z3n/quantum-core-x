@@ -16,10 +16,10 @@ python -I tools/analysis/balance_original.py --ulthar <recursos>/ulthar-sf-v2/ex
 ## Resumo
 
 1. **A curva de XP original é uma parede depois do 80.** Do 1 ao 99 são 19,6 mil milhões de XP, e
-   65 % disso está entre o 90 e o 99. Com as taxas a ×1, o modelo dá cerca de **4 650 h de jogo
-   dedicado até ao 99** (cerca de 8 600 h a jogar de forma casual). A partir do 99, cada nível custa
-   cerca de 2,2 a 2,5 mil milhões e não há mobs acima do nível 100: o 120 do Ulthar é inalcançável
-   (mais de 100 000 h).
+   65 % disso está entre o 90 e o 99. Com as taxas a ×1, o modelo dá cerca de **2 650 h de jogo
+   dedicado até ao 99** (cerca de 4 500 h a jogar de forma casual). Há ainda um buraco de conteúdo
+   entre o 70 e o 78. A partir do 99, cada nível custa cerca de 2,2 a 2,5 mil milhões e não há mobs
+   acima do nível 100: o 120 do Ulthar é inalcançável (mais de 100 000 h).
 2. **O nosso servidor ainda não tem economia.** Os monstros não dão ouro (`MinGold`/`MaxGold` estão
    no modelo mas não são usados). A venda a NPC paga 5,15 vezes mais do que no original e ignora a
    quantidade da pilha. `GetMobItemRate` devolve `100_000_000`, que transborda o `int` no cálculo
@@ -34,11 +34,15 @@ python -I tools/analysis/balance_original.py --ulthar <recursos>/ulthar-sf-v2/ex
    mágicas e de arco ignoram a defesa, a penetração soma a defesa da vítima ao dano, o crítico
    não tem teto nos golpes normais, e os bónus contra classes e a sash multiplicam tudo. No nosso
    combate há três divergências do original (ver a secção 4.3).
-5. **Recomendação de base:** nível máximo 99 no lançamento; XP ×3 até ao 89 e ×4 do 90 ao 98
-   (cerca de 1 300 h de jogo dedicado até ao 99); ouro e drops a ×1 até haver telemetria. Métricas
-   de entrada e saída de yang e de itens por fonte desde o primeiro dia do beta.
+5. **Decisões aceites pelo dono (2026-12-20):** "Sim, aceito nível 99 e teto de 20% na sash".
+   - **Nível máximo no lançamento: 99.**
+   - **Sash: teto de absorção de 20 % no lançamento**, aplicado no servidor (regra 3, F2-04).
 
-Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-10).
+   **Recomendação ainda por decidir:** XP ×2,5 do 1 ao 69 e ×2 do 70 ao 98 (~163 h até ao 75,
+   ~1 300 h de jogo dedicado até ao 99); ouro e drops a ×1 até haver telemetria. Métricas de entrada
+   e saída de yang e de itens por fonte desde o primeiro dia do beta.
+
+Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-11).
 
 ---
 
@@ -48,7 +52,7 @@ Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-10).
 
 | Escala | O que o jogador faz | O que ganha | O que o faz voltar |
 |---|---|---|---|
-| **Sessão de 1 h** | Caça num mapa da sua faixa (grupos de 4 a 6 mobs com skills de área), parte metins, vende o lixo ao NPC, compra poções, sobe skills com livros | XP (1 a 7 milhões por hora entre o 30 e o 90 no modelo dedicado), 10 000 a 250 000 yang por hora, pedras espirituais, materiais | O próximo nível, a próxima pedra +4, um drop raro, o grupo da guilda |
+| **Sessão de 1 h** | Caça num mapa da sua faixa (grupos de 4 a 6 mobs com skills de área), parte metins, vende o lixo ao NPC, compra poções, sobe skills com livros | XP (1 a 10 milhões por hora entre o 30 e o 90 no modelo dedicado), 10 000 a 250 000 yang por hora, pedras espirituais, materiais | O próximo nível, a próxima pedra +4, um drop raro, o grupo da guilda |
 | **Dia** | 2 a 4 sessões: caça, uma dungeon (Torre dos Demónios, grutas), biólogo, refinar uma peça, lojas privadas, um duelo ou guerra de guilda | Equipamento +7/+9, bónus trocados (encantar), um grau de skill (M → G), yang das vendas | Temporizadores (biólogo, dungeons), eventos (OX, hora feliz), a guilda |
 | **Semanas** | Do 75 ao 90: grutas do Exílio; 90+: Cabo do Dragão e baía; sash, pedras do Dragão, guerra de reinos | Sash de grau 4, pedras do Dragão, títulos, ranking | O 99, o PvP (guerras de guilda, arena), a economia das lojas offline |
 
@@ -146,33 +150,45 @@ Dois perfis:
 
 | | Casual (teto de 10 mortes/min, AoE ×2) | Dedicado (teto de 30 mortes/min, AoE ×5) |
 |---|---:|---:|
-| Até ao 30 | 39 h | 22 h |
-| Até ao 50 | 206 h | 135 h |
-| Até ao 75 | 795 h | 526 h |
-| Até ao 90 | 2 475 h | 1 508 h |
-| **Até ao 99** | **8 577 h** | **4 650 h** |
-| Até ao 105 | 18 078 h | 9 324 h |
-| Até ao 120 | > 300 000 h | > 180 000 h |
+| Até ao 30 | 31 h | 18 h |
+| Até ao 50 | 140 h | 89 h |
+| Até ao 75 | 586 h | 374 h |
+| Até ao 90 | 1 924 h | 1 162 h |
+| **Até ao 99** | **4 490 h** | **2 646 h** |
+| Até ao 105 | 10 225 h | 5 953 h |
+| Até ao 120 | > 240 000 h | > 139 000 h |
 
-**Mapas que o modelo escolhe:** a1/c1 até ao ~15; deserto (Yongbi) do 20 ao 29; Monte Sohan no 30;
-Doyyumhwan do 40 ao 50; caverna das aranhas 2 do 60 ao 74; grutas do Exílio 1 e 2 do 75 ao 89;
-baía de Areia Negra e Cabo do Dragão a partir do 90. Há um buraco de conteúdo entre o 80 e o 90: o
-modelo fica nas grutas 2 (mobs de nível ~84) porque o mapa seguinte tem mobs de nível ~97. Do 99
-para cima, todos os mobs estão abaixo do jogador e a percentagem cai a cada nível (92 % no 105, 50 % no
-110, 1 % do 115 em diante).
+Primeira versão deste estudo: 4 650 h e 8 577 h até ao 99. O script lia os tipos de regen trocados
+(`g` e `r`); a revisão do PR #73 corrigiu isso. No original, `m` é um mob, `g`/`ga` um grupo de
+`group.txt` (todos os membros) e `r` um grupo de grupos de `group_group.txt` (um grupo sorteado pelo
+peso). As linhas comentadas não contam. Nos níveis 1 e 2 nenhum mapa passa o filtro de nível; aí o
+modelo usa o mapa com a média de nível mais baixa.
+
+**Mapas que o modelo escolhe:** b1/a1 (mobs de nível ~12) até ao ~25; a3 no 30; vale de Seungryong no
+40; caverna das aranhas 1 no 50; caverna das aranhas 2 (mobs de nível ~64) do 60 ao 77; grutas do
+Exílio 1 (~85) do 78 ao 84 e grutas 2 (~90) do 85 ao 104; floresta da névoa e Monte Trovão a partir
+do 105. **Há um buraco de conteúdo entre o 70 e o 78:** as aranhas 2 ficam abaixo do jogador e as
+grutas 1 estão ainda 8 ou mais níveis acima. A faixa 71–80 leva 456 h, contra 110 h na 61–70. É o
+sítio certo para uma dungeon ou um mapa novo de nível ~75 (a passar ao `quest-designer` e ao
+`game-designer`). Do 99 para cima, os mobs ficam abaixo do jogador e a percentagem cai a cada
+nível (92 % no 105, 50 % no 110, 1 % do 115 em diante).
 
 ### 2.3 Comparação com o "old-school" que queremos
 
 O ROADMAP pede progressão clássica, mas o público alvo (lusófonos, comunidade pequena, a competir
-com servidores privados que se vendem pela qualidade de vida) não vai dar 4 650 h ao 99. Proponho
+com servidores privados que se vendem pela qualidade de vida) não vai dar 2 650 h ao 99. Proponho
 estas metas para o jogador dedicado (~4 h por dia):
 
 | Marco | Meta | Original ×1 (modelo) | Com a proposta (secção 5.1) |
 |---|---:|---:|---:|
-| 30 (fim do tutorial e das primeiras quests) | 5–10 h | 22 h | ~7 h |
-| 75 (PvP médio, grutas) | 150–200 h (~6 semanas) | 526 h | ~175 h |
-| 90 (fim da maior parte do conteúdo) | 450–550 h (~4 meses) | 1 508 h | ~503 h |
-| 99 (topo) | 1 200–1 500 h (~10 meses) | 4 650 h | ~1 290 h |
+| 30 (fim do tutorial e das primeiras quests) | 5–10 h | 18 h | ~7 h |
+| 75 (PvP médio, grutas) | 150–200 h (~6 semanas) | 374 h | ~163 h |
+| 90 (fim da maior parte do conteúdo) | 450–550 h (~4 meses) | 1 162 h | ~557 h |
+| 99 (topo, **nível máximo decidido**) | 1 200–1 300 h (~10 meses) | 2 646 h | ~1 299 h |
+
+No perfil casual, a proposta dá ~254 h até ao 75 e ~2 206 h até ao 99. Alternativas que o script
+também calcula (`--exp-rates`): ×2 em tudo dá 187 h e 1 323 h; ×2,5 até ao 79 e ×2 a seguir dá
+150 h e 1 256 h.
 
 Continua old-school: o 99 é raro e o 90–99 é a fase mais longa, mas cabe num ano de jogo.
 
@@ -193,18 +209,20 @@ quantidade inteira cada (×10), e raros ×5/×10 (1/10 000 e 1/50 000). Os chefe
 
 | Faixa | Yang/h (dedicado) | Yang/h (casual) |
 |---|---:|---:|
-| 1–10 | 8 000 | 5 300 |
-| 11–20 | 11 500 | 6 700 |
-| 21–30 | 47 000 | 33 000 |
-| 31–40 | 60 000 | 41 000 |
-| 41–50 | 44 000 | 29 000 |
-| 51–60 | 108 000 | 66 000 |
-| 61–70 | 137 000 | 91 000 |
-| 71–80 | 158 000 | 92 000 |
-| 81–90 | 192 000 | 113 000 |
-| 91–99 | 102 000 | 57 000 |
+| 1–10 | 25 000 | 15 000 |
+| 11–20 | 20 000 | 11 000 |
+| 21–30 | 48 000 | 29 000 |
+| 31–40 | 72 000 | 48 000 |
+| 41–50 | 93 000 | 58 000 |
+| 51–60 | 141 000 | 83 000 |
+| 61–70 | 160 000 | 102 000 |
+| 71–80 | 135 000 | 84 000 |
+| 81–90 | 215 000 | 123 000 |
+| 91–99 | 180 000 | 104 000 |
 
-Somado até ao 99, o jogador dedicado cria cerca de **560 milhões de yang** só com a caça (~240 M até ao 90). O limite
+Somado até ao 99, um jogador cria cerca de **450 milhões de yang** só com a caça (~190 M até ao 90),
+nos dois perfis: o perfil muda as horas, mas não o ouro por morte. Com as taxas de XP propostas, o
+jogador passa menos horas em cada nível e cria ~220 M até ao 99. O limite
 do yang no client é `u32` (4,29 mil milhões): é por isso que o Ulthar tem o won (1 won = 100 M de
 yang, F2-12).
 
@@ -218,13 +236,13 @@ preço, nos itens contados à unidade), **÷ 5**, menos **3 % de taxa**. Uma arm
 |---|---|---|
 | Poções | Lojas de NPC (o preço está na tabela `shop` da BD, não extraída). No proto, a vermelha pequena/média/grande custa 32/96/160 e a azul 96/288/480 | 200 a 400 poções por hora a partir do 60: 30 000 a 60 000 yang/h, cerca de 1/3 do ouro da caça |
 | Refinação +0 → +9 | Custos na `refine_proto` (BD, não extraída). Pergaminho da bênção a 5 000 no proto, pérolas a 12 000–24 000 | O maior sumidouro do meio do jogo; a medir quando tivermos os dados (BAL-08) |
-| Sash | Combinação a 100 000 / 200 000 / 300 000 / 500 000 por tentativa, cobrada mesmo quando falha | **Primeira sash de grau 4: ~16 sashes de grau 1 e ~2,4 M de yang. Sash de 25 %: ~230 sashes de grau 1 e ~40 M de yang** (modelo de valor esperado com as taxas da spec) |
+| Sash | Combinação a 100 000 / 200 000 / 300 000 / 500 000 por tentativa, cobrada mesmo quando falha | **Primeira sash de grau 4: ~16 sashes de grau 1 e ~2,4 M de yang. Sash de 20 % (teto decidido): ~139 sashes de grau 1 e ~24 M de yang; a de 25 % custaria ~230 e ~40 M** (modelo de valor esperado com as taxas da spec) |
 | Livros de skill | Livro genérico a 1 000 no proto; o custo real é o tempo (atraso de 18 a 30 h entre leituras) | Pequeno em yang |
 | Lojas privadas / offline | Custo da loja (`shop_cost`) e taxa do won (3 %) | Pequeno; útil como taxa de transação |
 | Reparação | Não existe no Metin2 (sem durabilidade) | — |
 | Guilda | Investimento de XP e de yang da guilda | Médio, só no fim do jogo |
 
-**Risco de inflação no original:** no meio do jogo a caça dá 100 000 a 190 000 yang por hora e as
+**Risco de inflação no original:** no meio do jogo a caça dá 140 000 a 215 000 yang por hora e as
 poções levam ~1/3. Sem refinação cara nem sash, sobra mais de 100 000 yang por hora e por jogador
 ativo. Com 200 jogadores ativos 3 h por dia, são ~60 M de yang novos por dia na economia. Nos
 servidores privados, os sumidouros que seguram isto são a refinação (+7 → +9) e a sash. Se esses
@@ -253,12 +271,16 @@ A tabela de drops tem de ser desenhada por nós (BAL-09). Metas na secção 5.2.
 
 ### 3.4 O que o nosso servidor já implementa e o que falta
 
+A revisão do PR #73 confirmou os sete bugs desta secção e da 4.3 (taxa de itens e transbordo,
+`Delta` vazio, `ATTACK_BONUS`, taxa de acerto, crítico dos golpes, venda a NPC e ouro dos mobs). A
+correção vai num PR à parte; os itens BAL-01 a BAL-06 ficam com o resto (configuração e decisões).
+
 | Peça | Estado no `main` |
 |---|---|
 | Ouro dos monstros | **Não existe.** `MonsterData.MinGold`/`MaxGold` são carregados e nunca usados |
 | Venda a NPC | `Shop.SellAsync` paga `proto.SellPrice` (a coluna do preço da loja) uma vez por pilha: **5,15 vezes o original** nos itens únicos (arma +0 do 61–90: 576 000 contra 112 000) e **quantidade ignorada** nas pilhas (200 poções valem uma) |
 | Compra a NPC | `BuyPrice × count` ou o preço da loja: certo |
-| Fórmula de drops | Igual ao original na estrutura (`DropProvider`), mas `PlayerEntity.GetMobItemRate()` devolve **100 000 000** sem premium (e 100 com premium, ao contrário). `delta × 100 000 000` transborda o `int`: com delta 100 dá ~14 M (passa sempre); com delta 85 dá um número negativo (nunca passa). As tabelas `Game:Drops:Delta` vêm vazias por omissão, e `MinMax(0, x, -1)` indexa -1 (a confirmar com um teste no BAL-01) |
+| Fórmula de drops | Igual ao original na estrutura (`DropProvider`), mas `PlayerEntity.GetMobItemRate()` devolve **100 000 000** sem premium (e 100 com premium, ao contrário). `delta × 100 000 000` transborda o `int`: com delta 100 dá ~14 M (passa sempre); com delta 85 dá um número negativo (nunca passa). As tabelas `Game:Drops:Delta` vêm vazias por omissão e nenhuma configuração do repo as define: `MinMax(0, x, -1)` dá −1 e cada morte de mob lança `ArgumentOutOfRangeException` em `CalculateDrops` |
 | Pedras dos metins | Implementado como o original; `MetinStones`/`SpiritStones` vazios por omissão |
 | Taxas do servidor (XP, ouro, itens) | Não existem (`// todo: implement server rates`) |
 | Tabela de XP | `exp.csv` fora do repo; o nível máximo é o número de linhas |
@@ -409,8 +431,10 @@ Metas mensuráveis (no simulador do script e, depois, nos testes de fidelidade):
 Para lá chegar, quando os sistemas forem implementados:
 - **Elementos (F2-03):** manter fora do PvP (como no original e como a spec propõe). Os elementos
   são progressão de PvE, e o PvP fica legível.
-- **Sash (F2-04):** teto de absorção de 20 % no lançamento (sem as melhorias do grau 4 de 20 % a
-  25 %). Uma sash de 25 % só se a telemetria mostrar que o fim do jogo precisa de mais um degrau.
+- **Sash (F2-04), decisão aceite pelo dono a 2026-12-20:** teto de absorção de 20 % no lançamento
+  (sem as melhorias do grau 4 de 20 % a 25 %). O servidor aplica o teto na criação, na combinação e
+  ao ler o socket da absorção (regra 3: um item com mais de 20 % vindo da BD ou de um bug fica a
+  20 %). Uma sash de 25 % só se a telemetria mostrar que o fim do jogo precisa de mais um degrau.
   Os bónus absorvidos contam em PvP, mas o bónus contra classe absorvido é limitado ao mesmo teto
   dos itens (abaixo).
 - **Bónus contra classe e contra humano:** teto somado de 30 % no ataque e de 30 % de resistência a
@@ -430,9 +454,10 @@ Para lá chegar, quando os sistemas forem implementados:
 
 | Taxa | Original | Proposta | Razão |
 |---|---|---|---|
-| XP, níveis 1–89 | ×1 | **×3** | 75 em ~175 h e 90 em ~500 h (metas da secção 2.3) |
-| XP, níveis 90–98 | ×1 | **×4** | A faixa 90–99 tem 65 % do XP; ×4 põe o 99 em ~1 290 h |
-| Nível máximo | 120 (Ulthar) | **99** no lançamento, 105 com conteúdo novo | Não há mobs acima do 100; o 99–120 custa 50 mil milhões de XP e não tem onde ser ganho |
+| XP, níveis 1–69 | ×1 | **×2,5** (recomendação, por decidir) | 75 em ~163 h (meta 150–200 h); compensa o buraco de conteúdo do 70–78 |
+| XP, níveis 70–98 | ×1 | **×2** (recomendação, por decidir) | Põe o 99 em ~1 299 h de jogo dedicado (meta: menos de 1 300 h) |
+| Nível máximo | 120 (Ulthar) | **99 no lançamento: decisão aceite pelo dono a 2026-12-20** ("Sim, aceito nível 99 e teto de 20% na sash"); 105 só com conteúdo novo | Não há mobs acima do 100; o 99–120 custa 50 mil milhões de XP e não tem onde ser ganho |
+| Absorção da sash | até 25 % | **20 %: decisão aceite pelo dono a 2026-12-20**, aplicada no servidor | Corta o maior salto de poder do PvP (secção 4.4) e baixa o custo de ~40 M para ~24 M de yang |
 | Teto de XP por morte | 1/10 do nível | **1/10 do nível** | Corta o "power leveling" em mobs muito acima, sem efeito na caça normal |
 | Ouro dos mobs (probabilidade e quantidade) | ×1 | **×1** | Escassez old-school; só sobe com telemetria (inflação semanal < 3 %) |
 | Venda a NPC | preço ÷ 5 − 3 % | **igual ao original** | É hoje a única fonte no nosso servidor, e a 5× infla antes de existirem sumidouros |
@@ -442,7 +467,7 @@ Para lá chegar, quando os sistemas forem implementados:
 
 ### 5.2 Metas de drop por hora (para a tabela nova, BAL-09)
 
-Calculadas para o perfil dedicado (~900 mortes por hora até ao 60, ~700 do 60 ao 90). A
+Calculadas para o perfil dedicado (~700 a 1 000 mortes por hora até ao 60, ~600 do 60 ao 90). A
 probabilidade por morte é a meta por hora a dividir pelas mortes por hora. Na nossa fórmula, com
 delta 100, uma entrada de x % no ficheiro dá x/400 por morte.
 
@@ -457,11 +482,13 @@ delta 100, uma entrada de x % no ficheiro dá x/400 por morte.
 
 Ao implementar cada sistema:
 - **Refinação (Fase 2 item 2):** o custo em yang de +0 → +9 de uma arma do 75 deve somar ~8–12 h de
-  ouro da caça da faixa (1,3 a 1,9 M a 158 000/h), mais os pergaminhos e os materiais acima. O
+  ouro da caça da faixa (1,1 a 1,6 M a 135 000/h), mais os pergaminhos e os materiais acima. O
   +7 → +9 com falha que destrói é o sumidouro principal do meio do jogo.
-- **Sash (F2-04):** manter os preços do original (a primeira sash de grau 4, de 12 % a 19 %, custa
-  ~16 sashes de grau 1 e ~2,4 M de yang, cerca de 12 h de ouro da faixa 81–90). A fonte das sashes de grau 1 (quest, drop de chefe ou
-  NPC) tem de existir antes: sem ela o sistema não arranca.
+- **Sash (F2-04):** manter os preços do original. A primeira sash de grau 4, de 12 % a 19 %, custa
+  ~16 sashes de grau 1 e ~2,4 M de yang, cerca de 11 h de ouro da faixa 81–90. **Com o teto de 20 %
+  decidido**, a sash no máximo custa ~139 sashes de grau 1 e ~24 M de yang (a de 25 % custaria ~230
+  e ~40 M). A fonte das sashes de grau 1 (quest, drop de chefe ou NPC) tem de existir antes: sem ela
+  o sistema não arranca.
 - **Lojas privadas e offline (F2-10):** taxa de 3 % sobre as vendas, a destruir (não vai para
   ninguém). É o único sumidouro que cresce com a economia.
 - **Trocas (Fase 2 item 1):** sem taxa, mas com registo (auditoria).
@@ -469,7 +496,8 @@ Ao implementar cada sistema:
 
 ### 5.3 Combate: o que alinhar no código já
 
-1. Crítico e penetração dos golpes normais com a percentagem crua, como o original. Depois, se o
+1. Crítico dos golpes normais com a percentagem crua, como o original (a penetração dos golpes já é
+   crua no nosso código, `Entity.cs`; falta-lhe só a passiva de resistência à penetração). Depois, se o
    `game-designer` aceitar, o teto suave da secção 4.4 com um interruptor
    (`Game:Combat:SoftCapNormalHits`).
 2. `ATTACK_BONUS` e `MAGIC_ATTACK_BONUS` em percentagem real (multiplicar e depois dividir).
@@ -511,11 +539,23 @@ Ids provisórios (BAL-xx). O `producer` atribui os definitivos e a sprint.
 | BAL-03 | Venda a NPC como o original: preço da loja × quantidade (ou quantidade ÷ preço nos itens contados à unidade), ÷ 5, − 3 % | gameplay-engineer | S | Testes: vender uma arma de preço 1 000 dá 194; vender uma pilha de 200 paga as 200; o caminho do S1-42 (falha da BD) continua verde |
 | BAL-04 | XP como o original: tabela normal vs chefe, teto de 1/10 do nível, pontos de estado só até ao 90, penalização de XP ao morrer, 0 em PvP consentido | gameplay-engineer | S | Testes por tabela: −10 níveis dá 50 % num mob normal e 30 % num chefe; uma morte nunca dá mais de 1/10 do nível; no nível 91 não há pontos novos; morrer em `/pvp` não tira XP |
 | BAL-05 | Repartição do XP por dano e pela party (bónus de party por número de membros e distribuição por nível), com o spec do `game-designer` | gameplay-engineer (com game-designer) | M | Spec no PR; testes: dois atacantes a 50/50 de dano levam metade cada; party de 3 do mesmo nível recebe o bónus do spec; quem não está perto (fora do campo de visão) não recebe; cenário E2E com 2 bots em party |
-| BAL-06 | Combate alinhado com o original: crítico e penetração crus nos golpes normais, `ATTACK_BONUS` em percentagem real, taxa de acerto com o nível do atacante (decisão escrita); teto suave dos golpes e defesa mágica atrás de opções (`Game:Combat`), desligadas por omissão. Junto do S1-39 | gameplay-engineer (com game-designer) | M | Testes por tabela com valores calculados pela fórmula do original: 30 % de crítico dá 30 % nos golpes normais; +30 % de ataque sobe o dano 30 %; com as opções ligadas, o teto e a redução mágica dão os valores da secção 4.4 |
+| BAL-06 | Combate alinhado com o original: crítico cru nos golpes normais (a penetração já é crua; junta-se a passiva de resistência à penetração), `ATTACK_BONUS` em percentagem real, taxa de acerto com o nível do atacante (decisão escrita); teto suave dos golpes e defesa mágica atrás de opções (`Game:Combat`), desligadas por omissão. Junto do S1-39 | gameplay-engineer (com game-designer) | M | Testes por tabela com valores calculados pela fórmula do original: 30 % de crítico dá 30 % nos golpes normais; +30 % de ataque sobe o dano 30 %; com as opções ligadas, o teto e a redução mágica dão os valores da secção 4.4 |
 | BAL-07 | Telemetria da economia (tabela da secção 5.4) no `GameServer.Meter`, sem alocações no tick, e alertas de inflação e de concentração | devops-sre (com gameplay-engineer) | M | As métricas aparecem no Prometheus/Aspire; um benchmark do tick com as métricas não regride mais de 5 %; teste: comprar, vender e apanhar ouro mexe nos contadores certos; os alertas estão documentados |
 | BAL-08 | Extrair os dados em falta do Ulthar v2 para a pasta de recursos (fora do repo): tabelas `shop`, `shop_item`, `refine_proto` e `skill_proto` do dump MySQL (parte 002) e os ficheiros de drop do servidor da VM, se lá estiverem cheios | persistence-engineer | S | Ficheiros em `quantum-core-x-recursos/ulthar-sf-v2/extracted/db/` com nota no `README` dos recursos; nada no repo; o script de análise passa a ler a `refine_proto` e a `shop` e o estudo é atualizado com os custos de refinação e das poções |
 | BAL-09 | Tabela de drops própria (escrita por nós, não copiada): livros, pedra da alma, pergaminhos, materiais por mapa e pedras dos metins do 75 ao 105, com as metas da secção 5.2, nos formatos que o `DropProvider` lê. Depende do BAL-01 | balance-designer (com gameplay-engineer) | M | Os ficheiros carregam sem avisos; uma simulação de 100 000 mortes por faixa (script ou teste) fica a ±10 % das metas por hora; nenhuma linha copiada do original |
-| BAL-10 | `exp.csv` do servidor para o lançamento: 99 níveis com a curva do original (os números são uma curva de jogo, mas ficam gerados por fórmula nossa que a aproxima a ±2 % por faixa) e as taxas da secção 5.1 por configuração. Decisão do nível máximo registada no ROADMAP | balance-designer (com game-designer) | S | `exp.csv` com 99 linhas gerado por script em `tools/analysis/`; o total por faixa fica a ±2 % da tabela da secção 2.1; com as taxas, o modelo dá 75/90/99 dentro das metas da secção 2.3 |
+| BAL-10 | `exp.csv` do servidor para o lançamento: 99 níveis com a curva do original (os números são uma curva de jogo, mas ficam gerados por fórmula nossa que a aproxima a ±2 % por faixa) e as taxas da secção 5.1 por configuração. Nível máximo 99 decidido pelo dono a 2026-12-20 (registar no ROADMAP); as taxas de XP ficam por decidir | balance-designer (com game-designer) | S | `exp.csv` com 99 linhas gerado por script em `tools/analysis/`; o total por faixa fica a ±2 % da tabela da secção 2.1; com as taxas, o modelo dá 75/90/99 dentro das metas da secção 2.3 |
+
+| BAL-11 | Teto da sash no F2-04: absorção máxima de 20 % (decisão do dono, 2026-12-20) aplicada **no servidor** (regra 3): na criação do grau 4, na combinação (sem melhorias acima de 20 %) e ao carregar o item (um socket com mais de 20 % passa a 20 %, com aviso no log). O valor fica em configuração (`Game:Sash:MaxAbsorption`, 20 por omissão). Entra no critério do F2-04 | gameplay-engineer (com game-designer) | S | Testes: o grau 4 criado nunca passa de 20 %; combinar uma sash de 20 % é recusado sem cobrar yang; um item com 25 % na BD carrega a 20 %; o client recebe o valor com teto; cenário E2E da sash com a combinação a parar nos 20 % |
+
+**Notas para o `game-designer`** (decisões de 2026-12-20, palavras do dono: "Sim, aceito nível 99
+e teto de 20% na sash"):
+- Nível máximo 99 no lançamento: o conteúdo e as quests até ao 99 bastam; o buraco do 70–78 (secção
+  2.2) pede um mapa ou uma dungeon de nível ~75.
+- Sash: a spec do F2-04 (`sistemas-do-client.md`, §2) tem de passar a dizer que a absorção máxima é
+  20 % e que o servidor aplica o teto (não o client), como no BAL-11. A tabela da combinação no grau 4
+  passa a "aleatório entre atual + 1 e mín(atual + 5, 20)".
+- As taxas de XP (×2,5 até ao 69 e ×2 a seguir) continuam a ser uma recomendação: o dono decide
+  depois de ver os números refeitos.
 
 ### Dependências e ordem
 
@@ -524,7 +564,7 @@ BAL-01 ─┬─ BAL-02 ─┐
         ├─ BAL-03 ─┼─ BAL-07 (medir) ─ beta
         └─ BAL-09 ─┘
 BAL-04 ─ BAL-05
-BAL-06 (com S1-39) ─ F2-03 elementos ─ F2-04 sash
+BAL-06 (com S1-39) ─ F2-03 elementos ─ F2-04 sash (com BAL-11)
 BAL-08 ─ atualização deste estudo (refinação, lojas)
 BAL-10 (antes do beta fechado)
 ```

@@ -124,8 +124,8 @@ class Original:
         mean = (mob["gmin"] + mob["gmax"]) / 2
         return min(1.0, p) * mean * (0.99 + 0.01 * 10)
 
-    def exp_per_kill(self, me, mob):
-        e = mob["exp"] * delta_pct(self.delta, me, mob["level"]) / 100
+    def exp_per_kill(self, me, mob, rate=1.0):
+        e = mob["exp"] * delta_pct(self.delta, me, mob["level"]) / 100 * rate   # server rate before the cap
         return min(e, self.next_exp(me) / 10)                    # per-kill cap (next/10)
 
 
@@ -142,19 +142,37 @@ FIELD_MAPS = ["metin2_map_a1", "metin2_map_a3", "metin2_map_b1", "metin2_map_b3"
 
 
 def groups(path):
-    """Group vnum -> list of member mob vnums (leader included)."""
+    """Group vnum -> [(member vnum, weight)]. group.txt rows are "n name vnum" (weight 1);
+    group_group.txt rows are "n group_vnum probability"."""
     out, cur = {}, None
     for line in read(path).splitlines():
         p = line.split()
-        if not p:
+        if not p or p[0].startswith("//"):
             continue
         if p[0] == "Group":
             cur = []
         elif p[0] == "Vnum" and cur is not None:
             out[num(p[1])] = cur
-        elif cur is not None and p[0] != "{" and p[0] != "}" and p[-1].isdigit() and p[0] != "Vnum":
-            cur.append(num(p[-1]) if p[0] == "Leader" or len(p) == 3 and not p[1].isdigit() else num(p[1]))
+        elif cur is not None and p[0] not in ("{", "}") and p[-1].isdigit():
+            if p[0] == "Leader" or not p[1].isdigit():
+                cur.append((num(p[-1]), 1.0))             # group member: "Leader name vnum" / "n name vnum"
+            else:
+                cur.append((num(p[1]), float(num(p[2], 1)) if len(p) > 2 else 1.0))
     return out
+
+
+def resolve(kind, v, g, gg):
+    """Mobs of one regen line, as [(mob vnum, expected count)], like regen.cpp: m = one mob,
+    g/ga = a group from group.txt (all members), r = a group_group (one group drawn by weight)."""
+    if kind.startswith("m"):
+        return [(v, 1.0)]
+    if kind.startswith("g"):
+        return [(m, 1.0) for m, _ in g.get(v, [])]
+    if kind.startswith("r"):
+        subs = gg.get(v, [])
+        total = sum(w for _, w in subs) or 1.0
+        return [(m, w / total) for sub, w in subs for m, _ in g.get(sub, [])]
+    return []                                              # e (exception), s (anywhere): not modelled
 
 
 def map_spawns(orig, name):
@@ -167,14 +185,12 @@ def map_spawns(orig, name):
             continue
         for line in read(path).splitlines():
             p = line.split("\t")
-            if len(p) < 11 or not p[-1].strip().isdigit():
+            kind = p[0].strip()
+            if len(p) < 11 or kind.startswith("//") or not p[-1].strip().isdigit():
                 continue
-            kind, v = p[0].strip(), num(p[-1])
-            members = [v] if kind.startswith("m") else g.get(v, []) if kind == "r" else \
-                [m for sub in gg.get(v, []) for m in g.get(sub, [sub])]
-            for m in members:
+            for m, w in resolve(kind, num(p[-1]), g, gg):
                 if m in orig.mobs:
-                    counts[m] = counts.get(m, 0) + 1.0 / max(1, len(gg.get(v, [1])) if kind.startswith("g") else 1)
+                    counts[m] = counts.get(m, 0) + w
     return counts
 
 
@@ -225,11 +241,16 @@ def warrior_pve_hit(orig, level, mob):
     return max(3.0, a - d)
 
 
-def leveling(orig, max_level, kpm, hits_per_s, aoe, skill_mult):
+def exp_rate(rates, lv):
+    """rates = [(from_level, multiplier)] sorted; the last one at or below lv applies."""
+    return [m for start, m in rates if start <= lv][-1] if rates else 1.0
+
+
+def leveling(orig, max_level, kpm, hits_per_s, aoe, skill_mult, rates=()):
     maps = {n: map_spawns(orig, n) for n in FIELD_MAPS}
     rows = []
     for lv in range(1, max_level):
-        best = None
+        best = fallback = None
         for name, cnt in maps.items():
             total = sum(c for m, c in cnt.items() if orig.mobs[m]["type"] == "MONSTER" and orig.mobs[m]["rank"] < 4)
             if not total:
@@ -240,16 +261,19 @@ def leveling(orig, max_level, kpm, hits_per_s, aoe, skill_mult):
                 if mob["type"] != "MONSTER" or mob["rank"] >= 4:
                     continue
                 w = c / total
-                exp += w * orig.exp_per_kill(lv, mob)
+                exp += w * orig.exp_per_kill(lv, mob, exp_rate(rates, lv))
                 gold += w * orig.gold_per_kill(lv, mob)
                 ttk += w * mob["hp"] / (warrior_pve_hit(orig, lv, mob) * hits_per_s * skill_mult)
                 mlv += w * mob["level"]
-            if mlv > lv + 8:                                    # too dangerous to farm solo
-                continue
             per_min = min(kpm, 60.0 / (ttk / aoe + 3.0))        # 3 s overhead per kill (walk, loot)
             cand = (exp * per_min * 60, gold * per_min * 60, name, mlv, per_min)
+            if fallback is None or mlv < fallback[3]:
+                fallback = cand                                 # lowest map, if none passes the filter
+            if mlv > lv + 8:                                    # too dangerous to farm solo
+                continue
             if best is None or cand[0] > best[0]:
                 best = cand
+        best = best or fallback
         need = orig.next_exp(lv)
         if best is None or best[0] <= 0:
             rows.append((lv, need, 0, 0, "-", 0, 0, float("inf")))
@@ -371,6 +395,7 @@ def main():
     ap.add_argument("--kills-per-min", type=float, default=6.0)
     ap.add_argument("--hits-per-s", type=float, default=1.5)
     ap.add_argument("--aoe", type=float, default=2.5)
+    ap.add_argument("--exp-rates", default="1:1", help="XP multipliers by level, e.g. 1:2.5,80:2")
     ap.add_argument("--skill-mult", type=float, default=1.5, help="DPS with skills / DPS of normal hits")
     a = ap.parse_args()
     o = Original(a.ulthar)
@@ -385,7 +410,8 @@ def main():
     print("gold % by rank:", o.gold_pct)
 
     print(f"\n## Leveling model: kpm cap {a.kills_per_min}, {a.hits_per_s} hits/s, AoE x{a.aoe}, skills x{a.skill_mult}")
-    rows = leveling(o, a.max_level, a.kills_per_min, a.hits_per_s, a.aoe, a.skill_mult)
+    rates = sorted((int(x.split(":")[0]), float(x.split(":")[1])) for x in a.exp_rates.split(","))
+    rows = leveling(o, a.max_level, a.kills_per_min, a.hits_per_s, a.aoe, a.skill_mult, rates)
     cum_h, band_h, band_g, band_n = 0.0, {}, {}, {}
     for lv, need, xph, gph, name, mlv, kpm, h in rows:
         cum_h += h
@@ -402,6 +428,10 @@ def main():
     to99 = sum(r[7] for r in rows if r[0] < 99)
     to105 = sum(r[7] for r in rows if r[0] < 105)
     print(f"hours to 99: {to99:.0f}  to 105: {to105:.0f}  to {a.max_level}: {cum_h:.0f}")
+    print("hours to milestone: " + "  ".join(f"{m}: {sum(r[7] for r in rows if r[0] < m):.0f}"
+                                            for m in (30, 50, 75, 90, 99)))
+    print(f"gold created by one player to 90: {sum(r[3] * r[7] for r in rows if r[0] < 90):,.0f}  "
+          f"to 99: {sum(r[3] * r[7] for r in rows if r[0] < 99):,.0f}")
 
     print("\n## Metins in field maps: spirit stone chance per kill, gold and HP")
     seen = set()
@@ -456,6 +486,14 @@ def _selfcheck():
     except ValueError:
         pass
     assert round(sash_cost()[0], 2) == 16.39
+    assert exp_rate([(1, 2.5), (80, 2.0)], 79) == 2.5 and exp_rate([(1, 2.5), (80, 2.0)], 80) == 2.0
+    # regen types as regen.cpp: g -> group.txt, r -> group_group.txt (vnum 7 exists in both files)
+    g = {7: [(101, 1.0), (102, 1.0)], 8: [(103, 1.0)]}
+    gg = {7: [(8, 3.0), (7, 1.0)]}
+    assert resolve("g", 7, g, gg) == [(101, 1.0), (102, 1.0)]
+    assert resolve("ga", 8, g, gg) == [(103, 1.0)]
+    assert resolve("r", 7, g, gg) == [(103, 0.75), (101, 0.25), (102, 0.25)]
+    assert resolve("//r", 7, g, gg) == [] and resolve("m", 5, g, gg) == [(5, 1.0)]
     assert delta_pct(list(range(31)), 50, 50) == 15 and delta_pct(list(range(31)), 50, 99) == 30
 
 
