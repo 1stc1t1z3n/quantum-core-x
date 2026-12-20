@@ -16,8 +16,9 @@ using Xunit;
 namespace E2E;
 
 /// <summary>
-/// S1-111: a soul stone used from the client opens the training dialog; the bot picks the skill and confirms, the
-/// skill goes up a grade, the stone is gone and the read and the wait are saved
+/// S1-111: a soul stone used from the client opens the training dialog; the bot picks the skill and confirms, and,
+/// with the new character's alignment (0) under the cost, types the word in the text box (QuestInputString). The
+/// skill goes up a grade, the stone is gone, the alignment pays the cost, and the read and the wait are saved
 /// </summary>
 public sealed class GrandMasterTests(TestServer server) : IClassFixture<TestServer>
 {
@@ -46,12 +47,16 @@ public sealed class GrandMasterTests(TestServer server) : IClassFixture<TestServ
         await bot.SendAsync(new QuestAnswer { Answer = 0 }, ct); // the skill
         await bot.WaitForAsync<QuestScript>(s => s.Source.Contains("Train"), HeadlessClient.DefaultTimeout, ct);
         await bot.SendAsync(new QuestAnswer { Answer = 0 }, ct); // "Train"
+        await bot.WaitForAsync<QuestScript>(s => s.Source.EndsWith("[INPUT]", StringComparison.Ordinal),
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.SendAsync(new QuestInputString { Message = "train" }, ct);
 
         await bot.WaitForAsync<QuestScript>(s => s.Source.Contains("is now grade 2"), HeadlessClient.DefaultTimeout,
             ct);
         await bot.WaitForAsync<SkillLevels>(l => l.Skills[(int)ESkill.THREE_WAY_CUT].Level ==
                                                  ESkillLevel.GRAND_MASTER_G2, HeadlessClient.DefaultTimeout, ct);
         player.Inventory.Items.Should().NotContain(stone);
+        player.Alignment.Should().Be(-10000, "G1's need, 1000, in internal units");
         player.Player.GrandMasterNextReadTime.Should().BeGreaterThan(
             (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 8 * 3600 - 60);
 
@@ -64,9 +69,11 @@ public sealed class GrandMasterTests(TestServer server) : IClassFixture<TestServ
                 .GetPlayerSkillsAsync(character.Id);
             var items = await scope.ServiceProvider.GetRequiredService<IItemRepository>()
                 .GetItemAsync(stone.Id);
-            return server.World.GetPlayer("GraoMestre") is null && items is null && skills.Any(s => s.SkillId == ESkill.THREE_WAY_CUT &&
-                                                    s.Level == ESkillLevel.GRAND_MASTER_G2 &&
-                                                    s.GrandMasterReads == 6);
-        }, "the stone is gone and the trained skill, with its 6 reads, is saved", ct);
+            var saved = await scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>()
+                .GetPlayerAsync(character.Id);
+            return server.World.GetPlayer("GraoMestre") is null && items is null && saved?.Alignment == -10000 &&
+                   skills.Any(s => s.SkillId == ESkill.THREE_WAY_CUT && s.Level == ESkillLevel.GRAND_MASTER_G2 &&
+                                   s.GrandMasterReads == 6);
+        }, "the stone is gone, and the trained skill (6 reads) and the alignment are saved", ct);
     }
 }

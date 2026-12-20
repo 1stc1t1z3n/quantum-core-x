@@ -72,7 +72,8 @@ public class GrandMasterQuest : Quest
 
         var skillId = trainable[choice];
         var level = skills[skillId]!.Level;
-        if (!Alignment.Allows(player, level))
+        var cost = Alignment.Cost(player, level);
+        if (cost is null)
         {
             Text("Your alignment is too low to train this skill.");
             Done();
@@ -80,6 +81,9 @@ public class GrandMasterQuest : Quest
         }
 
         Text($"{Name(skillId)}, grade {level - ESkillLevel.GRAND_MASTER_G1 + 1}.");
+        Text($"It costs {cost.Value.Need} alignment if it works, less if it fails.");
+        if (cost.Value.Doubled) Text("Your alignment is negative: the cost is doubled.");
+        else if (cost.Value.Confirm) Text("Your alignment is lower than the cost: it will go negative.");
         Text("The soul stone is used up, whether the training works or not.");
         if (await ChoiceAsync(false, "Train", "Cancel") != 0)
         {
@@ -87,11 +91,24 @@ public class GrandMasterQuest : Quest
             return;
         }
 
-        // The answers took time: the stone, the skill and the wait are checked again before anything changes
+        if (cost.Value.Confirm)
+        {
+            // as the original: the player types the word, compared without spaces and case; anything else ends it
+            Text($"Type \"{Alignment.ConfirmWord}\" to go on.");
+            if (!Alignment.Confirms(await InputAsync()))
+            {
+                Done(true);
+                return;
+            }
+        }
+
+        // The answers took time: the stone, the skill, the wait and the alignment's cost (kills, play time, /set)
+        // are checked again before anything changes
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var waiting = Waiting(player, now);
         if (!Usable(player, stone) || skills[skillId]?.Level != level || !skills.GrandMasterSkills().Contains(skillId) ||
-            (waiting && !player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)))
+            (waiting && !player.HasAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)) ||
+            Alignment.Cost(player, level) != cost)
         {
             Text("You cannot train with this soul stone now.");
             Done();
@@ -109,6 +126,7 @@ public class GrandMasterQuest : Quest
         var before = (skill.Level, skill.MasterType, skill.ReadsRequired, skill.NextReadTime, skill.GrandMasterReads,
             player.Player.GrandMasterNextReadTime);
         var up = false;
+        var charged = 0;
         try
         {
             await player.UseOneAsync(stone,
@@ -117,11 +135,15 @@ public class GrandMasterQuest : Quest
                 {
                     player.Player.GrandMasterNextReadTime = (int)now + player.Random.Next(8, 13) * 3600;
                     up = skills.ReadGrandMaster(skillId, now);
-                    Alignment.Charge(player, level, up);
+                    charged = Alignment.Charge(player, cost.Value.Need, up);
                     player.SaveSkill(skill);
                 },
-                () => (skill.Level, skill.MasterType, skill.ReadsRequired, skill.NextReadTime, skill.GrandMasterReads,
-                    player.Player.GrandMasterNextReadTime) = before);
+                () =>
+                {
+                    (skill.Level, skill.MasterType, skill.ReadsRequired, skill.NextReadTime, skill.GrandMasterReads,
+                        player.Player.GrandMasterNextReadTime) = before;
+                    player.AddAlignment(-charged); // within the limits before the charge: back exactly
+                });
         }
         catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
         {
@@ -158,23 +180,39 @@ public class GrandMasterQuest : Quest
         skillId.ToString().Split('_').Select(w => w[0] + w[1..].ToLowerInvariant()));
 
     /// <summary>
-    /// ponytail: the original's alignment cost and refusal (training_grandmaster_skill.quest), here as no-ops until
-    /// the server has the alignment (feat/alinhamento: IPlayerEntity.Alignment, internal units ±200000, and
-    /// AddAlignment). Then, in the quest's units (internal / 10), with need = 1000 + 500 × (level − 30):
+    /// The original's alignment cost and refusal (training_grandmaster_skill.quest), in the quest's units: the
+    /// player's internal alignment / 10 (pc.get_real_alignment), charged × 10 (pc.change_alignment). With
+    /// need = 1000 + 500 × (level − 30):
     /// <list type="bullet">
     /// <item>refused when alignment &lt; −19000 + need; need doubled when the alignment is negative;</item>
-    /// <item>a success costs need (AddAlignment(−need × 10)), a failure Random(need / 3, need / 2) of it;</item>
-    /// <item>from 0 to need the original also asks the player to type a confirmation (a Quest input, with this).</item>
+    /// <item>from 0 to need the player types <see cref="ConfirmWord"/> first;</item>
+    /// <item>a success costs need, a failure number(need / 3, need / 2).</item>
     /// </list>
-    /// The only place the read touches the alignment. Charge runs in the stone's write unit (UseOneAsync's effect):
-    /// once it changes the alignment, the undo there has to give it back, and it must not throw.
     /// </summary>
-    private static class Alignment
+    internal static class Alignment
     {
-        public static bool Allows(PlayerEntity player, ESkillLevel level) => true;
+        /// <summary>The original's answer (its English locale), compared as it does: no spaces, any case</summary>
+        public const string ConfirmWord = "train";
 
-        public static void Charge(PlayerEntity player, ESkillLevel level, bool success)
+        /// <returns>null: refused (too low)</returns>
+        public static (int Need, bool Doubled, bool Confirm)? Cost(PlayerEntity player, ESkillLevel level)
         {
+            var alignment = player.Alignment / 10;
+            var need = 1000 + 500 * ((int)level - 30);
+            if (alignment < -19000 + need) return null;
+            return alignment < 0 ? (need * 2, true, false) : (need, false, alignment < need);
+        }
+
+        public static bool Confirms(string typed) =>
+            string.Concat(typed.Where(c => !char.IsWhiteSpace(c))).Equals(ConfirmWord, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>In the stone's write unit (UseOneAsync's effect): must not throw</summary>
+        /// <returns>what the alignment changed by (internal units, clamped), for the undo</returns>
+        public static int Charge(PlayerEntity player, int need, bool success)
+        {
+            var before = player.Alignment;
+            player.AddAlignment(-10 * (success ? need : player.Random.Next(need / 3, need / 2 + 1)));
+            return player.Alignment - before;
         }
     }
 }

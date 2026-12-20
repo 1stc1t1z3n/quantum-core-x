@@ -17,6 +17,7 @@ public abstract class Quest : IQuest
 
     private TaskCompletionSource<bool>? _currentNextTask;
     private TaskCompletionSource<byte>? _currentChoiceTask;
+    private TaskCompletionSource<string>? _currentInputTask;
     private int _currentChoiceCount;
 
     /// <summary>Above this the client means "continue" (the original's ScriptAnswer: answer > 250 resumes)</summary>
@@ -80,10 +81,17 @@ public abstract class Quest : IQuest
         return _currentChoiceTask?.TrySetResult(answer) ?? false;
     }
 
+    /// <summary>
+    /// The text the player typed (CG 30, QuestInputString), answering <see cref="InputAsync"/>. Returns false,
+    /// and changes nothing, if no input waits for it.
+    /// </summary>
+    public bool Input(string text) => _currentInputTask?.TrySetResult(text) ?? false;
+
     public void Cancel()
     {
         _currentNextTask?.TrySetCanceled();
         _currentChoiceTask?.TrySetCanceled();
+        _currentInputTask?.TrySetCanceled();
         EndWait();
     }
 
@@ -133,6 +141,23 @@ public abstract class Quest : IQuest
 
 #pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
         await WaitAsync(_currentNextTask.Task);
+#pragma warning restore VSTHRD003
+    }
+
+    /// <summary>
+    /// Sends the page with a text box and waits for what the player types, like the original's input(): the
+    /// client sends it back in QuestInputString (at most 64 characters; empty if the box is left empty)
+    /// </summary>
+    protected async Task<string> InputAsync()
+    {
+        _currentInputTask?.TrySetCanceled();
+        _currentInputTask = new TaskCompletionSource<string>();
+
+        _questScript += "[INPUT]";
+        SendScript();
+
+#pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
+        return await WaitAsync(_currentInputTask.Task);
 #pragma warning restore VSTHRD003
     }
 
