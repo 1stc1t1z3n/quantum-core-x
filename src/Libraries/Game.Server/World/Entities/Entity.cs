@@ -383,6 +383,12 @@ public abstract class Entity : IEntity
     /// <summary>The player's job; null for anything that is not a player</summary>
     public virtual EPlayerClass? Job => null;
 
+    /// <summary>
+    /// Percent of this monster's hit on a player (the original's GetMobDamageRate: the <c>mob_dam</c> event rate, no
+    /// level or group rule); 100 for anything that is not a monster
+    /// </summary>
+    public virtual int GetMobDamageRate() => 100;
+
     // the elements of a monster's attack, in the original's order (ATT_ELEC, ATT_FIRE, ATT_ICE, ATT_WIND, ATT_EARTH,
     // ATT_DARK): what a player gains against it, what a player resists from it
     private static readonly (ERaceFlags Flag, EPoint Bonus, EPoint Resist)[] Elements =
@@ -414,7 +420,8 @@ public abstract class Entity : IEntity
     /// <see cref="Races"/>), then the bonus against monsters, against metin stones or else against bosses;</item>
     /// <item>against a player: the bonus against humans, then against the victim's job;</item>
     /// <item>a player's hit: less the victim's resistance to the attacker's job;</item>
-    /// <item>a monster's hit on a player: less 0.3 % per point of the player's resistance to the monster's element.</item>
+    /// <item>a monster's hit on a player: first its event rate (<see cref="GetMobDamageRate"/>, as the original before
+    /// the bonuses), at the end less 0.3 % per point of the player's resistance to the monster's element.</item>
     /// </list>
     /// Two choices of the spec (docs/design/sistemas-do-client.md, F2-03), not the original: the element and the race
     /// add up (the original's chain of "else" gives the race only to a monster with no element), and fire and ice
@@ -426,6 +433,11 @@ public abstract class Entity : IEntity
     {
         long value = attack;
         var target = victim as Entity;
+        if (MonsterRace is not null && target?.Job is not null)
+        {
+            value = value * GetMobDamageRate() / 100;
+        }
+
         if (target?.MonsterRace is { } race)
         {
             EPoint? element = null;

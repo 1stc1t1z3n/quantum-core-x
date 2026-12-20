@@ -42,6 +42,8 @@ public static class ServiceExtensions
             .Validate(o => o.Drops.Delta.IsValid,
                 $"Game:Drops:Delta:Boss and Game:Drops:Delta:Normal need {DeltaChances.Size} entries each " +
                 "(level difference -15 to +15), or none for the original tables")
+            .Validate(o => o.Battle.MobDamageRate >= 0 && o.Battle.ElementApplyCap >= 0,
+                "Game:Battle:MobDamageRate and Game:Battle:ElementApplyCap cannot be negative")
             .ValidateOnStart();
         services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting");
         services.AddHttpClient("", (provider, http) =>
