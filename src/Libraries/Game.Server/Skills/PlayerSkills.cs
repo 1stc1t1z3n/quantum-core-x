@@ -714,11 +714,13 @@ public class PlayerSkills : IPlayerSkills
 
         var previousLevel = skill.Level;
 
-        var readSuccess = _player.Random.Next(1, 3) == 1;
+        // 35 %, as the original's number(1, 100) > 65 (LearnSkillByBook; no book bonus affect yet)
+        var readSuccess = _player.Random.Next(1, 101) > 65;
 
         if (readSuccess)
         {
-            if (skill.ReadsRequired - 1 == 0)
+            // <= 1, not - 1 == 0: below M1 it is 0 (uint), and every read levels up, as in the original
+            if (skill.ReadsRequired <= 1)
             {
                 SkillUp(skillId, ESkillLevelMethod.BOOK);
                 skill.ReadsRequired = skill.Level switch

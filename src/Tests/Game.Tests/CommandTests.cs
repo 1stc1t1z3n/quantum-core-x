@@ -1091,17 +1091,20 @@ public class CommandTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void LearnSkillByBook_ReadsOneTimeInTwo_AndAlwaysCostsTheExperience(bool lucky)
+    [InlineData(65, false)]
+    [InlineData(66, true)]
+    public void LearnSkillByBook_ReadsAboveSixtyFive_AndAlwaysCostsTheExperience(int roll, bool lucky)
     {
+        // the original: number(1, 100) > 65, 35 %; 20 000 experience whatever the roll
         PrepareLeadership(ESkillGroup.BRANCH_A);
         _player.Player.Experience = 30000;
-        ((PlayerEntity)_player).Random = lucky ? FixedRandom.Lowest : FixedRandom.Highest; // 1 in [1, 2] reads
+        ((PlayerEntity)_player).Random = new FixedRandom((_, _) => roll);
 
         _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
 
-        _player.Player.Experience.Should().BeLessThan(30000);
+        _player.Player.Experience.Should().Be(10000);
+        LeadershipLevel.Should().Be(lucky ? ESkillLevel.NORMAL01 : ESkillLevel.UNLEARNED,
+            "below M1 every read that succeeds levels up");
         var failed = ((MockedGameConnection)_connection).SentMessages.OfType<ChatOutcoming>()
             .Any(m => m.Message == "Failed to read the skill book.");
         failed.Should().Be(!lucky);
