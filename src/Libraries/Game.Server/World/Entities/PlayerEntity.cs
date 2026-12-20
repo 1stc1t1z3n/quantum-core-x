@@ -696,6 +696,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        if (LeftTheGame)
+        {
+            // S1-135: the close ran first (this was posted to the tick): the player was saved and left the world
+            LogWarpDropped();
+            return;
+        }
+
         // Set destination before despawn so Persist() saves the new position to the DB
         PositionX = x;
         PositionY = y;
@@ -747,9 +754,27 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpAsync(Warp packet)
     {
+        // S1-135: a close may run between the awaits here, or before this (Warp yields first). As in the original,
+        // where a character without its connection cannot warp: once the player left the world (the close saved it)
+        // no session key for a reconnect and no second snapshot. The close after a Warp the client got is the
+        // normal case and keeps the key (GameConnection.EndSessionAsync)
+        if (LeftTheGame)
+        {
+            LogWarpDropped();
+            return;
+        }
+
         await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
         // in the snapshot below: the destination core reads it from the database
         await CalculatePlayedTimeAsync();
+        if (LeftTheGame)
+        {
+            // closed meanwhile: the client never gets the Warp, so nobody may log in with the key issued above
+            await _cacheManager.Server.DelAsync($"token:{Connection.SessionKey}");
+            LogWarpDropped();
+            return;
+        }
+
         // The destination core reads this player from the database as soon as the client reconnects: commit
         // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
         // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
@@ -764,6 +789,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Connection.Send(packet);
         await _world.DespawnPlayerAsync(this);
     }
+
+    private void LogWarpDropped() =>
+        _logger.LogInformation("Warp of {Name} dropped: the player already left the world", Name);
 
     public void Move(Coordinates position) => Move((int)position.X, (int)position.Y);
 
