@@ -2,6 +2,7 @@
 using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -32,6 +33,11 @@ public class ItemMoveHandler : IGamePacketHandler<ItemMove>
         {
             _logger.LogDebug("Moved item not found!");
             return;
+        }
+
+        if (player is PlayerEntity worn && !worn.CanUnequip(item))
+        {
+            return; // the weapon stays on under a weapon costume (F2-05)
         }
 
         // Check if target space is available

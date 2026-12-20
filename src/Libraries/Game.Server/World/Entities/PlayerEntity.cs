@@ -345,6 +345,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         CalculateMovement();
         CalculateAttackSpeed();
         ClampHpSp();
+
+        // the look kept for the character select (and the hair one for the others, PlayerExtensions.Parts): the
+        // body costume over the armour, the hair costume's shape in VALUE3 of its proto (item.cpp ModifyPoints)
+        var equipment = Inventory.EquipmentWindow;
+        Player.BodyPart = (equipment.Costume ?? equipment.Body)?.ItemId ?? 0;
+        Player.HairPart = equipment.Hair is { } hair ? (uint)(_itemManager.GetItem(hair.ItemId)?.Values.ElementAtOrDefault(3) ?? 0) : 0;
     }
 
     private void AddApplies(ItemData? proto)
@@ -408,6 +414,45 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         this.SendItem(target);
+        if (count == 1)
+        {
+            RemoveItem(used);
+            this.SendRemoveItem(used.Window, (ushort)used.Position);
+            await used.DestroyAsync(_cacheManager);
+        }
+        else
+        {
+            this.SendItem(used);
+        }
+    }
+
+    /// <summary>
+    /// One of <paramref name="used"/> (a skill book) used up: the row is deleted, or saved with one less, and committed
+    /// before the client and the cache follow. A refusal leaves the item as it was and throws
+    /// <see cref="DeadLetterException"/>, so the caller does nothing either.
+    /// </summary>
+    internal async Task UseOneAsync(ItemInstance used)
+    {
+        ArgumentNullException.ThrowIfNull(used);
+        var count = used.Count;
+        try
+        {
+            if (count == 1)
+            {
+                await _itemRepository.DeleteItemAsync(used);
+            }
+            else
+            {
+                used.Count--;
+                await _itemRepository.SaveItemToDatabaseAsync(used);
+            }
+        }
+        catch
+        {
+            used.Count = count;
+            throw;
+        }
+
         if (count == 1)
         {
             RemoveItem(used);
@@ -1210,28 +1255,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 }
 
                 break;
-            case EquipmentSlot.BODY:
-                if (args.ItemInstance is not null)
-                {
-                    Player.BodyPart = args.ItemInstance.ItemId;
-                }
-                else
-                {
-                    Player.BodyPart = 0;
-                }
-
-                break;
-            case EquipmentSlot.HAIR:
-                if (args.ItemInstance is not null)
-                {
-                    Player.HairPart = args.ItemInstance.GetHairPartOffsetForClient(Player.PlayerClass.GetClass());
-                }
-                else
-                {
-                    Player.HairPart = 0;
-                }
-
-                break;
         }
     }
 
@@ -1439,6 +1462,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (count == 0)
         {
             count = item.Count; // like the original: 0 drops the whole stack, never a 0-count item
+        }
+
+        if (!CanUnequip(item))
+        {
+            return; // the weapon stays on under a weapon costume (F2-05)
         }
 
         if (!TryTakeDrop())
@@ -1837,20 +1865,47 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return false;
         }
 
-        // Check limits (level)
+        // the proto's limits, as the original's CanEquipNow: level and the four stats
         foreach (var limit in proto.Limits)
         {
-            if (limit.Type == (byte)ELimitType.LEVEL)
+            var have = (ELimitType)limit.Type switch
             {
-                if (Player.Level < limit.Value)
-                {
-                    return false;
-                }
+                ELimitType.LEVEL => Player.Level,
+                ELimitType.STR => GetPoint(EPoint.ST),
+                ELimitType.DEX => GetPoint(EPoint.DX),
+                ELimitType.INT => GetPoint(EPoint.IQ),
+                ELimitType.CON => GetPoint(EPoint.HT),
+                _ => long.MaxValue,
+            };
+            if (have < limit.Value)
+            {
+                return false;
             }
         }
 
-        return true;
+        // the weapon costume (CanEquipNow): only over a worn weapon of its type (VALUE3 = the weapon's subtype), and
+        // while it is worn no other weapon, rod or pick goes on (arrows do), so the look is never of another weapon
+        var equipment = Inventory.EquipmentWindow;
+        if (proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_WEAPON))
+        {
+            return equipment.Weapon is { } weapon && _itemManager.GetItem(weapon.ItemId) is { } weaponProto &&
+                   weaponProto.IsType(EItemType.WEAPON) && weaponProto.Subtype == proto.Values.ElementAtOrDefault(3);
+        }
+
+        return equipment.CostumeWeapon is null || !LooksLikeTheWeapon(proto);
     }
+
+    /// <summary>
+    /// The worn weapon can't come off while a weapon costume is worn (CanUnequipNow); everything else can
+    /// </summary>
+    internal bool CanUnequip(ItemInstance item) =>
+        Inventory.EquipmentWindow.CostumeWeapon is null || item != Inventory.EquipmentWindow.Weapon ||
+        !LooksLikeTheWeapon(_itemManager.GetItem(item.ItemId));
+
+    // a weapon other than arrows, a rod or a pick: what the weapon costume shows over
+    private static bool LooksLikeTheWeapon(ItemData? proto) =>
+        proto is not null && (proto.IsType(EItemType.WEAPON) && proto.Subtype != (byte)EWeaponType.ARROW ||
+                              proto.IsType(EItemType.ROD) || proto.IsType(EItemType.PICK));
 
     public async Task<bool> DestroyItemAsync(ItemInstance item)
     {

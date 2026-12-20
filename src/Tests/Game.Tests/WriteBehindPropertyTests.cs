@@ -22,6 +22,7 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Monsters;
+using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Caching;
@@ -70,6 +71,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private const uint STACK = 27002; // sold by 5: price 50, sell price 50 (the stack, whatever is left of it)
     private const uint STONE = 28030; // a weapon stone (F2-17), bought one by one at 20, never sold
     private const uint CHANGE_BONUS = 71084, ADD_BONUS = 71085; // the bonus items (F2-17), the same
+    private const uint BOOK = 50401; // a Leadership skill book, sold by 5 at 50, never sold back
     private const uint GOLD_VNUM = 1;
     private const uint START_GOLD = 1_000;
 
@@ -108,6 +110,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 Subtype = call.Arg<uint>() == CHANGE_BONUS ? (byte)18 : (byte)19,
             },
             STACK => new ItemData { Id = STACK, Size = 1, SellPrice = 50 },
+            BOOK => new ItemData
+            {
+                Id = BOOK, Size = 1, Type = (byte)EItemType.SKILLBOOK, AntiFlags = (uint)EAntiFlags.SELL,
+                Values = [(int)ESkill.LEADERSHIP, 0, 0, 0, 0, 0],
+            },
             var id => new ItemData { Id = id, Size = 1 },
         });
         _itemManager.CreateItem(Arg.Any<ItemData>(), Arg.Any<byte>()).Returns(call =>
@@ -164,13 +171,14 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Equip(int Index) : Op; // use a single: put on, swap with the worn one, or take off // a bonus change (scroll), saved like the game saves
     private sealed record Take(int Index, byte Count) : Op; // a quest takes part or all of a stack
     private sealed record Destroy(int Index) : Op; // the client destroys an item, worn or in the bag (ItemDestroy)
+    private sealed record Read(int Index) : Op; // a skill book: one of the stack used up, the read may fail
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
     private sealed record DatabaseFails(int Operations) : Op;
 
     private static Gen<Op> GameOp => Gen.Frequency<Op>(
-        (4, Gen.Byte[0, 4].Select(x => (Op)new Buy(x))),
+        (4, Gen.Byte[0, 5].Select(x => (Op)new Buy(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
         (2, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
@@ -182,6 +190,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Bonus(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (1, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
+        (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))),
         (1, Gen.Const<Op>(new Warp())),
         (1, Gen.Const<Op>(new Flush())),
         (1, Gen.Const<Op>(new Crash())));
@@ -191,18 +200,19 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (1, Gen.Int[1, 6].Select(x => (Op)new DatabaseFails(x))));
 
     // What undoes itself in memory when the database refuses it (stones and bonus items, the gold drop, a whole take,
-    // a destroy), around short failures, from a bag with a single, a stone and both bonus items: the mix above
-    // refuses a stone or a bonus item about once in 200 samples
-    private static readonly Op[] Bag = [new Buy(0), new Buy(2), new Buy(3), new Buy(4), new Flush()];
+    // a destroy, a skill book), around short failures, from a bag with a single, a stone, both bonus items and five
+    // books: the mix above refuses a stone or a bonus item about once in 200 samples
+    private static readonly Op[] Bag = [new Buy(0), new Buy(2), new Buy(3), new Buy(4), new Buy(5), new Flush()];
 
     private static Gen<Op> RefusedInMemory => Gen.Frequency<Op>(
         (3, Gen.Const<Op>(new Buy(0))),
-        (3, Gen.Byte[2, 4].Select(x => (Op)new Buy(x))),
+        (3, Gen.Byte[2, 5].Select(x => (Op)new Buy(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Socket(s, t))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (i, t) => (Op)new Bonus(i, t))),
         (3, Gen.UInt[1, 40].Select(x => (Op)new DropGold(x))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (2, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
+        (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))),
         (1, Gen.Const<Op>(new Flush())),
         (3, Gen.Int[1, 3].Select(x => (Op)new DatabaseFails(x))));
 
@@ -304,6 +314,41 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task DestroyRefused_ItemStays_MemoryIsTheDatabase() =>
         RunAsync([new Buy(0), new Flush(), new DatabaseFails(1), new Destroy(0)], memoryIsTheDatabase: true);
+
+    // A skill book is one of a stack of five: reading used it up in memory only (the whole stack, and no write), so it
+    // came back, all five, at the next login. Now one is used up and written: four after the warp (a new login).
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task SkillBook_OneOfFiveUsedUp_FourAfterTheRelog(DatabaseProvider provider)
+    {
+        await RunAsync([new Buy(5), new Flush(), new Read(0), new Warp()]);
+        (await _world!.DatabaseStateAsync()).Should().Contain($"{BOOK}x4@");
+    }
+
+    // The database refuses the book: the book stays (all five), and nothing is read (experience, level, delay)
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task SkillBookRefused_TheBookStays_NothingIsRead(DatabaseProvider provider)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 5, 1);
+        await world.Queue.FlushAsync();
+        var book = player.Inventory.Items.Single(x => x.ItemId == BOOK);
+        var skill = player.Skills[ESkill.LEADERSHIP]!;
+        var before = (player.GetPoint(EPoint.EXPERIENCE), skill.Level, skill.NextReadTime);
+        await world.FailItemsAsync(true);
+
+        await FluentActions.Awaiting(() => world.UseAsync(player, book)).Should().ThrowAsync<DeadLetterException>();
+
+        book.Count.Should().Be(5);
+        player.Inventory.Items.Should().Contain(book);
+        (player.GetPoint(EPoint.EXPERIENCE), skill.Level, skill.NextReadTime).Should().Be(before);
+        await world.FailItemsAsync(false);
+        (await world.DatabaseStateAsync()).Should().Contain($"{BOOK}x5@");
+        player.Dispose();
+    }
 
     private async Task RunAsync(Op[] ops) => await RunAsync(ops, memoryIsTheDatabase: false);
 
@@ -486,6 +531,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 await new ItemDestroyHandler().ExecuteAsync(new GamePacketContext<ItemDestroy>(
                     new ItemDestroy { Window = window, Position = position }, session.Connection));
                 break;
+            case Read read when items.Where(x => x.ItemId == BOOK).ToArray() is { Length: > 0 } books:
+                await world.UseAsync(session, books[read.Index % books.Length]);
+                break;
             case Enchant enchant when Item(enchant.Index) is { ItemId: SINGLE } item:
                 item.Sockets[1] = enchant.Value; // never the open socket 2, where a stone goes
                 item.Attributes[6] = new ItemAttribute(7, enchant.Value);
@@ -523,7 +571,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 SavedKey(inventory, gold),
                 GroundKey(ground),
                 gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
-                Count(SINGLE), Count(STACK), Count(STONE) + Count(ADD_BONUS) + Count(CHANGE_BONUS));
+                Count(SINGLE), Count(STACK), Count(STONE) + Count(ADD_BONUS) + Count(CHANGE_BONUS) + Count(BOOK));
 
             long Count(uint vnum) => inventory.Concat(ground.Select(x => x.Item))
                 .Where(x => x.ItemId == vnum).Sum(x => (long)x.Count) +
@@ -551,14 +599,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 Buy { Position: 0 } => new[] { (0L, 0L, 0L, 0L), (-10L, 1L, 0L, 0L) },
                 Buy { Position: 1 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 5L, 0L)],
+                Buy { Position: 5 } => [(0L, 0L, 0L, 0L), (-50L, 0L, 0L, 5L)], // 5 books
                 Buy => [(0L, 0L, 0L, 0L), (-20L, 0L, 0L, 1L)], // a stone or a bonus item
-                Bonus => [(0L, 0L, 0L, 0L), (0L, 0L, 0L, -1L)], // refused, or one used (worked or not)
+                Bonus or Read => [(0L, 0L, 0L, 0L), (0L, 0L, 0L, -1L)], // refused, or one used (worked or not)
                 // like the original: price x count / 5, less 3% (a single at 10: 2; a stack of c at 50: 10c - 3%)
                 // the quest gives nothing back here: it only takes (a whole single with its stones, a stone, or 1-5 of a
                 // stack); a destroyed item goes whole
                 Take or Destroy => [(0L, 0L, 0L, 0L), (0L, -1L, 0L, 0L), (0L, -1L, 0L, -1L), (0L, -1L, 0L, -2L), (0L, -1L, 0L, -3L),
                     (0L, 0L, 0L, -1L), (0L, 0L, -1L, 0L), (0L, 0L, -2L, 0L), (0L, 0L, -3L, 0L), (0L, 0L, -4L, 0L),
-                    (0L, 0L, -5L, 0L)],
+                    (0L, 0L, -5L, 0L), (0L, 0L, 0L, -2L), (0L, 0L, 0L, -3L), (0L, 0L, 0L, -4L), (0L, 0L, 0L, -5L)],
                 // a single sold goes with the stones in its sockets (up to 3)
                 Sell => [(0L, 0L, 0L, 0L), (2L, -1L, 0L, 0L), (2L, -1L, 0L, -1L), (2L, -1L, 0L, -2L), (2L, -1L, 0L, -3L),
                     (10L, 0L, -1L, 0L), (20L, 0L, -2L, 0L), (30L, 0L, -3L, 0L), (39L, 0L, -4L, 0L), (49L, 0L, -5L, 0L)],
@@ -599,6 +648,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(STONE, 1, 20); // position 2
             Shop.AddItem(CHANGE_BONUS, 1, 20); // position 3
             Shop.AddItem(ADD_BONUS, 1, 20); // position 4
+            Shop.AddItem(BOOK, 5, 50); // position 5
         }
 
         public ServiceProvider Services { get; }
@@ -626,8 +676,8 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 .AddKeyedSingleton<IRedisStore>(CacheStoreType.SHARED, new InMemoryRedisStore())
                 .AddKeyedSingleton<IRedisStore>(CacheStoreType.SERVER, new InMemoryRedisStore())
                 .Replace(new ServiceDescriptor(typeof(IItemManager), _ => itemManager, ServiceLifetime.Singleton))
-                .Replace(new ServiceDescriptor(typeof(IExperienceManager), _ => Substitute.For<IExperienceManager>(),
-                    ServiceLifetime.Singleton))
+                .Replace(new ServiceDescriptor(typeof(ISkillManager), _ => Leadership(), ServiceLifetime.Singleton))
+                .Replace(new ServiceDescriptor(typeof(IExperienceManager), _ => Experience(), ServiceLifetime.Singleton))
                 .Replace(new ServiceDescriptor(typeof(IFileProvider), _ => Substitute.For<IFileProvider>(),
                     ServiceLifetime.Singleton))
                 .AddSingleton<EventSystem>()
@@ -641,6 +691,25 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0", "PENETRATE_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0",
                 "ATTACK_BONUS_ORC 20 2 4 6 8 10 5 0 0 0 0 0 0 0"));
             return world;
+        }
+
+        // a level up far away: experience changes (a book read costs some), and no level up comes of it
+        private static IExperienceManager Experience()
+        {
+            var experience = Substitute.For<IExperienceManager>();
+            experience.GetNeededExperience(Arg.Any<byte>()).Returns(uint.MaxValue);
+            return experience;
+        }
+
+        // the books' skill: a passive one, so any job in a skill group can read it
+        private static ISkillManager Leadership()
+        {
+            var skills = Substitute.For<ISkillManager>();
+            skills.GetSkill(ESkill.LEADERSHIP).Returns(new SkillData
+            {
+                Id = ESkill.LEADERSHIP, Type = ESkillCategoryType.PASSIVE_SKILLS, MaxLevel = 40,
+            });
+            return skills;
         }
 
         public static GroundItem[] Ground(Map map) => [.. map.Entities.OfType<GroundItem>()];
@@ -663,7 +732,10 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             await using var scope = Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
             await db.Items.ExecuteDeleteAsync();
-            await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x.SetProperty(p => p.Gold, START_GOLD));
+            await db.Players.Where(x => x.Id == PID).ExecuteUpdateAsync(x => x
+                .SetProperty(p => p.Gold, START_GOLD)
+                .SetProperty(p => p.Experience, 10_000_000u) // a book read costs 20 000
+                .SetProperty(p => p.SkillGroup, (byte)ESkillGroup.BRANCH_A)); // else no book can be read
             foreach (var ground in Ground(Map)) Map.DespawnEntity(ground);
             Tick();
         }

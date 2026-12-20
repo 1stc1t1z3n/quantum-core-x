@@ -1,6 +1,7 @@
 using QuantumCore.API;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.API.Packets;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -19,6 +20,11 @@ public class ItemDestroyHandler : IGamePacketHandler<ItemDestroy>
         if (item is null)
         {
             return;
+        }
+
+        if (player is PlayerEntity worn && !worn.CanUnequip(item))
+        {
+            return; // the weapon stays on under a weapon costume (F2-05)
         }
 
         // The row first: if the database refuses (dead letter), the item never left the inventory or the client

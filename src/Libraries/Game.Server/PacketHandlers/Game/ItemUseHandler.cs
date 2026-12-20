@@ -9,6 +9,7 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Skills;
 using QuantumCore.Game.World.Entities;
 
 #pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
@@ -55,6 +56,12 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
 
         if (ctx.Packet.Window == WindowType.INVENTORY && ctx.Packet.Position >= player.Inventory.Size)
         {
+            if (player is PlayerEntity worn && !worn.CanUnequip(item))
+            {
+                player.SendChatInfo("Take the weapon costume off first");
+                return;
+            }
+
             var equippedAt = item.Position;
             player.RemoveItem(item);
             bool placed;
@@ -159,20 +166,25 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                 return;
             }
 
-            if (!player.Skills.LearnSkillByBook(skill)) return;
+            // Like the original, the book is used up whenever the checks pass, the read may still fail. One of the
+            // stack, written first: if the database refuses (dead letter) the book stays and nothing is read.
+            if (player is not PlayerEntity entity || entity.Skills is not PlayerSkills skills ||
+                !skills.CanLearnSkillByBook(skill, out var learned))
+            {
+                return;
+            }
+
+            await entity.UseOneAsync(item);
+            skills.ReadSkillBook(skill, learned);
 
             var currentTime = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var delay = ((player as Entity)?.Random ?? SecureRandom.Instance).Next(_skillsOptions.SkillBookDelayMin,
-                _skillsOptions.SkillBookDelayMax + 1);
-
-            player.Skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
-            player.RemoveItem(item);
-            player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
+            var delay = entity.Random.Next(_skillsOptions.SkillBookDelayMin, _skillsOptions.SkillBookDelayMax + 1);
+            skills.SetSkillNextReadTime(skill, (int)currentTime + delay);
         }
         else if (itemProto.Id == _skillsOptions.SoulStoneId)
         {
-            player.RemoveItem(item);
-            player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
+            // The original uses it up in its quest, after the grand master read (LearnGrandMasterSkill), which is not
+            // here yet: nothing happens, and nothing is lost (it used to vanish until the next login)
         }
     }
 }

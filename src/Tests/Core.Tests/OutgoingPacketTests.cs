@@ -276,6 +276,26 @@ public class OutgoingPacketTests
         );
     }
 
+    /// <summary>
+    /// F2-05: the look of a player in costumes, where the original client reads it: awPart (WORD[5]: armour, weapon,
+    /// head, hair, sash) at byte 5 of TPacketGCCharacterUpdate (41 bytes) and byte 30 of TPacketGCCharacterAdditionalInfo
+    /// (56 bytes, after the 25-byte name). Body costume 41001, weapon costume 42100, hair shape 5001.
+    /// </summary>
+    [Fact]
+    public void CharacterUpdateAndInfo_CostumeParts()
+    {
+        ushort[] parts = [41001, 42100, 0, 5001, 0];
+        byte[] wire = [0x29, 0xA0, 0x74, 0xA4, 0, 0, 0x89, 0x13, 0, 0];
+
+        var update = _serializer.Serialize(new CharacterUpdate { Vid = 7, Parts = parts });
+        var info = _serializer.Serialize(new CharacterInfo { Vid = 7, Name = "Vaidoso", Parts = parts });
+
+        update.Length.Should().Be(41);
+        update[5..15].Should().Equal(wire);
+        info.Length.Should().Be(56);
+        info[30..40].Should().Equal(wire);
+    }
+
     [Fact]
     public void SetItem()
     {
