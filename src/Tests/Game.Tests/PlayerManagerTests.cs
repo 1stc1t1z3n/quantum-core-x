@@ -44,7 +44,11 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
                 .AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    // one entry per job (JobManager expects 4)
                     { "job:0:Ht", "4" },
+                    { "job:1:Ht", "4" },
+                    { "job:2:Ht", "4" },
+                    { "job:3:Ht", "4" },
                     { "game:empire:0:x", "0" },
                     { "game:empire:0:y", "0" },
                     { "game:empire:1:x", "10" },

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,12 +71,27 @@ public class QuestEventTests
         first.IsAlive.Should().BeFalse("nothing may keep a logged out player alive");
     }
 
+    // Not an NSubstitute substitute: NSubstitute keeps the substitutes it last saw in its per-thread call state,
+    // so whether one is still reachable depends on threads and JIT (always alive in Release), not on our code.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference LoginAndLogout(QuestManager quests)
     {
-        var player = Player(1);
+        var player = DispatchProxy.Create<IPlayerEntity, FakePlayer>();
         quests.InitializePlayer(player);
+        Assert.True(player.Quests.ContainsKey(typeof(TestQuest).FullName!)); // not AwesomeAssertions: no extra holder
         return new WeakReference(player);
+    }
+
+    /// <summary>Player with only <see cref="IPlayerEntity.Quests"/>; every other member returns its default.</summary>
+    public class FakePlayer : DispatchProxy
+    {
+        private readonly Dictionary<string, IQuest> _quests = new();
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == "get_Quests" ? _quests
+            : targetMethod is { ReturnType.IsValueType: true } && targetMethod.ReturnType != typeof(void)
+                ? Activator.CreateInstance(targetMethod.ReturnType)
+                : null;
     }
 
     [Fact]
