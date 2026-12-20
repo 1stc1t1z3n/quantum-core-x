@@ -1,4 +1,5 @@
 using QuantumCore.API;
+using QuantumCore.API.Core.Models;
 using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game;
@@ -63,24 +64,18 @@ internal static class ChatTags
         var prisms = player.Inventory.Items.Where(x => x.ItemId == Prism && !player.IsHeld(x)).ToList();
         if (prisms.Sum(x => x.Count) < links) return false;
 
-        // one stack with enough: one write. ponytail: across stacks one write each, so a database refusal on a later
-        // stack leaves the earlier ones used up (the message is not sent); one transaction if that ever matters
-        var whole = prisms.FirstOrDefault(x => x.Count >= links);
-        if (whole is not null)
-        {
-            await player.UseAsync(whole, (byte)links);
-            return true;
-        }
-
+        // from the stacks in order, as the original's RemoveSpecifyItem; all of them in one write unit
+        var uses = new List<(ItemInstance, byte)>();
         var left = links;
         foreach (var stack in prisms)
         {
-            var take = Math.Min(left, stack.Count);
-            await player.UseAsync(stack, (byte)take);
+            var take = (byte)Math.Min(left, stack.Count);
+            uses.Add((stack, take));
             left -= take;
             if (left == 0) break;
         }
 
+        await player.UseAsync(uses);
         return true;
     }
 

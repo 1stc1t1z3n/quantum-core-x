@@ -39,8 +39,8 @@ public sealed class TextTests(TestServer server) : IClassFixture<TestServer>
         await using var _ = from;
         var (to, _) = await server.EnterGameAsync("controlo2", "Leitor", ct);
         await using var __ = to;
-        const string Dirty = "linha\r\nnova\u0081 |cFFFF0000cor|r";
-        const string Clean = "linha  nova |cFFFF0000cor|r"; // line breaks are spaces, 0x81 goes
+        const string Dirty = "linha\r\nnova\u0081 fim"; // no colour: alone it is refused (ChatTags)
+        const string Clean = "linha  nova fim"; // line breaks are spaces, 0x81 goes
 
         await from.ChatAsync(Dirty, ct);
         await from.SendAsync(new WhisperIncoming { NameTo = "Leitor", Message = "a\r\nb\u0081c" }, ct);

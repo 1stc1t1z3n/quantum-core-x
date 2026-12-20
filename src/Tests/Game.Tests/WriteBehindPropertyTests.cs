@@ -384,6 +384,47 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         player.Dispose();
     }
 
+    // Two links paid by two stacks of one: both rows in one write unit, all or nothing. Refused whole, both stacks
+    // stay; refused after the first statement (one write per stack used to commit the first stack alone, and the
+    // message was not sent), never one of the two: memory and database agree on both or none
+    [Theory]
+    [InlineData("none")]
+    [InlineData("all")]
+    [InlineData("after the first")]
+    public async Task ChatLinks_TwoStacks_BothUsedUp_OrBothStay(string refusal)
+    {
+        var world = _world!;
+        await world.ResetAsync();
+        var player = await world.LoginAsync();
+        await world.Shop.BuyAsync(player, 9, 1);
+        await world.Shop.BuyAsync(player, 9, 1);
+        await world.Queue.FlushAsync();
+        var stacks = player.Inventory.Items.Where(x => x.ItemId == PRISM).ToList();
+        stacks.Should().HaveCount(2).And.OnlyContain(x => x.Count == 1);
+        foreach (var stack in stacks) stack.Sockets[0] = (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600;
+        if (refusal == "all") await world.FailItemsAsync(true);
+        if (refusal == "after the first") world.FailItemsAfterTheFirst();
+
+        var paid = false;
+        try
+        {
+            paid = await ChatTags.PayAsync(player, TwoLinks);
+        }
+        catch (DeadLetterException)
+        {
+            stacks.Should().OnlyContain(x => x.Count == 1, "a refusal puts every count back");
+        }
+
+        await world.FailItemsAsync(false);
+        await world.Queue.FlushAsync();
+        var inMemory = player.Inventory.Items.Count(x => x.ItemId == PRISM);
+        var inDatabase = (await world.DatabaseStateAsync()).Split($"{PRISM}x1@").Length - 1;
+        (inMemory, inDatabase).Should().Be(paid ? (0, 0) : (2, 2), "both stacks or none, as the message");
+        if (refusal == "none") paid.Should().BeTrue();
+        if (refusal == "all") paid.Should().BeFalse();
+        player.Dispose();
+    }
+
     // Expired prisms do not pay for a link (IsHeld): refused, nothing used up
     [Fact]
     public async Task ChatLink_ExpiredPrisms_DoNotCount()
@@ -876,6 +917,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             Shop.AddItem(NO_BOOK_DELAY, 1, 10); // position 6: not in the generated operations
             Shop.AddItem(NO_DEATH_PENALTY, 1, 10); // position 7: not in the generated operations
             Shop.AddItem(PRISM, 3, 10); // position 8: not in the generated operations
+            Shop.AddItem(PRISM, 1, 10); // position 9: one prism, a stack of its own
         }
 
         public ServiceProvider Services { get; }
@@ -1046,6 +1088,17 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         {
             _writeFailures.When(fail ? command => ItemChanges.Any(x => x(command)) : null);
             return Task.CompletedTask;
+        }
+
+        /// <summary>The first item statement goes through, every later one is refused (a refusal half-way); counted
+        /// per statement, as one command can batch several (one write unit)</summary>
+        public void FailItemsAfterTheFirst()
+        {
+            var statements = 0;
+            _writeFailures.When(command => ItemChanges.Any(x => x(command)) &&
+                                           Interlocked.Add(ref statements, System.Text.RegularExpressions.Regex.Count(
+                                               command.CommandText, @"\b(INSERT|UPDATE|DELETE)\b",
+                                               System.Text.RegularExpressions.RegexOptions.IgnoreCase)) > 1);
         }
 
         /// <summary>The process dies: the queue stops at once (no drain), the open transaction rolls back</summary>

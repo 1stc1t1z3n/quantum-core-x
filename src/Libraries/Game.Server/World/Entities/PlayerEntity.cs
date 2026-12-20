@@ -506,42 +506,61 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// before the client and the cache follow. A refusal leaves the item as it was and throws
     /// <see cref="DeadLetterException"/>, so the caller does nothing either.
     /// </summary>
-    internal Task UseOneAsync(ItemInstance used) => UseAsync(used, 1);
+    internal Task UseOneAsync(ItemInstance used) => UseAsync([(used, 1)]);
 
-    /// <summary><see cref="UseOneAsync"/> for <paramref name="uses"/> of the stack (prisms for chat links), in one write</summary>
-    internal async Task UseAsync(ItemInstance used, byte uses)
+    /// <summary>
+    /// <see cref="UseOneAsync"/> for several uses of several stacks (prisms for chat links): every row in one write
+    /// unit, so the database gets all or nothing; a refusal puts every count back and throws
+    /// <see cref="DeadLetterException"/>. Client and cache follow only after the commit.
+    /// </summary>
+    internal async Task UseAsync(IReadOnlyList<(ItemInstance Item, byte Uses)> uses)
     {
-        ArgumentNullException.ThrowIfNull(used);
-        ArgumentOutOfRangeException.ThrowIfZero(uses);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(uses, used.Count);
-        var count = used.Count;
+        ArgumentNullException.ThrowIfNull(uses);
+        var counts = new byte[uses.Count];
+        for (var i = 0; i < uses.Count; i++)
+        {
+            ArgumentOutOfRangeException.ThrowIfZero(uses[i].Uses);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(uses[i].Uses, uses[i].Item.Count);
+            counts[i] = uses[i].Item.Count;
+        }
+
         try
         {
-            if (count == uses)
+            using var unit = BeginWriteUnit();
+            foreach (var (item, use) in uses)
             {
-                await _itemRepository.DeleteItemAsync(used);
+                if (item.Count == use)
+                {
+                    await _itemRepository.DeleteItemAsync(item);
+                }
+                else
+                {
+                    item.Count -= use;
+                    await _itemRepository.SaveItemToDatabaseAsync(item);
+                }
             }
-            else
-            {
-                used.Count -= uses;
-                await _itemRepository.SaveItemToDatabaseAsync(used);
-            }
+
+            await unit.CommitAsync();
         }
         catch
         {
-            used.Count = count;
+            for (var i = 0; i < uses.Count; i++) uses[i].Item.Count = counts[i];
             throw;
         }
 
-        if (count == uses)
+        for (var i = 0; i < uses.Count; i++)
         {
-            RemoveItem(used);
-            this.SendRemoveItem(used.Window, (ushort)used.Position);
-            await used.DestroyAsync(_cacheManager);
-        }
-        else
-        {
-            this.SendItem(used);
+            var used = uses[i].Item;
+            if (counts[i] == uses[i].Uses)
+            {
+                RemoveItem(used);
+                this.SendRemoveItem(used.Window, (ushort)used.Position);
+                await used.DestroyAsync(_cacheManager);
+            }
+            else
+            {
+                this.SendItem(used);
+            }
         }
     }
 
