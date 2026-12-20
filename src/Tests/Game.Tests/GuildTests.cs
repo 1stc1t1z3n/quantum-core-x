@@ -13,10 +13,11 @@ using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Extensions;
+using QuantumCore.Tests;
 
 namespace Game.Tests;
 
-public class GuildTests
+public class GuildTests(TestDatabases databases)
 {
     [Fact]
     public async Task AddExperience_CleanAsync()
@@ -151,12 +152,15 @@ public class GuildTests
         (await gm.GetGuildNewsAsync(guild.Id, ct)).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task RemoveMember_StartsWithdrawPenalty_PersistedUntilDelayPassesAsync()
+    // S1-43: the penalties are ExecuteUpdate of a DateTime, compared a second either side of the delay: on the three
+    // providers (precision, UTC kind)
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task RemoveMember_StartsWithdrawPenalty_PersistedUntilDelayPassesAsync(DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var services = await SetupServicesAsync(time);
+        var services = await SetupServicesAsync(time, database: (provider, await databases.CreateAsync(provider)));
         var gm = services.GetRequiredService<IGuildManager>();
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
 
@@ -175,12 +179,14 @@ public class GuildTests
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
     }
 
-    [Fact]
-    public async Task RemoveGuild_StartsWithdrawAndOwnerDisbandPenalty_ConfigurableDaysAsync()
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task RemoveGuild_StartsWithdrawAndOwnerDisbandPenalty_ConfigurableDaysAsync(DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var services = await SetupServicesAsync(time, o => o.Guild.DisbandDelayDays = 7);
+        var services = await SetupServicesAsync(time, o => o.Guild.DisbandDelayDays = 7,
+            (provider, await databases.CreateAsync(provider)));
         var gm = services.GetRequiredService<IGuildManager>();
         var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
 
@@ -237,16 +243,17 @@ public class GuildTests
         return services.GetRequiredService<IGuildManager>();
     }
 
+    /// <param name="database">Provider and connection string; the SQLite test.db by default</param>
     private static async Task<ServiceProvider> SetupServicesAsync(TimeProvider time,
-        Action<GameOptions>? configure = null)
+        Action<GameOptions>? configure = null, (DatabaseProvider Provider, string ConnectionString)? database = null)
     {
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddSingleton(time);
         serviceCollection.Configure<GameOptions>(o => configure?.Invoke(o));
         serviceCollection.AddOptions<DatabaseOptions>(HostingOptions.MODE_GAME).Configure(x =>
         {
-            x.Provider = DatabaseProvider.SQLITE;
-            x.ConnectionString = "Data Source=test.db";
+            x.Provider = database?.Provider ?? DatabaseProvider.SQLITE;
+            x.ConnectionString = database?.ConnectionString ?? "Data Source=test.db";
         });
         var guildExperienceManager = Substitute.For<IGuildExperienceManager>();
         guildExperienceManager.GetNeededExperience(1).Returns(600_000u);
