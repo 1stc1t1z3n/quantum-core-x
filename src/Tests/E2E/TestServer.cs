@@ -209,6 +209,15 @@ public sealed class TestServer : IAsyncLifetime
         await listening;
     }
 
+    /// <summary>
+    /// S2-35: limits no test reaches (some send bursts a player never sends, 30 jumps back to back), so the limiter
+    /// still runs in every E2E; PacketLimitTests uses the defaults
+    /// </summary>
+    private static PacketLimitOptions Unlimited() => new()
+    {
+        PerSecond = 100_000, CloseAtPerSecond = 1_000_000, PerHeaderPerSecond = 100_000, Headers = []
+    };
+
     private IHost BuildHost(ushort authPort, ushort gamePort)
     {
         // console/file logs only from Error up (the player load logs hundreds of warnings); Logs keeps Information
@@ -224,6 +233,7 @@ public sealed class TestServer : IAsyncLifetime
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
             // and the refused TokenLogins of some tests count on it: a limit no test reaches, so the count still runs
             opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
@@ -231,6 +241,7 @@ public sealed class TestServer : IAsyncLifetime
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
             opts.MaxLoginFailuresPerIp = 10_000;
+            opts.PacketLimits = Unlimited();
             Hosting(HostingOptions.MODE_AUTH, opts);
         });
         builder.Services.Configure<GameOptions>(opts =>
