@@ -7,7 +7,7 @@ Referência para a regra 5 do `CLAUDE.md`: os benchmarks não podem regredir mai
 | | |
 |---|---|
 | Data | 2026-12-20 |
-| Código | branch `fix/benchmarks-net11` (commit `7d2402bd`), sobre o `main` `a8833167` |
+| Código | commit `e1560789` (branch `perf/S1-82-alocacoes-tick`), sobre o `main` `b23ea80e` (S1-82: o servidor do benchmark e as ligações deixam de ser substitutos do NSubstitute) |
 | Máquina | AMD Ryzen AI 9 365 (10 núcleos / 20 threads), 32 GB de RAM (31 GB visíveis), Windows 11 |
 | Runtime | .NET SDK 11.0.101, .NET 11.0.1 X64 RyuJIT x86-64-v4 |
 | BenchmarkDotNet | 0.15.8, `Job=ShortRun` (3 iterações de aquecimento + 3 medidas), `InProcessEmitToolchain` |
@@ -22,34 +22,40 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 
 ## O que cada benchmark cobre
 
-- `WorldUpdateBenchmark.World_Tick`: um tick do `World.Update`, que chama o `Map.Update` (spawns, IA e movimento dos mobs, atualização das entidades). Com jogadores no meio dos mobs, cobre também o broadcast dos movimentos às ligações próximas. As ligações são substitutos do NSubstitute, por isso não há socket nem serialização.
+- `WorldUpdateBenchmark.World_Tick`: um tick do `World.Update`, que chama o `Map.Update` (spawns, IA e movimento dos mobs, atualização das entidades). Com jogadores no meio dos mobs, cobre também o broadcast dos movimentos às ligações próximas. O mundo vem de `Tests/Shared/TickWorld.cs`, partilhado com o teste de guarda. O servidor e as ligações são fakes escritos à mão (`FakeServer`, `FakeConnection`), que não alocam: a ligação descarta o pacote, por isso não há socket nem serialização.
 - `PacketSerializationBenchmark`: serialização de `CharacterMoveOut` (custo por pacote do broadcast) e de `ShopOpen` (o maior pacote: 40 itens com 7 bónus cada), e desserialização de `CharacterMove` a partir de um stream (o caminho de leitura).
 
 ## Resultados
 
 ### PacketSerializationBenchmark
 
-| Method                                   | Mean          | Error         | StdDev        | Gen0   | Allocated |
-|----------------------------------------- |--------------:|--------------:|--------------:|-------:|----------:|
-| Serialize_CharacterMoveOut               |      5.543 ns |      8.065 ns |     0.4421 ns |      - |         - |
-| Serialize_ShopOpen                       | 10,517.809 ns | 32,704.092 ns | 1,792.6216 ns |      - |         - |
-| Deserialize_CharacterMoveFromStreamAsync |    224.668 ns |    255.081 ns |    13.9819 ns | 0.0038 |      32 B |
+| Method                                   | Mean         | Error         | StdDev     | Gen0   | Allocated |
+|----------------------------------------- |-------------:|--------------:|-----------:|-------:|----------:|
+| Serialize_CharacterMoveOut               |     7.344 ns |     18.260 ns |   1.001 ns |      - |         - |
+| Serialize_ShopOpen                       | 9,958.465 ns | 17,582.143 ns | 963.737 ns |      - |         - |
+| Deserialize_CharacterMoveFromStreamAsync |   335.807 ns |    311.050 ns |  17.050 ns | 0.0038 |      32 B |
 
 ### WorldUpdateBenchmark
 
 | Method     | _mobAmount | _playerAmount | Mean         | Error        | StdDev       | Allocated |
 |----------- |----------- |-------------- |-------------:|-------------:|-------------:|----------:|
-| World_Tick | 0          | 0             |     71.12 ns |     55.47 ns |     3.041 ns |         - |
-| World_Tick | 0          | 1             |     77.64 ns |     47.07 ns |     2.580 ns |       1 B |
-| World_Tick | 0          | 10            |    129.04 ns |    229.75 ns |    12.594 ns |       1 B |
-| World_Tick | 100        | 0             |  1,480.53 ns |  1,366.91 ns |    74.925 ns |         - |
-| World_Tick | 100        | 1             |  1,406.50 ns |    636.83 ns |    34.907 ns |       2 B |
-| World_Tick | 100        | 10            |  1,278.87 ns |    514.83 ns |    28.220 ns |       7 B |
-| World_Tick | 1000       | 0             | 10,972.33 ns |  3,900.08 ns |   213.776 ns |       5 B |
-| World_Tick | 1000       | 1             | 15,211.96 ns | 13,425.56 ns |   735.900 ns |      13 B |
-| World_Tick | 1000       | 10            | 17,026.04 ns | 40,624.24 ns | 2,226.752 ns |      87 B |
+| World_Tick | 0          | 0             |     73.56 ns |     78.52 ns |     4.304 ns |         - |
+| World_Tick | 0          | 1             |     81.59 ns |     59.85 ns |     3.280 ns |       1 B |
+| World_Tick | 0          | 10            |    230.83 ns |    539.31 ns |    29.561 ns |       1 B |
+| World_Tick | 100        | 0             |  2,074.37 ns |  6,159.44 ns |   337.620 ns |         - |
+| World_Tick | 100        | 1             |  1,258.46 ns |  1,231.75 ns |    67.517 ns |       1 B |
+| World_Tick | 100        | 10            |  1,525.83 ns |  1,900.82 ns |   104.190 ns |       1 B |
+| World_Tick | 1000       | 0             | 11,208.39 ns | 10,008.59 ns |   548.605 ns |       1 B |
+| World_Tick | 1000       | 1             | 18,221.52 ns | 61,729.79 ns | 3,383.618 ns |       1 B |
+| World_Tick | 1000       | 10            | 13,567.67 ns | 38,283.59 ns | 2,098.453 ns |       1 B |
 
 ## Notas
 
-- O `World_Tick` aloca poucos bytes por tick quando há mobs ou jogadores: 5 B com 1000 mobs e nenhum jogador, até 87 B com 1000 mobs e 10 jogadores. É uma média por tick, por isso aponta para alocações ocasionais, não para uma por entidade. Com jogadores, parte pode vir do registo das chamadas nos substitutos do NSubstitute. Antes de tratar isto como regressão da regra 5, confirma a origem com um profiler de alocações.
+- **Alocações do `World_Tick` (S1-82).** Antes do S1-82, os até 87 B por tick vinham quase todos dos substitutos do NSubstitute, que registam cada chamada recebida. Eram o `IServerBase.Clock`, lido em cada movimento de um mob, e o `Send` de cada ligação. Com 1000 mobs e 10 jogadores, eram ~70 de ~71 B por tick.
+- **O que o servidor ainda aloca** são ~0,6 B por tick, todos em movimentos de mobs:
+  - um `CharacterMoveOut` (40 B) por movimento, partilhado por todos os jogadores à vista. A ligação põe o objeto na fila e serializa-o mais tarde, por isso não pode ser reutilizado sem mudar a camada de rede;
+  - a quad tree a subdividir-se onde os mobs passeiam. Nunca junta nós, por isso cresce com a área visitada.
+
+  O `BenchmarkDotNet` arredonda isto para 1 B. O `Game.Tests/TickAllocationTests` guarda este valor no CI, com um teto de 0,8 B por tick.
+- **Correção no S1-82:** o broadcast do movimento dos mobs (`MonsterEntity.Goto`) percorria `NearbyEntities` pela interface e alocava um enumerador (~40 B) por movimento. Passou a percorrer a lista diretamente.
 - O `Deserialize_CharacterMoveFromStreamAsync` aloca 32 B por chamada: a máquina de estados do `async`.
