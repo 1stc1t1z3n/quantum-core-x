@@ -667,6 +667,23 @@ public class CommandTests : IAsyncLifetime
         );
     }
 
+    // S1-41: a normal player is shown only the commands it may use; an operator also sees the GM ones
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HelpCommand_ListsOnlyTheCommandsThePlayerMayUseAsync(bool gm)
+    {
+        if (!gm) _player.Groups.Clear(); // the test player is an operator
+
+        await _commandManager.HandleAsync(_connection, "/help");
+
+        var listed = ((MockedGameConnection)_connection).SentMessages.Skip(1).Select(x => x.Message).ToList();
+        listed.Should().Contain(["- /quit", "- /logout", "- /restart_here"], "no permission needed");
+        if (gm) listed.Should().Contain(["- /kick", "- /goto", "- /reload_perms"]);
+        else listed.Should().NotContain(x => x == "- /kick" || x == "- /goto" || x == "- /reload_perms");
+        listed.Should().OnlyContain(x => _commandManager.CanUseCommand(_player, x.Substring(3)));
+    }
+
     [Fact]
     public async Task KickCommandAsync()
     {

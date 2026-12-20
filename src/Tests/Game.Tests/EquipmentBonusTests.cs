@@ -13,7 +13,9 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Packets;
 using QuantumCore.Extensions;
+using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.World.Entities;
 
@@ -143,6 +145,28 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
             }, Substitute.For<IGameConnection>());
 
         player.GetPoint(EPoint.ATTACK_GRADE).Should().Be(expected);
+    }
+
+    /// <summary>
+    /// S2-05 (open-mt2 #257): speeds past the original's GetLimitPoint (170 attack, 200 movement for a player) are sent
+    /// limited, never wrapped around the byte of the packet; GetPoint keeps the whole sum, as the original's point.
+    /// Sword 10 % + 150 % attack speed: 100 → 260; armour 10 % + 100 % movement: 150 → 315. A negative sum is 0.
+    /// </summary>
+    [Theory]
+    [InlineData(150, 100, 170, 200, 260u, 315u)]
+    [InlineData(-300, -300, 0, 0, 0u, 0u)] // 100 × (1 - 2.9) and 150 × (1 - 2.9): below 0
+    [InlineData(40, 10, 150, 180, 150u, 180u)] // under the limits: as they are
+    public void SpeedsPastTheLimit_SentLimitedAndPointKeepsTheSum(short attack, short movement, byte sentAttack,
+        byte sentMovement, uint attackPoint, uint movementPoint)
+    {
+        Wear(Piece(WEAPON, (EApplyType.ATTACK_SPEED, attack)));
+        Wear(Piece(ARMOR, (EApplyType.MOV_SPEED, movement)));
+
+        (_player.AttackSpeed, _player.MovementSpeed).Should().Be((sentAttack, sentMovement));
+        (this[EPoint.ATTACK_SPEED], this[EPoint.MOVE_SPEED]).Should().Be((attackPoint, movementPoint));
+        _player.SendCharacterUpdate();
+        _player.Connection.Received(1).Send(Arg.Is<CharacterUpdate>(p =>
+            p.AttackSpeed == sentAttack && p.MoveSpeed == sentMovement));
     }
 
     /// <summary>

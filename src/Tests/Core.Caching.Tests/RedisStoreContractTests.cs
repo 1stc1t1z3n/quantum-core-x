@@ -171,6 +171,23 @@ public abstract class RedisStoreContractTests : IAsyncLifetime
         (await list.LenAsync()).Should().Be(Threads);
     }
 
+    /// <summary>The login failures (S2-09): each one sets the lockout again, from the last failure</summary>
+    [Fact]
+    public async Task IncrWithAnExpiry_CountsAndSetsTheTtlEachTimeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (await Store.IncrAsync("login:failed:1", TimeSpan.FromMilliseconds(1))).Should().Be(1);
+        await Task.Delay(50, ct);
+        (await Store.ExistsAsync("login:failed:1")).Should().Be(0, "expired");
+
+        (await Store.IncrAsync("login:failed:1", TimeSpan.FromMinutes(1))).Should().Be(1);
+        (await Store.IncrAsync("login:failed:1", TimeSpan.FromMinutes(1))).Should().Be(2);
+        (await Store.GetAsync<int>("login:failed:1")).Should().Be(2);
+        (await Store.IncrAsync("login:failed:1", TimeSpan.FromMilliseconds(1))).Should().Be(3);
+        await Task.Delay(50, ct);
+        (await Store.ExistsAsync("login:failed:1")).Should().Be(0, "each INCR sets the TTL again");
+    }
+
     [Fact]
     public async Task IfEquals_ActsOnlyWhileTheKeyHoldsTheValueAsync()
     {
