@@ -18,6 +18,7 @@ using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Extensions;
+using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.Services;
@@ -27,6 +28,7 @@ namespace Game.Tests;
 
 /// <summary>
 /// S1-44: a corpse stays on the map for ~5 s; hitting it must not take HP nor give XP or drops again.
+/// S1-11: a player of the same empire takes damage only in a duel, whatever path the hit comes from.
 /// </summary>
 public sealed class DeadEntityDamageTests : IAsyncDisposable
 {
@@ -159,5 +161,45 @@ public sealed class DeadEntityDamageTests : IAsyncDisposable
         victim.Damage(_player, EDamageType.NORMAL, 10).Should().Be(-1);
 
         victim.Health.Should().Be(0);
+    }
+
+    private PlayerEntity SameEmpirePlayer()
+    {
+        var victim = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = 3, Name = "Neighbour", Level = 1, Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        victim.Health = 100;
+        return victim;
+    }
+
+    [Fact]
+    public void DamageFromASameEmpirePlayer_WithoutADuel_IsRefused()
+    {
+        using var victim = SameEmpirePlayer();
+
+        victim.Damage(_player, EDamageType.NORMAL, 10).Should().Be(-1);
+
+        victim.Health.Should().Be(100);
+    }
+
+    [Fact]
+    public void DamageFromAMonster_NeedsNoDuel()
+    {
+        using var victim = SameEmpirePlayer();
+
+        victim.Damage(Monster(), EDamageType.NORMAL, 10).Should().BePositive();
+    }
+
+    [Fact]
+    public void DamageFromASameEmpirePlayer_InADuel_IsDealt()
+    {
+        using var victim = SameEmpirePlayer();
+        var pvp = _services.GetRequiredService<PvpManager>();
+        pvp.Request(_player, victim);
+        pvp.Request(victim, _player);
+
+        victim.Damage(_player, EDamageType.NORMAL, 10).Should().BePositive();
+
+        victim.Health.Should().BeLessThan(100);
     }
 }

@@ -503,7 +503,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.SetPoint(EPoint.GOLD, 100);
         (await DbGoldAsync()).Should().Be(100);
 
-        _player.DropGold(40);
+        await _player.DropGoldAsync(40);
         _player.Teleport(500, 500);
 
         (await DbGoldNowAsync()).Should().Be(60);
@@ -566,12 +566,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public void DroppedGold_DisappearsAfterTwoAndAHalfMinutes()
+    public async Task DroppedGold_DisappearsAfterTwoAndAHalfMinutes()
     {
         var map = NewMap();
         _player.Map = map;
         _player.SetPoint(EPoint.GOLD, 100);
-        _player.DropGold(10);
+        await _player.DropGoldAsync(10);
 
         Tick(map, TimeSpan.FromSeconds(149));
         GroundItems(map).Should().ContainSingle();
@@ -681,19 +681,19 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Drops_AtMostFourPerSecond()
+    public async Task Drops_AtMostFourPerSecond()
     {
         var map = NewMap();
         _player.Map = map;
         _player.SetPoint(EPoint.GOLD, 100);
 
-        for (var i = 0; i < 10; i++) _player.DropGold(1);
+        for (var i = 0; i < 10; i++) await _player.DropGoldAsync(1);
         Tick(map, TimeSpan.Zero);
         GroundItems(map).Should().HaveCount(4);
         _player.GetPoint(EPoint.GOLD).Should().Be(96, "a refused drop keeps the gold");
 
         Tick(map, TimeSpan.FromSeconds(1));
-        _player.DropGold(1);
+        await _player.DropGoldAsync(1);
         Tick(map, TimeSpan.Zero);
         GroundItems(map).Should().HaveCount(5);
     }
@@ -777,6 +777,26 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.GetPoint(EPoint.GOLD).Should().Be(990);
         var item = _player.Inventory.Items.Should().ContainSingle().Which;
         (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
+    }
+
+    // The pickup's row was refused (dead letter), so nothing was written: the item is still only on the ground
+    // and must stay pickable (before, the claim stayed and the item was lost until it despawned).
+    [Fact]
+    public async Task Pickup_RefusedByTheDatabase_ItemStaysPickable()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        var item = await GiveStackAsync(3);
+        await _player.DropItemAsync(item, 3);
+        Tick(map, TimeSpan.Zero);
+        var ground = GroundItems(map).Should().ContainSingle().Which;
+        await FailOnAsync(FAIL_INSERT);
+
+        var pickup = () => _player.PickupAsync(ground);
+
+        await pickup.Should().ThrowAsync<DeadLetterException>();
+        ground.TryClaim().Should().BeTrue("the item was not written to anyone");
+        (await RowsAsync()).Should().BeEmpty();
     }
 
     [Fact]
