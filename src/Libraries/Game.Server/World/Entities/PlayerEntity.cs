@@ -1777,10 +1777,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             }
             catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
             {
-                // Only a dead letter or a queue stopped before the enqueue (shutdown) says the row was not written:
-                // nobody has the gold, so it goes back to the ground. Takes back only what this pickup added: the gold
-                // may have changed while the commit was awaited. Any other exception (the queue stopped while the
-                // commit was awaited) may come after the write: the claim stays, so the gold is never had twice.
+                // Only a dead letter or a stopped queue (shutdown, also while the commit was awaited: S1-102) says
+                // the row was not written: nobody has the gold, so it goes back to the ground. Takes back only what this
+                // pickup added: the gold may have changed while the commit was awaited. Any other exception may come
+                // after the write: the claim stays, so the gold is never had twice.
                 SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - Math.Min(added, GetPoint(EPoint.GOLD)));
                 groundItem.ReleaseClaim();
                 throw;
@@ -1792,9 +1792,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // A dead letter (ADR-003) or a queue already stopped means the row was not written, so the item is still
-        // only on the ground: release it. Any other exception (a cache step after the commit, the queue stopped
-        // while the commit was awaited) keeps the claim: the row may be stored already.
+        // A dead letter (ADR-003) or a stopped queue (also while the commit was awaited) means the row was not
+        // written, so the item is still only on the ground: release it. Any other exception (a cache step after the
+        // commit) keeps the claim: the row may be stored already.
         bool placed;
         try
         {
@@ -2100,7 +2100,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             {
                 await item.DestroyAsync(_cacheManager, _itemRepository);
             }
-            catch (DeadLetterException)
+            catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
             {
                 UndoMoves((item, position, position));
                 throw;
@@ -2144,8 +2144,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>
     /// Puts the item (already taken out of its slot in memory) at the given slot and writes it. If the database
-    /// refuses (dead letter), the item goes back to the slot it came from (<see cref="UndoMoves"/>) and the
-    /// <see cref="DeadLetterException"/> is rethrown.
+    /// refuses (dead letter) or the queue stops before the commit (shutdown), the item goes back to the slot it came
+    /// from (<see cref="UndoMoves"/>) and the exception is rethrown.
     /// </summary>
     public async Task SetItemAsync(ItemInstance item, WindowType window, ushort position)
     {
@@ -2156,7 +2156,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             await SetItemAtAsync(item, window, position);
         }
-        catch (DeadLetterException)
+        catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
         {
             UndoMoves((item, from, position));
             throw;

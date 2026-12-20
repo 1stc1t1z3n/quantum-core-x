@@ -207,10 +207,12 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         await Task.WhenAny(done.Task, _loop);
         if (!done.Task.IsCompleted)
         {
-            throw new InvalidOperationException("Write-behind stopped before the change was committed");
+            // only a loop that failed (a bug): a killed one fails what it did not commit (FailUncommitted)
+            throw new InvalidOperationException("Write-behind failed before the change was committed");
         }
 
-        await done.Task; // throws DeadLetterException if dead-lettered
+        // throws DeadLetterException if dead-lettered, WriteBehindStoppedException if killed before the commit
+        await done.Task;
     }
 
     /// <summary>Updates the player row with a copy of <paramref name="player"/> as it is now</summary>
@@ -347,7 +349,27 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         catch (Exception) when (token.IsCancellationRequested)
         {
             // killed: what was not committed is lost, the open transaction rolls back
+            FailUncommitted(reader);
         }
+    }
+
+    /// <summary>
+    /// Killed: a change whose Done is not set yet was not committed (each commit sets it at once, also unit by
+    /// unit), so its caller can undo it for sure instead of guessing whether the row was written (S1-102)
+    /// </summary>
+    private void FailUncommitted(ChannelReader<Op> reader)
+    {
+        foreach (var op in _batch)
+        {
+            op.Done?.TrySetException(Stopped());
+        }
+
+        while (reader.TryRead(out var op))
+        {
+            op.Done?.TrySetException(Stopped());
+        }
+
+        static WriteBehindStoppedException Stopped() => new("Write-behind stopped before the change was committed");
     }
 
     /// <summary>
@@ -408,6 +430,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 try
                 {
                     await WriteBatchAsync(items, players, token);
+                    unit.Done?.TrySetResult(); // committed: a kill before the rest of the batch must not fail it
                     break;
                 }
                 catch (Exception e) when (!token.IsCancellationRequested)

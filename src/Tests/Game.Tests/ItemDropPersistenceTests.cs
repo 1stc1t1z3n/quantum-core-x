@@ -51,6 +51,7 @@ namespace Game.Tests;
 public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
 {
     private const uint PLAYER_ID = 1;
+    private const uint OTHER_PLAYER = 999; // only in a delete: no row needed
     private const uint VNUM = 27001;
     private const uint WEAPON_A = 19;
     private const uint WEAPON_B = 29;
@@ -1212,28 +1213,33 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
         _player.Map.DidNotReceive().DespawnEntity(ground);
     }
 
-    // S1-62: a queue that stops while the commit is awaited (shutdown timeout) does not say the row was not written,
-    // so the claim stays: putting the gold back on the ground after a write would give it twice. The trigger keeps the
-    // batch failing and the long delay keeps it retrying, so the queue is killed with the pickup still waiting.
+    // S1-102 (was S1-62): a queue killed while the commit is awaited (shutdown timeout) fails only what it did not
+    // commit, with WriteBehindStoppedException: the row was not written, so the gold or the item stays on the ground
+    // for anyone. The trigger keeps the batch failing and the long delay keeps it retrying, so the queue is killed
+    // with the pickup still waiting.
     [Fact]
-    public async Task GoldPickup_QueueStoppedBeforeTheCommit_KeepsTheClaim()
+    public async Task GoldPickup_QueueStoppedBeforeTheCommit_GoldStaysOnTheGround()
     {
         _player.Map = Substitute.For<IMap>();
+        _player.SetPoint(EPoint.GOLD, 100);
         await Queue.FlushAsync();
         var ground = Ground(new ItemInstance { ItemId = 1 }, 1000);
         await StopWhileTheCommitIsAwaitedAsync(FAIL_PLAYER_UPDATE, () => _player.PickupAsync(ground));
 
-        ground.TryClaim().Should().BeFalse();
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+        ground.TryClaim().Should().BeTrue("the gold was written to nobody");
+        _player.Map.DidNotReceive().DespawnEntity(ground);
     }
 
     [Fact]
-    public async Task ItemPickup_QueueStoppedBeforeTheCommit_KeepsTheClaim()
+    public async Task ItemPickup_QueueStoppedBeforeTheCommit_ItemStaysOnTheGround()
     {
         _player.Map = Substitute.For<IMap>();
         var ground = Ground(new ItemInstance { ItemId = VNUM, Count = 5 }, 5);
         await StopWhileTheCommitIsAwaitedAsync(FAIL_INSERT, () => _player.PickupAsync(ground));
 
-        ground.TryClaim().Should().BeFalse();
+        _player.Inventory.Items.Should().NotContain(x => x.ItemId == VNUM);
+        ground.TryClaim().Should().BeTrue("the item was written to nobody");
     }
 
     private async Task StopWhileTheCommitIsAwaitedAsync(string trigger, Func<Task> pickup)
@@ -1247,8 +1253,64 @@ public class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
 #pragma warning disable VSTHRD003 // started above on purpose: it must be waiting when the queue stops
         var awaited = () => waiting;
 #pragma warning restore VSTHRD003
-        (await awaited.Should().ThrowAsync<InvalidOperationException>()).Which.Should()
-            .NotBeOfType<WriteBehindStoppedException>().And.NotBeOfType<DeadLetterException>();
+        await awaited.Should().ThrowAsync<WriteBehindStoppedException>();
+    }
+
+    // S1-102: a batch the database refuses is written unit by unit. The drop's unit was committed alone, then the
+    // queue was killed (shutdown timeout) while the next unit waited to be retried: the drop was told "stopped before
+    // committed", put the whole stack back in memory and nothing went to the ground, while the database had the
+    // smaller stack. The dropped part was lost. Now a unit is done as soon as it is committed, and only the units not
+    // committed fail.
+    [Fact]
+    public async Task DropPartStack_CommittedAloneThenKilled_NothingLost()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        var item = await GiveStackAsync(5);
+        await Queue.FlushAsync();
+        Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
+        using var gate = new ManualResetEventSlim();
+        var loopHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retrying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var isDelete = WriteFailures.Matches("DELETE", "Items");
+        var deletes = 0;
+        _writeFailures.When(command =>
+        {
+            if (!isDelete(command)) return false;
+            switch (Interlocked.Increment(ref deletes))
+            {
+                case 1: // the first batch holds the loop, so the drop and the poison are read in one batch
+                    loopHeld.SetResult();
+                    gate.Wait(TestContext.Current.CancellationToken);
+                    return false;
+                case 7: // 5 batch attempts, then the drop alone (committed), then the poison alone: wait for a kill
+                    Queue.RetryBaseDelay = TimeSpan.FromHours(1);
+                    retrying.SetResult();
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        var holder = Queue.DeleteItemCommittedAsync(Guid.NewGuid(), OTHER_PLAYER);
+        await loopHeld.Task;
+        var drop = _player.DropItemAsync(item, 2); // queued before its first await
+        var poison = Queue.DeleteItemCommittedAsync(Guid.NewGuid(), OTHER_PLAYER);
+        gate.Set();
+        await holder;
+        await retrying.Task;
+
+        await Queue.StopAsync(new CancellationToken(canceled: true)); // the shutdown timeout: the queue is killed
+
+#pragma warning disable VSTHRD003 // started above on purpose: they must be waiting when the queue stops
+        await drop;
+        var refused = () => poison;
+#pragma warning restore VSTHRD003
+        await refused.Should().ThrowAsync<WriteBehindStoppedException>();
+        Tick(map, TimeSpan.Zero);
+        item.Count.Should().Be(3);
+        GroundItems(map).Should().ContainSingle().Which.Item.Count.Should().Be(2);
+        (await _db.Items.AsNoTracking().Where(x => x.Id == item.Id).Select(x => x.Count)
+            .SingleAsync(TestContext.Current.CancellationToken)).Should().Be(3, "memory is the database");
     }
 
     // S1-97: the same for an item: not in the inventory, and free on the ground

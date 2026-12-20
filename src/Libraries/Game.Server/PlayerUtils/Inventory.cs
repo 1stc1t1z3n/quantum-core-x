@@ -252,7 +252,7 @@ public class Inventory : IInventory
                 {
                     await item.SetAsync(_cacheManager, Owner, Window, slot, _itemRepository);
                 }
-                catch (DeadLetterException)
+                catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
                 {
                     refused = true;
                     throw;
@@ -308,7 +308,7 @@ public class Inventory : IInventory
             {
                 await item.SetAsync(_cacheManager, Owner, Window, position, _itemRepository);
             }
-            catch (DeadLetterException)
+            catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
             {
                 refused = true;
                 throw;

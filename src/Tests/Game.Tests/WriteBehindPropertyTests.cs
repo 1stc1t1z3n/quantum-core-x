@@ -175,9 +175,17 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private sealed record Warp : Op;
     private sealed record Flush : Op;
     private sealed record Crash : Op;
+    private sealed record Shutdown(Op Then) : Op; // the queue drains and stops, then the player does Then: not written
     private sealed record DatabaseFails(int Operations) : Op;
 
     private static Gen<Op> GameOp => Gen.Frequency<Op>(
+        (31, PlayerOp),
+        (1, Gen.Const<Op>(new Warp())),
+        (1, Gen.Const<Op>(new Flush())),
+        (1, Gen.Const<Op>(new Crash())),
+        (1, PlayerOp.Select(x => (Op)new Shutdown(x))));
+
+    private static Gen<Op> PlayerOp => Gen.Frequency<Op>(
         (4, Gen.Byte[0, 5].Select(x => (Op)new Buy(x))),
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 6], (i, c) => (Op)new Sell(i, c))), // 0: all, 1-4: part, 5-6: all
         (3, Gen.Select(Gen.Int[0, 30], Gen.Byte[0, 5], (i, c) => (Op)new Drop(i, c))),
@@ -190,10 +198,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         (2, Gen.Select(Gen.Int[0, 30], Gen.Int[0, 30], (s, t) => (Op)new Bonus(s, t))),
         (2, Gen.Select(Gen.Int[0, 30], Gen.Byte[1, 5], (i, c) => (Op)new Take(i, c))),
         (1, Gen.Int[0, 30].Select(x => (Op)new Destroy(x))),
-        (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))),
-        (1, Gen.Const<Op>(new Warp())),
-        (1, Gen.Const<Op>(new Flush())),
-        (1, Gen.Const<Op>(new Crash())));
+        (1, Gen.Int[0, 30].Select(x => (Op)new Read(x))));
 
     private static Gen<Op> WithDatabaseFailures => Gen.Frequency<Op>(
         (12, GameOp),
@@ -238,6 +243,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task RefusedOperations_MemoryAsBefore() => CheckAsync(RefusedInMemory,
         ops => RunAsync([.. Bag, .. ops]), length: 12, iter: 80);
+
+    // S1-102: what the player does after the shutdown (the queue stopped) is refused or only in memory: never written
+    [Fact]
+    public Task AfterTheShutdown_MemoryAsBefore_NothingWritten() => CheckAsync(PlayerOp,
+        ops => RunAsync([.. Bag, .. ops[..^1], new Shutdown(ops[^1])]), length: 10, iter: 80);
 
     // Found by the test above (seed 3ESc2SP-Q0g1, shrunk): the buy is refused (dead letter), and the gold drop
     // queued behind it put the gold on the ground anyway; the player came back with the old gold: a dupe.
@@ -400,6 +410,23 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 case Flush:
                     await world.Queue.FlushAsync();
                     break;
+                case Shutdown shutdown when failing == 0:
+                    string saved;
+                    try
+                    {
+                        saved = await ShutdownAsync(world, session, shutdown.Then);
+                    }
+                    finally
+                    {
+                        _world = world = CreateWorld(); // like the crash: a failed check leaves no stopped world behind
+                    }
+
+                    (await world.DatabaseStateAsync()).Should().Be(saved, "nothing is written after the shutdown");
+                    session = await world.LoginAsync();
+                    history = [State.Of(session, world.Map)];
+                    continue;
+                case Shutdown:
+                    continue; // during a failure the drain waits for the dead letter: the crash covers it
             }
 
             var before = State.Of(session, world.Map);
@@ -450,6 +477,47 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         await world.Queue.FlushAsync();
         (await world.DatabaseStateAsync()).Should().Be(State.Of(session, world.Map).Saved, "at the end");
         session.Dispose();
+    }
+
+    /// <summary>
+    /// S1-102: the host stops (the queue drains: the database is the memory), then <paramref name="then"/> comes in
+    /// before the session ends. Nothing of it is written; if it was refused (stopped), memory is as before it, like a
+    /// dead letter; either way it moves value only as the shop prices it. The process ends; returns what memory was at
+    /// the stop, which the next world finds in the database.
+    /// </summary>
+    private static async Task<string> ShutdownAsync(World world, PlayerEntity session, Op then)
+    {
+        try
+        {
+            await world.Queue.StopAsync(CancellationToken.None);
+            var stop = State.Of(session, world.Map);
+            (await world.DatabaseStateAsync()).Should().Be(stop.Saved, "the shutdown writes everything queued");
+            var refused = false;
+            try
+            {
+                session = await ApplyAsync(world, session, then, failing: true); // a warp loads what the database has
+            }
+            catch (WriteBehindStoppedException)
+            {
+                refused = true;
+            }
+
+            world.Tick(0);
+            var after = State.Of(session, world.Map);
+            if (refused)
+            {
+                (after.Saved, after.Ground).Should().Be((stop.Saved, stop.Ground),
+                    "{0} after the shutdown was refused, so memory is as it was before it", then);
+            }
+
+            after.ShouldFollow(stop, then);
+            return stop.Saved;
+        }
+        finally
+        {
+            session.Dispose();
+            await world.KillAsync(); // also after a failed check: the dead world's services are not left behind
+        }
     }
 
     /// <summary>
