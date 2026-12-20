@@ -110,6 +110,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly int[] _affectBonus = new int[byte.MaxValue + 1];
 
     // EPoint → EApplyType mapping for stats driven by affects
+    private static readonly bool[] _unimplementedLogged = new bool[256];
+
     private static readonly Dictionary<EPoint, EApplyType> _pointToApply = new()
     {
         [EPoint.CRITICAL_PERCENTAGE]      = EApplyType.CRITICAL_PCT,
@@ -233,6 +235,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal const double FALLBACK_RUN_ANIMATION_SPEED = 600;
     private bool _isDisposed;
+
+    /// <summary>Sends this player the trace of every hit it deals or takes (<c>/debug_damage</c> toggles it)</summary>
+    internal bool DebugDamage { get; set; }
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -1644,9 +1649,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     return bonus > 0 ? (uint)bonus : 0;
                 }
 
-                if (Enum.GetValues<EPoint>().Contains(point))
+                // once per point: the hit reads ATTACK_BONUS and others on every attack, and this logged each time,
+                // with a new array of every EPoint to check it (rule 5 and 8)
+                if ((uint)point < (uint)_unimplementedLogged.Length && !_unimplementedLogged[(int)point] &&
+                    Enum.IsDefined(point))
                 {
-                    _logger.LogWarning("Point {Point} is not implemented on player", point);
+                    _unimplementedLogged[(int)point] = true;
+                    _logger.LogWarning("Point {Point} is not implemented on player (logged once)", point);
                 }
 
                 return 0;
