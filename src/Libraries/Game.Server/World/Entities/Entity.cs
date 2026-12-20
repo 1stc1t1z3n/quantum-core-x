@@ -198,6 +198,12 @@ public abstract class Entity : IEntity
     public void Attack(IEntity victim)
     {
         ArgumentNullException.ThrowIfNull(victim);
+        // as the original battle_is_attackable: the dead neither attack nor get attacked
+        if (Dead || victim.Dead)
+        {
+            return;
+        }
+
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
             return;
@@ -364,6 +370,12 @@ public abstract class Entity : IEntity
     public virtual int Damage(IEntity attacker, EDamageType damageType, int damage)
     {
         ArgumentNullException.ThrowIfNull(attacker);
+        // the death (drops, XP) runs once: a corpse takes no more damage until it is despawned or respawns
+        if (Dead)
+        {
+            return -1;
+        }
+
         if (this.PositionIsAttr(EMapAttributes.NON_PVP))
         {
             SendDebugDamage(attacker,
