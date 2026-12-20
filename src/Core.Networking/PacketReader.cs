@@ -29,6 +29,7 @@ public class PacketReader : IPacketReader
     {
         ArgumentNullException.ThrowIfNull(stream);
         var buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
+        using var body = new PrefixedStream(stream); // disposing it leaves the connection open
         while (true)
         {
             // read header
@@ -49,15 +50,18 @@ public class PacketReader : IPacketReader
 
             var header = buffer[0];
 
-            // read sub header
+            // read sub header: right after the header, or after the fields before it (TPacketGCShop: WORD size).
+            // Those bytes are handed back to the deserializer, which reads them as its first fields.
             byte? subHeader = null;
+            var subHeaderOffset = 0;
 
             try
             {
                 if (_packetManager.IsSubPacketDefinition(header))
                 {
-                    await stream.ReadExactlyAsync(buffer.AsMemory(1, 1), token);
-                    subHeader = buffer[1];
+                    subHeaderOffset = _packetManager.GetSubHeaderOffset(header);
+                    await stream.ReadExactlyAsync(buffer.AsMemory(1, subHeaderOffset + 1), token);
+                    subHeader = buffer[1 + subHeaderOffset];
                 }
             }
             catch (ObjectDisposedException)
@@ -83,7 +87,8 @@ public class PacketReader : IPacketReader
             IPacketSerializable packet;
             try
             {
-                packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(stream);
+                body.SetPrefix(buffer.AsMemory(1, subHeaderOffset));
+                packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(body);
                 if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
                 {
                     _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
@@ -142,6 +147,54 @@ public class PacketReader : IPacketReader
         }
 
         ArrayPool<byte>.Shared.Return(buffer);
+    }
+
+    /// <summary>Reads <see cref="SetPrefix"/> first, then the connection: the fields read before the sub header</summary>
+    private sealed class PrefixedStream(Stream inner) : Stream
+    {
+        private Memory<byte> _prefix;
+
+        public void SetPrefix(Memory<byte> prefix) => _prefix = prefix;
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (_prefix.IsEmpty) return inner.Read(buffer);
+            var count = Math.Min(buffer.Length, _prefix.Length);
+            _prefix.Span[..count].CopyTo(buffer);
+            _prefix = _prefix[count..];
+            return count;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            return _prefix.IsEmpty
+                ? inner.ReadAsync(buffer, cancellationToken)
+                : ValueTask.FromResult(Read(buffer.Span));
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>At most one warning a second for all connections, so a bot reconnecting in a loop cannot flood
