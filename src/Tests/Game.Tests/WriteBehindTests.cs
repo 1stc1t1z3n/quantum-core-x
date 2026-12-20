@@ -177,6 +177,42 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
     }
 
     /// <summary>
+    /// S1-123: the host's shutdown timeout after a <c>Dispose</c> (which cancels and disposes the kill switch) while a
+    /// write is still running: <c>StopAsync</c> goes through its <see cref="ObjectDisposedException"/> catch and ends
+    /// without throwing.
+    /// </summary>
+    [Fact]
+    public async Task StopAsync_TimeoutAfterDispose_EndsWithoutThrowingAsync()
+    {
+        using var writing = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        _writeFailures.When(_ =>
+        {
+            writing.Set();
+            release.Wait(TimeSpan.FromSeconds(30)); // the write blocks, so the loop is still running
+            return false;
+        });
+        _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[0], Count = 1 });
+        writing.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken).Should().BeTrue("the write started");
+        _queue.Dispose();
+        using var timedOut = new CancellationTokenSource();
+        await timedOut.CancelAsync();
+
+        try
+        {
+            await _queue.Invoking(q => q.StopAsync(timedOut.Token)).Should().NotThrowAsync();
+            _queue.Loop.IsCompleted.Should().BeFalse("the catch ran: the loop was still writing");
+        }
+        finally
+        {
+            _writeFailures.Stop();
+            release.Set();
+        }
+
+        await _queue.Loop.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
     /// A kill right after the start (a crash during startup, or the property test's crash): the consumer read the
     /// kill token only once its task ran, so a <c>Dispose</c> first made it throw <see cref="ObjectDisposedException"/>
     /// and the queued change never completed. Now the loop ends cleanly and the change is either committed (the row

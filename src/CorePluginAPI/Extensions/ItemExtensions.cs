@@ -86,42 +86,42 @@ public static class ItemExtensions
 
     private static EquipmentSlot? GetWearSlot(this EWearFlags wearFlags)
     {
-        if (wearFlags.HasFlag(EWearFlags.HEAD))
+        if ((wearFlags & EWearFlags.HEAD) == EWearFlags.HEAD)
         {
             return EquipmentSlot.HEAD;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.SHOES))
+        if ((wearFlags & EWearFlags.SHOES) == EWearFlags.SHOES)
         {
             return EquipmentSlot.SHOES;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.BRACELET))
+        if ((wearFlags & EWearFlags.BRACELET) == EWearFlags.BRACELET)
         {
             return EquipmentSlot.BRACELET;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.WEAPON))
+        if ((wearFlags & EWearFlags.WEAPON) == EWearFlags.WEAPON)
         {
             return EquipmentSlot.WEAPON;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.NECKLACE))
+        if ((wearFlags & EWearFlags.NECKLACE) == EWearFlags.NECKLACE)
         {
             return EquipmentSlot.NECKLACE;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.EARRINGS))
+        if ((wearFlags & EWearFlags.EARRINGS) == EWearFlags.EARRINGS)
         {
             return EquipmentSlot.EARRING;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.BODY))
+        if ((wearFlags & EWearFlags.BODY) == EWearFlags.BODY)
         {
             return EquipmentSlot.BODY;
         }
 
-        if (wearFlags.HasFlag(EWearFlags.SHIELD))
+        if ((wearFlags & EWearFlags.SHIELD) == EWearFlags.SHIELD)
         {
             return EquipmentSlot.SHIELD;
         }

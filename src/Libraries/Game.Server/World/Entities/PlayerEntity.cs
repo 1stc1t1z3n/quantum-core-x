@@ -2449,12 +2449,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Check anti flags
         var antiFlags = (EAntiFlags)proto.AntiFlags;
-        if (antiFlags.HasFlag(AntiFlagClass))
+        if ((antiFlags & AntiFlagClass) == AntiFlagClass)
         {
             return false;
         }
 
-        if (antiFlags.HasFlag(AntiFlagGender))
+        if ((antiFlags & AntiFlagGender) == AntiFlagGender)
         {
             return false;
         }

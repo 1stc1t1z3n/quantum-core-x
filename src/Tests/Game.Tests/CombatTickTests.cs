@@ -87,7 +87,7 @@ public class CombatTickTests
         var mover = world.Players[0];
         NextTo(world.AnyMonster, mover);
         var watcher = world.Connections[1];
-        watcher.Log = [];
+        watcher.Packets = [];
         var move = new CharacterMove
         {
             MovementType = CharacterMovementType.MOVE, PositionX = mover.PositionX + 10, PositionY = mover.PositionY
@@ -101,13 +101,18 @@ public class CombatTickTests
         mover.QueueForTheTick(new PlayerInbox.Item(move, 0, 0)).Should().BeTrue();
         mover.QueueForTheTick(new PlayerInbox.Item(new Attack { Vid = world.AnyMonster.Vid }, 0, 0)).Should()
             .BeTrue();
-        watcher.Log.Should().BeEmpty("nothing runs before the tick");
+        watcher.Packets.Should().BeEmpty("nothing runs before the tick");
 
         world.Tick(0);
 
-        // then the monster, hit, comes at the attacker: its own move follows
-        watcher.Log.Where(t => t == typeof(CharacterMoveOut) || t == typeof(AttackBroadcast)).Should()
-            .StartWith([typeof(CharacterMoveOut), typeof(AttackBroadcast)]);
+        // only the mover's packets (S1-131): the monster, hit, comes at the attacker and its own moves are not these
+        watcher.Packets.Select(p => p switch
+            {
+                CharacterMoveOut m when m.Vid == mover.Vid => "move",
+                AttackBroadcast a when a.AttackerVid == mover.Vid => "attack",
+                _ => null,
+            })
+            .OfType<string>().Should().Equal("move", "attack");
     }
 
     /// <summary>The monsters spawn up to 500 units from the players: put one where a player stands</summary>
