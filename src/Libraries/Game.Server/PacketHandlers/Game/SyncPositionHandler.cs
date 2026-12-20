@@ -24,21 +24,26 @@ public class SyncPositionHandler : IGamePacketHandler<SyncPosition>
     private static readonly TimeSpan MinSyncInterval = TimeSpan.FromMilliseconds(50); // g_lValidSyncInterval
     private static readonly TimeSpan OwnerKept = TimeSpan.FromSeconds(3); // IsSyncOwner
 
-    private readonly ILogger<SyncPositionHandler> _logger;
+    /// <summary>How long after a hit its knockback may be synced (not in the original, see <see cref="PushedBy"/>)</summary>
+    internal static readonly TimeSpan KnockbackWindow = TimeSpan.FromSeconds(1);
 
-    public SyncPositionHandler(ILogger<SyncPositionHandler> logger)
+    private readonly ILogger<SyncPositionHandler> _logger;
+    private readonly PvpManager _pvp;
+
+    public SyncPositionHandler(ILogger<SyncPositionHandler> logger, PvpManager pvp)
     {
         _logger = logger;
+        _pvp = pvp;
     }
 
     public Task ExecuteAsync(GamePacketContext<SyncPosition> ctx, CancellationToken token = default)
     {
-        Apply(ctx.Connection, ctx.Packet, _logger);
+        Apply(ctx.Connection, ctx.Packet, _logger, _pvp);
         return Task.CompletedTask;
     }
 
     /// <summary>On the tick once it runs (S1-60, see <see cref="TickPacketHandlers"/>), here otherwise</summary>
-    internal static void Apply(IGameConnection connection, SyncPosition packet, ILogger logger)
+    internal static void Apply(IGameConnection connection, SyncPosition packet, ILogger logger, PvpManager pvp)
     {
         if (connection.Player is not PlayerEntity owner || owner.Map is not { } map) return;
 
@@ -60,7 +65,9 @@ public class SyncPositionHandler : IGamePacketHandler<SyncPosition>
             var y = BinaryPrimitives.ReadInt32LittleEndian(element[8..]);
 
             if (map.GetEntity(vid) is not Entity victim) continue;
-            if (victim.Type is EEntityType.NPC or EEntityType.WARP or EEntityType.GOTO) continue;
+            // a MonsterEntity's Type is always MONSTER: an NPC, a warp or a goto is told by its proto
+            if (victim is MonsterEntity { Proto.Type: EEntityType.NPC or EEntityType.WARP or EEntityType.GOTO }) continue;
+            if (!PushedBy(victim, owner, now, pvp)) continue;
             if (!TakeSync(victim, owner, now)) continue;
 
             if (Distance100(victim.PositionX - owner.PositionX, victim.PositionY - owner.PositionY) >
@@ -100,6 +107,23 @@ public class SyncPositionHandler : IGamePacketHandler<SyncPosition>
         {
             if (entity is PlayerEntity player) player.Connection.Send(around);
         }
+    }
+
+    /// <summary>
+    /// Not in the original, which trusts the client here: a knockback comes from a hit, so only a victim the owner hit
+    /// in the last <see cref="KnockbackWindow"/>, once for each hit, and a player only while the owner may attack it.
+    /// Without it a client that once stood next to anyone could drag them 2500 units every 50 ms (review of #173).
+    /// </summary>
+    private static bool PushedBy(Entity victim, PlayerEntity owner, TimeSpan now, PvpManager pvp)
+    {
+        if (!ReferenceEquals(victim.LastAttacker, owner) || victim.LastHitAt is not { } hit ||
+            now - hit > KnockbackWindow)
+        {
+            return false;
+        }
+
+        if (victim.LastSyncAt >= hit) return false; // that hit's knockback was synced already
+        return victim is not PlayerEntity player || pvp.CanAttack(owner, player);
     }
 
     /// <summary>The original's SetSyncOwner: false if another client syncs the victim, or it cannot be moved</summary>

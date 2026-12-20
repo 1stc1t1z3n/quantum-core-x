@@ -41,7 +41,7 @@ internal sealed class TickPacketHandlers(
                 TargetChangeHandler.Apply(connection, target, targetLogger);
                 break;
             case SyncPosition sync:
-                SyncPositionHandler.Apply(connection, sync, syncLogger);
+                SyncPositionHandler.Apply(connection, sync, syncLogger, pvp);
                 break;
         }
     }

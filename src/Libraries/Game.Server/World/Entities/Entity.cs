@@ -111,7 +111,10 @@ public abstract class Entity : IEntity
     private int _positionY;
     private float _rotation;
     private bool _positionChanged;
-    protected PlayerEntity? LastAttacker { get; private set; }
+    protected internal PlayerEntity? LastAttacker { get; private set; }
+
+    /// <summary>When <see cref="LastAttacker"/> last hit this entity, on the server clock (S2-08: its knockback)</summary>
+    internal TimeSpan? LastHitAt { get; private set; }
 
     /// <summary>The dice of this entity's combat rolls: the DI's one for monsters and players (S1-81).</summary>
     internal Random Random { get; set; } = SecureRandom.Instance;
@@ -244,6 +247,13 @@ public abstract class Entity : IEntity
     internal uint SyncOwnerVid { get; set; }
     internal TimeSpan? SyncOwnerAt { get; set; }
     internal TimeSpan? LastSyncAt { get; set; }
+
+    /// <summary>A hit of <paramref name="attacker"/> that landed (damage dealt) at <paramref name="at"/>. Tick only.</summary>
+    internal void RecordHit(PlayerEntity attacker, TimeSpan at)
+    {
+        LastAttacker = attacker;
+        LastHitAt = at;
+    }
 
     /// <summary>Puts the entity where a client synced it (the original's <c>CHARACTER::Sync</c>). Tick only.</summary>
     internal virtual void Sync(int x, int y)
@@ -664,7 +674,7 @@ public abstract class Entity : IEntity
             if (attackerPlayer is not null)
             {
                 attackerPlayer.Connection.Send(damageInfo);
-                LastAttacker = attackerPlayer;
+                RecordHit(attackerPlayer, attackerPlayer.Connection.Server.Clock.Elapsed);
             }
         }
 
