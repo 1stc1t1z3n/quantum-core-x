@@ -2007,7 +2007,7 @@ public class CommandTests : IAsyncLifetime
     {
         var world = await PrepareWorldWithThePlayerAsync();
         var handler = new ChatIncomingHandler(_commandManager, _services.GetRequiredService<IChatManager>(),
-            NullLogger<ChatIncomingHandler>.Instance);
+            NullLogger<ChatIncomingHandler>.Instance, _itemManager);
         var connection = (MockedGameConnection)_connection;
         connection.SentOn.Clear();
 
