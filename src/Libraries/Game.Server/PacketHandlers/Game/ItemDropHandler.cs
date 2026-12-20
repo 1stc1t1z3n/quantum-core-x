@@ -18,7 +18,7 @@ public class ItemDropHandler : IGamePacketHandler<ItemDrop>
         if (ctx.Packet.Gold > 0)
         {
             // We're dropping gold...
-            player.DropGold(ctx.Packet.Gold);
+            await player.DropGoldAsync(ctx.Packet.Gold);
         }
         else
         {

@@ -39,7 +39,13 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
 5b. **Visível aos outros = BD primeiro:** o que outro jogador vê logo (um item no chão) só aparece depois do
    commit. `DeleteItemAsync` e `SaveItemToDatabaseAsync` põem na fila e esperam pelo commit da sua alteração
    (falham se for para a dead letter); o drop só põe o item no chão depois disso (#43). Dentro de uma
-   unidade só se juntam à unidade.
+   unidade só se juntam à unidade. O ouro segue a mesma regra (`SavePlayerCommittedAsync`, S1-48):
+   - o `DropGoldAsync` espera pelo commit do ouro mais baixo antes de pôr o ouro no chão; se for recusado,
+     não larga nada;
+   - o pickup de ouro espera pelo commit do ouro mais alto antes de o tirar do chão; se for recusado, o
+     ouro fica no chão para quem o apanhar.
+   Uma `DeadLetterException` quer dizer que nada foi escrito, por isso o pickup de um item que a recebe
+   liberta o item no chão. As outras exceções (a cache depois do commit) mantêm-no preso.
 5c. **Warp:** o core de destino lê o jogador da BD quando o client volta a ligar. O `Warp` põe o snapshot do
    jogador na fila e espera pelo `FlushAsync` antes de enviar o pacote (na thread da ligação, fora do tick),
    ou o destino carregava o ouro antigo (dupe do que foi largado ou pago).

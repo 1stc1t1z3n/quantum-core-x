@@ -144,28 +144,38 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             item.Id = Guid.NewGuid();
         }
 
-        return EnqueueCommittedAsync(ItemSave(item));
+        return EnqueueCommittedAsync(new Op(ItemSave(item), null, null, null, null));
     }
 
     /// <summary>Like <see cref="DeleteItem"/>, but as <see cref="SaveItemCommittedAsync"/></summary>
-    public Task DeleteItemCommittedAsync(Guid id, uint playerId) => EnqueueCommittedAsync(ItemDelete(id, playerId));
+    public Task DeleteItemCommittedAsync(Guid id, uint playerId) => EnqueueCommittedAsync(new Op(ItemDelete(id, playerId), null, null, null, null));
+
+    /// <summary>
+    /// Like <see cref="SavePlayer"/>, but completes when the row is committed and throws if it was dead-lettered
+    /// or discarded (the player was dead-lettered before). For gold others can see right away (on the ground).
+    /// </summary>
+    public Task SavePlayerCommittedAsync(PlayerData player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        return EnqueueCommittedAsync(new Op(default, player.Clone(), null, null, null));
+    }
 
     private static ItemOp ItemSave(ItemInstance item) =>
         new(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position, item.Count);
 
     private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0);
 
-    private async Task EnqueueCommittedAsync(ItemOp item)
+    private async Task EnqueueCommittedAsync(Op op)
     {
         if (_unit.Value is { } unit)
         {
-            unit.Add(new Op(item, null, null, null, null));
+            unit.Add(op);
             return;
         }
 
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Interlocked.Increment(ref _pending);
-        if (!_channel.Writer.TryWrite(new Op(item, null, null, null, done)))
+        if (!_channel.Writer.TryWrite(op with { Done = done }))
         {
             Interlocked.Decrement(ref _pending);
             throw new InvalidOperationException("Write-behind already stopped");
@@ -177,7 +187,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             throw new InvalidOperationException("Write-behind stopped before the change was committed");
         }
 
-        await done.Task; // throws if dead-lettered
+        await done.Task; // throws DeadLetterException if dead-lettered
     }
 
     /// <summary>Updates the player row with a copy of <paramref name="player"/> as it is now</summary>
@@ -388,7 +398,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                     if (e is DbUpdateException || await DatabaseAnswersAsync(token))
                     {
                         DeadLetter(items, players, e);
-                        unit.Done?.TrySetException(new InvalidOperationException(
+                        unit.Done?.TrySetException(new DeadLetterException(
                             "The database refused this change (write-behind dead letter)", e));
                         break;
                     }
@@ -430,7 +440,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         Coalesce(op, items, players);
         _logger.LogError("Write-behind: discarded {Changes} queued changes of a dead-lettered player", Count(op));
         Report(items, players);
-        op.Done?.TrySetException(new InvalidOperationException(
+        op.Done?.TrySetException(new DeadLetterException(
             "Discarded: a change of this player was refused before (write-behind dead letter)"));
     }
 

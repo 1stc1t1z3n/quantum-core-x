@@ -87,7 +87,14 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        if (_world is not null) await _world.DisposeAsync();
+        if (_world is null) return;
+        await _world.Queue.FlushAsync();
+        await using (var scope = _world.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<GameDbContext>().Database.EnsureDeletedAsync();
+        }
+
+        await _world.DisposeAsync();
     }
 
     // Operations; indexes are taken modulo what there is, so a shrunk sequence stays valid
@@ -127,15 +134,19 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     [Fact]
     public Task WithCrashes_NoLossNoDupe() => CheckAsync(GameOp, RunAsync);
 
-    /// <summary>Runs the known bug below with <c>QC_PROPERTY_KNOWN_BUGS=1</c></summary>
-    public static bool KnownBugs => Environment.GetEnvironmentVariable("QC_PROPERTY_KNOWN_BUGS") == "1";
-
-    // Found by this test (seed 3ESc2SP-Q0g1): DropGold puts the gold on the ground without waiting for the commit
-    // of the lower gold. If that snapshot is then discarded (dead letter of the player), the player logs in again
-    // with the old gold and the gold is also on the ground: a dupe. Without gold drops the test passes.
-    [Fact(Skip = "Bug: gold dropped during a dead letter is duplicated (DropGold does not wait for the commit); see PR",
-        SkipUnless = nameof(KnownBugs))]
+    [Fact]
     public Task WithCrashesAndDatabaseFailures_NoLossNoDupe() => CheckAsync(WithDatabaseFailures, RunAsync);
+
+    // Found by the test above (seed 3ESc2SP-Q0g1, shrunk): the buy is refused (dead letter), and the gold drop
+    // queued behind it put the gold on the ground anyway; the player came back with the old gold: a dupe.
+    [Fact]
+    public Task GoldDropBehindARefusedBuy_NothingOnTheGround() =>
+        RunAsync([new DatabaseFails(3), new Buy(0), new DropGold(3)]);
+
+    // The other side: the gold left the ground and the higher gold was discarded with the dead letter (a loss)
+    [Fact]
+    public Task GoldPickupBehindARefusedBuy_GoldStaysOnTheGround() =>
+        RunAsync([new DropGold(5), new DatabaseFails(3), new Buy(0), new Pickup(0)]);
 
     private async Task RunAsync(Op[] ops)
     {
@@ -178,11 +189,11 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var before = State.Of(session, world.Map);
             try
             {
-                session = await ApplyAsync(world, session, op);
+                session = await ApplyAsync(world, session, op, failing > 0);
             }
-            catch (Exception) when (failing > 0)
+            catch (DeadLetterException) when (failing > 0)
             {
-                // the handler failed with the database; the session is disconnected if it was a dead letter
+                // the change was refused (dead letter): the handler failed, the session is disconnected
             }
 
             world.Tick(0); // the map adds and removes entities in its update
@@ -224,6 +235,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     private static async Task<(PlayerEntity, List<State>)> EndFailureAsync(World world, PlayerEntity session,
         List<State> history, long deadLetteredBefore)
     {
+        // the failure lasts until the queue has decided (dead letter or written): else a retry that happens to
+        // come after the recovery decides it, and the same sequence passes or fails with the timing
+        await world.Queue.FlushAsync();
         await world.FailItemsAsync(false);
         await world.Queue.FlushAsync();
         if (world.Queue.DeadLettered == deadLetteredBefore)
@@ -240,7 +254,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
     }
 
     /// <summary>Applies one operation as the game does it; returns the session (a warp makes a new one)</summary>
-    private static async Task<PlayerEntity> ApplyAsync(World world, PlayerEntity session, Op op)
+    private static async Task<PlayerEntity> ApplyAsync(World world, PlayerEntity session, Op op, bool failing)
     {
         var items = session.Inventory.Items.OrderBy(x => x.Position).ToArray();
         ItemInstance? Item(int index) => items.Length == 0 ? null : items[index % items.Length];
@@ -256,7 +270,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
                 await session.DropItemAsync(item, drop.Count);
                 break;
             case DropGold gold:
-                session.DropGold(gold.Amount);
+                await session.DropGoldAsync(gold.Amount);
                 break;
             case Pickup pickup:
                 var ground = World.Ground(world.Map);
@@ -273,11 +287,16 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             case Warp:
                 session.Teleport(0, 0); // flushes, then the destination core loads the player from the database
                 var memory = State.Of(session, world.Map).Saved;
-                (await world.DatabaseStateAsync()).Should().Be(memory, "the destination core reads the database");
+                var saved = await world.DatabaseStateAsync();
+                if (!failing) // with a dead letter the destination loads an earlier moment (checked at the end)
+                {
+                    saved.Should().Be(memory, "the destination core reads the database");
+                }
+
                 var next = await world.LoginAsync();
                 await session.OnDespawnAsync();
                 session.Dispose();
-                State.Of(next, world.Map).Saved.Should().Be(memory);
+                State.Of(next, world.Map).Saved.Should().Be(saved, "the destination loads what the database has");
                 return next;
         }
 
@@ -293,7 +312,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var ground = World.Ground(map);
             var gold = (long)player.GetPoint(EPoint.GOLD);
             return new State(
-                SavedKey(inventory.Select(x => (x.ItemId, x.Count, x.Position)), gold),
+                SavedKey(inventory.Select(x => (x.Id, x.ItemId, x.Count, x.Position)), gold),
                 GroundKey(ground),
                 gold + ground.Where(x => x.Item.ItemId == GOLD_VNUM).Sum(x => (long)x.Amount),
                 Count(SINGLE), Count(STACK));
@@ -305,8 +324,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         public static string GroundKey(IEnumerable<GroundItem> ground) => string.Join(",",
             ground.Select(x => x.Item.ItemId == GOLD_VNUM ? $"g{x.Amount}" : $"{x.Item.ItemId}x{x.Item.Count}").Order());
 
-        public static string SavedKey(IEnumerable<(uint ItemId, byte Count, uint Position)> items, long gold) =>
-            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}").Order());
+        /// <summary>Gold and items, each with its <see cref="ItemInstance.Id"/> (a row is one instance)</summary>
+        public static string SavedKey(IEnumerable<(Guid Id, uint ItemId, byte Count, uint Position)> items, long gold) =>
+            $"gold {gold}: " + string.Join(",", items.Select(x => $"{x.ItemId}x{x.Count}@{x.Position}#{x.Id:N}").Order());
 
         /// <summary>Only the shop changes the universe, by exactly the price and the item</summary>
         public void ShouldFollow(State before, Op op)
@@ -441,9 +461,9 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
             var items = await db.Items.AsNoTracking()
                 .Where(x => x.PlayerId == PID && x.Window == (byte)WindowType.INVENTORY)
-                .Select(x => new { x.ItemId, x.Count, x.Position }).ToListAsync();
+                .Select(x => new { x.Id, x.ItemId, x.Count, x.Position }).ToListAsync();
             var gold = await db.Players.Where(x => x.Id == PID).Select(x => x.Gold).SingleAsync();
-            return State.SavedKey(items.Select(x => (x.ItemId, x.Count, x.Position)), gold);
+            return State.SavedKey(items.Select(x => (x.Id, x.ItemId, x.Count, x.Position)), gold);
         }
 
         /// <summary>The database is one of these states (and the ground too, if asked), the newest first</summary>
