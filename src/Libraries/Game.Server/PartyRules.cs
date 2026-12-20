@@ -18,6 +18,12 @@ internal static class PartyRules
 {
     public const int MaxLevelGap = 30;
 
+    public const string LevelGapMessage = "<Grupo> Só podes convidar jogadores até 30 níveis acima ou abaixo do teu.";
+    public const string FullMessage = "<Grupo> Não podes convidar mais membros para o grupo.";
+    public const string DisbandedMessage = "<Grupo> O grupo foi desfeito.";
+
+    public static string DeclinedMessage(string name) => $"<Grupo> {name} recusou o convite para o grupo.";
+
     // PartyUpdate.PercentHp the original sends for a member who is offline
     private const byte OfflineHp = 255;
 
@@ -95,7 +101,7 @@ internal static class PartyRules
             {
                 // The client leaves the party when it gets PartyRemove with its own PID
                 player.Connection.Send(new PartyRemove { Pid = member.Id });
-                player.SendChatInfo("<Party> The party has been disbanded.");
+                player.SendChatInfo(DisbandedMessage);
                 player.SetParty(null);
                 continue;
             }

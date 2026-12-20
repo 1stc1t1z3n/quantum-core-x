@@ -54,7 +54,7 @@ public class WorldPartyTests
         var world = await WorldAsync(parties);
         var player = Player(pid: 1);
         var party = parties.Join(1, "hero", 2, "friend", out _)!;
-        parties.TryAddPendingInvite(1, 3).Should().BeTrue();
+        parties.TryAddPendingInvite(1, 3, out _).Should().BeTrue();
 
         world.SpawnEntity(player);
         Received.InOrder(() =>

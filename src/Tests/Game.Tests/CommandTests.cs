@@ -749,6 +749,69 @@ public class CommandTests : IAsyncLifetime
         world.GetPlayer(_player.Name).Should().BeNull();
     }
 
+    /// <summary>The time played raises the alignment at the save: 5 a minute, 60 when it is negative</summary>
+    [Theory]
+    [InlineData(0, 10)]
+    [InlineData(-1000, -880)]
+    public async Task Tick_RaisesTheAlignmentByTheWholeMinutes_AndTheLogoutAddsNothing(int start, int expected)
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // the minute starts on the first tick
+        _player.AddAlignment(start - _player.Alignment);
+
+        world.Update(Tick(90_000)); // one whole minute, half a minute carried
+        world.Update(Tick(30_000)); // the carried half completes the second
+        await _commandManager.HandleAsync(_connection, "/logout");
+
+        _player.Alignment.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("-15000", -15000)]
+    [InlineData("250000", 200000)] // within the limits
+    [InlineData("-999999", -200000)]
+    [InlineData("-15000", -15000, "alignment")]
+    public async Task SetCommand_Align_SetsTheInternalValue(string value, int expected, string field = "align")
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // on the map: the command finds its target there
+
+        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" {field} {value}");
+
+        _player.Alignment.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("4294967296")] // past uint
+    public async Task SetCommand_Gold_RefusesAValueOutOfRange(string value)
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick());
+        _player.SetPoint(EPoint.GOLD, 100);
+
+        await _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" gold {value}");
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+    }
+
+    [Fact]
+    public async Task SetCommand_Gold_PastLong_IsAParseError()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick());
+        _player.SetPoint(EPoint.GOLD, 100);
+
+        var act = () => _commandManager.HandleAsync(_connection, $"/set \"{_player.Name}\" gold 99999999999999999999");
+
+        await act.Should().ThrowAsync<CommandValidationException>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(100);
+    }
+
     [Fact]
     public async Task PhaseSelectCommandAsync()
     {
@@ -1802,6 +1865,41 @@ public class CommandTests : IAsyncLifetime
         player.HasAffect(type).Should().Be(kept);
         player.GetAffectBonus(EApplyType.MOV_SPEED).Should().Be(kept ? 10 : 0);
         player.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(5, "passive skills are points in the original");
+    }
+
+    /// <summary>
+    /// As the original's ComputeAffect: Berserk and a speed potion change the speeds, which go out (CharacterUpdate)
+    /// when the affect starts, when it runs out and when the player dies
+    /// </summary>
+    [Fact]
+    public void Affects_ChangeTheSpeedsAndSendThemOnStartExpiryAndDeath()
+    {
+        var player = (PlayerEntity)_player;
+        var sent = ((MockedGameConnection)_connection).SentPackets;
+        var (movement, attack) = (player.MovementSpeed, player.AttackSpeed);
+        PrepareBerserk();
+        player.Mana = 500;
+
+        player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        player.AttackSpeed.Should().BeGreaterThan(attack);
+        sent.OfType<CharacterUpdate>().Last().AttackSpeed.Should().Be(player.AttackSpeed);
+
+        _services.GetRequiredService<EventSystem>().Update(Tick(TimeSpan.FromMinutes(10).TotalMilliseconds));
+        AttackSpeedBonus.Should().Be(0, "Berserk ran out");
+        player.AttackSpeed.Should().Be(attack);
+        sent.OfType<CharacterUpdate>().Last().AttackSpeed.Should().Be(attack);
+
+        player.AddAffect(200, EApplyType.MOV_SPEED, 40, (uint)EAffectFlags.MOVEMENT_SPEED_POTION, 600, 0);
+        player.MovementSpeed.Should().BeGreaterThan(movement);
+        sent.OfType<CharacterUpdate>().Last().MoveSpeed.Should().Be(player.MovementSpeed);
+
+        player.Die();
+        player.MovementSpeed.Should().Be(movement);
+        sent.OfType<CharacterUpdate>().Last().MoveSpeed.Should().Be(movement);
+        var updates = sent.OfType<CharacterUpdate>().Count();
+
+        player.AddAffect(300, EApplyType.MAX_HP, 10, 0, 600, 0);
+        sent.OfType<CharacterUpdate>().Count().Should().Be(updates, "no speed changed: nothing more to send");
     }
 
     [Fact]
