@@ -55,23 +55,14 @@ public class GameServerStartupTests
                 await connect.Should().ThrowAsync<SocketException>("the world is still loading");
             }
 
+            server.Listening.IsCompleted.Should().BeFalse("the world is still loading");
             worldLoaded.SetResult();
 
-            // the port opens from ExecuteAsync on another thread right after the world is loaded
+            // the port opens from ExecuteAsync on another thread right after the world is loaded; Listening is
+            // the signal the LoadTest and the E2E server wait for, so the port must accept as soon as it completes
+            await server.Listening.WaitAsync(TimeSpan.FromSeconds(10), ct);
             using var late = new TcpClient();
-            var deadline = DateTime.UtcNow.AddSeconds(10);
-            while (true)
-            {
-                try
-                {
-                    await late.ConnectAsync(IPAddress.Loopback, port, ct);
-                    break;
-                }
-                catch (SocketException) when (DateTime.UtcNow < deadline)
-                {
-                    await Task.Delay(50, ct);
-                }
-            }
+            await late.ConnectAsync(IPAddress.Loopback, port, ct);
 
             late.Connected.Should().BeTrue();
         }

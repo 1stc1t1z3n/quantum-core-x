@@ -46,6 +46,11 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     public IPAddress IpAddress { get; }
     public IPAddress AdvertisedIpAddress { get; }
 
+    private readonly TaskCompletionSource _listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <inheritdoc />
+    public Task Listening => _listening.Task;
+
     protected ServerBase(IPacketManager packetManager, ILogger logger,
         IServiceProvider serviceProvider, ServerClock clock, string mode)
     {
@@ -293,6 +298,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         Listener.Start();
         _ = new AcceptLoop(Listener.AcceptTcpClientAsync, OnClientAccepted, _logger).RunAsync(_stoppingToken.Token);
+        _listening.TrySetResult();
 
         _logger.LogInformation("Start listening for connections on {IP}:{Port} ({Mode})", IpAddress, Port,
             _serverMode);

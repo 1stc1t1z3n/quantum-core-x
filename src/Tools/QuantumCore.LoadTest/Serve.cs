@@ -10,15 +10,18 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
+using QuantumCore.Game.World;
 using QuantumCore.Single;
 
 namespace QuantumCore.LoadTest;
 
 /// <summary>
 /// The Single server like the in-process server of Tests/E2E (Development, SQLite in a temp folder, in-memory
-/// cache, one empty map), plus the accounts of the bots and the tick metrics of <see cref="GameServer.Meter"/>.
+/// cache, one map, the one-entry protos of the tests), plus the accounts of the bots, the monsters and the shop of
+/// the scenario (S2-29) and the tick metrics of <see cref="GameServer.Meter"/>.
 /// Prints "READY authPort gamePort", then reads MARK (start of a new window) and STOP from stdin and prints
 /// "RESULT json".
 /// </summary>
@@ -26,15 +29,64 @@ internal static class Serve
 {
     private const string MapName = "metin2_map_a1";
 
+    /// <summary>Map origin in atlasinfo.txt and where a new SHINSOO character spawns (as Tests/E2E/TestServer.cs)</summary>
+    private const int MapX = 409600, MapY = 896000, StartX = 475000, StartY = 966100;
+
+    /// <summary>Wild Dog (level 1, 126 HP) of the mob_proto seed, and Sword+0 of the item_proto seed</summary>
+    internal const uint WildDog = 101, Sword = 10;
+
+    /// <summary>Gold a bot has when it clicks the shop</summary>
+    private const uint ShopGold = 1_000_000;
+
+    /// <summary>Seconds a dead dog takes to come back (regen.txt)</summary>
+    private const int RespawnSeconds = 10;
+
+    internal sealed record Running(IHost Host, string DataDir, ushort AuthPort, ushort GamePort);
+
     public static async Task<int> RunAsync(Options o)
     {
+        using var logs = new ServerLog();
+        var server = await StartAsync(o, logs);
+        var host = server.Host;
+        using var metrics = new TickMetrics();
+        // the startup warnings (no animations, no quests: client data is not in the repo) are the same on every run
+        logs.Clear();
+        metrics.Mark("rampa");
+        Console.WriteLine($"READY {server.AuthPort} {server.GamePort}");
+
+        while (await Console.In.ReadLineAsync() is { } line && line != "STOP")
+        {
+            if (line == "MARK") metrics.Mark("regime");
+        }
+
+        var game = host.Services.GetRequiredService<IGameServer>();
+        var result = new ServerResult(metrics.Windows(), game.Connections.Length,
+            game.Connections.Count(c => c.Player is not null),
+            Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0, logs.Warnings, logs.Errors, logs.SlowTicks,
+            logs.Entries());
+        Console.WriteLine("RESULT " + JsonSerializer.Serialize(result));
+        await StopAsync(server);
+        return 0;
+    }
+
+    /// <summary>
+    /// Builds and starts the server; returns once both ports accept connections (<see cref="IServerBase.Listening"/>,
+    /// not a log line: its text changed once and the wait timed out on every run)
+    /// </summary>
+    internal static async Task<Running> StartAsync(Options o, ILoggerProvider? logs = null)
+    {
         var dataDir = Directory.CreateTempSubdirectory("qc-loadtest-").FullName;
-        // one map that covers the SHINSOO start position, as in Tests/E2E/TestServer.cs; no client data needed
-        await File.WriteAllTextAsync(Path.Combine(dataDir, "atlasinfo.txt"), $"{MapName} 409600 896000 4 5\n");
+        // one map that covers the SHINSOO start position, as in Tests/E2E/TestServer.cs, and the seed protos
+        await File.WriteAllTextAsync(Path.Combine(dataDir, "atlasinfo.txt"), $"{MapName} {MapX} {MapY} 4 5\n");
+        foreach (var proto in new[] { "item_proto", "mob_proto" })
+        {
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Seed", proto), Path.Combine(dataDir, proto));
+        }
+
+        await WriteMonstersAsync(dataDir, o.MonsterCount);
         var authPort = o.AuthPort == 0 ? FreePort() : o.AuthPort;
         var gamePort = o.GamePort == 0 ? FreePort() : o.GamePort;
 
-        using var logs = new ServerLog();
         var builder = SingleHost.CreateBuilder(["--environment=Development", "--Serilog:MinimumLevel:Default=Fatal"]);
         builder.Environment.ContentRootPath = dataDir;
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["maps:0"] = MapName });
@@ -51,8 +103,8 @@ internal static class Serve
             opts.MaxConnectionsPerIp = 0;
             opts.MaxLoginFailuresPerIp = 10_000; // counted, never reached
         });
-        builder.Logging.AddProvider(logs);
-        using var host = builder.Build();
+        if (logs is not null) builder.Logging.AddProvider(logs);
+        var host = builder.Build();
         await SingleHost.MigrateAsync(host.Services);
         await Parallel.ForEachAsync(Enumerable.Range(0, o.Bots), async (i, _) =>
         {
@@ -61,39 +113,54 @@ internal static class Serve
                 .CreateAsync(o.Prefix + i, o.Password, $"{o.Prefix}{i}@loadtest.test", "1234567");
         });
 
-        using var metrics = new TickMetrics();
         await host.StartAsync();
-        await logs.WaitForListeningAsync(TimeSpan.FromMinutes(1));
-        // the startup warnings (no protos, no shops: client data is not in the repo) are the same on every run
-        logs.Clear();
-        metrics.Mark("rampa");
-        Console.WriteLine($"READY {authPort} {gamePort}");
+        await Task.WhenAll(host.Services.GetServices<IHostedService>().OfType<IServerBase>().Select(s => s.Listening))
+            .WaitAsync(TimeSpan.FromMinutes(1));
 
-        while (await Console.In.ReadLineAsync() is { } line && line != "STOP")
+        // Every dog keeps the same shop (the seed has no NPC): Sword+0 at its proto price (the protos are loaded by
+        // now). A bot does not pick up the gold of its kills, so the click tops its gold up (the click runs on the
+        // tick): a purchase goes all the way to the inventory and the database. The click event is process-wide;
+        // this process is only this server.
+        var shop = new Shop(host.Services.GetRequiredService<IItemManager>(),
+            host.Services.GetRequiredService<ILogger<Shop>>());
+        shop.AddItem(Sword, 1, 0);
+        GameEventManager.RegisterNpcClickEvent("LoadTest shop", WildDog, (player, vid) =>
         {
-            if (line == "MARK") metrics.Mark("regime");
+            if (player.GetPoint(EPoint.GOLD) < ShopGold) player.SetPoint(EPoint.GOLD, ShopGold);
+            shop.Open(player, vid);
+            return Task.CompletedTask;
+        });
+        return new Running(host, dataDir, authPort, gamePort);
+    }
+
+    internal static async Task StopAsync(Running server)
+    {
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            await server.Host.StopAsync(stop.Token);
         }
 
-        var game = host.Services.GetRequiredService<IGameServer>();
-        var result = new ServerResult(metrics.Windows(), game.Connections.Length,
-            game.Connections.Count(c => c.Player is not null),
-            Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0, logs.Warnings, logs.Errors, logs.SlowTicks,
-            logs.Entries());
-        Console.WriteLine("RESULT " + JsonSerializer.Serialize(result));
-
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await host.StopAsync(stop.Token);
+        server.Host.Dispose();
         SqliteConnection.ClearAllPools();
         try
         {
-            Directory.Delete(dataDir, true);
+            Directory.Delete(server.DataDir, true);
         }
         catch (IOException)
         {
             // best effort
         }
+    }
 
-        return 0;
+    /// <summary>
+    /// maps/&lt;map&gt;/regen.txt: one wild dog per line within 1000 of the start (plus the map's own 500), respawned
+    /// by the map <see cref="RespawnSeconds"/> after it dies. Coordinates in 100s of units from the map origin.
+    /// </summary>
+    private static async Task WriteMonstersAsync(string dataDir, int count)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(dataDir, "maps", MapName)).FullName;
+        var line = $"m\t{(StartX - MapX) / 100}\t{(StartY - MapY) / 100}\t10\t10\t0\t0\t{RespawnSeconds}s\t100\t1\t{WildDog}\n";
+        await File.WriteAllTextAsync(Path.Combine(folder, "regen.txt"), string.Concat(Enumerable.Repeat(line, count)));
     }
 
     private static ushort FreePort()
@@ -182,13 +249,9 @@ internal static class Serve
     /// <summary>Counts the server's warnings and errors, grouped, with the first stack of each group</summary>
     private sealed class ServerLog : ILoggerProvider
     {
-        private readonly TaskCompletionSource _listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ConcurrentDictionary<string, (int Count, string? Sample)> _entries = new();
         private int _warnings, _errors, _slowTicks;
 
-#pragma warning disable VSTHRD003 // completed by this instance's logger
-        public Task WaitForListeningAsync(TimeSpan timeout) => _listening.Task.WaitAsync(timeout);
-#pragma warning restore VSTHRD003
         public int Warnings => _warnings;
         public int Errors => _errors;
         public int SlowTicks => _slowTicks;
@@ -214,24 +277,15 @@ internal static class Serve
 
         private sealed class Logger(ServerLog log, string category) : ILogger
         {
-            private readonly bool _gameServer = category == typeof(GameServer).FullName;
-
             public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-            public bool IsEnabled(LogLevel logLevel) =>
-                logLevel >= LogLevel.Warning || (_gameServer && logLevel == LogLevel.Information);
+            public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
 
             public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
                 Func<TState, Exception?, string> formatter)
             {
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
-                if (logLevel == LogLevel.Information)
-                {
-                    if (message == "Start listening for connections...") log._listening.TrySetResult();
-                    return;
-                }
-
                 Interlocked.Increment(ref logLevel == LogLevel.Warning ? ref log._warnings : ref log._errors);
                 if (message.StartsWith("Server is running slow", StringComparison.Ordinal))
                     Interlocked.Increment(ref log._slowTicks);

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -261,6 +262,10 @@ public sealed class HeadlessClient : IAsyncDisposable
     {
         return Game.WaitForAsync(predicate, timeout, cancellationToken);
     }
+
+    /// <inheritdoc cref="PacketConnection.TryTake{T}"/>
+    public bool TryTake<T>(Func<T, bool>? predicate, [MaybeNullWhen(false)] out T packet) =>
+        Game.TryTake(predicate, out packet);
 
     /// <summary>Reader for the packets the auth (<see cref="MODE_AUTH"/>) or game server sends</summary>
     internal static IPacketReader GetPacketReader(string mode) =>

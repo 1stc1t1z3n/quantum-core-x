@@ -300,6 +300,7 @@ internal sealed class FakeServer(ServerClock clock) : IServerBase
     public IPAddress IpAddress => IPAddress.Loopback;
     public IPAddress AdvertisedIpAddress => IPAddress.Loopback;
     public ushort Port => 0;
+    public Task Listening => Task.CompletedTask;
     public void RemoveConnection(IConnection connection) { }
     public Task CallListenerAsync(IConnection connection, IPacketSerializable packet) => Task.CompletedTask;
     public void CallConnectionListener(IConnection connection) { }

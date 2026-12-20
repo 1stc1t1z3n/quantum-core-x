@@ -192,11 +192,11 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
-    /// <summary>Until the game server logs that it listens; if ExecuteAsync fails first, rethrows why</summary>
+    /// <summary>Until the game server listens (IServerBase.Listening); if ExecuteAsync fails first, rethrows why</summary>
     private async Task WaitForGameListeningAsync(CancellationToken cancellationToken)
     {
         var gameServer = (BackgroundService)_host!.Services.GetRequiredService<IGameServer>();
-        var listening = _logs.WaitForGameListeningAsync(cancellationToken);
+        var listening = ((IServerBase)gameServer).Listening.WaitAsync(cancellationToken);
         var first = await Task.WhenAny(listening, gameServer.ExecuteTask ?? listening);
         if (first != listening)
         {
@@ -508,13 +508,7 @@ public sealed class TestServer : IAsyncLifetime
     private sealed class CapturingLoggerProvider : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _messages = new();
-        private readonly TaskCompletionSource _gameListening =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-
         public IReadOnlyCollection<string> Messages => _messages;
-
-        public Task WaitForGameListeningAsync(CancellationToken cancellationToken) =>
-            _gameListening.Task.WaitAsync(cancellationToken);
 
         public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
 
@@ -534,11 +528,6 @@ public sealed class TestServer : IAsyncLifetime
                 if (!IsEnabled(logLevel)) return;
                 var message = formatter(state, exception);
                 provider._messages.Enqueue($"{logLevel} {category}: {message}");
-                if (category == typeof(GameServer).FullName &&
-                    message.StartsWith("Start listening for connections", StringComparison.Ordinal))
-                {
-                    provider._gameListening.TrySetResult();
-                }
             }
         }
     }
