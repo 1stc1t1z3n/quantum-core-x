@@ -16,6 +16,7 @@ using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
+using System.Runtime.InteropServices;
 
 // using QuantumCore.Core.API;
 
@@ -541,9 +542,11 @@ public class Map : IMap, IMovementTerrain
 
     public IEntity? GetEntity(uint vid)
     {
-        // a loop, not Find: its lambda captured vid, a closure and a delegate on every attack (rule 5)
+        // a loop, not Find: its lambda captured vid, a closure and a delegate on every attack (rule 5). Over the
+        // span, not the list: handlers still call this off the tick (ItemPickup, ClickNpc, shops) while the tick
+        // adds and removes, and the list's enumerator would throw where Find did not
         // ponytail: a linear scan per attack; a dictionary by vid if the maps grow crowded
-        foreach (var entity in _entities)
+        foreach (var entity in CollectionsMarshal.AsSpan(_entities))
         {
             if (entity.Vid == vid) return entity;
         }

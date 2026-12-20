@@ -215,16 +215,22 @@ public class World : IWorld
     {
         if (_simulation is null) return;
 
+        // IsEmpty first: Count walks the queue's segments, too dear for every tick of an empty world (rule 5)
         var pending = _simulation.Pending;
-#pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
-        for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
-#pragma warning restore CA2000
+        if (!pending.IsEmpty)
         {
-            _handlers ??= _serviceProvider.GetRequiredService<TickPacketHandlers>();
-            player.DrainInbox(_handlers);
+#pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
+            for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
+#pragma warning restore CA2000
+            {
+                _handlers ??= _serviceProvider.GetRequiredService<TickPacketHandlers>();
+                player.DrainInbox(_handlers);
+            }
         }
 
         var posted = _simulation.Posted;
+        if (posted.IsEmpty) return;
+
         for (var n = posted.Count; n > 0 && posted.TryDequeue(out var action); n--)
         {
             try
