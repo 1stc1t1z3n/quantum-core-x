@@ -52,8 +52,11 @@ public sealed class MonsterGoldTests(TestServer server) : IClassFixture<TestServ
         // the piles spread up to ~640 units around the dog, the pickup reaches 300: stand on this one (the bot
         // does not move, so the tick does not write its position meanwhile)
         var entity = (PlayerEntity)player;
-        entity.PositionX = pile.PositionX;
-        entity.PositionY = pile.PositionY;
+        await server.OnTheTickAsync(() =>
+        {
+            entity.PositionX = pile.PositionX;
+            entity.PositionY = pile.PositionY;
+        });
         var before = player.GetPoint(EPoint.GOLD);
         await bot.SendAsync(new ItemPickup { Vid = pile.Vid }, ct);
         await bot.WaitForAsync<GroundItemRemove>(g => g.Vid == pile.Vid, HeadlessClient.DefaultTimeout, ct);

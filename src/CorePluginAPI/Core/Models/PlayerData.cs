@@ -31,6 +31,9 @@ public sealed class PlayerData
     public uint SashPart { get; set; }
     public uint GivenStatusPoints { get; set; }
     public uint AvailableStatusPoints { get; set; }
+
+    /// <summary>How many times <c>/stat-</c> can still take a point back (S2-06, the original's stat_reset_count)</summary>
+    public uint StatResetCount { get; set; }
     public uint MinWeaponDamage { get; set; }
     public uint MaxWeaponDamage { get; set; }
     public uint MinAttackDamage { get; set; }

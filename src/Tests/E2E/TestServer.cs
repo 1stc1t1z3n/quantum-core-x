@@ -71,6 +71,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
     public const uint SashClean = 85009;
 
+    /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
+    public const uint StatReset = 70014;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -277,6 +280,11 @@ public sealed class TestServer : IAsyncLifetime
             Subtype = (byte)EItemSubtype.COSTUME_SASH, Values = [4, 0, 0, 0, 0, 0],
         };
 
+        private static readonly ItemData StatResetProto = new()
+        {
+            Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -287,7 +295,7 @@ public sealed class TestServer : IAsyncLifetime
             Prism => PrismProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
-            Sash => SashProto, SashClean => SashCleanProto,
+            Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
             _ => items.GetItem(id),
         };
 
@@ -348,29 +356,51 @@ public sealed class TestServer : IAsyncLifetime
     public IPlayerEntity Player(string name) =>
         World.GetPlayer(name) ?? throw new InvalidOperationException($"{name} is not online");
 
-    /// <summary>Puts an item in the player's inventory, like the GM command <c>/item</c> (ItemCommand)</summary>
+    /// <summary>
+    /// Changes the world on the tick, as the server does (S1-60): an entity in the world changed from the test's
+    /// thread fails the debug check (SimulationThread.AssertTick), and races with the tick in Release
+    /// </summary>
+    public Task OnTheTickAsync(Action change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return OnTheTickAsync(() =>
+        {
+            change();
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <inheritdoc cref="OnTheTickAsync(Action)"/>
+    public Task OnTheTickAsync(Func<Task> change) => Services.GetRequiredService<SimulationThread>().RunAsync(change);
+
+    /// <summary>Puts an item in the player's inventory, like the GM command <c>/item</c> (ItemCommand), on the tick</summary>
     public async Task<ItemInstance> GiveItemAsync(IPlayerEntity player, uint itemId,
         Action<ItemInstance>? setup = null)
     {
         ArgumentNullException.ThrowIfNull(player);
         var instance = new ItemInstance { ItemId = itemId, Count = 1, PlayerId = player.Player.Id };
         setup?.Invoke(instance);
-        if (!await player.Inventory.PlaceItemAsync(instance))
+        await OnTheTickAsync(async () =>
         {
-            throw new InvalidOperationException("No place in inventory");
-        }
+            if (!await player.Inventory.PlaceItemAsync(instance))
+            {
+                throw new InvalidOperationException("No place in inventory");
+            }
 
-        using (var scope = Services.CreateScope())
-        {
-            await instance.PersistAsync(scope.ServiceProvider.GetRequiredService<IItemRepository>());
-        }
-        player.SendItem(instance);
+            using (var scope = Services.CreateScope())
+            {
+                await instance.PersistAsync(scope.ServiceProvider.GetRequiredService<IItemRepository>());
+            }
+
+            player.SendItem(instance);
+        });
         return instance;
     }
 
     /// <summary>
     /// Spawns a monster like the GM command <c>/mob</c> (SpawnCommand), at an exact position. It joins the map
-    /// on the next tick; nearby players then get its <see cref="SpawnCharacter"/>.
+    /// on the next tick; nearby players then get its <see cref="SpawnCharacter"/>. Handed to the tick (S1-60), as
+    /// the command does now: off it, the spawn fails the debug check.
     /// </summary>
     public MonsterEntity SpawnMonster(uint monsterId, int x, int y)
     {
@@ -378,7 +408,11 @@ public sealed class TestServer : IAsyncLifetime
         var monster = new MonsterEntity(Services.GetRequiredService<IMonsterManager>(),
             Services.GetRequiredService<IDropProvider>(), Services.GetRequiredService<IAnimationManager>(),
             Services, map, Services.GetRequiredService<ILogger<TestServer>>(), monsterId, x, y);
-        World.SpawnEntity(monster);
+        _ = Services.GetRequiredService<SimulationThread>().RunAsync(() =>
+        {
+            World.SpawnEntity(monster);
+            return Task.CompletedTask;
+        });
         return monster;
     }
 

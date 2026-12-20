@@ -29,6 +29,15 @@ public class World : IWorld
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _playersLock = new();
     private readonly SimulationThread? _simulation;
+
+    // S1-60: how much waited for a tick, when something did (a tick with nothing queued records nothing: two Records
+    // on the empty tick cost 8 %, rule 5; TickDuration counts all the ticks). No tags: Record allocates nothing
+    private static readonly System.Diagnostics.Metrics.Histogram<int> PlayersQueued =
+        GameServer.Meter.CreateHistogram<int>("TickPlayersQueued", description: "Players with packets for the tick");
+
+    private static readonly System.Diagnostics.Metrics.Histogram<int> WorkPosted =
+        GameServer.Meter.CreateHistogram<int>("TickWorkPosted",
+            description: "Work posted to the tick: commands, warps, the parts of handlers and logouts (S1-60)");
     private TickPacketHandlers? _handlers;
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
@@ -219,6 +228,7 @@ public class World : IWorld
         var pending = _simulation.Pending;
         if (!pending.IsEmpty)
         {
+            PlayersQueued.Record(pending.Count);
 #pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
             for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
 #pragma warning restore CA2000
@@ -230,6 +240,8 @@ public class World : IWorld
 
         var posted = _simulation.Posted;
         if (posted.IsEmpty) return;
+
+        WorkPosted.Record(posted.Count);
 
         for (var n = posted.Count; n > 0 && posted.TryDequeue(out var action); n--)
         {
@@ -338,6 +350,7 @@ public class World : IWorld
     public void SpawnEntity(IEntity e)
     {
         ArgumentNullException.ThrowIfNull(e);
+        _simulation?.AssertTick();
         var map = GetMapAt((uint)e.PositionX, (uint)e.PositionY);
         if (map is null)
         {
@@ -353,6 +366,13 @@ public class World : IWorld
         }
 
         var player = e as IPlayerEntity;
+        if (player is PlayerEntity { LeftTheGame: true })
+        {
+            // the connection closed while it entered (EnterGame awaits the cache before this): the logout ran first
+            _logger.LogInformation("Player {PlayerName} logged out while entering the game: not spawned", player.Name);
+            return;
+        }
+
         if (player is not null)
         {
             AddPlayer(player);
@@ -367,15 +387,28 @@ public class World : IWorld
     public void DespawnEntity(IEntity entity)
     {
         ArgumentNullException.ThrowIfNull(entity);
+        _simulation?.AssertTick();
         var removed = entity is IPlayerEntity player && TryRemovePlayer(player);
 
         entity.Map?.DespawnEntity(entity);
         if (removed) NotifyParty((IPlayerEntity)entity, login: false);
     }
 
-    public async Task DespawnPlayerAsync(IPlayerEntity player)
+    /// <summary>
+    /// On the tick (S1-60, S1-53): every way out of the game ends here (logout, lost connection, warp, kick), from
+    /// any thread. The saves are awaited off the tick; the world is changed on it.
+    /// </summary>
+    public Task DespawnPlayerAsync(IPlayerEntity player)
     {
         ArgumentNullException.ThrowIfNull(player);
+        return _simulation is null ? DespawnPlayerOnTheTickAsync(player)
+            : _simulation.RunAsync(() => DespawnPlayerOnTheTickAsync(player));
+    }
+
+    private async Task DespawnPlayerOnTheTickAsync(IPlayerEntity player)
+    {
+        _simulation?.AssertTick();
+        if (player is PlayerEntity entity) entity.LeftTheGame = true; // before any await: SpawnEntity checks it
         var removed = TryRemovePlayer(player);
         if (removed)
         {
@@ -394,6 +427,7 @@ public class World : IWorld
 
         await player.OnDespawnAsync();
 
+        _simulation?.AssertTick();
         player.Map?.DespawnEntity(player);
         if (removed) NotifyParty(player, login: false);
     }

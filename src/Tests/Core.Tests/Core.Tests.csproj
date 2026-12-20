@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Core\Core.csproj"/>
-    <ProjectReference Include="..\..\Core.Networking.Generators\Core.Networking.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    <ProjectReference Include="..\..\Libraries\QuantumCore.Protocol.Generators\QuantumCore.Protocol.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
     <ProjectReference Include="..\..\Libraries\Game.Server\Game.Server.csproj"/>
   </ItemGroup>
 

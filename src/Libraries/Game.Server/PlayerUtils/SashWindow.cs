@@ -17,8 +17,8 @@ namespace QuantumCore.Game.PlayerUtils;
 /// is checked again when it refines (the items may have moved since), the gold and the draw are the server's, and
 /// the result reaches the database in one unit (<see cref="PlayerEntity.UseOneOnAsync"/>).
 /// </summary>
-// ponytail: the state is changed by this player's packets (its connection loop) and by Die (the tick), like the
-// shop's, until the handlers run in the tick (ADR-001).
+// The state is changed by this player's packets and by Die, all on the tick since S1-60 step 3 (ADR-001); a refine
+// waiting for the database lets the tick go, so Die can still close the window between its steps.
 internal sealed class SashWindow(IItemManager items)
 {
     /// <summary>How far from the NPC the window works; the original does not check (the client closes at 1000)</summary>

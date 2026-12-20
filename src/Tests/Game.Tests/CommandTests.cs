@@ -41,6 +41,7 @@ using QuantumCore.Networking;
 using QuantumCore.Game;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.Game.PacketHandlers.Game;
+using QuantumCore.Game.PacketHandlers.Loading;
 
 // cannot cast MockedGameConnection to IGameConnection ???
 #pragma warning disable CS8602
@@ -54,6 +55,9 @@ internal sealed class MockedGameConnection : IGameConnection
     public readonly List<ChatOutcoming> SentMessages = [];
     public readonly List<GcPhase> SentPhases = [];
     public readonly List<object> SentPackets = [];
+
+    /// <summary>The thread each packet was sent from (S1-60: the tick's, for what runs on it)</summary>
+    public readonly List<int> SentOn = [];
     public Guid Id { get; }
     public EPhase Phase { get; set; }
     public Task ExecuteTask { get; } = null!;
@@ -81,6 +85,7 @@ internal sealed class MockedGameConnection : IGameConnection
         }
 
         SentPackets.Add(packet);
+        SentOn.Add(Environment.CurrentManagedThreadId);
     }
 
     public Task StartAsync(CancellationToken token = default)
@@ -547,7 +552,13 @@ public class CommandTests : IAsyncLifetime
             await _commandManager.HandleAsync(_connection, "/goto 11 27");
 
             _player.PositionX.Should().Be((int)(10 * Map.MAP_UNIT), "only the tick moves the player");
-            world.Update(Tick());
+            var update = new Thread(() =>
+            {
+                simulation.Enter(); // the tick's own thread runs it: off it, the placement asserts (debug)
+                world.Update(Tick());
+            });
+            update.Start();
+            update.Join();
             _player.PositionX.Should().Be((int)(_player.Map!.Position.X + 11 * 100));
             _player.PositionY.Should().Be((int)(_player.Map.Position.Y + 27 * 100));
         }
@@ -647,6 +658,7 @@ public class CommandTests : IAsyncLifetime
 
         var messages = (_connection as MockedGameConnection).SentMessages;
         messages.Should().HaveCountGreaterThan(1);
+        messages.Select(x => x.Message).Should().Contain(["- /stat_reset", "- /stat_reset_full", "- /stat-"]);
         messages[0].Should().BeEquivalentTo(
             new ChatOutcoming { Message = "The following commands are available", MessageType = ChatMessageType.INFO },
             cfg => cfg
@@ -869,6 +881,127 @@ public class CommandTests : IAsyncLifetime
 
         _player.GetPoint(EPoint.HT).Should().Be(2);
         _player.GetPoint(EPoint.STATUS_POINTS).Should().Be((uint)int.MaxValue);
+    }
+
+    // S2-06: like the original, any count at once (no limit of 10), only the points left
+    [Fact]
+    public async Task StatVal_MoreThanTenAtOnceAsync()
+    {
+        _player.Player.AvailableStatusPoints = 30;
+
+        await _commandManager.HandleAsync(_connection, "/stat_val ht 25");
+        await _commandManager.HandleAsync(_connection, "/stat_val st 40");
+
+        _player.GetPoint(EPoint.HT).Should().Be(26);
+        _player.GetPoint(EPoint.ST).Should().Be(6, "only 5 points were left");
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // S2-06: the original's MAX_STAT is 90 (it was 99 here)
+    [Fact]
+    public async Task StatVal_StopsAtNinetyAsync()
+    {
+        _player.Player.AvailableStatusPoints = 20;
+        _player.Player.Ht = 85;
+
+        await _commandManager.HandleAsync(_connection, "/stat_val ht 10");
+        await _commandManager.HandleAsync(_connection, "/stat ht");
+
+        _player.GetPoint(EPoint.HT).Should().Be(90);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(15, "only the 5 points up to 90 are used");
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-3")]
+    public async Task StatVal_ZeroOrLess_DoesNothingAsync(string count)
+    {
+        _player.Player.AvailableStatusPoints = 5;
+
+        await _commandManager.HandleAsync(_connection, $"/stat_val ht {count}");
+
+        _player.GetPoint(EPoint.HT).Should().Be(1);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(5);
+    }
+
+    // S2-06: like the original, no status point moves while transformed (polymorph), with a message
+    [Theory]
+    [InlineData("/stat ht")]
+    [InlineData("/stat_val ht 5")]
+    [InlineData("/stat- ht")]
+    public async Task StatCommands_Polymorphed_AreRefusedAsync(string command)
+    {
+        _player.Player.AvailableStatusPoints = 5;
+        _player.Player.StatResetCount = 1;
+        _player.Player.Ht = 10;
+        ((PlayerEntity)_player).AddAffect(PlayerEntity.AFFECT_POLYMORPH, EApplyType.NONE, 0, 0, 10, 0, evenIfZero: true);
+
+        await _commandManager.HandleAsync(_connection, command);
+
+        _player.GetPoint(EPoint.HT).Should().Be(10);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(5);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
+        ((MockedGameConnection)_connection).SentMessages.Should()
+            .Contain(m => m.Message == StatValCommand.PolymorphedMessage);
+    }
+
+    // S2-06: /stat- gives the point back and uses one reset; HT takes the max HP down with it
+    [Fact]
+    public async Task StatMinus_GivesThePointBackAndUsesOneResetAsync()
+    {
+        _player.Player.StatResetCount = 2;
+        _player.Player.AvailableStatusPoints = 0;
+        _player.AddPoint(EPoint.HT, 4); // 5
+        var maxHp = _player.Player.MaxHp;
+
+        await _commandManager.HandleAsync(_connection, "/stat- ht");
+
+        _player.GetPoint(EPoint.HT).Should().Be(4);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(1);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
+        _player.Player.MaxHp.Should().BeLessThan(maxHp);
+    }
+
+    [Fact]
+    public async Task StatMinus_WithoutResets_DoesNothingAsync()
+    {
+        _player.Player.StatResetCount = 0;
+        _player.Player.AvailableStatusPoints = 0;
+        _player.Player.St = 5;
+
+        await _commandManager.HandleAsync(_connection, "/stat- st");
+
+        _player.GetPoint(EPoint.ST).Should().Be(5);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // like the original: never below the job's start value
+    [Fact]
+    public async Task StatMinus_AtTheJobsStartValue_DoesNothingAsync()
+    {
+        var job = _services.GetRequiredService<IJobManager>().Get(_player.Player.PlayerClass)!;
+        job.Dx = 5;
+        _player.Player.StatResetCount = 1;
+        _player.Player.AvailableStatusPoints = 0;
+        _player.Player.Dx = 5;
+
+        await _commandManager.HandleAsync(_connection, "/stat- dx");
+
+        _player.GetPoint(EPoint.DX).Should().Be(5);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task StatMinus_OnlyTheBaseStatsAsync()
+    {
+        _player.Player.StatResetCount = 1;
+        _player.Player.AvailableStatusPoints = 0;
+
+        await _commandManager.HandleAsync(_connection, "/stat- level");
+
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(1);
     }
 
     private async Task<IWorld> PrepareWorldAsync()
@@ -1909,7 +2042,39 @@ public class CommandTests : IAsyncLifetime
         _player.Player.MaxSp.Should().Be(200 + 9 * 22 + 20);
     }
 
-    // S1-55: /stat_reset puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
+    // like the original's do_stat_reset (GM): the /stat- resets become 12, the stats stay
+    [Fact]
+    public async Task StatReset_SetsTwelveResetsAsync()
+    {
+        _player.Player.StatResetCount = 3;
+        _player.Player.Ht = 10;
+        _player.Player.AvailableStatusPoints = 0;
+
+        await _commandManager.HandleAsync(_connection, "/stat_reset");
+
+        _player.GetPoint(EPoint.STAT_RESET_COUNT).Should().Be(12);
+        _player.GetPoint(EPoint.HT).Should().Be(10);
+        _player.GetPoint(EPoint.STATUS_POINTS).Should().Be(0);
+    }
+
+    // S1-67: like the original's point reset (ResetPoint), /stat_reset_full fills HP and SP up to the new max
+    [Fact]
+    public async Task StatReset_FillsHpAndSpAsync()
+    {
+        _player.AddPoint(EPoint.HT, 10);
+        _player.AddPoint(EPoint.IQ, 10);
+        _player.Health = 1;
+        _player.Mana = 1;
+
+        await _commandManager.HandleAsync(_connection, "/stat_reset_full");
+
+        _player.Health.Should().Be(_player.GetPoint(EPoint.MAX_HP));
+        _player.Mana.Should().Be(_player.GetPoint(EPoint.MAX_SP));
+        _player.Health.Should().BeGreaterThan(1);
+        _player.Mana.Should().BeGreaterThan(1);
+    }
+
+    // S1-55: /stat_reset_full puts HT and IQ back, so max HP/SP follow at once (no relog) and HP/SP stay below them
     [Fact]
     public async Task StatReset_RecalculatesMaxHpAndSpAsync()
     {
@@ -1921,7 +2086,7 @@ public class CommandTests : IAsyncLifetime
         _player.Health = _player.Player.MaxHp;
         _player.Mana = _player.Player.MaxSp;
 
-        await _commandManager.HandleAsync(_connection, "/stat_reset");
+        await _commandManager.HandleAsync(_connection, "/stat_reset_full");
 
         ranges.Should().HaveCount(2, "the reset draws nothing");
         _player.Player.Ht.Should().Be(job.Ht);
@@ -1941,4 +2106,283 @@ public class CommandTests : IAsyncLifetime
         var now = _clock.Now;
         return new TickContext(_clock, delta, now);
     }
+
+    // S1-60 step 3: the rest of the packets (items, chat and the commands, the entry into the game) and the logout
+    // run on the tick. One test per path, as for step 2; on a path that touches the world off the tick, the debug
+    // checks (SimulationThread.AssertTick: spawn, despawn, placement, HP, affects) throw.
+
+    private const uint AFFECT_BOOK = 71094; // the original's skill book bonus item: USE_AFFECT 512
+
+    /// <summary>
+    /// The tick on a thread of its own, updating the world as GameServer.RunTicks does; the work goes to it as the
+    /// connection hands its packets over (GameConnection.OnReceiveAsync). Returns the tick's thread.
+    /// </summary>
+    private async Task<int> OnTheTickAsync(IWorld world, params Func<Task>[] work)
+    {
+        var simulation = _services.GetRequiredService<SimulationThread>();
+        using var entered = new ManualResetEventSlim();
+        var done = false;
+        var tickThread = 0;
+        var tick = new Thread(() =>
+        {
+            tickThread = Environment.CurrentManagedThreadId;
+            simulation.Enter();
+            entered.Set();
+            try
+            {
+                while (!Volatile.Read(ref done))
+                {
+                    world.Update(Tick());
+                    Thread.Sleep(1);
+                }
+            }
+            finally
+            {
+                simulation.Exit();
+            }
+        }) { IsBackground = true };
+        tick.Start();
+        entered.Wait(TestContext.Current.CancellationToken);
+        try
+        {
+            await Task.WhenAll(work.Select(w => Task.Run(() => ((PlayerEntity)_player).RunOnTheTickAsync(w))))
+                .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            Volatile.Write(ref done, true);
+            tick.Join(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        }
+
+        return tickThread;
+    }
+
+    private async Task<IWorld> PrepareWorldWithThePlayerAsync()
+    {
+        var world = await PrepareWorldAsync();
+        world.SpawnEntity(_player);
+        world.Update(Tick()); // spawn entities
+        _player.Map.Should().NotBeNull();
+        return world;
+    }
+
+    private void ShouldAllBeSentFrom(int thread)
+    {
+        var connection = (MockedGameConnection)_connection;
+        connection.SentMessages.Should().NotContain(x => x.Message.StartsWith("Failed to execute command"));
+        connection.SentOn.Should().OnlyContain(t => t == thread, "what the work sends, it sends from the tick");
+    }
+
+    [Theory]
+    [InlineData("/kill {0}")]
+    [InlineData("/reset")]
+    [InlineData("/weaken")]
+    [InlineData("/affect MOV_SPEED 10")]
+    [InlineData("/aggregate")]
+    [InlineData("/forgetme")]
+    [InlineData("/kill {0}", "/restart_here")]
+    [InlineData("/kill {0}", "/restart_town")]
+    public async Task GmCommands_RunOnTheTickAsync(params string[] commands)
+    {
+        ArgumentNullException.ThrowIfNull(commands);
+        var world = await PrepareWorldWithThePlayerAsync();
+        ((MockedGameConnection)_connection).SentOn.Clear();
+
+        var tick = await OnTheTickAsync(world, async () =>
+        {
+            foreach (var command in commands)
+            {
+                await _commandManager.HandleAsync(_connection, string.Format(null, command, $"\"{_player.Name}\""));
+            }
+        });
+
+        ShouldAllBeSentFrom(tick);
+        if (commands[0] == "/reset") _player.Health.Should().Be(_player.GetPoint(EPoint.MAX_HP));
+        if (commands[^1] == "/kill {0}") _player.Dead.Should().BeTrue();
+        if (commands.Length == 2) _player.Dead.Should().BeFalse("respawned");
+    }
+
+#if DEBUG
+    [Fact]
+    public async Task AGmCommandOffTheTick_IsCaughtByTheDebugCheckAsync()
+    {
+        var world = await PrepareWorldWithThePlayerAsync();
+
+        // the GM's own thread, as before step 3, while the tick runs
+        var offTheTick = () => Task.Run(() => _commandManager.HandleAsync(_connection, "/reset"));
+
+        await FluentActions.Awaiting(() => OnTheTickAsync(world, offTheTick)).Should()
+            .ThrowAsync<InvalidOperationException>().WithMessage("Health ran on thread *");
+    }
+#endif
+
+    [Fact]
+    public async Task Chat_RunsOnTheTickAsync()
+    {
+        var world = await PrepareWorldWithThePlayerAsync();
+        var handler = new ChatIncomingHandler(_commandManager, _services.GetRequiredService<IChatManager>(),
+            NullLogger<ChatIncomingHandler>.Instance, _itemManager);
+        var connection = (MockedGameConnection)_connection;
+        connection.SentOn.Clear();
+
+        var tick = await OnTheTickAsync(world,
+            () => handler.ExecuteAsync(new GamePacketContext<ChatIncoming>(
+                new ChatIncoming { MessageType = ChatMessageType.NORMAL, Message = "olá" }, _connection)),
+            () => handler.ExecuteAsync(new GamePacketContext<ChatIncoming>(
+                new ChatIncoming { MessageType = ChatMessageType.NORMAL, Message = "/reset" }, _connection)));
+
+        ShouldAllBeSentFrom(tick);
+        connection.SentMessages.Should().Contain(x => x.Message.EndsWith(": olá"));
+    }
+
+    private async Task<ItemInstance> GiveTheAffectBookAsync(Func<Task> delete)
+    {
+        _itemManager.GetItem(AFFECT_BOOK).Returns(new ItemData
+        {
+            Id = AFFECT_BOOK, Type = (byte)EItemType.USE, Subtype = 8, Size = 1,
+            Values = [(int)PlayerSkills.AFFECT_SKILL_BOOK_BONUS, 0, 0, 536870911, 0, 0]
+        });
+        // the use deletes the last one of the stack: off the tick, then back to it for the affect
+        _services.GetRequiredService<IItemRepository>().DeleteItemAsync(Arg.Any<ItemInstance>()).Returns(_ => delete());
+        var book = new ItemInstance { Id = Guid.NewGuid(), ItemId = AFFECT_BOOK, Count = 1, PlayerId = _player.Player.Id };
+        (await _player.Inventory.PlaceItemAsync(book)).Should().BeTrue();
+        return book;
+    }
+
+    private Task UseAsync(ItemInstance item)
+    {
+        var (window, position) = _player.ToClientItemPosition(item.Window, item.Position);
+        return new ItemUseHandler(_itemManager, NullLogger<ItemUseHandler>.Instance,
+                _services.GetRequiredService<IOptions<GameOptions>>())
+            .ExecuteAsync(new GamePacketContext<ItemUse>(new ItemUse { Window = window, Position = position },
+                _connection));
+    }
+
+    [Fact]
+    public async Task ItemUse_AddsItsAffectOnTheTick_AfterTheDatabaseAsync()
+    {
+        var world = await PrepareWorldWithThePlayerAsync();
+        var book = await GiveTheAffectBookAsync(() => Task.Delay(5));
+        ((MockedGameConnection)_connection).SentOn.Clear();
+
+        var tick = await OnTheTickAsync(world, () => UseAsync(book));
+
+        ((PlayerEntity)_player).HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE).Should()
+            .BeTrue("added on the tick after the delete: off it, AddAffect throws (debug)");
+        ShouldAllBeSentFrom(tick);
+    }
+
+    [Fact]
+#pragma warning disable VSTHRD003 // the test's own completions: the database the use waits for, and its start
+    public async Task ItemUse_WhileTheConnectionCloses_ThrowsNothingAndUsesTheItemOnceAsync()
+    {
+        var world = await PrepareWorldWithThePlayerAsync();
+        var deleting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var book = await GiveTheAffectBookAsync(async () =>
+        {
+            deleting.TrySetResult();
+            await release.Task;
+        });
+
+        // the use waits for the database; meanwhile the socket ends and the logout runs (GameConnection.OnCloseAsync)
+        await OnTheTickAsync(world,
+            () => UseAsync(book),
+            async () =>
+            {
+                await deleting.Task;
+                await world.DespawnPlayerAsync(_player);
+                release.SetResult();
+            });
+
+        world.GetPlayer(_player.Name).Should().BeNull("logged out");
+        await _services.GetRequiredService<IItemRepository>().Received(1).DeleteItemAsync(book);
+    }
+#pragma warning restore VSTHRD003
+
+    [Fact]
+    public async Task EnterGame_SpawnsThePlayerOnTheTickAsync()
+    {
+        var world = await PrepareWorldAsync();
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world,
+            _services.GetRequiredService<ICacheManager>());
+        _connection.Phase = EPhase.LOADING;
+        var enter = () => handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection));
+
+        var tick = await OnTheTickAsync(world, enter);
+
+        world.GetPlayer(_player.Name).Should().BeSameAs(_player);
+        ShouldAllBeSentFrom(tick);
+    }
+
+    // #160 review (aa840f6b): the logout ran while EnterGame awaited the cache, then EnterGame spawned a player with
+    // no connection that never left the world
+    [Fact]
+#pragma warning disable VSTHRD003, CA2012 // the test's own completions; the substitute's ValueTask is awaited once
+    public async Task EnterGame_WhileTheConnectionCloses_LeavesNoGhostAsync()
+    {
+        var world = await PrepareWorldAsync();
+        var setting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cache = _services.GetRequiredService<ICacheManager>();
+        cache.Server.SetAsync(Arg.Is<string>(k => k.EndsWith(":loggedInTime")), Arg.Any<object>())
+            .Returns(_ => new ValueTask<string>(WaitAsync()));
+
+        async Task<string> WaitAsync()
+        {
+            setting.TrySetResult();
+            await release.Task;
+            return "OK";
+        }
+
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world, cache);
+        _connection.Phase = EPhase.LOADING;
+
+        await OnTheTickAsync(world,
+            () => handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection)),
+            async () =>
+            {
+                await setting.Task;
+                await world.DespawnPlayerAsync(_player); // the socket ended: GameConnection.OnCloseAsync
+                release.SetResult();
+            });
+
+        world.GetPlayer(_player.Name).Should().BeNull("logged out while entering: no ghost in the world");
+        _player.Map.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnterGame_AfterTheConnectionClosed_SpawnsNothingAsync()
+    {
+        var world = await PrepareWorldAsync();
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world,
+            _services.GetRequiredService<ICacheManager>());
+        _connection.Phase = EPhase.LOADING;
+
+        // the close came first, before the EnterGame began
+        await OnTheTickAsync(world, async () =>
+        {
+            await world.DespawnPlayerAsync(_player);
+            await handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection));
+        });
+
+        world.GetPlayer(_player.Name).Should().BeNull();
+    }
+#pragma warning restore VSTHRD003, CA2012
+
+#if DEBUG
+    [Fact]
+    public async Task EnterGameOffTheTick_IsCaughtByTheDebugCheckAsync()
+    {
+        var world = await PrepareWorldAsync();
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world,
+            _services.GetRequiredService<ICacheManager>());
+        var offTheTick = () => Task.Run(() =>
+            handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection)));
+
+        // S1-53: two of these at once wrote World._players from two connections
+        await FluentActions.Awaiting(() => OnTheTickAsync(world, offTheTick)).Should()
+            .ThrowAsync<InvalidOperationException>().WithMessage("SpawnEntity ran on thread *");
+    }
+#endif
 }
