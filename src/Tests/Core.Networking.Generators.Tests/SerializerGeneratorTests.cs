@@ -4113,6 +4113,38 @@ namespace QuantumCore.Game.Packets {
 }", o => o.IgnoringNewlineStyle());
     }
 
+    // TPacketGCChannelStatus: int nSize is the number of channels, not the packet size
+    [Fact]
+    public void Class_WithCountField_WritesAndReadsTheElementCount()
+    {
+        var inputCompilation = CreateCompilation(@"
+using QuantumCore.Networking;
+
+namespace QuantumCore.Core.Packets;
+
+[Packet(0xD2, EDirection.OUTGOING)]
+[PacketGenerator]
+public partial class ChannelStatus
+{
+    [Field(0, IsCount = true)] public uint Count => (uint)Ports.Length;
+    [Field(1)] public ushort[] Ports { get; set; } = [];
+}");
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
+
+        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
+            out var diagnostics, TestContext.Current.CancellationToken);
+
+        diagnostics.Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
+        var source = driver.GetRunResult().Results[0].GeneratedSources[0].SourceText.ToString();
+        source.Should().Contain("bytes[offset + 1] = (byte)(this.Count >> 0);")
+            .And.Contain("var __Count = (int)(System.BitConverter.ToUInt32(bytes[(offset + 0)..(offset + 0 + 4)]));")
+            .And.Contain("var __Count = (int)(await stream.ReadValueFromStreamAsync<UInt32>(buffer));")
+            .And.Contain("if (__Count < 0 || __Count > NetworkingConstants.BufferSize / 2) throw")
+            .And.Contain("return (ushort)(5 + this.Ports.Length * 2);");
+    }
+
     [Fact]
     public void ReadonlyRefStruct()
     {
