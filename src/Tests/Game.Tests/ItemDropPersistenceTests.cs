@@ -1691,5 +1691,8 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         public ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry) =>
             inner.ExpireIfEqualsAsync(key, value, expiry);
         public ValueTask<long> DelIfEqualsAsync(string key, object value) => inner.DelIfEqualsAsync(key, value);
+        public ValueTask<long> DelIfEqualsAsync(string key, object value, string dependentKey, object dependentValue) =>
+            inner.DelIfEqualsAsync(key, value, dependentKey, dependentValue);
+        public ValueTask<string> SetAsync(string key, object item, TimeSpan expiry) => inner.SetAsync(key, item, expiry);
     }
 }

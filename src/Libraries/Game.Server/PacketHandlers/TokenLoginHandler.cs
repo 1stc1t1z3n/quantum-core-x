@@ -55,9 +55,10 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
             return;
         }
 
-        // Prevent cross client token forgery
+        // Prevent cross client token forgery. Without an account key (expired, or freed by the origin of a warp that
+        // restarted) the session is nobody's: entering without one let auth accept a second login (a dupe).
         var validSession = await _cacheManager.Shared.GetAsync<uint>(accountTokenKey);
-        if (validSession != 0 && validSession != ctx.Packet.Key)
+        if (validSession != ctx.Packet.Key)
         {
             _logger.LogWarning("Received auth token that is not the current session of {Username}", token.Username);
             ctx.Connection.Close();
@@ -84,11 +85,19 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
 
         _logger.LogDebug("Received valid auth token");
 
-        await _cacheManager.Shared.ExpireAsync(accountTokenKey, ExpiresIn.OneDay);
-        // which core owns the session: only that one frees it when it restarts (SessionManager)
+        // Which core owns the session: only that one frees it when it restarts (SessionManager). Written before the
+        // account key is kept, so a warp's origin that restarts now either sees this core as the owner (and leaves
+        // the session alone) or freed the account key first (and the check below closes this connection).
         var ownerKey = SessionManager.OwnerKey(token.AccountId);
-        await _cacheManager.Shared.SetAsync(ownerKey, SessionManager.Owner(ctx.Connection.Server, ctx.Packet.Key));
-        await _cacheManager.Shared.ExpireAsync(ownerKey, ExpiresIn.OneDay);
+        var owner = SessionManager.Owner(ctx.Connection.Server, ctx.Packet.Key);
+        await _cacheManager.Shared.SetAsync(ownerKey, owner, ExpiresIn.OneDay);
+        if (await _cacheManager.Shared.ExpireIfEqualsAsync(accountTokenKey, ctx.Packet.Key, ExpiresIn.OneDay) == 0)
+        {
+            await _cacheManager.Shared.DelIfEqualsAsync(ownerKey, owner);
+            _logger.LogWarning("The session of {Username} ended before it entered this core", token.Username);
+            ctx.Connection.Close();
+            return;
+        }
 
         // Store the username and id for later reference
         ctx.Connection.Username = token.Username;

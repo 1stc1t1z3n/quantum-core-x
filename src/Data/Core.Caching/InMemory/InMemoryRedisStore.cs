@@ -75,6 +75,17 @@ public class InMemoryRedisStore : IRedisStore
         return ValueTask.FromResult(key);
     }
 
+    public ValueTask<string> SetAsync(string key, object item, TimeSpan expiry)
+    {
+        var copy = JsonSerializer.SerializeToUtf8Bytes(item);
+        lock (_lock)
+        {
+            _dict[key] = (copy, DateTime.UtcNow + expiry);
+        }
+
+        return ValueTask.FromResult(key);
+    }
+
     public ValueTask<T> GetAsync<T>(string key)
     {
         lock (_lock)
@@ -219,7 +230,7 @@ public class InMemoryRedisStore : IRedisStore
         var expected = JsonSerializer.SerializeToUtf8Bytes(value);
         lock (_lock)
         {
-            if (!TryGetLive(key, out var entry) || entry.Value is not byte[] json || !json.AsSpan().SequenceEqual(expected))
+            if (!Holds(key, expected))
             {
                 return ValueTask.FromResult(0L);
             }
@@ -228,6 +239,32 @@ public class InMemoryRedisStore : IRedisStore
             return ValueTask.FromResult(1L);
         }
     }
+
+    public ValueTask<long> DelIfEqualsAsync(string key, object value, string dependentKey, object dependentValue)
+    {
+        var expected = JsonSerializer.SerializeToUtf8Bytes(value);
+        var dependent = JsonSerializer.SerializeToUtf8Bytes(dependentValue);
+        lock (_lock)
+        {
+            if (!Holds(key, expected))
+            {
+                return ValueTask.FromResult(0L);
+            }
+
+            _dict.Remove(key);
+            if (!Holds(dependentKey, dependent))
+            {
+                return ValueTask.FromResult(1L);
+            }
+
+            _dict.Remove(dependentKey);
+            return ValueTask.FromResult(2L);
+        }
+    }
+
+    /// <summary>Caller holds <see cref="_lock"/>. The key is live and holds these JSON bytes.</summary>
+    private bool Holds(string key, byte[] expected) =>
+        TryGetLive(key, out var entry) && entry.Value is byte[] json && json.AsSpan().SequenceEqual(expected);
 
     public ValueTask<long> IncrAsync(string key)
     {
