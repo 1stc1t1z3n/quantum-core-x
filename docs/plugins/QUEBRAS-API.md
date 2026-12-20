@@ -28,7 +28,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## #PRNUM (F2-05): fatos de corpo, cabelo e arma
+## #126 (F2-05): fatos de corpo, cabelo e arma
 
 - O `IEquipment` ganhou o `CostumeWeapon` (slot 22, `EquipmentSlot.COSTUME_WEAPON`).
 - Saíram a extensão `ItemInstance?.GetHairPartOffsetForClient(EPlayerClass)` e a classe `ItemConstants` (com os
