@@ -60,6 +60,7 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
      aprovação formal.
   4. O dono não mexe no `docs/plan/BACKLOG.md` nos PRs de código; diz o item e o estado na
      descrição do PR. O `producer` atualiza os estados em lote num PR `docs/...` depois dos merges.
+- Um PR que parta a API dos plugins acrescenta uma entrada em `docs/plugins/QUEBRAS-API.md`.
 - Antes de dizer que algo está feito: build sem avisos, testes verdes e, se tocar em gameplay
   ou rede, o cenário E2E correspondente a passar (`/verify`).
 - Mantém o upstream por perto: `git fetch upstream && git merge upstream/main` uma vez por
