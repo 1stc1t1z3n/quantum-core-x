@@ -28,7 +28,7 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
-## #PRNUM (F2-05): duração dos fatos
+## #133 (F2-05): duração dos fatos
 
 - Valores novos no `ELimitType`: `PCBANG` 6, `REAL_TIME` 7, `REAL_TIME_START_FIRST_USE` 8 e
   `TIMER_BASED_ON_WEAR` 9, como no `item_length.h` do original.
