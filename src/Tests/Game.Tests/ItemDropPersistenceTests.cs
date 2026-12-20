@@ -995,6 +995,23 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
     }
 
+    // The cache step of the buy after the database is removing the item's entry: when that fails the buy throws,
+    // and the item is still stored and paid
+    [Fact]
+    public async Task ShopBuy_CacheRemoveFailsAfterDatabase_ChargesAndKeepsItem()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        _serverCache.FailDel = key => key.StartsWith("item:", StringComparison.Ordinal);
+
+        var buy = () => shop.BuyAsync(_player, 0, 1);
+
+        await buy.Should().ThrowAsync<InvalidOperationException>();
+        _player.GetPoint(EPoint.GOLD).Should().Be(990);
+        var item = _player.Inventory.Items.Should().ContainSingle().Which;
+        (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
+    }
+
     // The pickup's row was refused (dead letter), so nothing was written: the item is still only on the ground
     // and must stay pickable (before, the claim stayed and the item was lost until it despawned).
     [Fact]
@@ -1367,10 +1384,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private sealed class FlakyRedisStore(IRedisStore inner) : IRedisStore
     {
         public Func<string, bool>? FailSet { get; set; }
+        public Func<string, bool>? FailDel { get; set; }
         public Func<string, Task>? HoldSet { get; set; }
 
+        // Failed tasks, not exceptions thrown at the call: like RedisStore, whose methods are async
         public ValueTask<string> SetAsync(string key, object item) => FailSet?.Invoke(key) == true
-            ? throw new InvalidOperationException("simulated cache failure")
+            ? ValueTask.FromException<string>(new InvalidOperationException("simulated cache failure"))
             : HoldSet is { } hold
                 ? HeldSetAsync(hold(key), key, item)
                 : inner.SetAsync(key, item);
@@ -1384,7 +1403,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         }
 
         public IRedisListWrapper<T> CreateList<T>(string name) => inner.CreateList<T>(name);
-        public ValueTask<long> DelAsync(string key) => inner.DelAsync(key);
+        public ValueTask<long> DelAsync(string key) => FailDel?.Invoke(key) == true
+            ? ValueTask.FromException<long>(new InvalidOperationException("simulated cache failure"))
+            : inner.DelAsync(key);
         public ValueTask<T> GetAsync<T>(string key) => inner.GetAsync<T>(key);
         public ValueTask<long> ExistsAsync(string key) => inner.ExistsAsync(key);
         public ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => inner.ExpireAsync(key, seconds);
