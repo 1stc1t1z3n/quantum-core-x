@@ -1,4 +1,13 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <!--
+    The generator's tests and the packets' byte tests that need QuantumCore.Protocol alone, on both of its targets:
+    net10.0 is the external C# client's (S2-33), so the bytes are checked on that runtime too (S2-34)
+    -->
+    <PropertyGroup>
+        <TargetFramework />
+        <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    </PropertyGroup>
 
     <ItemGroup>
       <PackageReference Include="AwesomeAssertions" Version="9.6.0" />
