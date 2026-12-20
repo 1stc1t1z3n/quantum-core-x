@@ -240,6 +240,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>Sends this player the trace of every hit it deals or takes (<c>/debug_damage</c> toggles it)</summary>
     internal bool DebugDamage { get; set; }
+
+    /// <summary>
+    /// Tick only: the logout (World.DespawnPlayerAsync) began. This entity never enters the world again (a new login
+    /// makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no connection.
+    /// </summary>
+    internal bool LeftTheGame { get; set; }
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>

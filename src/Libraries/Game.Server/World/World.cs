@@ -366,6 +366,13 @@ public class World : IWorld
         }
 
         var player = e as IPlayerEntity;
+        if (player is PlayerEntity { LeftTheGame: true })
+        {
+            // the connection closed while it entered (EnterGame awaits the cache before this): the logout ran first
+            _logger.LogInformation("Player {PlayerName} logged out while entering the game: not spawned", player.Name);
+            return;
+        }
+
         if (player is not null)
         {
             AddPlayer(player);
@@ -401,6 +408,7 @@ public class World : IWorld
     private async Task DespawnPlayerOnTheTickAsync(IPlayerEntity player)
     {
         _simulation?.AssertTick();
+        if (player is PlayerEntity entity) entity.LeftTheGame = true; // before any await: SpawnEntity checks it
         var removed = TryRemovePlayer(player);
         if (removed)
         {
