@@ -1004,13 +1004,30 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     // S1-42 (review of #43): the database stored the item and only the cache write after it failed. The database
-    // is what login loads, so the item is the player's and it is paid.
+    // is what login loads, so the item is the player's and it is paid. The cache entry is written by the
+    // write-behind queue after the commit (best effort), so the buy itself does not fail.
     [Fact]
     public async Task ShopBuy_CacheFailsAfterDatabase_ChargesAndKeepsItem()
     {
         var (shop, _) = OpenShopAtNpc();
         _player.SetPoint(EPoint.GOLD, 1000);
         _serverCache.FailSet = key => key.StartsWith("item:", StringComparison.Ordinal);
+
+        await shop.BuyAsync(_player, 0, 1);
+
+        _player.GetPoint(EPoint.GOLD).Should().Be(990);
+        var item = _player.Inventory.Items.Should().ContainSingle().Which;
+        (await RowsAsync()).Should().ContainSingle().Which.Id.Should().Be(item.Id);
+    }
+
+    // The cache step of the buy after the database is removing the item's entry: when that fails the buy throws,
+    // and the item is still stored and paid
+    [Fact]
+    public async Task ShopBuy_CacheRemoveFailsAfterDatabase_ChargesAndKeepsItem()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 1000);
+        _serverCache.FailDel = key => key.StartsWith("item:", StringComparison.Ordinal);
 
         var buy = () => shop.BuyAsync(_player, 0, 1);
 
@@ -1387,6 +1404,33 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().BeEmpty();
     }
 
+    // A quest takes part of a stack from a dead-lettered player: the save is dropped, so the cache must not get the
+    // smaller stack either (it did, and the next login loaded it: a count the database never had)
+    [Fact]
+    public async Task TakeItem_PartOfTheStackAfterADeadLetter_NextLoginHasTheDatabaseCount()
+    {
+        var item = await GiveStackAsync(5);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
+        await FailOnAsync(FAIL_UPDATE);
+        Queue.SaveItem(item);
+        await Queue.FlushAsync();
+        Queue.DeadLettered.Should().Be(1);
+        await StopFailingAsync();
+
+        var quest = new GiveQuest(new QuestState(), _player);
+        var taken = quest.TakeAfterNextAsync(item, 2);
+        quest.Answer(254).Should().BeTrue();
+        (await taken).Should().BeTrue();
+        item.Count.Should().Be(3);
+
+        using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
+            Substitute.For<IGameConnection>());
+        await again.Inventory.LoadAsync();
+        again.Inventory.Items.Should().ContainSingle().Which.Count.Should().Be(5, "the database has 5");
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
+    }
+
     // PR #79 review: the given item is checked again when the quest takes it, after the dialog's wait
     [Fact]
     public async Task TakeItem_DroppedWhileTheDialogWaited_TakesNothing()
@@ -1440,10 +1484,12 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     private sealed class FlakyRedisStore(IRedisStore inner) : IRedisStore
     {
         public Func<string, bool>? FailSet { get; set; }
+        public Func<string, bool>? FailDel { get; set; }
         public Func<string, Task>? HoldSet { get; set; }
 
+        // Failed tasks, not exceptions thrown at the call: like RedisStore, whose methods are async
         public ValueTask<string> SetAsync(string key, object item) => FailSet?.Invoke(key) == true
-            ? throw new InvalidOperationException("simulated cache failure")
+            ? ValueTask.FromException<string>(new InvalidOperationException("simulated cache failure"))
             : HoldSet is { } hold
                 ? HeldSetAsync(hold(key), key, item)
                 : inner.SetAsync(key, item);
@@ -1457,7 +1503,9 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         }
 
         public IRedisListWrapper<T> CreateList<T>(string name) => inner.CreateList<T>(name);
-        public ValueTask<long> DelAsync(string key) => inner.DelAsync(key);
+        public ValueTask<long> DelAsync(string key) => FailDel?.Invoke(key) == true
+            ? ValueTask.FromException<long>(new InvalidOperationException("simulated cache failure"))
+            : inner.DelAsync(key);
         public ValueTask<T> GetAsync<T>(string key) => inner.GetAsync<T>(key);
         public ValueTask<long> ExistsAsync(string key) => inner.ExistsAsync(key);
         public ValueTask<long> ExpireAsync(string key, TimeSpan seconds) => inner.ExpireAsync(key, seconds);

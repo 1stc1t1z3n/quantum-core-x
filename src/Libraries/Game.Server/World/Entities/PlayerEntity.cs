@@ -1403,8 +1403,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             }
             finally
             {
-                // the row is stored: the cache follows it, and its failure never undoes the drop
-                await item.CacheAsync(_cacheManager);
+                // the row is stored; its cache entry is removed (the write-behind queue writes it after the
+                // commit), and a cache failure never undoes the drop
+                await ForgetCachedItemAsync(item);
             }
         }
     }
@@ -1777,8 +1778,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             item.Count -= count;
             this.SendItem(item);
+            // The save is only queued (and dropped for a dead-lettered player): the cache entry is removed, not
+            // written, so the next login never loads a stack the database does not have
             await _itemRepository.SaveItemAsync(item);
-            await item.CacheAsync(_cacheManager);
+            await ForgetCachedItemAsync(item);
         }
 
         return true;

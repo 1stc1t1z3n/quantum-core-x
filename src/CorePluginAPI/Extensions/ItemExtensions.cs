@@ -285,13 +285,6 @@ public static class ItemExtensions
             return itemRepository.SaveItemAsync(item);
         }
 
-        /// <summary>Writes the item cache entry (the database row is written by the repository)</summary>
-        public async Task CacheAsync(ICacheManager cacheManager)
-        {
-            ArgumentNullException.ThrowIfNull(cacheManager);
-            await cacheManager.Server.SetAsync("item:" + item.Id, item);
-        }
-
         /// <summary>
         /// Sets the item position, window, and owner.
         /// Refresh the cache lists if needed, and persists the item
@@ -323,8 +316,9 @@ public static class ItemExtensions
                 throw;
             }
 
-            // From here the row is stored: a cache failure never undoes it (login rebuilds from the database).
-            await item.CacheAsync(cacheManager);
+            // Removed, never written: inside a write unit the row is not committed yet, and a cache ahead of the
+            // database is what the next login would load. The write-behind queue caches the row after the commit.
+            await cacheManager.Server.DelAsync("item:" + item.Id);
 
             if (isPlayerDifferent || isWindowDifferent)
             {
