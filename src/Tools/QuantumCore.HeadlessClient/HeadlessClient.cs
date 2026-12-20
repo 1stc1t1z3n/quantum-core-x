@@ -49,10 +49,15 @@ public sealed class HeadlessClient : IAsyncDisposable
     private PacketConnection? _game;
     private int _syncs;
     private TimeSpan? _lastAttack;
+    private bool _attackUnconfirmed; // a hit sent without a reply (SendAsync): SyncAsync confirms it
 
     /// <summary>
     /// Least time between two <see cref="Attack"/> packets, as a player at a combo's pace: the server refuses hits
     /// faster than its limit (S2-04, 294 ms bare-handed at the default attack speed). Zero sends them at once.
+    /// Counted from when the bot knows the server ran the last hit (its <see cref="DamageInfo"/>, or a
+    /// <see cref="SyncAsync"/>), not from when it sent it: the server times each hit when the tick runs it, and a
+    /// hit that waited longer for the tick than the next one left less than this between them (the first hit of a
+    /// process, while it compiles the combat code: 285 ms of 400, 1 run in 30).
     /// </summary>
     public TimeSpan AttackInterval { get; set; } = TimeSpan.FromMilliseconds(400);
 
@@ -217,7 +222,10 @@ public sealed class HeadlessClient : IAsyncDisposable
     {
         await PaceAttackAsync(cancellationToken);
         await Game.SendAsync(new Attack { Vid = vid, Time = (uint)_clock.ElapsedMilliseconds }, cancellationToken);
-        return await Game.WaitForAsync<DamageInfo>(d => d.Vid == vid, _timeout, cancellationToken);
+        var damage = await Game.WaitForAsync<DamageInfo>(d => d.Vid == vid, _timeout, cancellationToken);
+        _lastAttack = _clock.Elapsed; // the server ran it, and the hits sent before it, before this
+        _attackUnconfirmed = false;
+        return damage;
     }
 
     private async Task PaceAttackAsync(CancellationToken cancellationToken)
@@ -245,13 +253,23 @@ public sealed class HeadlessClient : IAsyncDisposable
         await ChatAsync(line, cancellationToken);
         await Game.WaitForAsync<ChatOutcoming>(m => m.Message.EndsWith(": " + line, StringComparison.Ordinal),
             _timeout, cancellationToken);
+        if (_attackUnconfirmed)
+        {
+            _attackUnconfirmed = false;
+            _lastAttack = _clock.Elapsed; // the server ran the hits sent before the line
+        }
     }
 
     /// <summary>Sends any client packet on the game connection; a normal hit (<see cref="Attack"/>) at <see cref="AttackInterval"/></summary>
     public async Task SendAsync<T>(T packet, CancellationToken cancellationToken = default)
         where T : IPacketSerializable
     {
-        if (packet is Attack { SkillMotion: 0 }) await PaceAttackAsync(cancellationToken); // the server paces only these
+        if (packet is Attack { SkillMotion: 0 })
+        {
+            await PaceAttackAsync(cancellationToken); // the server paces only these
+            _attackUnconfirmed = true;
+        }
+
         await Game.SendAsync(packet, cancellationToken);
     }
 
