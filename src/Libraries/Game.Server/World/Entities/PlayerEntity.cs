@@ -2389,10 +2389,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>Add or replace an affect. Duration &lt;= 0 means infinite (no EventSystem event).
     /// For passive skill bonuses use isPassive=true so they are batch-cleared on re-apply.</summary>
+    /// <param name="evenIfZero">add it with a value of 0 too: a marker such as the book affects (USE_AFFECT)</param>
     public void AddAffect(uint type, EApplyType applyOn, int value, uint flag, int duration, int spCost,
-        bool isPassive = false)
+        bool isPassive = false, bool evenIfZero = false)
     {
-        if (value == 0) return;
+        if (value == 0 && !evenIfZero) return;
 
         // Replace existing affect with same type+applyOn
         var existing = _activeAffects.FirstOrDefault(a => a.Type == type && a.ApplyOn == applyOn);
@@ -2454,6 +2455,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     private static readonly TimeSpan OneSecond = TimeSpan.FromSeconds(1);
+
+    /// <summary>The original's FindAffect: an affect of this type, on <paramref name="applyOn"/> if given</summary>
+    internal bool HasAffect(uint type, EApplyType? applyOn = null) =>
+        _activeAffects.Exists(a => a.Type == type && (applyOn is null || a.ApplyOn == applyOn));
 
     /// <summary>Remove every non-passive affect of the given type (e.g. all buffs of one skill).</summary>
     /// <returns>True if at least one affect was removed.</returns>

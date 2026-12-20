@@ -1204,6 +1204,104 @@ public class CommandTests : IAsyncLifetime
         LeadershipLevel.Should().Be(ESkillLevel.GRAND_MASTER_G2);
     }
 
+    // the original's book affects (affect.h): given by the USE_AFFECT items 71094 and 71001, a marker of value 0
+    private void GiveBookAffect(uint type) =>
+        ((PlayerEntity)_player).AddAffect(type, EApplyType.NONE, 0, 0, 536870911, 0, evenIfZero: true);
+
+    private bool HasBookAffect(uint type) => ((PlayerEntity)_player).HasAffect(type);
+
+    // The original's LearnSkillByBook: number(1, 100) > 65, or > 0 with AFFECT_SKILL_BOOK_BONUS, which the read uses
+    // up. With it a read cannot fail, so it is used up by a read that succeeds; a read refused before (no
+    // experience) keeps it (below).
+    [Theory]
+    [InlineData(1, false, false)]
+    [InlineData(65, false, false)]
+    [InlineData(66, false, true)]
+    [InlineData(1, true, true)]
+    public void LearnSkillByBook_TheBookBonus_ReadsWithAnyRoll_AndIsUsedUp(int roll, bool bonus, bool reads)
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000;
+        ((PlayerEntity)_player).Random = new FixedRandom((_, _) => roll);
+        if (bonus) GiveBookAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS);
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
+
+        LeadershipLevel.Should().Be(reads ? ESkillLevel.NORMAL01 : ESkillLevel.UNLEARNED);
+        HasBookAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeFalse("a read uses the bonus up");
+    }
+
+    [Fact]
+    public void LearnSkillByBook_RefusedBeforeTheRead_KeepsTheBookBonus()
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 100; // under the 20 000 a read costs
+        GiveBookAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS);
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeFalse();
+
+        HasBookAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+    }
+
+    // The wait between reads (64 800 to 108 000 s, set by the server) refuses the book; AFFECT_SKILL_NO_BOOK_DELAY
+    // skips it once and is used up by that read, as in the original
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LearnSkillByBook_DuringTheWait_IsRefused_UnlessNoBookDelay(bool noDelay)
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000;
+        ((PlayerEntity)_player).Random = new FixedRandom((_, _) => 66);
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue(); // creates the skill
+        _player.Skills.SetSkillNextReadTime(ESkill.LEADERSHIP,
+            (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600);
+        _player.Player.Experience = 30000;
+        if (noDelay) GiveBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().Be(noDelay);
+
+        _player.Player.Experience.Should().Be(noDelay ? 10000u : 30000u);
+        LeadershipLevel.Should().Be(noDelay ? ESkillLevel.NORMAL02 : ESkillLevel.NORMAL01);
+        HasBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY).Should().BeFalse();
+        ((MockedGameConnection)_connection).SentMessages.OfType<ChatOutcoming>()
+            .Any(m => m.Message.StartsWith("You cannot read this skill book yet", StringComparison.Ordinal))
+            .Should().Be(!noDelay);
+    }
+
+    // The check passed with NO_BOOK_DELAY, which is gone by the read (used up meanwhile): no read during the wait
+    [Fact]
+    public void ReadSkillBook_DuringTheWait_WithoutNoBookDelayAnyMore_DoesNotRead()
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000;
+        ((PlayerEntity)_player).Random = new FixedRandom((_, _) => 66);
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue(); // creates the skill
+        _player.Skills.SetSkillNextReadTime(ESkill.LEADERSHIP, (int)DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 3600);
+        _player.Player.Experience = 30000;
+        GiveBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
+        var skills = (PlayerSkills)_player.Skills;
+        skills.CanLearnSkillByBook(ESkill.LEADERSHIP, out var skill).Should().BeTrue();
+        ((PlayerEntity)_player).RemoveAffects(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
+
+        skills.ReadSkillBook(ESkill.LEADERSHIP, skill!).Should().BeFalse();
+
+        _player.Player.Experience.Should().Be(30000u);
+        LeadershipLevel.Should().Be(ESkillLevel.NORMAL01);
+    }
+
+    [Fact]
+    public void LearnSkillByBook_WithoutAWait_KeepsNoBookDelay()
+    {
+        PrepareLeadership(ESkillGroup.BRANCH_A);
+        _player.Player.Experience = 30000;
+        GiveBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY);
+
+        _player.Skills.LearnSkillByBook(ESkill.LEADERSHIP).Should().BeTrue();
+
+        HasBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY).Should().BeTrue("only a wait uses it up");
+    }
+
     [Fact]
     public void LearnSkillByBook_ClassSkillWithoutSkillGroup_IsRefused()
     {
