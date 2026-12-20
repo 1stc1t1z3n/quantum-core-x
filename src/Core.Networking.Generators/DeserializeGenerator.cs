@@ -78,16 +78,20 @@ internal class DeserializeGenerator
             if (dynamicField is {IsArray: true, SemanticType: IArrayTypeSymbol {ElementType.Name: not "Byte"} arr})
             {
                 // The size is the whole packet's (header included), so the elements are what is left after the
-                // static part, divided by the element size. A size that is not a whole number of elements is refused.
+                // static part, divided by the element size. Checked before subtracting (a uint size would wrap) and
+                // capped like CheckSize caps byte arrays: a size below the static part, above the buffer or not a
+                // whole number of elements is refused.
                 var wireStaticSize = GeneratorContext.GetStaticSizeOfType(fields) + 1 +
                                      (_context.GetSubHeaderForType(type) is null ? 0 : 1) +
                                      (_context.HasTypeSequence(type) ? 1 : 0);
-                staticSizeString = $" - {wireStaticSize}";
+                line = $"(int)({line})"; // a uint above int.MaxValue turns negative, below the static part
+                staticSizeString = "";
                 var count = GetVariableNameForExpression(field.Name);
                 elementCount =
-                    $"{indentPrefix}if ({count} < 0 || {count} % {dynamicField.ElementSize} != 0) throw new " +
-                    $"InvalidDataException(\"{type.Identifier.Text}: size is not a whole number of {arr.ElementType.Name}\");\n" +
-                    $"{indentPrefix}{count} /= {dynamicField.ElementSize};";
+                    $"{indentPrefix}if ({count} < {wireStaticSize} || {count} > NetworkingConstants.BufferSize || " +
+                    $"({count} - {wireStaticSize}) % {dynamicField.ElementSize} != 0) throw new InvalidDataException(" +
+                    $"\"{type.Identifier.Text}: size is not a whole number of {arr.ElementType.Name}\");\n" +
+                    $"{indentPrefix}{count} = ({count} - {wireStaticSize}) / {dynamicField.ElementSize};";
             }
 
             sb.Append($"{indentPrefix}var {GetVariableNameForExpression(field.Name)} = {line}{staticSizeString}");

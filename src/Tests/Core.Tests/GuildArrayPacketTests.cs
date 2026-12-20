@@ -147,4 +147,18 @@ public class GuildArrayPacketTests
 
         read.Should().Throw<InvalidDataException>();
     }
+
+    // PR #86 review: a uint size below the static part (6) must not wrap into a huge array, and no array of
+    // records gets past the read buffer (like CheckSize for byte arrays). ServerStatusPacket has a uint size;
+    // 4098 is above the buffer (4096) and still whole 3-byte records, so only the cap refuses it.
+    [Theory]
+    [InlineData(2u)]
+    [InlineData(4098u)]
+    public async Task RecordArray_SizeOutOfRange_IsRefusedAsync(uint size)
+    {
+        var read = () => QuantumCore.API.Packets.ServerStatusPacket.DeserializeFromStreamAsync(
+            new MemoryStream(BitConverter.GetBytes(size))).AsTask();
+
+        await read.Should().ThrowAsync<InvalidDataException>();
+    }
 }
