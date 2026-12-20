@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using AwesomeAssertions;
+using QuantumCore;
 using Xunit;
 
 namespace E2E;
@@ -14,7 +15,7 @@ public sealed class ReadTimeoutTests
     public async Task Sec06_HeaderWithoutTheRest_ClosesAfterTheIdleTimeoutAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var server = new TestServer { Hosting = opts => opts.IdleTimeout = TimeSpan.FromSeconds(1) };
+        await using var server = new TestServer { Hosting = (_, opts) => opts.IdleTimeout = TimeSpan.FromSeconds(1) };
         await server.InitializeAsync();
         using var client = new TcpClient();
         await client.ConnectAsync(server.Game, ct);
@@ -25,6 +26,25 @@ public sealed class ReadTimeoutTests
 
         await DrainUntilClosedAsync(stream, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
         server.Logs.Should().Contain(m => m.Contains("no packet for"));
+    }
+
+    [Fact]
+    public async Task Sec06_AuthConnectionSilent_ClosesAfterTheAuthIdleTimeoutAsync()
+    {
+        // the auth connection read the game's options: a process with the auth alone ignored its own timeouts
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer
+        {
+            Hosting = (mode, opts) =>
+            {
+                if (mode == HostingOptions.MODE_AUTH) opts.IdleTimeout = TimeSpan.FromSeconds(1);
+            }
+        };
+        await server.InitializeAsync();
+        using var client = new TcpClient();
+        await client.ConnectAsync(server.Auth, ct);
+
+        await DrainUntilClosedAsync(client.GetStream(), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
     }
 
     /// <summary>Reads what the server sends (its handshake) until it closes the connection</summary>

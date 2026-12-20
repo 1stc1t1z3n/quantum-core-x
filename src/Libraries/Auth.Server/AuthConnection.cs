@@ -15,7 +15,7 @@ public class AuthConnection : Connection, IAuthConnection
         [FromKeyedServices(HostingOptions.MODE_AUTH)]
         IPacketReader packetReader, IOptionsMonitor<HostingOptions> hosting)
         : base(logger, packetReader,
-            (hosting ?? throw new ArgumentNullException(nameof(hosting))).Get(HostingOptions.MODE_GAME))
+            (hosting ?? throw new ArgumentNullException(nameof(hosting))).Get(HostingOptions.MODE_AUTH))
     {
         _server = server;
         Init(client);
