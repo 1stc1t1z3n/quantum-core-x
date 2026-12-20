@@ -108,6 +108,21 @@ public sealed class PacketConnection : IAsyncDisposable
         }
     }
 
+    /// <summary>Bytes as they are, for packets we do not define (not logged)</summary>
+    internal async Task SendRawAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
+    {
+        var stream = _stream ?? throw new InvalidOperationException("Not connected");
+        await _sendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await stream.WriteAsync(bytes, cancellationToken);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
     /// <summary>
     /// Returns the first received packet of type <typeparamref name="T"/> that matches <paramref name="predicate"/>
     /// and was not returned before, waiting up to <paramref name="timeout"/> for it.

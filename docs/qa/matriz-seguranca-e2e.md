@@ -90,13 +90,14 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 ### SEC-03 · Header desconhecido
 - **Bot batoteiro:** depois de entrar no jogo, um byte de header que não existe em nenhum protocolo
   (ex.: `0xEE`) seguido de um `ItemMove`, no mesmo write; 1 s depois, outro `ItemMove`.
-- **Esperado:** header registado (conta, header, sem payload em produção) e contado; os bytes que
-  vinham no mesmo read perdem-se (sem tamanho não há como resincronizar); a ligação é mantida e o
-  segundo `ItemMove` é executado. Acima de N headers desconhecidos por minuto, a ligação fecha.
+- **Esperado:** a ligação fecha, como no original (`input.cpp`: `UNKNOWN HEADER` e `PHASE_CLOSE`): sem
+  tamanho não há como encontrar o header seguinte, por isso o `ItemMove` do mesmo write não é executado.
+  O header fica registado em aviso (no máximo um por segundo, com a contagem), sem payload.
 - **Bot normal:** nunca envia headers desconhecidos; zero registos.
-- **Defesa:** S1-06. **Hoje: falha até S1-06.** `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`,
-  lança `NotImplementedException` e `src/Core/Core/Networking/Connection.cs`, `ExecuteAsync`, fecha a
-  ligação. Em Development ainda fica 1 s a ler o resto do stream (`GetAsMuchDataAsPossibleAsync`).
+- **Defesa:** S1-06 (PR #49) e S1-51. **Hoje: deve passar já.**
+  `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`, regista o header e termina a
+  leitura, e a ligação fecha. Testes: `UnknownHeader_EndsTheReadAsync` (`Core.Tests`) e
+  `Sec03_UnknownHeader_ClosesTheConnectionAsync` (`E2E`).
 - **Bot:** bruto. open-mt2: `packetFraming` (caso do header desconhecido).
 
 ### SEC-04 · Pacote do protocolo original que ainda não implementamos
@@ -105,9 +106,12 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 - **Esperado:** o servidor salta exatamente o tamanho conhecido, regista em debug (é tráfego legítimo,
   não um aviso) e executa o `ItemMove`; ligação mantida.
 - **Bot normal:** usa a UI de funcionalidades que ainda não temos (ex.: troca) e não é desligado.
-- **Defesa:** S1-06 (precisa da tabela de tamanhos do original). **Hoje: falha até S1-06.**
-  `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`: é tratado como header desconhecido e a
-  ligação fecha.
+- **Defesa:** S1-49. **Hoje: deve passar já.** `src/Libraries/QuantumCore.Protocol/OriginalClientPackets.cs`
+  tem os tamanhos fixos do original para os pacotes CG que ainda não definimos, e o `PacketReader` salta-os
+  (só no servidor). Os de tamanho variável (texto 0x40, messenger 0x43, loja própria 0x37, upload do
+  símbolo da guilda 0x70) e um sub header desconhecido de um header definido continuam a fechar a ligação.
+  Testes: `OriginalPacketWeDoNotDefine_IsSkippedBySizeAsync` (um por pacote da tabela, `Core.Tests`) e
+  `Sec04_OriginalPacketWeDoNotDefine_IsSkippedAndTheNextOneRunsAsync` (`E2E`).
 - **Bot:** bruto. open-mt2: `unimplementedHeaderResyncSecurity`.
 
 ### SEC-05 · Tamanho dinâmico acima do buffer ou abaixo do mínimo
@@ -130,7 +134,8 @@ Capacidades do bot que cada cenário pede (para o S0-04):
 - **Esperado:** ligação fechada depois de um timeout de leitura (ex.: 30 s) ou de falhar os `Pong`;
   as ligações paradas não seguram recursos para sempre.
 - **Bot normal:** parado na cidade 10 min, a responder aos `Ping`, continua ligado.
-- **Defesa:** S1-06 (acrescentar ao critério: timeout de leitura e de `Pong`). **Hoje: falha até S1-06.**
+- **Defesa:** S1-50 (PR #91). **Hoje: deve passar já** (`ReadTimeoutTests`, `ConnectionTimeoutTests`). O que
+  havia antes do S1-50:
   `ReadExactlyAsync` em `src/Libraries/QuantumCore.Protocol/PacketReader.cs` espera sem prazo;
   `src/Libraries/Game.Server/PacketHandlers/PongHandler.cs` só renova TTLs na cache e nada fecha uma
   ligação que deixou de responder.
@@ -141,8 +146,9 @@ Capacidades do bot que cada cenário pede (para o S0-04):
   em jogo, `Attack` com o VID de um item no chão (`GroundItem.GetPoint` lança `NotImplementedException`).
 - **Esperado:** exceção registada; o pedido é ignorado; ligação mantida e estado inalterado.
 - **Bot normal:** seleciona um slot com personagem e entra.
-- **Defesa:** S1-06. **Hoje: falha até S1-06.** `src/Core/Core/Networking/ServerBase.cs`,
-  `CallListenerAsync`, apanha a exceção e chama `connection.Close()`. Origem das exceções:
+- **Defesa:** S1-06 (PR #49). **Hoje: deve passar já** (`HandlerException_IsLoggedOnceASecondAndKeepsTheConnectionAsync`,
+  `Core.Tests`). Antes do S1-06, `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, apanhava a
+  exceção e chamava `connection.Close()`. Origem das exceções:
   `src/Libraries/Game.Server/PacketHandlers/Select/SelectGameCharacterHandler.cs` e
   `src/Libraries/Game.Server/World/Entities/GroundItem.cs`.
 - **Depende do P-C:** o `SelectCharacter` de slot vazio tem de ser enviado na fase `SELECT`, que é a
@@ -709,15 +715,15 @@ drop **e** garantir a linha da BD no pickup. Cobre o SEC-23 e o SEC-52.
 
 ## Resumo por estado
 
-53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **26 devem passar já** e
-**27 falham** até um item (16 com item no BACKLOG, 11 com proposta).
+53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **30 devem passar já** e
+**23 falham** até um item (12 com item no BACKLOG, 11 com proposta). Os estados do S1-06 (SEC-03, 04, 06
+e 07) foram acertados no S1-51; os outros não foram revistos.
 
 | Estado | Nº | Cenários |
 |---|---|---|
-| Deve passar já | 26 | SEC-01, 02, 05, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 27, 28, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
+| Deve passar já | 30 | SEC-01, 02, 03, 04, 05, 06, 07, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 27, 28, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
 | Falha até S1-01 | 1 | SEC-09 |
 | Falha até S1-03 | 1 | SEC-14b |
-| Falha até S1-06 | 4 | SEC-03, 04, 06, 07 |
 | Falha até S1-09 | 1 | SEC-36 |
 | Falha até S1-11 | 2 | SEC-43, 44 |
 | Falha até S2-04 | 4 | SEC-30, 31, 32, 34 |

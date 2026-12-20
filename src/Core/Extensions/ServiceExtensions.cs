@@ -56,7 +56,9 @@ public static class ServiceExtensions
                     handlerTypes.Select(x => x.FullName));
             }
 
-            return ActivatorUtilities.CreateInstance<PacketManager>(provider, packetTypes, handlerTypes);
+            // the original client's packets we do not define yet are skipped by the server (SEC-04)
+            return new PacketManager(provider.GetRequiredService<ILogger<PacketManager>>(), packetTypes, handlerTypes,
+                direction == EDirection.INCOMING ? OriginalClientPackets.Sizes : null);
         });
         return services;
     }

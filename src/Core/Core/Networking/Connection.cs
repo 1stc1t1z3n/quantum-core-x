@@ -109,6 +109,8 @@ public abstract class Connection : BackgroundService, IConnection
                     if (verdict == PacketVerdict.Drop) continue;
                 }
 
+                if (packet is SkippedPacket) continue; // SEC-04: read past, counted above, nothing to handle
+
                 // _logger.LogDebug(" IN: {Type} {Data}", packet.GetType(), JsonSerializer.Serialize(packet));
                 await OnReceiveAsync((IPacketSerializable) packet);
             }

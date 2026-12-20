@@ -33,6 +33,10 @@ public interface IPacketManager
     /// <summary>Bytes between the header and the sub header of this header's sub packets (0 if right after it)</summary>
     int GetSubHeaderOffset(in byte header);
 
+    /// <summary>Size of a packet without a type that is read past (header included), e.g. one of the original
+    /// protocol we do not define yet</summary>
+    bool TryGetSkippedSize(in byte header, out int size);
+
     /// <summary>All registered packets, for tables built at startup</summary>
     IEnumerable<PacketInfo> Packets { get; }
 }
