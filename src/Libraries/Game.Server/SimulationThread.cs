@@ -16,6 +16,13 @@ internal sealed class SimulationThread
     /// </summary>
     public ConcurrentQueue<PlayerEntity> Pending { get; } = new();
 
+    /// <summary>
+    /// Rare work from any thread for the tick: a GM command on another player or on monsters, a warp. Many
+    /// producers, unlike a <see cref="PlayerInbox"/>.
+    /// ponytail: a closure per call; fine for commands, not for packets (those go through the inbox)
+    /// </summary>
+    public ConcurrentQueue<Action> Posted { get; } = new();
+
     /// <summary>The tick is running: the work that belongs to it is queued for it</summary>
     public bool IsRunning => Volatile.Read(ref _id) != 0;
 

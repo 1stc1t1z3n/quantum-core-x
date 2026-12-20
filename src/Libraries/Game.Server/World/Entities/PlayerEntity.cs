@@ -603,6 +603,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private void Warp(int x, int y)
     {
+        // S1-60: the position is the tick's, and the tick never waits for the session key nor the database
+        if (QueuesForTheTick && !_simulation!.IsCurrent)
+        {
+            _simulation.Posted.Enqueue(() => Warp(x, y));
+            return;
+        }
+
         // Set destination before despawn so Persist() saves the new position to the DB
         PositionX = x;
         PositionY = y;
@@ -621,12 +628,33 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // Reissue the session key, send the Warp, then persist the new position and remove from world.
         // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
         // and the save should not race with that reconnect (old position).
-        // TODO(S1-02): make Warp async and drop this blocking wait.
-        // ponytail: it now also waits for the write-behind queue (FlushAsync above), so a slow database stalls
-        // this thread for the warp; goes away with S1-02.
+        // On the tick (S1-60) the rest runs on the thread pool, still in that order.
+        // TODO(S1-02): make Warp async everywhere and drop this blocking wait.
+        // ponytail: off the tick it also waits for the write-behind queue (FlushAsync above), so a slow database
+        // stalls this thread for the warp; goes away with S1-02.
+        if (QueuesForTheTick)
+        {
+            _ = WarpOffTheTickAsync(packet);
+            return;
+        }
+
 #pragma warning disable VSTHRD002
         WarpAsync(packet).Wait();
 #pragma warning restore VSTHRD002
+    }
+
+    private async Task WarpOffTheTickAsync(Warp packet)
+    {
+        await Task.Yield(); // the tick has no synchronization context: this leaves it for the thread pool
+        try
+        {
+            await WarpAsync(packet).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Warp of {Name} failed", Name);
+            Connection.Close();
+        }
     }
 
     private async Task WarpAsync(Warp packet)
@@ -688,6 +716,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Place(x, y);
     }
 
+    /// <summary>
+    /// Runs an action on the tick (S1-60): now if this is the tick or none runs, else posted to it. For rare work from
+    /// any thread (commands); a packet of this player's own goes through <see cref="QueueForTheTick"/>.
+    /// </summary>
+    internal void RunOnTheTick(Action action)
+    {
+        if (QueuesForTheTick && !_simulation!.IsCurrent) _simulation.Posted.Enqueue(action);
+        else action();
+    }
+
     /// <summary>The player's connection only (one producer): false if its queue is full</summary>
     internal bool QueueForTheTick(in PlayerInbox.Item item)
     {
@@ -726,7 +764,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// Tick only (S1-60): runs what the connection queued, in its order, then lets the read loop go on. A failing
     /// item is dropped and the connection kept, as a failing handler (SEC-07).
     /// </summary>
-    internal void DrainInbox(ILogger moveLogger)
+    internal void DrainInbox(TickPacketHandlers handlers)
     {
         Inbox.Unschedule();
         while (Inbox.TryDequeue(out var item))
@@ -735,9 +773,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
             try
             {
-                if (item.Move is { } move)
+                if (item.Packet is { } packet)
                 {
-                    CharacterMoveHandler.Apply(Connection, move, moveLogger);
+                    handlers.Apply(Connection, packet);
                 }
                 else
                 {
@@ -747,7 +785,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             }
             catch (Exception e)
             {
-                _logger.LogError(e, "Queued {Item} of {Name} failed", item.Move is null ? "placement" : "move", Name);
+                _logger.LogError(e, "Queued {Item} of {Name} failed", item.Packet?.GetType().Name ?? "placement",
+                    Name);
             }
         }
 

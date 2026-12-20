@@ -19,28 +19,39 @@ public class AttackHandler : IGamePacketHandler<Attack>
 
     public Task ExecuteAsync(GamePacketContext<Attack> ctx, CancellationToken token = default)
     {
+        Apply(ctx.Connection, ctx.Packet, _logger, _pvp);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>On the tick once it runs (S1-60, see <see cref="TickPacketHandlers"/>), here otherwise</summary>
+    internal static void Apply(IGameConnection connection, Attack packet, ILogger logger, PvpManager pvp)
+    {
+        var ctx = (Connection: connection, Packet: packet);
         var attacker = ctx.Connection.Player;
         if (attacker is null)
         {
-            _logger.LogWarning("Attack without having a player instance");
-            ctx.Connection.Close();
-            return Task.CompletedTask;
+            logger.LogWarning("Attack without having a player instance");
+            TickPacketHandlers.Close(ctx.Connection);
+            return;
         }
 
         var entity = attacker.Map?.GetEntity(ctx.Packet.Vid);
         if (entity is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        if (entity is IPlayerEntity victim && !_pvp.CanAttack(attacker, victim))
+        if (entity is IPlayerEntity victim && !pvp.CanAttack(attacker, victim))
         {
             // PlayerEntity.Damage refuses the hit anyway; this only keeps a refused hit out of the attack broadcast
-            return Task.CompletedTask;
+            return;
         }
 
-        _logger.LogDebug("Attack from {Attacker} with type {SkillMotion} target {TargetId}", attacker.Name,
-            ctx.Packet.SkillMotion, ctx.Packet.Vid);
+        if (logger.IsEnabled(LogLevel.Debug))
+        {
+            logger.LogDebug("Attack from {Attacker} with type {SkillMotion} target {TargetId}", attacker.Name,
+                ctx.Packet.SkillMotion, ctx.Packet.Vid);
+        }
 
         attacker.Attack(entity);
 
@@ -65,7 +76,5 @@ public class AttackHandler : IGamePacketHandler<Attack>
                 player.Connection.Send(broadcast);
             }
         }
-
-        return Task.CompletedTask;
     }
 }

@@ -29,7 +29,7 @@ public class World : IWorld
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _playersLock = new();
     private readonly SimulationThread? _simulation;
-    private ILogger? _moveLogger;
+    private TickPacketHandlers? _handlers;
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
 
@@ -215,14 +215,32 @@ public class World : IWorld
     {
         if (_simulation is null) return;
 
+        // IsEmpty first: Count walks the queue's segments, too dear for every tick of an empty world (rule 5)
         var pending = _simulation.Pending;
-#pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
-        for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
-#pragma warning restore CA2000
+        if (!pending.IsEmpty)
         {
-            _moveLogger ??= _serviceProvider.GetService<ILogger<CharacterMoveHandler>>() ??
-                            (ILogger)NullLogger.Instance;
-            player.DrainInbox(_moveLogger);
+#pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
+            for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
+#pragma warning restore CA2000
+            {
+                _handlers ??= _serviceProvider.GetRequiredService<TickPacketHandlers>();
+                player.DrainInbox(_handlers);
+            }
+        }
+
+        var posted = _simulation.Posted;
+        if (posted.IsEmpty) return;
+
+        for (var n = posted.Count; n > 0 && posted.TryDequeue(out var action); n--)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                _logger.LogError(e, "Work posted to the tick failed");
+            }
         }
     }
 

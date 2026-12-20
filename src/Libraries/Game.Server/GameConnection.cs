@@ -12,6 +12,7 @@ using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game;
 
@@ -176,15 +177,15 @@ public class GameConnection : Connection, IGameConnection
 
     protected override async Task OnReceiveAsync(IPacketSerializable packet)
     {
-        // S1-60 (ADR-001 step 1): moves run on the tick. The other packets still run here, after the tick ran the
-        // moves before them, so the order of the connection holds
+        // S1-60 (ADR-001): movement and combat run on the tick (TickPacketHandlers). The other packets still run
+        // here, after the tick ran the ones before them, so the order of the connection holds
         if (Player is PlayerEntity player && player.QueuesForTheTick)
         {
-            if (packet is CharacterMove move && Phase == EPhase.GAME)
+            if (Phase == EPhase.GAME && TickPacketHandlers.RunsOnTheTick(packet))
             {
-                if (!player.QueueForTheTick(new PlayerInbox.Item(move, 0, 0)))
+                if (!player.QueueForTheTick(new PlayerInbox.Item(packet, 0, 0)))
                 {
-                    _log.LogWarning("Closing the connection of {Name}: {Capacity} moves waiting for the tick",
+                    _log.LogWarning("Closing the connection of {Name}: {Capacity} packets waiting for the tick",
                         player.Name, PlayerInbox.Capacity);
                     Close();
                 }
@@ -194,7 +195,7 @@ public class GameConnection : Connection, IGameConnection
 
             if (!await player.Inbox.WaitUntilEmptyAsync())
             {
-                _log.LogWarning("The tick did not run the moves of {Name} within {Timeout}", player.Name,
+                _log.LogWarning("The tick did not run the packets of {Name} within {Timeout}", player.Name,
                     PlayerInbox.EmptyTimeout);
             }
         }

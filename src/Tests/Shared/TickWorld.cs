@@ -49,6 +49,10 @@ internal sealed class TickWorld : IDisposable
 
     public IReadOnlyList<FakeConnection> Connections { get; }
     public IReadOnlyList<PlayerEntity> Players { get; }
+    private readonly IServiceProvider _services;
+
+    /// <summary>A service of this world (the tick's handlers, its thread marker)</summary>
+    public T Get<T>() where T : notnull => _services.GetRequiredService<T>();
 
     /// <param name="mobs">Monsters</param>
     /// <param name="players">Players among them</param>
@@ -144,6 +148,7 @@ internal sealed class TickWorld : IDisposable
             .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()));
         if (items is not null) collection.Replace(ServiceDescriptor.Singleton(items));
         var services = collection.BuildServiceProvider();
+        _services = services;
         using (var scope = services.CreateScope())
         {
             scope.ServiceProvider.GetRequiredService<GameDbContext>().Database.EnsureCreated();
@@ -258,8 +263,16 @@ internal sealed class FakeConnection(IServerBase server) : IGameConnection
     public bool WarpPending { get; set; }
     public int Sent { get; private set; }
 
+    /// <summary>When set, the type of every packet sent (allocates: not for the allocation tests)</summary>
+    public List<Type>? Log { get; set; }
+
     public void Close(bool expected = true) { }
-    public void Send<T>(T packet) where T : IPacketSerializable => Sent++;
+
+    public void Send<T>(T packet) where T : IPacketSerializable
+    {
+        Sent++;
+        Log?.Add(typeof(T));
+    }
     public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
     public bool HandleHandshake(GcHandshakeData handshake) => true;
 }
