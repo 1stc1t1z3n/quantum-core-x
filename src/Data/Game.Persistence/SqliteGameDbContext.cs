@@ -20,8 +20,8 @@ internal class SqliteGameDbContext : GameDbContext
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
+        base.OnConfiguring(optionsBuilder);
         var opts = _options.Get(HostingOptions.MODE_GAME);
         optionsBuilder.UseSqlite(opts.ConnectionString);
-        UseInterceptors(optionsBuilder);
     }
 }

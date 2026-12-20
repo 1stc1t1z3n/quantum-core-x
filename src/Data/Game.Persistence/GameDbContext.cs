@@ -24,13 +24,6 @@ public abstract class GameDbContext : DbContext
         _interceptors = [.. interceptors];
     }
 
-    /// <summary>The interceptors from DI; each provider's OnConfiguring calls it</summary>
-    protected void UseInterceptors(DbContextOptionsBuilder optionsBuilder)
-    {
-        ArgumentNullException.ThrowIfNull(optionsBuilder);
-        if (_interceptors.Length > 0) optionsBuilder.AddInterceptors(_interceptors);
-    }
-
     public DbSet<Player> Players { get; set; } = null!;
     public DbSet<PlayerSkill> PlayerSkills { get; set; } = null!;
     public DbSet<PlayerQuickSlot> PlayerQuickSlots { get; set; } = null!;
@@ -97,7 +90,8 @@ public abstract class GameDbContext : DbContext
             optionsBuilder.ConfigureWarnings(w => w.Throw(RelationalEventId.MultipleCollectionIncludeWarning));
         }
 
+        // Every provider calls this first (logger, Development warnings, the interceptors from DI, once)
         optionsBuilder.UseLoggerFactory(_loggerFactory);
-        UseInterceptors(optionsBuilder);
+        if (_interceptors.Length > 0) optionsBuilder.AddInterceptors(_interceptors);
     }
 }

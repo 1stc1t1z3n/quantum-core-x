@@ -1,4 +1,5 @@
 ﻿using System.Collections.Immutable;
+using Microsoft.EntityFrameworkCore;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Skills;
@@ -72,7 +73,8 @@ public static class QueryExtensions
 
     public static IQueryable<GuildData> SelectData(this IQueryable<Guild> query)
     {
-        return query.Select(x => new GuildData
+        // Members and Ranks are two collections: one query each, or Development throws MultipleCollectionIncludeWarning
+        return query.AsSplitQuery().Select(x => new GuildData
         {
             Id = x.Id,
             Name = x.Name,

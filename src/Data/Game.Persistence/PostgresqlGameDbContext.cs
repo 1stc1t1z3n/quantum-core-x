@@ -18,10 +18,10 @@ internal class PostgresqlGameDbContext : GameDbContext
         _options = options;
     }
 
-    protected override void OnConfiguring(DbContextOptionsBuilder options)
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
+        base.OnConfiguring(optionsBuilder);
         var opts = _options.Get(HostingOptions.MODE_GAME);
-        options.UseNpgsql(opts.ConnectionString);
-        UseInterceptors(options);
+        optionsBuilder.UseNpgsql(opts.ConnectionString);
     }
 }
