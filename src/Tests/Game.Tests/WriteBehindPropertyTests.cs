@@ -520,6 +520,7 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             var data = await Services.GetRequiredService<IDbPlayerRepository>().GetPlayerAsync(PID)
                 ?? throw new InvalidOperationException("seeded player missing");
             var connection = Substitute.For<IGameConnection>();
+            connection.Server.Clock.Returns(_clock); // the warp counts the play time
             var player = ActivatorUtilities.CreateInstance<PlayerEntity>(Services, data, connection);
             connection.Player.Returns(player);
             await player.LoadAsync();

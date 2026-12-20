@@ -30,8 +30,6 @@ public class PhaseSelectCommand : ICommandHandler
 
         // todo implement wait
 
-        await context.Player.CalculatePlayedTimeAsync();
-
         await _world.DespawnPlayerAsync(context.Player);
         context.Player.Connection.SetPhase(EPhase.SELECT);
 

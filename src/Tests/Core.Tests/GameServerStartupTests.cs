@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using AwesomeAssertions;
 using Core.Tests.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using QuantumCore;
 using QuantumCore.API;
@@ -123,6 +125,50 @@ public class GameServerStartupTests
         var stoppedAt = Volatile.Read(ref ticks);
         await Task.Delay(50, ct);
         Volatile.Read(ref ticks).Should().Be(stoppedAt, "no tick runs after StopAsync");
+    }
+
+    [Fact]
+    public async Task Tick_WorldThrowsEveryTick_LogsAtMostOnceASecondAsync()
+    {
+        // "Tick failed" was logged on every failing tick: 100 a second when a system breaks for good
+        var ct = TestContext.Current.CancellationToken;
+        var updates = 0;
+        var failing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var world = Substitute.For<IWorld>();
+        world.InitAsync().Returns(Task.CompletedTask);
+        world.When(x => x.Update(Arg.Any<TickContext>())).Do(_ =>
+        {
+            if (Interlocked.Increment(ref updates) == 20) failing.TrySetResult();
+            throw new InvalidOperationException("broken system");
+        });
+        var logger = Substitute.For<ILogger<GameServer>>();
+        var provider = new ServiceCollection()
+            .AddKeyedSingleton(HostingOptions.MODE_GAME, Substitute.For<IPacketManager>())
+            .AddSingleton(Substitute.For<ICommandManager>())
+            .AddSingleton(world)
+            .AddSingleton(new ServerClock(TimeProvider.System))
+            .AddSingleton<EventSystem>()
+            .AddOptions<HostingOptions>(HostingOptions.MODE_GAME)
+            .Configure(options =>
+            {
+                options.Port = GetFreePort();
+                options.IpAddress = "127.0.0.1";
+            })
+            .Services
+            .AddQuantumCoreTestLogger()
+            .AddSingleton(logger)
+            .BuildServiceProvider();
+        using var server = ActivatorUtilities.CreateInstance<GameServer>(provider);
+
+        var started = Stopwatch.StartNew();
+        await server.StartAsync(ct);
+        await failing.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await server.StopAsync(ct);
+
+        var errors = logger.ReceivedCalls().Count(x => x.GetMethodInfo().Name == nameof(ILogger.Log) &&
+                                                       x.GetArguments()[0] is LogLevel.Error);
+        errors.Should().BeGreaterThan(0).And.BeLessThanOrEqualTo(1 + (int)started.Elapsed.TotalSeconds,
+            "20 failing ticks, at most one log a second");
     }
 
     private static ushort GetFreePort()

@@ -328,6 +328,21 @@ public class World : IWorld
     {
         ArgumentNullException.ThrowIfNull(player);
         var removed = TryRemovePlayer(player);
+        if (removed)
+        {
+            // every way out of the game passes here once (quit, logout, phase select, warp, kick, lost connection):
+            // the session's play time is counted here, before the save, and not by each caller
+            try
+            {
+                await player.CalculatePlayedTimeAsync();
+            }
+            catch (Exception e)
+            {
+                // the save below matters more than the play time
+                _logger.LogError(e, "Counting the play time of {Name} failed", player.Name);
+            }
+        }
+
         await player.OnDespawnAsync();
 
         player.Map?.DespawnEntity(player);

@@ -34,6 +34,10 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     private readonly EventSystem _events;
 
     private ServerTimestamp? _lastTick;
+
+    // tick thread only: at most one "Tick failed" a second, with the count of the ones it left out
+    private long _lastTickErrorLog;
+    private int _suppressedTickErrors;
     private readonly TimeSpan _targetElapsedTime = TimeSpan.FromTicks(100000); // 100hz
     private readonly TimeSpan _maxElapsedTime = TimeSpan.FromMilliseconds(500);
 
@@ -145,7 +149,17 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         }
         catch (Exception e)
         {
-            _logger.LogError(e, "Tick failed");
+            var now = Environment.TickCount64;
+            if (now - _lastTickErrorLog >= 1000)
+            {
+                _logger.LogError(e, "Tick failed ({Suppressed} more since the last log)", _suppressedTickErrors);
+                _lastTickErrorLog = now;
+                _suppressedTickErrors = 0;
+            }
+            else
+            {
+                _suppressedTickErrors++;
+            }
         }
 
         _tickDuration.Record(Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds);

@@ -266,6 +266,26 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         await _stoppingToken.CancelAsync();
         await base.StopAsync(cancellationToken);
+
+        // Every open connection saves its player in OnCloseAsync: wait for those saves here, before the host stops
+        // the write-behind queue (registered before the servers, so it stops after them) and disposes the services
+        var closing = Connections.Values.OfType<Connection>().Select(x =>
+        {
+            x.Close(false); // no-op when the cancelled read loop already closed it
+            return x.Closing;
+        }).ToArray();
+        try
+        {
+            // a save stuck on a dead database must not hold the shutdown for the whole host timeout
+            await Task.WhenAll(closing).WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+        catch (Exception e) when (e is TimeoutException ||
+                                  (e is OperationCanceledException && cancellationToken.IsCancellationRequested))
+        {
+            _logger.LogWarning("Stopped before {Count} connections finished closing (their players may not be saved)",
+                closing.Count(x => !x.IsCompleted));
+        }
+
         _stoppingToken.Dispose();
         Scope.Dispose();
     }

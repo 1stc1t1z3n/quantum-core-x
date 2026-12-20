@@ -21,7 +21,6 @@ public class LogoutCommand : ICommandHandler
     public async Task ExecuteAsync(CommandContext context)
     {
         context.Player.SendChatInfo("Logging out. Please wait.");
-        await context.Player.CalculatePlayedTimeAsync();
         await _world.DespawnPlayerAsync(context.Player);
         await _cacheManager.DelAsync("account:token:" + context.Player.Player.AccountId);
         context.Player.Disconnect();
