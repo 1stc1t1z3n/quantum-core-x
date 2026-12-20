@@ -67,6 +67,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -185,6 +186,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -307,6 +309,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -418,6 +421,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -531,6 +535,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -650,6 +655,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => false;
         public static bool HasSequence => false;
 
@@ -763,6 +769,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => false;
         public static bool HasSequence => false;
 
@@ -876,6 +883,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -987,6 +995,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -1109,6 +1118,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x32;
         public static byte? SubHeader => 0x01;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -1221,6 +1231,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x02;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => true;
 
@@ -1341,6 +1352,7 @@ namespace QuantumCore.Game.Packets {
     {
         public static byte Header => 0x03;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => false;
         public static bool HasSequence => true;
 
@@ -1450,6 +1462,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x0B;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -1551,6 +1564,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x0B;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -1657,6 +1671,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x0B;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -1758,6 +1773,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x0B;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -1891,6 +1907,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2003,6 +2020,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => false;
         public static bool HasSequence => false;
 
@@ -2154,6 +2172,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => false;
         public static bool HasSequence => false;
 
@@ -2274,6 +2293,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2363,6 +2383,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xfd;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2465,6 +2486,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2586,6 +2608,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2705,6 +2728,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2809,6 +2833,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x4B;
         public static byte? SubHeader => 0x10;
+        public static int SubHeaderOffset => 2;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -2877,6 +2902,69 @@ namespace QuantumCore.Core.Packets {
 }", o => o.IgnoringNewlineStyle());
     }
 
+    /// <summary>
+    /// TPacketGCShop: header, WORD size, subheader. The subheader comes after the last field, the reader finds it
+    /// 2 bytes after the header, and the get-only size is checked instead of dropped.
+    /// </summary>
+    [Fact]
+    public void SubPacket_AfterTheLastField()
+    {
+        var inputCompilation = CreateCompilation(@"
+using QuantumCore.Networking;
+
+namespace QuantumCore.Core.Packets;
+
+[PacketGenerator]
+[Packet(0x26, EDirection.OUTGOING)]
+[SubPacket(0x05, 1)]
+public partial class ShopNotEnoughMoney
+{
+    [Field(0)] public ushort Size => (ushort)GetSize();
+}");
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
+
+        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out var outputCompilation,
+            out var diagnostics, TestContext.Current.CancellationToken);
+
+        diagnostics.Should().BeEmpty();
+        outputCompilation.GetDiagnostics(TestContext.Current.CancellationToken).Should().BeEmpty();
+        var source = driver.GetRunResult().Results[0].GeneratedSources[0].SourceText.ToString();
+        source.Should().Contain("public static int SubHeaderOffset => 2;");
+        source.Should().Contain("bytes[offset + 1] = (byte)(this.Size >> 0);");
+        source.Should().Contain("bytes[offset + 2] = (byte)(this.Size >> 8);");
+        source.Should().Contain("bytes[offset + 3] = 0x05;");
+        source.Should().Contain("return 4;");
+        source.Should().Contain(
+            "if (__Size != 4) throw new InvalidDataException(\"ShopNotEnoughMoney: size is not 4\");");
+    }
+
+    /// <summary>The reader cannot find a sub header that comes after a field of dynamic size</summary>
+    [Fact]
+    public void SubPacket_AfterADynamicField_IsAnError()
+    {
+        var inputCompilation = CreateCompilation(@"
+using QuantumCore.Networking;
+
+namespace QuantumCore.Core.Packets;
+
+[PacketGenerator]
+[Packet(0x26, EDirection.OUTGOING)]
+[SubPacket(0x05, 2)]
+public partial class Broken
+{
+    [Field(0)] public ushort Size => (ushort)Name.Length;
+    [Field(1)] public string Name { get; set; } = """";
+}");
+
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(new PacketSerializerGenerator());
+
+        driver = driver.RunGeneratorsAndUpdateCompilation(inputCompilation, out _, out var diagnostics,
+            TestContext.Current.CancellationToken);
+
+        diagnostics.Should().ContainSingle(x => x.Id == "QCX000006");
+    }
+
     [Fact]
     public void SubPacket_NoFields()
     {
@@ -2923,6 +3011,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x4B;
         public static byte? SubHeader => 0x10;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -3026,6 +3115,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -3160,6 +3250,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -3291,6 +3382,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -3499,6 +3591,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0xff;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => false;
         public static bool HasSequence => false;
 
@@ -3653,6 +3746,7 @@ namespace QuantumCore.Core.Packets {
     {
         public static byte Header => 0x88;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -3823,6 +3917,7 @@ namespace QuantumCore.Game.Packets {
     {
         public static byte Header => 0x20;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 
@@ -3952,6 +4047,7 @@ namespace QuantumCore.Game.Packets {
     {
         public static byte Header => 0x20;
         public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
         public static bool HasStaticSize => true;
         public static bool HasSequence => false;
 

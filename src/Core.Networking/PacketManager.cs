@@ -13,6 +13,7 @@ public class PacketManager : IPacketManager
     private readonly FrozenDictionary<(byte Header, byte? SubHeader), PacketInfo> _infos;
     private readonly FrozenDictionary<Type, PacketInfo> _infosByType;
     private readonly bool[] _hasSubPackets = new bool[byte.MaxValue + 1];
+    private readonly int[] _subHeaderOffsets = new int[byte.MaxValue + 1];
 
     public PacketManager(ILogger<PacketManager> logger, IEnumerable<Type> packetTypes,
         Type[]? packetHandlerTypes = null)
@@ -39,7 +40,18 @@ public class PacketManager : IPacketManager
             infosByType.Add(packetType, info);
             if (subHeader.HasValue)
             {
+                var offset = (int)packetType.GetProperty(nameof(IPacketSerializable.SubHeaderOffset),
+                    BindingFlags.Static | BindingFlags.Public)!.GetValue(null)!;
+                if (_hasSubPackets[header] && _subHeaderOffsets[header] != offset)
+                {
+                    // the reader finds the sub header before it knows the type, so one header has one position
+                    throw new InvalidOperationException(
+                        $"Header 0x{header:X2}: {packetType.Name} puts its sub header after {offset} bytes, other " +
+                        $"packets of this header after {_subHeaderOffsets[header]}");
+                }
+
                 _hasSubPackets[header] = true;
+                _subHeaderOffsets[header] = offset;
                 logger.LogDebug("Registered header 0x{Header:X2}|0x{SubHeader:X2} with handler {HandlerType}", header,
                     subHeader, packetHandlerType);
             }
@@ -70,6 +82,11 @@ public class PacketManager : IPacketManager
     public bool IsSubPacketDefinition(in byte header)
     {
         return _hasSubPackets[header];
+    }
+
+    public int GetSubHeaderOffset(in byte header)
+    {
+        return _subHeaderOffsets[header];
     }
 
     private static (byte Header, byte? SubHeader) GetHeaders(Type packetType)

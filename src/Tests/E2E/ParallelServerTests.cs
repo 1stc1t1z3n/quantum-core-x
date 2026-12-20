@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using AwesomeAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API.Game.World;
@@ -34,6 +36,27 @@ public sealed class ParallelServerTests
         // both databases handed out the first free PID after the seeded Admin
         logins[0].Character.Id.Should().Be(2);
         logins[1].Character.Id.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_GamePortTakenBeforeTheServerBindsIt_StartsOnOtherPortsAsync()
+    {
+        // CI (055c335d): the free game port was taken between GetFreePorts and the bind. Stopping the failed host
+        // rethrew the bind error, so the retry threw instead of trying other ports, and DisposeAsync then stopped
+        // the disposed host again (ObjectDisposedException from ServerBase.StopAsync)
+        using var taken = new TcpListener(IPAddress.Loopback, 0);
+        taken.Start();
+        var takenPort = (ushort)((IPEndPoint)taken.LocalEndpoint).Port;
+        var attempts = 0;
+        await using var server = new TestServer
+        {
+            FreePorts = () => ++attempts == 1 ? (TestServer.GetFreePorts().Auth, takenPort) : TestServer.GetFreePorts()
+        };
+
+        await server.InitializeAsync();
+
+        attempts.Should().Be(2);
+        server.Game.Port.Should().NotBe(takenPort);
     }
 
     [Fact]

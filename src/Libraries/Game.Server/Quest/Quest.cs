@@ -15,7 +15,7 @@ public abstract class Quest : IQuest
     private string _questScript = "";
     private QuestSkin _currentSkin = QuestSkin.NORMAL;
 
-    private TaskCompletionSource? _currentNextTask;
+    private TaskCompletionSource<bool>? _currentNextTask;
     private TaskCompletionSource<byte>? _currentChoiceTask;
     private int _currentChoiceCount;
 
@@ -42,9 +42,10 @@ public abstract class Quest : IQuest
             Name = name, NpcId = npcId, Callback = callback, Condition = condition
         });
 
-    /// <summary>NPC give event for this quest's player only</summary>
-    protected void RegisterNpcGiveEvent(string name, uint npcId, Func<IPlayerEntity, ItemInstance, Task> callback,
-        Func<IPlayerEntity, ItemInstance, bool>? condition = null) =>
+    /// <summary>NPC give event for this quest's player only; the count is how many of the stack were given</summary>
+    protected void RegisterNpcGiveEvent(string name, uint npcId,
+        Func<IPlayerEntity, ItemInstance, byte, Task> callback,
+        Func<IPlayerEntity, ItemInstance, byte, bool>? condition = null) =>
         NpcGiveEvents.Add(new GameEventManager.NpcGiveEvent
         {
             Name = name, NpcId = npcId, Callback = callback, Condition = condition
@@ -67,7 +68,7 @@ public abstract class Quest : IQuest
     {
         if (answer > MAX_CHOICE_ANSWER)
         {
-            return _currentNextTask?.TrySetResult() ?? false;
+            return _currentNextTask?.TrySetResult(true) ?? false;
         }
 
         // The answer comes from the client: an option that was not offered (or a second answer) is ignored
@@ -79,20 +80,60 @@ public abstract class Quest : IQuest
         return _currentChoiceTask?.TrySetResult(answer) ?? false;
     }
 
+    public void Cancel()
+    {
+        _currentNextTask?.TrySetCanceled();
+        _currentChoiceTask?.TrySetCanceled();
+        EndWait();
+    }
+
+    /// <summary>
+    /// The player waits for one dialog at a time (GameEventManager ignores NPC clicks and gives meanwhile, like
+    /// the original's quest IsRunning): set while a page waits for the answer, cleared when the wait ends.
+    /// </summary>
+    private async Task<T> WaitAsync<T>(Task<T> answer)
+    {
+        Player.CurrentQuest = this;
+        try
+        {
+#pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
+            return await answer;
+#pragma warning restore VSTHRD003
+        }
+        finally
+        {
+            EndWait();
+        }
+    }
+
+    private void EndWait()
+    {
+        if (ReferenceEquals(Player.CurrentQuest, this))
+        {
+            Player.CurrentQuest = null;
+        }
+    }
+
     protected void Text(string str)
     {
         _questScript += str + "[ENTER]";
     }
 
-    protected void Next()
+    /// <summary>
+    /// Sends the page with a [NEXT] button and waits for the player to press it (or close the window, also 254),
+    /// like the original's wait(). The rest of the dialog runs when the answer arrives (QuestAnswerHandler).
+    /// </summary>
+    protected async Task NextAsync()
     {
         _currentNextTask?.TrySetCanceled();
-        _currentNextTask = new TaskCompletionSource();
+        _currentNextTask = new TaskCompletionSource<bool>();
 
         _questScript += "[NEXT]";
         SendScript();
 
-        Player.CurrentQuest = this;
+#pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
+        await WaitAsync(_currentNextTask.Task);
+#pragma warning restore VSTHRD003
     }
 
     protected async Task<byte> ChoiceAsync(bool done = false, params string[] options)
@@ -128,9 +169,8 @@ public abstract class Quest : IQuest
 
         SendScript();
 
-        Player.CurrentQuest = this;
 #pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
-        return await _currentChoiceTask.Task;
+        return await WaitAsync(_currentChoiceTask.Task);
 #pragma warning restore VSTHRD003
     }
 

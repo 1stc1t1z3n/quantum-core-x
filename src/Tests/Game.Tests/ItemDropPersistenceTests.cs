@@ -366,7 +366,7 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.Map = Substitute.For<IMap>();
         _player.Map.GetEntity(999).Returns((IEntity?)null);
 
-        await new ClickNpcHandler().ExecuteAsync(
+        await new ClickNpcHandler(NullLogger<ClickNpcHandler>.Instance).ExecuteAsync(
             new GamePacketContext<ClickNpc>(new ClickNpc { Vid = 999 }, _connection),
             TestContext.Current.CancellationToken);
 
@@ -850,6 +850,91 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         await drop.Should().ThrowAsync<Exception>();
         item.Count.Should().Be(5);
         (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
+    }
+
+    /// <summary>A quest dialog on the real player: a [NEXT] page, or a choice, then the quest goes on</summary>
+    public sealed class GiveQuest(QuestState state, IPlayerEntity player) : QuantumCore.Game.Quest.Quest(state, player)
+    {
+        public override void Init()
+        {
+        }
+
+        public async Task<bool> TakeAfterNextAsync(ItemInstance item, byte count)
+        {
+            Text("Give it to me?");
+            await NextAsync();
+            return await Player.TakeItemAsync(item, count);
+        }
+
+        public Task<byte> AskAsync() => ChoiceAsync(false, "yes", "no");
+    }
+
+    [Fact]
+    public async Task TakeItem_PartOfTheStack_LeavesTheRest()
+    {
+        var item = await GiveStackAsync(5);
+
+        (await _player.TakeItemAsync(item, 2)).Should().BeTrue();
+
+        _player.Inventory.Items.Should().ContainSingle().Which.Count.Should().Be(3);
+        (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task TakeItem_WholeStack_RemovesIt()
+    {
+        var item = await GiveStackAsync(5);
+
+        (await _player.TakeItemAsync(item, 5)).Should().BeTrue();
+
+        _player.Inventory.Items.Should().BeEmpty();
+        (await RowsAsync()).Should().BeEmpty();
+    }
+
+    // PR #79 review: the given item is checked again when the quest takes it, after the dialog's wait
+    [Fact]
+    public async Task TakeItem_DroppedWhileTheDialogWaited_TakesNothing()
+    {
+        var item = await GiveStackAsync(5);
+        var kept = await GiveStackAsync(7);
+        var quest = new GiveQuest(new QuestState(), _player);
+
+        var taken = quest.TakeAfterNextAsync(item, 5);
+        await _player.DropItemAsync(item, 5);
+        quest.Answer(254).Should().BeTrue();
+
+        (await taken).Should().BeFalse();
+        _player.Inventory.Items.Should().ContainSingle().Which.Should().BeSameAs(kept);
+        kept.Count.Should().Be(7);
+    }
+
+    [Fact]
+    public async Task Death_DuringTheDialog_CancelsItAndTakesNothing()
+    {
+        var item = await GiveStackAsync(5);
+        var quest = new GiveQuest(new QuestState(), _player);
+        var taken = quest.TakeAfterNextAsync(item, 5);
+
+        _player.Die();
+
+        taken.IsCanceled.Should().BeTrue();
+        _player.CurrentQuest.Should().BeNull();
+        (await _player.TakeItemAsync(item, 1)).Should().BeFalse("a dead player hands over nothing");
+        item.Count.Should().Be(5);
+    }
+
+    // PR #79 review: nobody can answer a dialog after logout (or a lost connection, or a warp)
+    [Fact]
+    public void Despawn_DuringAChoice_CancelsTheDialog()
+    {
+        var quest = new GiveQuest(new QuestState(), _player);
+        var choice = quest.AskAsync();
+        _player.CurrentQuest.Should().BeSameAs(quest);
+
+        _player.OnDespawn();
+
+        choice.IsCanceled.Should().BeTrue();
+        _player.CurrentQuest.Should().BeNull();
     }
 
     /// <summary>
