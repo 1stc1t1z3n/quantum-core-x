@@ -17,15 +17,18 @@ public interface IPartyManager
     /// </summary>
     (IReadOnlyList<PartyMember> Before, bool Disbanded) RemoveMember(PartyData party, uint playerId);
 
-    /// <summary>False when the same invite is still pending (it expires after 10 s).</summary>
-    bool TryAddPendingInvite(uint inviteeId, uint leaderId);
+    /// <summary>
+    /// False when the same invite is still pending (it expires after 10 s). <paramref name="invite"/> names this
+    /// invite for <see cref="ExpireInvite"/>.
+    /// </summary>
+    bool TryAddPendingInvite(uint inviteeId, uint leaderId, out long invite);
 
     /// <summary>
-    /// The invite's timer: drops the invite once it is 10 s old, like the original's party_invite_event. Returns
-    /// <see cref="TimeSpan.Zero"/> when it was dropped now, the time it still has when it is younger, or null when
-    /// it is gone (answered, or a player logged out).
+    /// The invite's timer: drops <paramref name="invite"/> once it is 10 s old, like the original's
+    /// party_invite_event. Returns <see cref="TimeSpan.Zero"/> when it was dropped now, the time it still has when it
+    /// is younger, or null when it is gone (answered, a player logged out, or replaced by a newer invite).
     /// </summary>
-    TimeSpan? ExpireInvite(uint inviteeId, uint leaderId);
+    TimeSpan? ExpireInvite(uint inviteeId, uint leaderId, long invite);
 
     /// <summary>Removes the invite; true only if it existed and had not expired.</summary>
     bool TakePendingInvite(uint inviteeId, uint leaderId);

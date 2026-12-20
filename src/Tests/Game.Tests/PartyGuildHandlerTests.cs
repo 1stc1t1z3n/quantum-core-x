@@ -197,7 +197,7 @@ public class PartyGuildHandlerTests
         ShouldNotHaveBeenInvited(ninth);
 
         // An invite sent before the party filled up is refused on accept
-        _parties.TryAddPendingInvite(9, 1).Should().BeTrue();
+        _parties.TryAddPendingInvite(9, 1, out _).Should().BeTrue();
         await AnswerAsync(ninth, leader);
         _parties.GetPartyByMemberId(9).Should().BeNull();
         _parties.Join(1, "p1", 9, "p9", out _).Should().BeNull();
@@ -267,6 +267,22 @@ public class PartyGuildHandlerTests
         Told(leader, "<Grupo> p2 recusou o convite para o grupo.", times: 0);
         await AnswerAsync(invitee, leader);
         _parties.GetPartyByMemberId(2).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task InviteAndDecline_OverAndOver_LeavesNoPileOfTimersAsync()
+    {
+        // The original cancels the timer on accept and deny; here a timer only handles its own invite
+        var leader = Player(pid: 1, vid: 11);
+        var invitee = Player(pid: 2, vid: 12);
+        for (var i = 0; i < 30; i++)
+        {
+            await InviteAsync(leader, invitee);
+            Wait(TimeSpan.FromSeconds(5));
+            await AnswerAsync(invitee, leader, accept: false);
+        }
+
+        _events.Count.Should().BeLessThanOrEqualTo(1);
     }
 
     [Fact]
@@ -438,7 +454,7 @@ public class PartyGuildHandlerTests
         var a = Player(pid: 2, vid: 12);
         var b = Player(pid: 3, vid: 13);
         var party = Party(leader, a, b);
-        _parties.TryAddPendingInvite(9, 3).Should().BeTrue();
+        _parties.TryAddPendingInvite(9, 3, out _).Should().BeTrue();
 
         // Disconnect: stays in the party as offline, the others see an unlink
         Offline(b);

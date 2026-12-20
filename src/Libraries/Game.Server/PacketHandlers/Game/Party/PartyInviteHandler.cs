@@ -56,14 +56,14 @@ public class PartyInviteHandler : IGamePacketHandler<PartyInviteRequest>
 
         // An invite that is still pending is not sent again (no spam)
         uint inviteeId = target.Player.Id, leaderId = inviter.Player.Id;
-        if (!_partyManager.TryAddPendingInvite(inviteeId, leaderId)) return Task.CompletedTask;
+        if (!_partyManager.TryAddPendingInvite(inviteeId, leaderId, out var invite)) return Task.CompletedTask;
 
         // Like the original's party_invite_event: after 10 s without an answer the leader is told it was declined.
-        // Runs in the tick; a younger invite (sent again after this one expired) only moves the timer.
+        // Runs in the tick and handles only this invite: answered or replaced, the timer ends (no pile-up of timers).
         var name = target.Player.Name;
         _events.EnqueueEvent(() =>
         {
-            var left = _partyManager.ExpireInvite(inviteeId, leaderId);
+            var left = _partyManager.ExpireInvite(inviteeId, leaderId, invite);
             if (left == TimeSpan.Zero) world.GetPlayerByPid(leaderId)?.SendChatInfo(PartyRules.DeclinedMessage(name));
             return left ?? TimeSpan.Zero;
         }, PartyManager.InviteTimeout);
