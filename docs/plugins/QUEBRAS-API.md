@@ -50,6 +50,32 @@ diferença.
 - **Plugins:** quem implementa o `IPartyManager` acrescenta o `ExpireInvite` e o `out` do `TryAddPendingInvite`;
   quem o chama passa o `out`.
 
+## #162 (SB-04): pacotes na biblioteca `QuantumCore.Protocol`
+
+Os pacotes, o serializer e os tipos que os pacotes levam passaram para um assembly novo, `QuantumCore.Protocol`
+(`src/Libraries/QuantumCore.Protocol`), que o servidor e os clients partilham. **Os namespaces não mudam** e os
+bytes de cada pacote também não.
+
+- **Saíram do assembly `CorePluginAPI`:**
+  - os pacotes de jogo (`QuantumCore.API.Packets` e subnamespaces, `QuantumCore.Game.Packets.General`);
+  - `PlayerConstants` e `GuildConstants`;
+  - `WhisperType`;
+  - estes enums de `QuantumCore.API.Game.Types.*`: `WindowType`, `EPlayerClassGendered`, `CharacterMovementType`,
+    `ENameChangeStatus`, `EEmpire`, `ChatMessageType`, `EServerStatus`, `EPhase`, `GuildRankPermissions`,
+    `ESkill`, `ESkillGroup`, `ESkillLevel`, `ESkillMasterType`, `EEntityType`, `ESpawnStateFlags`, `EPvpMode`,
+    `EDamageFlags`.
+- **Saíram de outros assemblies:**
+  - os pacotes de login (`QuantumCore.Auth.Packets`) saíram do `QuantumCore.Auth.Server`;
+  - `GcHandshake`, `GcPhase` (`QuantumCore.Core.Packets`) e `Xtea` (`QuantumCore.Core.Utils`) saíram do `Core`.
+- **O assembly `Core.Networking` passou a ser o `QuantumCore.Protocol`** (namespace `QuantumCore.Networking`, sem
+  mudanças). O gerador passou de `Core.Networking.Generators` a `QuantumCore.Protocol.Generators`.
+- **Plugins:** o código-fonte compila sem mudanças, porque o `CorePluginAPI` referencia o `QuantumCore.Protocol`.
+  Um plugin compilado tem de ser recompilado (os tipos mudaram de assembly), e quem referencia DLLs à mão
+  acrescenta o `QuantumCore.Protocol.dll`.
+- **Fora do `CorePluginAPI`:** o `IPacketLocationProvider` (em `Core`) ganhou o `GetPacketTypes(EDirection)`. Os
+  pacotes de cada servidor vêm agora do `ProtocolPackets` e não do scan dos assemblies; o
+  `GetPacketAssemblies()` fica só para os handlers.
+
 ## #137 (F2-04): sash no slot 21
 
 - O `IEquipment` ganhou o `Sash` (slot 21, `EquipmentSlot.COSTUME_SASH`).

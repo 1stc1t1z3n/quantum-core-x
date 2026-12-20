@@ -16,8 +16,8 @@
     </ItemGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\..\Core.Networking.Generators\Core.Networking.Generators.csproj" />
-      <ProjectReference Include="..\..\Core.Networking\Core.Networking.csproj" />
+      <ProjectReference Include="..\..\Libraries\QuantumCore.Protocol.Generators\QuantumCore.Protocol.Generators.csproj" />
+      <ProjectReference Include="..\..\Libraries\QuantumCore.Protocol\QuantumCore.Protocol.csproj" />
     </ItemGroup>
 
 </Project>

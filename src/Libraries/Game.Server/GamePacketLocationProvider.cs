@@ -1,6 +1,5 @@
 ﻿using System.Reflection;
-using QuantumCore.API.Packets;
-using QuantumCore.Core.Packets;
+using QuantumCore.Networking;
 
 namespace QuantumCore.Game;
 
@@ -8,6 +7,8 @@ public class GamePacketLocationProvider : IPacketLocationProvider
 {
     public IReadOnlyCollection<Assembly> GetPacketAssemblies()
     {
-        return [typeof(Attack).Assembly, typeof(GameServer).Assembly, typeof(GcHandshake).Assembly];
+        return [typeof(GameServer).Assembly];
     }
+
+    public IReadOnlyCollection<Type> GetPacketTypes(EDirection direction) => ProtocolPackets.Game(direction);
 }
