@@ -60,7 +60,22 @@ public abstract class Entity : IEntity
         set => _positionChanged = value;
     }
 
-    public long Health { get; set; }
+    private long _health;
+
+    public long Health
+    {
+        get => _health;
+        set
+        {
+            AssertTheTick();
+            _health = value;
+        }
+    }
+
+    /// <summary>In the world, the HP and the affects are the tick's (S1-60): debug builds check it</summary>
+    [System.Diagnostics.Conditional("DEBUG")]
+    protected void AssertTheTick([System.Runtime.CompilerServices.CallerMemberName] string what = "") =>
+        (Map as Map)?.Simulation?.AssertTick(what);
     public long Mana { get; set; }
     public abstract byte HealthPercentage { get; }
     public bool Dead { get; protected set; }
