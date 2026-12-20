@@ -11,6 +11,7 @@ using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Monsters;
@@ -49,6 +50,13 @@ internal sealed class TickWorld : IDisposable
 
     public IReadOnlyList<FakeConnection> Connections { get; }
     public IReadOnlyList<PlayerEntity> Players { get; }
+    private readonly ErrorCounter _logs = new();
+
+    /// <summary>Errors and exceptions logged so far: a broken fixture throws on every tick and every hit</summary>
+    public int LoggedErrors => _logs.Count;
+
+    /// <summary>The first ten of them</summary>
+    public IEnumerable<string> FirstErrors => _logs.First;
     private readonly IServiceProvider _services;
 
     /// <summary>A service of this world (the tick's handlers, its thread marker)</summary>
@@ -133,14 +141,15 @@ internal sealed class TickWorld : IDisposable
             .Replace(new ServiceDescriptor(typeof(IMonsterManager), _ =>
             {
                 var mock = Substitute.For<IMonsterManager>();
-                mock.GetMonster(42).Returns(new MonsterData { Type = (byte)EEntityType.MONSTER });
+                mock.GetMonster(42).Returns(TestMonster());
                 return mock;
             }, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _timeProvider, ServiceLifetime.Singleton))
             .AddSingleton<EventSystem>()
             .AddSingleton<IFileProvider>(new NullFileProvider()) // no game data: ItemManager & co. find no files
             .AddSingleton(Substitute.For<IHostEnvironment>())
-            .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()));
+            .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()))
+            .AddSingleton<ILoggerProvider>(_logs); // after AddCoreServices: it clears the providers before it
         if (items is not null) collection.Replace(ServiceDescriptor.Singleton(items));
         var services = collection.BuildServiceProvider();
         _services = services;
@@ -204,6 +213,19 @@ internal sealed class TickWorld : IDisposable
         Players = entities;
     }
 
+    /// <summary>
+    /// A whole monster, as the mob_proto has them. With only its type, every hit made it answer with an empty
+    /// DamageRange (IndexOutOfRangeException, caught and logged by the map), and the benchmarks measured that.
+    /// </summary>
+    private static MonsterData TestMonster() => new()
+    {
+        Id = 42, Name = "test_mob", TranslatedName = "Test mob", Type = EEntityType.MONSTER,
+        BattleType = EBattleType.MELEE, Level = 10, Size = 1, Experience = 100, Hp = 1000, RegenDelay = 3,
+        RegenPercentage = 5, Defence = 10, St = 10, Dx = 10, Ht = 10, Iq = 10, DamageRange = [10, 20],
+        AttackSpeed = 100, MoveSpeed = 100, AggressiveSight = 2000, AttackRange = 150, Enchantments = new byte[6],
+        Resists = new byte[11], DamageMultiply = 1,
+    };
+
     public void Tick(double elapsedMilliseconds = 0.2) => _world.Update(Context(elapsedMilliseconds));
 
     /// <summary>A monster on the map, for tests that move one by hand (no dice).</summary>
@@ -223,6 +245,7 @@ internal sealed class TickWorld : IDisposable
     {
         _server.Dispose();
         _db.Dispose();
+        _logs.Dispose();
     }
 }
 
@@ -234,6 +257,29 @@ internal sealed class FakeJobManager : IJobManager
 {
     private readonly Job _job = new();
     public Job? Get(EPlayerClassGendered playerClass) => _job;
+}
+
+/// <summary>Counts what is logged at Error or above, or with an exception, whatever the category</summary>
+internal sealed class ErrorCounter : ILoggerProvider, ILogger
+{
+    private int _count;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _first = new();
+    public int Count => Volatile.Read(ref _count);
+
+    /// <summary>The first errors, for a failing test's message</summary>
+    public IEnumerable<string> First => _first;
+    public ILogger CreateLogger(string categoryName) => this;
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning; // a warning may carry an exception
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+        Func<TState, Exception?, string> formatter)
+    {
+        if (logLevel < LogLevel.Error && exception is null) return;
+        if (Interlocked.Increment(ref _count) <= 10) _first.Enqueue(formatter(state, exception) + " " + exception?.GetType().Name);
+    }
+
+    public void Dispose() { }
 }
 
 /// <summary>Only the clock is used by the tick (the maps read it on every mob move).</summary>
