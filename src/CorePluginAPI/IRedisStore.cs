@@ -20,6 +20,10 @@ public interface IRedisStore
     ValueTask DelAllAsync(string pattern);
     ValueTask<long> IncrAsync(string key);
 
+    /// <summary>INCR, and the TTL set to <paramref name="expiry"/> again, in one step: a counter never outlives a
+    /// crash between the INCR and the EXPIRE. The new value</summary>
+    ValueTask<long> IncrAsync(string key, TimeSpan expiry);
+
     /// <summary>EXPIRE only while the key holds <paramref name="value"/> (compared as SetAsync stores it), in one
     /// step: 1 if it was set</summary>
     ValueTask<long> ExpireIfEqualsAsync(string key, object value, TimeSpan expiry);

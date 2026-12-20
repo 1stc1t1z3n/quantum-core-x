@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types;
@@ -8,6 +9,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Cache;
 using QuantumCore.Caching;
+using QuantumCore.Core.Networking;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
 
@@ -21,15 +23,30 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
     private readonly IWorld _world;
     private readonly IPlayerManager _playerManager;
     private readonly IGuildManager _guildManager;
+    private readonly IOptionsMonitor<HostingOptions> _hosting;
 
     public TokenLoginHandler(ILogger<TokenLoginHandler> logger, ICacheManager cacheManager, IWorld world,
-        IPlayerManager playerManager, IGuildManager guildManager)
+        IPlayerManager playerManager, IGuildManager guildManager, IOptionsMonitor<HostingOptions> hosting)
     {
         _logger = logger;
         _cacheManager = cacheManager;
         _world = world;
         _playerManager = playerManager;
         _guildManager = guildManager;
+        _hosting = hosting;
+    }
+
+    /// <summary>
+    /// S2-09 (ADR-002): a refused TokenLogin counts on the IP's login failures, with the wrong passwords at the
+    /// auth, which then refuses that IP's logins. Not refused here: the key is bound to the IP that logged in, so
+    /// guessing one from elsewhere gets nothing, and a player who shares the IP keeps changing cores (warps).
+    /// </summary>
+    private async Task RefuseAsync(GamePacketContext<TokenLogin> ctx)
+    {
+        ctx.Connection.Close();
+        var limits = _hosting.Get(HostingOptions.MODE_GAME);
+        await LoginFailures.CountAsync(_cacheManager.Shared, LoginFailures.IpKey(ctx.Connection.RemoteIpAddress),
+            limits.MaxLoginFailuresPerIp, limits.LoginLockout);
     }
 
     public async Task ExecuteAsync(GamePacketContext<TokenLogin> ctx, CancellationToken cancellationToken = default)
@@ -39,7 +56,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         if (await _cacheManager.Server.ExistsAsync(key) <= 0)
         {
             _logger.LogWarning("Received invalid or already used auth token for {Username}", ctx.Packet.Username);
-            ctx.Connection.Close();
+            await RefuseAsync(ctx);
             return;
         }
 
@@ -51,7 +68,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
             _logger.LogWarning(
                 "Received invalid auth token, username does not match {TokenUsername} != {PacketUserName}",
                 token.Username, ctx.Packet.Username);
-            ctx.Connection.Close();
+            await RefuseAsync(ctx);
             return;
         }
 
@@ -61,7 +78,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         if (validSession != ctx.Packet.Key)
         {
             _logger.LogWarning("Received auth token that is not the current session of {Username}", token.Username);
-            ctx.Connection.Close();
+            await RefuseAsync(ctx);
             return;
         }
 
@@ -70,7 +87,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         if (!IPAddress.TryParse(token.Ip, out var tokenIp) || !tokenIp.Equals(ctx.Connection.RemoteIpAddress))
         {
             _logger.LogWarning("Received auth token for {Username} from another IP address", token.Username);
-            ctx.Connection.Close();
+            await RefuseAsync(ctx);
             return;
         }
 
@@ -79,7 +96,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         if (await _cacheManager.Server.DelAsync(key) == 0)
         {
             _logger.LogWarning("Received already used auth token for {Username}", token.Username);
-            ctx.Connection.Close();
+            await RefuseAsync(ctx);
             return;
         }
 

@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NSubstitute;
+using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Guild;
@@ -123,8 +125,10 @@ public class TokenLoginHandlerTests
 
             _connection = connection;
             _tokenLogin = new TokenLogin { Username = USERNAME, Key = TOKEN_KEY };
+            var hosting = Substitute.For<IOptionsMonitor<HostingOptions>>();
+            hosting.Get(Arg.Any<string?>()).Returns(new HostingOptions());
             _handler = new TokenLoginHandler(Substitute.For<ILogger<TokenLoginHandler>>(), cacheManager, world,
-                playerManager, guildManager);
+                playerManager, guildManager, hosting);
         }
 
         public async Task<Characters> ExecuteAsync()
