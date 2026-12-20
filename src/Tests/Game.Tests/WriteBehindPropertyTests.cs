@@ -1159,6 +1159,7 @@ public sealed partial class WriteBehindPropertyTests : IAsyncLifetime
                 break;
             case Warp:
                 session.Teleport(0, 0); // flushes, then the destination core loads the player from the database
+                await world.WarpedAsync(session);
                 var memory = State.Of(session, world.Map).Saved;
                 var saved = await world.DatabaseStateAsync();
                 if (!failing) // with a dead letter the destination loads an earlier moment (checked at the end)
@@ -1246,6 +1247,9 @@ public sealed partial class WriteBehindPropertyTests : IAsyncLifetime
         private readonly FakeTimeProvider _time = new();
         private WriteFailures _writeFailures = null!;
         private readonly IWorld _gameWorld = Substitute.For<IWorld>();
+
+        public Task WarpedAsync(PlayerEntity player) => Warps.DoneAsync(_gameWorld, player);
+
         private readonly EventSystem _events;
         private readonly ServerClock _clock;
         private uint _vid;

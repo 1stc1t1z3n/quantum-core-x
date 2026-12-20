@@ -787,22 +787,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             ServerPort = host.Port
         };
 
-        // Reissue the session key, send the Warp, then persist the new position and remove from world.
-        // Kept blocking: the key must exist before the client sees the Warp (it reconnects with it right away),
-        // and the save should not race with that reconnect (old position).
-        // On the tick (S1-60) the rest runs on the thread pool, still in that order.
-        // TODO(S1-02): make Warp async everywhere and drop this blocking wait.
-        // ponytail: off the tick it also waits for the write-behind queue (FlushAsync above), so a slow database
-        // stalls this thread for the warp; goes away with S1-02.
-        if (QueuesForTheTick)
-        {
-            _ = WarpOffTheTickAsync(packet);
-            return;
-        }
-
-#pragma warning disable VSTHRD002
-        WarpAsync(packet).Wait();
-#pragma warning restore VSTHRD002
+        // Reissue the session key, send the Warp, then persist the new position and remove from world, in that
+        // order: the key must exist before the client sees the Warp (it reconnects with it right away), and the
+        // save should not race with that reconnect (old position). Never waited for here (S1-02): the caller
+        // goes on and the rest runs between the awaits below.
+        _ = WarpOffTheTickAsync(packet);
     }
 
     private async Task WarpOffTheTickAsync(Warp packet)
@@ -845,7 +834,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         SaveAffects(); // with the time left now: the destination puts them on again
         if (_writeBehind is not null)
         {
-            // not on the caller's context: Warp blocks it until this completes
             await _writeBehind.FlushAsync().ConfigureAwait(false);
             // the longest await here: a close meanwhile leaves the session ending in 30 s (WarpPending), not gone
             if (await DroppedAfterTheKeyAsync()) return;
