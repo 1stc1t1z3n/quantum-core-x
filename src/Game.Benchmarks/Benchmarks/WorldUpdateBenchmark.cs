@@ -103,9 +103,10 @@ public class WorldUpdateBenchmark : IDisposable
                                     Chance = 100,
                                     Type = ESpawnPointType.MONSTER,
                                     Monster = 42,
-                                    // spawn units (x100): 5..15 after the random offset, inside the map
-                                    X = 10,
-                                    Y = 10,
+                                    // spawn units (x100): 495..505 after the random offset, far from the (0,0) edge: a random move there
+                                    // would go negative and throw in Coordinates (checked uint), timing the exception path
+                                    X = 500,
+                                    Y = 500,
                                     RangeX = 0,
                                     RangeY = 0
                                 }
@@ -155,9 +156,9 @@ public class WorldUpdateBenchmark : IDisposable
         {
             var player = new PlayerData
             {
-                // among the mobs (500..1500), so their moves reach the players' connections (the broadcast)
-                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 1000,
-                PositionY = 1000
+                // among the mobs (49500..50500), so their moves reach the players' connections (the broadcast)
+                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 50000,
+                PositionY = 50000
             };
             var conn = Substitute.For<IGameConnection>();
             conn.BoundIpAddress.Returns(IPAddress.Loopback);
@@ -169,7 +170,7 @@ public class WorldUpdateBenchmark : IDisposable
 
         foreach (var e in _world.GetMapAt(0, 0)!.Entities)
         {
-            e.Goto(0, 0, Tick(0).Timestamp);
+            e.Goto(50000, 50000, Tick(0).Timestamp); // the centre of the crowd, not (0,0): see the spawn point
         }
 
         _world.Update(Tick(0.2)); // spawn entities
