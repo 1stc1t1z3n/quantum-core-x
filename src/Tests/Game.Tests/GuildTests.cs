@@ -1,4 +1,4 @@
-﻿using AwesomeAssertions;
+using AwesomeAssertions;
 using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -13,10 +13,11 @@ using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Extensions;
+using QuantumCore.Tests;
 
 namespace Game.Tests;
 
-public class GuildTests
+public class GuildTests(ProviderDatabases databases)
 {
     [Fact]
     public async Task AddExperience_CleanAsync()
@@ -151,12 +152,16 @@ public class GuildTests
         (await gm.GetGuildNewsAsync(guild.Id, ct)).Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task RemoveMember_StartsWithdrawPenalty_PersistedUntilDelayPassesAsync()
+    // S1-31/S1-40/S1-43: the penalty ExecuteUpdates and the transactions run on the three providers
+    [Theory]
+    [InlineData(DatabaseProvider.SQLITE)]
+    [InlineData(DatabaseProvider.MYSQL)]
+    [InlineData(DatabaseProvider.POSTGRESQL)]
+    public async Task RemoveMember_StartsWithdrawPenalty_PersistedUntilDelayPassesAsync(DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var services = await SetupServicesAsync(time);
+        var services = await SetupServicesAsync(time, provider: provider);
         var gm = services.GetRequiredService<IGuildManager>();
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
 
@@ -175,12 +180,16 @@ public class GuildTests
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
     }
 
-    [Fact]
-    public async Task RemoveGuild_StartsWithdrawAndOwnerDisbandPenalty_ConfigurableDaysAsync()
+    [Theory]
+    [InlineData(DatabaseProvider.SQLITE)]
+    [InlineData(DatabaseProvider.MYSQL)]
+    [InlineData(DatabaseProvider.POSTGRESQL)]
+    public async Task RemoveGuild_StartsWithdrawAndOwnerDisbandPenalty_ConfigurableDaysAsync(
+        DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var services = await SetupServicesAsync(time, o => o.Guild.DisbandDelayDays = 7);
+        var services = await SetupServicesAsync(time, o => o.Guild.DisbandDelayDays = 7, provider);
         var gm = services.GetRequiredService<IGuildManager>();
         var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
 
@@ -194,16 +203,21 @@ public class GuildTests
     }
 
     // S1-40: a failure between removing and starting the penalty must leave nothing half done.
-    // The second step is made to fail with a SQLite trigger.
-    [Fact]
-    public async Task RemoveMember_SecondStepFails_MemberStaysAndNoPenaltyAsync()
+    // The second step is made to fail with a trigger (see FailBeforeAsync).
+    [Theory]
+    [InlineData(DatabaseProvider.SQLITE)]
+    [InlineData(DatabaseProvider.MYSQL)]
+    [InlineData(DatabaseProvider.POSTGRESQL)]
+    public async Task RemoveMember_SecondStepFails_MemberStaysAndNoPenaltyAsync(DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
-        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow), provider: provider);
         var gm = services.GetRequiredService<IGuildManager>();
-        await services.GetRequiredService<GameDbContext>().Database.ExecuteSqlRawAsync(
-            "CREATE TRIGGER fail_penalty BEFORE UPDATE OF GuildWithdrawnAt ON Players " +
-            "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;", ct);
+        // MySQL has no UPDATE OF <column>: any UPDATE of Players fails, and the penalty is the only one here
+        await FailBeforeAsync(services.GetRequiredService<GameDbContext>(), provider,
+            sqlite: "UPDATE OF GuildWithdrawnAt ON Players",
+            mysql: "UPDATE ON Players",
+            postgres: "UPDATE OF \"GuildWithdrawnAt\" ON \"Players\"");
 
         var remove = () => gm.RemoveMemberAsync(1, ct);
 
@@ -212,16 +226,18 @@ public class GuildTests
         (await gm.GetJoinPenaltyAsync(1, ct)).Should().Be(new GuildJoinPenalty(0, 0));
     }
 
-    [Fact]
-    public async Task RemoveGuild_DeleteFails_GuildStaysAndNoPenaltyAsync()
+    [Theory]
+    [InlineData(DatabaseProvider.SQLITE)]
+    [InlineData(DatabaseProvider.MYSQL)]
+    [InlineData(DatabaseProvider.POSTGRESQL)]
+    public async Task RemoveGuild_DeleteFails_GuildStaysAndNoPenaltyAsync(DatabaseProvider provider)
     {
         var ct = TestContext.Current.CancellationToken;
-        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow));
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow), provider: provider);
         var gm = services.GetRequiredService<IGuildManager>();
         var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
-        await services.GetRequiredService<GameDbContext>().Database.ExecuteSqlRawAsync(
-            "CREATE TRIGGER fail_disband BEFORE DELETE ON Guilds " +
-            "BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;", ct);
+        await FailBeforeAsync(services.GetRequiredService<GameDbContext>(), provider,
+            sqlite: "DELETE ON Guilds", mysql: "DELETE ON Guilds", postgres: "DELETE ON \"Guilds\"");
 
         var remove = () => gm.RemoveGuildAsync(guild.Id, ct);
 
@@ -231,22 +247,50 @@ public class GuildTests
             "no penalty for a guild that still exists");
     }
 
-    private static async Task<IGuildManager> SetupGuildAsync()
+    /// <summary>A trigger that makes the next statement matching <c>BEFORE {event}</c> fail, on each provider</summary>
+    private static async Task FailBeforeAsync(GameDbContext db, DatabaseProvider provider, string sqlite,
+        string mysql, string postgres)
+    {
+        var ct = TestContext.Current.CancellationToken;
+#pragma warning disable EF1003 // test-only SQL, built from the constants above
+        switch (provider)
+        {
+            case DatabaseProvider.SQLITE:
+                await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_step BEFORE " + sqlite +
+                                                     " BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;", ct);
+                break;
+            case DatabaseProvider.MYSQL:
+                await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_step BEFORE " + mysql +
+                                                     " FOR EACH ROW SIGNAL SQLSTATE '45000'" +
+                                                     " SET MESSAGE_TEXT = 'simulated failure'", ct);
+                break;
+            default:
+                await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION fail_step() RETURNS trigger LANGUAGE plpgsql" +
+                                                     " AS $$ BEGIN RAISE EXCEPTION 'simulated failure'; END $$", ct);
+                await db.Database.ExecuteSqlRawAsync("CREATE TRIGGER fail_step BEFORE " + postgres +
+                                                     " FOR EACH ROW EXECUTE FUNCTION fail_step()", ct);
+                break;
+        }
+#pragma warning restore EF1003
+    }
+
+    private async Task<IGuildManager> SetupGuildAsync()
     {
         var services = await SetupServicesAsync(new FakeTimeProvider());
         return services.GetRequiredService<IGuildManager>();
     }
 
-    private static async Task<ServiceProvider> SetupServicesAsync(TimeProvider time,
-        Action<GameOptions>? configure = null)
+    private async Task<ServiceProvider> SetupServicesAsync(TimeProvider time,
+        Action<GameOptions>? configure = null, DatabaseProvider provider = DatabaseProvider.SQLITE)
     {
+        var connectionString = await databases.NewDatabaseAsync(provider);
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddSingleton(time);
         serviceCollection.Configure<GameOptions>(o => configure?.Invoke(o));
         serviceCollection.AddOptions<DatabaseOptions>(HostingOptions.MODE_GAME).Configure(x =>
         {
-            x.Provider = DatabaseProvider.SQLITE;
-            x.ConnectionString = "Data Source=test.db";
+            x.Provider = provider;
+            x.ConnectionString = connectionString;
         });
         var guildExperienceManager = Substitute.For<IGuildExperienceManager>();
         guildExperienceManager.GetNeededExperience(1).Returns(600_000u);
@@ -266,8 +310,7 @@ public class GuildTests
 
         var gm = services.GetRequiredService<IGuildManager>();
         var db = services.GetRequiredService<GameDbContext>();
-        await db.Database.EnsureDeletedAsync();
-        await db.Database.MigrateAsync(); // contains admin user
+        await db.Database.MigrateAsync(); // a new database each time; contains admin user
         await gm.CreateGuildAsync("Testificate", 1);
         return services;
     }

@@ -1,4 +1,4 @@
-﻿using Core.Persistence;
+using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,13 +9,14 @@ using QuantumCore;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
+using QuantumCore.Tests;
 using Serilog;
 using Testcontainers.MySql;
 using Testcontainers.PostgreSql;
 
 namespace Game.Tests;
 
-public class MigrateTests
+public class MigrateTests(ProviderDatabases databases)
 {
     [Fact]
     public async Task MysqlAsync()
@@ -52,14 +53,19 @@ public class MigrateTests
     }
 
     [Theory]
-    [InlineData("Production", 1)]
-    [InlineData("Development", 0)]
-    public async Task RevokeSeedOperatorOutsideDevelopmentAsync(string environment, int removed)
+    [InlineData(DatabaseProvider.SQLITE, "Production", 1)]
+    [InlineData(DatabaseProvider.SQLITE, "Development", 0)]
+    [InlineData(DatabaseProvider.MYSQL, "Production", 1)]
+    [InlineData(DatabaseProvider.MYSQL, "Development", 0)]
+    [InlineData(DatabaseProvider.POSTGRESQL, "Production", 1)]
+    [InlineData(DatabaseProvider.POSTGRESQL, "Development", 0)]
+    public async Task RevokeSeedOperatorOutsideDevelopmentAsync(DatabaseProvider provider, string environment,
+        int removed)
     {
-        var fileName = $"{Guid.NewGuid()}.testdb";
         var hostEnvironment = Substitute.For<IHostEnvironment>();
         hostEnvironment.EnvironmentName.Returns(environment);
-        await using var services = BuildServices(DatabaseProvider.SQLITE, $"Data Source={fileName};", hostEnvironment);
+        await using var services = BuildServices(provider, await databases.NewDatabaseAsync(provider),
+            hostEnvironment);
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
         await db.Database.MigrateAsync(TestContext.Current.CancellationToken);

@@ -32,4 +32,8 @@
     </None>
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\ProviderDatabases.cs" Link="Fixtures\ProviderDatabases.cs" />
+  </ItemGroup>
+
 </Project>

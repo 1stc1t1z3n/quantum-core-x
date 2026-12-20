@@ -21,4 +21,8 @@
         <ProjectReference Include="..\..\Libraries\Auth.Server\Auth.Server.csproj"/>
     </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\ProviderDatabases.cs" Link="Fixtures\ProviderDatabases.cs" />
+  </ItemGroup>
+
 </Project>

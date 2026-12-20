@@ -16,19 +16,26 @@ using QuantumCore.Auth.Persistence;
 using QuantumCore.Auth.Persistence.Entities;
 using QuantumCore.Auth.Persistence.Extensions;
 using QuantumCore.Caching;
+using QuantumCore.Tests;
 using Xunit;
 
 namespace Auth.Tests;
 
 /// <summary>S1-30: the account admin/admin seeded by the migrations cannot log in outside Development.</summary>
-public class SeedAccountTests
+public class SeedAccountTests(ProviderDatabases databases)
 {
     [Theory]
-    [InlineData("Production", 1)]
-    [InlineData("Staging", 1)]
-    [InlineData("Development", 0)]
-    public async Task LockSeedAccountOutsideDevelopment_AdminAdminLoginAsync(string environment, int changed)
+    [InlineData(DatabaseProvider.SQLITE, "Production", 1)]
+    [InlineData(DatabaseProvider.SQLITE, "Staging", 1)]
+    [InlineData(DatabaseProvider.SQLITE, "Development", 0)]
+    [InlineData(DatabaseProvider.MYSQL, "Production", 1)]
+    [InlineData(DatabaseProvider.MYSQL, "Development", 0)]
+    [InlineData(DatabaseProvider.POSTGRESQL, "Production", 1)]
+    [InlineData(DatabaseProvider.POSTGRESQL, "Development", 0)]
+    public async Task LockSeedAccountOutsideDevelopment_AdminAdminLoginAsync(DatabaseProvider provider,
+        string environment, int changed)
     {
+        var connectionString = await databases.NewDatabaseAsync(provider);
         var ct = TestContext.Current.CancellationToken;
         var hostEnvironment = Substitute.For<IHostEnvironment>();
         hostEnvironment.EnvironmentName.Returns(environment);
@@ -40,8 +47,8 @@ public class SeedAccountTests
             .AddAuthDatabase()
             .Configure<DatabaseOptions>(HostingOptions.MODE_AUTH, opts =>
             {
-                opts.ConnectionString = $"Data Source={Guid.NewGuid()}.testdb;";
-                opts.Provider = DatabaseProvider.SQLITE;
+                opts.ConnectionString = connectionString;
+                opts.Provider = provider;
             })
             .BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
@@ -59,7 +66,7 @@ public class SeedAccountTests
         Assert.DoesNotContain(log.Messages, m => m.Contains("$2", StringComparison.Ordinal)); // no bcrypt hash
     }
 
-    /// <summary>Real LoginRequestHandler and AccountRepository on the SQLite database, admin/admin</summary>
+    /// <summary>Real LoginRequestHandler and AccountRepository on the test database, admin/admin</summary>
     private static async Task<bool> LoginAsync(IServiceProvider services)
     {
         var connection = Substitute.For<IAuthConnection>();
