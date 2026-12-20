@@ -35,6 +35,10 @@ public class World : IWorld
     private static readonly System.Diagnostics.Metrics.Histogram<int> PlayersQueued =
         GameServer.Meter.CreateHistogram<int>("TickPlayersQueued", description: "Players with packets for the tick");
 
+    private static readonly System.Diagnostics.Metrics.Histogram<int> PacketsQueued =
+        GameServer.Meter.CreateHistogram<int>("TickPacketsQueued",
+            description: "Packets and placements the tick ran from the players' inboxes (S1-60)");
+
     private static readonly System.Diagnostics.Metrics.Histogram<int> WorkPosted =
         GameServer.Meter.CreateHistogram<int>("TickWorkPosted",
             description: "Work posted to the tick: commands, warps, the parts of handlers and logouts (S1-60)");
@@ -229,13 +233,16 @@ public class World : IWorld
         if (!pending.IsEmpty)
         {
             PlayersQueued.Record(pending.Count);
+            var packets = 0;
 #pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
             for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
 #pragma warning restore CA2000
             {
                 _handlers ??= _serviceProvider.GetRequiredService<TickPacketHandlers>();
-                player.DrainInbox(_handlers);
+                packets += player.DrainInbox(_handlers);
             }
+
+            PacketsQueued.Record(packets);
         }
 
         var posted = _simulation.Posted;

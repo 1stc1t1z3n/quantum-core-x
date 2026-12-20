@@ -982,15 +982,18 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>
     /// Tick only (S1-60): runs what the connection queued, in its order, then lets the read loop go on. A failing
-    /// item is dropped and the connection kept, as a failing handler (SEC-07).
+    /// item is dropped and the connection kept, as a failing handler (SEC-07). Returns how many items it ran.
     /// </summary>
-    internal void DrainInbox(TickPacketHandlers handlers)
+    internal int DrainInbox(TickPacketHandlers handlers)
     {
         _simulation?.AssertTick();
         Inbox.Unschedule();
+        var drained = 0;
         while (Inbox.TryDequeue(out var item))
         {
             if (_isDisposed) continue; // logged out meanwhile: nothing left to move
+
+            drained++;
 
             try
             {
@@ -1012,6 +1015,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         Inbox.SignalEmptied();
+        return drained;
     }
 
     /// <summary>
