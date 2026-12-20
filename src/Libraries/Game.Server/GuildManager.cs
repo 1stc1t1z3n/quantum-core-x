@@ -172,6 +172,8 @@ public class GuildManager : IGuildManager
 
     public async Task RemoveGuildAsync(uint guildId, CancellationToken token = default)
     {
+        // one transaction: the penalties only count if the guild is really gone, and the other way round
+        await using var transaction = await _db.Database.BeginTransactionAsync(token);
         var now = Now;
         await _db.Players
             .Where(x => x.Members.Any(m => m.GuildId == guildId))
@@ -182,6 +184,7 @@ public class GuildManager : IGuildManager
         await _db.Guilds
             .Where(x => x.Id == guildId)
             .ExecuteDeleteAsync(token);
+        await transaction.CommitAsync(token);
     }
 
     public async Task ChangePermissionAsync(uint guildId, byte position, GuildRankPermissions permissions,
@@ -202,6 +205,8 @@ public class GuildManager : IGuildManager
 
     public async Task RemoveMemberAsync(uint playerId, CancellationToken token = default)
     {
+        // one transaction: a member must never leave without the withdraw penalty
+        await using var transaction = await _db.Database.BeginTransactionAsync(token);
         await _db.GuildMembers
             .Where(x => x.PlayerId == playerId)
             .ExecuteDeleteAsync(token);
@@ -209,6 +214,7 @@ public class GuildManager : IGuildManager
         await _db.Players
             .Where(x => x.Id == playerId)
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.GuildWithdrawnAt, now), token);
+        await transaction.CommitAsync(token);
     }
 
     public async Task<GuildJoinPenalty> GetJoinPenaltyAsync(uint playerId, CancellationToken token = default)

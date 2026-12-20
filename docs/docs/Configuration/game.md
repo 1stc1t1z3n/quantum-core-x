@@ -60,4 +60,6 @@ Starting stats and HP/SP growth per job. The list must have exactly 4 entries, o
 |---|---|---|---|---|---|
 |`job:N:St`, `Ht`, `Dx`, `Iq`|`byte`|per job|`false`|`6`|Starting status points|
 |`job:N:StartHp`, `StartSp`|`uint`|per job|`false`|`600`|HP/SP at level 1|
-|`job:N:HpPerHt`, `SpPerIq`, `HpPerLevel`, `SpPerLevel`|`uint`|`40`, `20`, `36`, `44`|`false`|`40`|HP/SP growth|
+|`job:N:HpPerHt`, `SpPerIq`|`uint`|`40`, `20`|`false`|`40`|Max HP per HT, max SP per IQ|
+|`job:N:HpPerLevelMin`, `HpPerLevelMax`|`uint`|`36`, `44`|`false`|`36`|HP gained per level: drawn once at each level-up (inclusive range) and saved on the character|
+|`job:N:SpPerLevelMin`, `SpPerLevelMax`|`uint`|`18`, `22`|`false`|`18`|SP gained per level, drawn and saved like the HP|

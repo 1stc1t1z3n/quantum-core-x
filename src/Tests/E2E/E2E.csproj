@@ -10,6 +10,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- one-entry protos (Wild Dog, Sword+0) shared with Game.Tests; TestServer copies them to the data folder -->
+    <None Include="..\Game.Tests\Fixtures\item_proto;..\Game.Tests\Fixtures\mob_proto" LinkBase="Seed" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\Executables\Single\Single.csproj" />
     <ProjectReference Include="..\..\Tools\QuantumCore.HeadlessClient\QuantumCore.HeadlessClient.csproj" />
   </ItemGroup>

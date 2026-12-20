@@ -19,8 +19,8 @@ public sealed class ParallelServerTests
 
         // same account and character name on both: would clash if anything were shared
         var logins = await Task.WhenAll(
-            first.EnterNewCharacterAsync("gemeo", "Gemeo", ct),
-            second.EnterNewCharacterAsync("gemeo", "Gemeo", ct));
+            first.EnterGameAsync("gemeo", "Gemeo", ct),
+            second.EnterGameAsync("gemeo", "Gemeo", ct));
         await using var firstBot = logins[0].Bot;
         await using var secondBot = logins[1].Bot;
 

@@ -127,6 +127,22 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     }
 
     [Fact]
+    public async Task RandomHpAndSpAreSavedAsync()
+    {
+        var accountId = Guid.NewGuid();
+        await _cachePlayer.SetTempEmpireAsync(accountId, EEmpire.CHUNJO);
+        var player = await _playerManager.CreateAsync(accountId, "Testificate", 0, 1);
+        player.RandomHp = 123;
+        player.RandomSp = 45;
+
+        await _dbPlayerRepository.SetPlayerAsync(player);
+
+        var dbPlayer = await _dbPlayerRepository.GetPlayerAsync(player.Id);
+        dbPlayer!.RandomHp.Should().Be(123);
+        dbPlayer.RandomSp.Should().Be(45);
+    }
+
+    [Fact]
     public async Task IsNameInUseOtherAccountAsync()
     {
         var accountId = Guid.NewGuid();
