@@ -59,6 +59,9 @@ public sealed class TestServer : IAsyncLifetime
     /// </summary>
     public const uint PenetrationStone = 28030;
 
+    /// <summary>A body armour and a body costume (F2-05) that the <c>item_proto</c> seed does not have</summary>
+    public const uint Armour = 11010, BodyCostume = 41001;
+
     /// <summary>An add bonus item (USE_ADD_ATTRIBUTE), not in the seed either (F2-17)</summary>
     public const uint AddBonus = 71085;
 
@@ -235,9 +238,21 @@ public sealed class TestServer : IAsyncLifetime
             Id = AddBonus, Name = "Reinforce Item", Size = 1, Type = (byte)EItemType.USE, Subtype = 19,
         };
 
+        private static readonly ItemData ArmourProto = new()
+        {
+            Id = Armour, Name = "Plate Armour+0", Size = 2, Type = (byte)EItemType.ARMOR,
+            WearFlags = (uint)EWearFlags.BODY, Values = [0, 10, 0, 0, 0, 0],
+        };
+
+        private static readonly ItemData BodyCostumeProto = new()
+        {
+            Id = BodyCostume, Name = "Costume", Size = 2, Type = (byte)EItemType.COSTUME, Values = [0, 0, 0, 40031, 0, 0],
+        };
+
         public ItemData? GetItem(uint id) => id switch
         {
-            PenetrationStone => Stone, AddBonus => Add, _ => items.GetItem(id),
+            PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
+            _ => items.GetItem(id),
         };
 
         public bool TryGetItem(uint id, [NotNullWhen(true)] out ItemData? itemData)

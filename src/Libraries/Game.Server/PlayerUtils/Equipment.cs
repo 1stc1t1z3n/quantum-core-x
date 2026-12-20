@@ -19,6 +19,7 @@ public class Equipment : IEquipment
     public ItemInstance? Shield { get; private set; }
     public ItemInstance? Costume { get; private set; }
     public ItemInstance? Hair { get; private set; }
+    public ItemInstance? CostumeWeapon { get; private set; }
 
     private long _offset;
 
@@ -68,6 +69,9 @@ public class Equipment : IEquipment
             case EquipmentSlot.HAIR:
                 Hair = item;
                 return true;
+            case EquipmentSlot.COSTUME_WEAPON:
+                CostumeWeapon = item;
+                return true;
         }
 
         return false;
@@ -97,6 +101,8 @@ public class Equipment : IEquipment
                 return Costume;
             case EquipmentSlot.HAIR:
                 return Hair;
+            case EquipmentSlot.COSTUME_WEAPON:
+                return CostumeWeapon;
         }
 
         return null;
@@ -141,6 +147,9 @@ public class Equipment : IEquipment
                 return true;
             case EquipmentSlot.HAIR:
                 Hair = null;
+                return true;
+            case EquipmentSlot.COSTUME_WEAPON:
+                CostumeWeapon = null;
                 return true;
         }
 
@@ -199,6 +208,11 @@ public class Equipment : IEquipment
         {
             player.SendItem(Hair);
         }
+
+        if (CostumeWeapon is not null)
+        {
+            player.SendItem(CostumeWeapon);
+        }
     }
 
     public bool IsSuitable(IItemManager itemManager, ItemInstance item, ushort position)
@@ -235,6 +249,8 @@ public class Equipment : IEquipment
                 return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_BODY);
             case EquipmentSlot.HAIR:
                 return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_HAIR);
+            case EquipmentSlot.COSTUME_WEAPON:
+                return proto.IsType(EItemType.COSTUME) && proto.IsSubtype(EItemSubtype.COSTUME_WEAPON);
             default:
                 return false;
         }

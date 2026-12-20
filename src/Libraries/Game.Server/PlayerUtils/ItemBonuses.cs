@@ -118,14 +118,14 @@ internal static class ItemBonuses
     // EArmorSubTypes: BODY, HEAD, SHIELD, WRIST, FOOTS, NECK, EAR -> ATTRIBUTE_SET_*: WEAPON, BODY, WRIST, FOOTS, NECK,
     // HEAD, SHIELD, EAR
     private static readonly int[] ArmourSets = [1, 5, 6, 2, 3, 4, 7];
-    private const byte WEAPON_ARROW = 6, COSTUME_BODY = 0, COSTUME_HAIR = 1;
+    private const byte WEAPON_ARROW = 6, COSTUME_BODY = 0, COSTUME_HAIR = 1, COSTUME_WEAPON = 3;
 
     /// <summary>The kind of item for the tables (CItem::GetAttributeSetIndex); -1: no random bonuses</summary>
     public static int AttributeSet(ItemData proto) => (EItemType)proto.Type switch
     {
         EItemType.WEAPON => proto.Subtype == WEAPON_ARROW ? -1 : 0,
         EItemType.ARMOR => proto.Subtype < ArmourSets.Length ? ArmourSets[proto.Subtype] : -1,
-        EItemType.COSTUME => proto.Subtype switch { COSTUME_BODY => 1, COSTUME_HAIR => 5, _ => -1 },
+        EItemType.COSTUME => proto.Subtype switch { COSTUME_BODY => 1, COSTUME_HAIR => 5, COSTUME_WEAPON => 0, _ => -1 },
         _ => -1,
     };
 

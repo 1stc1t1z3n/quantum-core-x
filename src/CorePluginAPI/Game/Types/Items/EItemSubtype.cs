@@ -4,4 +4,7 @@ public enum EItemSubtype
 {
     COSTUME_BODY = 0,
     COSTUME_HAIR = 1,
+    COSTUME_SASH = 2,
+    COSTUME_WEAPON = 3,
+    COSTUME_MOUNT = 4,
 }

@@ -129,6 +129,22 @@ public static class PlayerExtensions
             });
         }
 
+        /// <summary>
+        /// The look the others see (awPart), as the original's SetPart: the body and weapon costumes over the armour
+        /// and the weapon, the hair costume's shape (VALUE3 of its proto, kept in <see cref="PlayerData.HairPart"/>)
+        /// </summary>
+        public ushort[] Parts()
+        {
+            var equipment = player.Inventory.EquipmentWindow;
+            return
+            [
+                (ushort)((equipment.Costume ?? equipment.Body)?.ItemId ?? 0),
+                (ushort)((equipment.CostumeWeapon ?? equipment.Weapon)?.ItemId ?? 0), 0,
+                (ushort)player.Player.HairPart,
+                0 // SashPart
+            ];
+        }
+
         public void SendCharacterAdditional(IConnection connection)
         {
             ArgumentNullException.ThrowIfNull(connection);
@@ -139,14 +155,7 @@ public static class PlayerExtensions
                 Empire = player.Player.Empire,
                 Level = player.Player.Level,
                 GuildId = player.Player.GuildId ?? 0,
-                Parts =
-                [
-                    (ushort)(player.Inventory.EquipmentWindow.Body?.ItemId ?? 0),
-                    (ushort)(player.Inventory.EquipmentWindow.Weapon?.ItemId ?? 0), 0,
-                    (ushort)player.Inventory.EquipmentWindow.Hair.GetHairPartOffsetForClient(player.Player.PlayerClass
-                        .GetClass()),
-                    0 // SashPart
-                ]
+                Parts = player.Parts()
             });
         }
 
@@ -155,14 +164,7 @@ public static class PlayerExtensions
             var packet = new CharacterUpdate
             {
                 Vid = player.Vid,
-                Parts =
-                [
-                    (ushort)(player.Inventory.EquipmentWindow.Body?.ItemId ?? 0),
-                    (ushort)(player.Inventory.EquipmentWindow.Weapon?.ItemId ?? 0), 0,
-                    (ushort)player.Inventory.EquipmentWindow.Hair.GetHairPartOffsetForClient(player.Player.PlayerClass
-                        .GetClass()),
-                    0 // SashPart
-                ],
+                Parts = player.Parts(),
                 MoveSpeed = player.MovementSpeed,
                 AttackSpeed = player.AttackSpeed,
                 GuildId = player.Player.GuildId ?? 0,

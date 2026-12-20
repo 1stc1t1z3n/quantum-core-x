@@ -7,7 +7,9 @@ public enum EItemType
     ARMOR = 2,
     USE = 3,
     METIN = 10,
+    ROD = 13,
     SKILLBOOK = 17,
     POLYMORPH = 19,
+    PICK = 24,
     COSTUME = 28,
 }
