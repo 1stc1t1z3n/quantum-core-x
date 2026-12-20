@@ -135,6 +135,11 @@ public sealed class AffectTests(TestServer server) : IClassFixture<TestServer>
         player.PositionX.Should().Be(startX + 2 * (int)steps);
         server.Logs.Should().NotContain(l => l.Contains("Movement of Pocao") && l.Contains("refused"));
 
+        // the potion raises the budget, it does not lift it: two more steps right away are too fast
+        await RunAsync(bot, startX + 2 * (int)steps, startY, (int)steps, "pocao2", ct);
+        server.Logs.Should().Contain(l => l.Contains("Movement of Pocao") && l.Contains("refused (TooFast"));
+        player.PositionX.Should().BeLessThan(startX + 4 * (int)steps);
+
         // the same two steps by the neighbour, with no potion: the second one is refused
         var (x, y) = (neighbour.PositionX, neighbour.PositionY);
         await RunAsync(viewer, x, y, (int)steps, "vizinho", ct);
