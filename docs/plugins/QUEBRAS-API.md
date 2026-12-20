@@ -16,7 +16,7 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
-## S1-39: `CalculateAttackDamage` e `GetHitRate` removidos
+## #115 (S1-39): `CalculateAttackDamage` e `GetHitRate` removidos
 
 - O `IPlayerEntity` perdeu o `CalculateAttackDamage(uint)` e o `GetHitRate()`. Nenhum código os chamava, e as
   fórmulas não eram as do original. O grau de ataque está no `GetPoint(EPoint.ATTACK_GRADE)`, calculado por job
