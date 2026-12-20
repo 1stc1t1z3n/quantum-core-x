@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Game;
 using QuantumCore.Game.PacketHandlers.Game;
@@ -23,6 +24,7 @@ public class CombatTickTests
         using var world = new TickWorld(mobs: 1, players: PLAYERS);
         var mob = world.AnyMonster;
         mob.Health = 1_000_000_000;
+        NextTo(mob, world.Players[0]); // within reach of every player (S2-04): they all stand at the same spot
         foreach (var p in world.Players) p.Health = int.MaxValue; // the monster hits back once: nobody dies of it
         var attack = new Attack { Vid = mob.Vid };
         var perHit = new long[PLAYERS];
@@ -81,6 +83,7 @@ public class CombatTickTests
     {
         using var world = new TickWorld(mobs: 1, players: 2);
         var mover = world.Players[0];
+        NextTo(world.AnyMonster, mover);
         var watcher = world.Connections[1];
         watcher.Log = [];
         var move = new CharacterMove
@@ -103,6 +106,14 @@ public class CombatTickTests
         // then the monster, hit, comes at the attacker: its own move follows
         watcher.Log.Where(t => t == typeof(CharacterMoveOut) || t == typeof(AttackBroadcast)).Should()
             .StartWith([typeof(CharacterMoveOut), typeof(AttackBroadcast)]);
+    }
+
+    /// <summary>The monsters spawn up to 500 units from the players: put one where a player stands</summary>
+    internal static void NextTo(IEntity mob, IEntity player)
+    {
+        var monster = (Entity)mob;
+        monster.PositionX = player.PositionX;
+        monster.PositionY = player.PositionY;
     }
 
     [Fact]

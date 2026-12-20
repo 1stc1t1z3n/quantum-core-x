@@ -30,6 +30,9 @@ public class PlayerAttackBenchmark : IDisposable
         _world = new TickWorld(mobs: 1, players: _playerAmount);
         var mob = _world.AnyMonster;
         mob.Health = long.MaxValue / 2; // never dies
+        // within the reach of a hit (S2-04): the monsters spawn up to 500 units from the players
+        ((Entity)mob).PositionX = _world.Players[0].PositionX;
+        ((Entity)mob).PositionY = _world.Players[0].PositionY;
         foreach (var p in _world.Players) p.Health = int.MaxValue; // nor do the players it hits back
         _handler = new AttackHandler(NullLogger<AttackHandler>.Instance, null!); // a monster: no PvP check
         _attacker = _world.Connections[0];
