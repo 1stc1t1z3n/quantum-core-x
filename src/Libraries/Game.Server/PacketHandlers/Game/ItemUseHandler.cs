@@ -69,7 +69,7 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             {
                 placed = await player.Inventory.PlaceItemAsync(item);
             }
-            catch (DeadLetterException) when (player is PlayerEntity p)
+            catch (Exception e) when ((e is DeadLetterException or WriteBehindStoppedException) && player is PlayerEntity p)
             {
                 p.UndoMoves((item, equippedAt, equippedAt)); // refused: back on, as the database has it
                 throw;
@@ -137,7 +137,7 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                     {
                         await unit.CommitAsync();
                     }
-                    catch (DeadLetterException) when (entity is not null)
+                    catch (Exception e) when ((e is DeadLetterException or WriteBehindStoppedException) && entity is not null)
                     {
                         entity.UndoMoves((item, from, item.Position), (item2, from2, item2.Position));
                         throw;

@@ -1,9 +1,9 @@
 namespace QuantumCore.Game.Persistence;
 
 /// <summary>
-/// The write-behind queue was already stopped (shutdown) when the change was enqueued: nothing was written. Safe to
-/// undo in memory, like <see cref="DeadLetterException"/>. A queue that stops while the change waits for its commit
-/// throws a plain <see cref="InvalidOperationException"/>: the row may be written.
+/// The write-behind queue stopped (shutdown) before the change was committed: already stopped when it was enqueued,
+/// or killed while it waited for its commit. Nothing of it was written, so it is safe to undo in memory, like
+/// <see cref="DeadLetterException"/> (S1-102).
 /// </summary>
 public sealed class WriteBehindStoppedException : InvalidOperationException
 {
