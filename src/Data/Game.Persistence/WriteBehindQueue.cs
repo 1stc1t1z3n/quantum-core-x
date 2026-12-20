@@ -316,7 +316,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                     count += Count(op);
                     if (IsDead(op))
                     {
-                        Discard(op);
+                        await DiscardAsync(op);
                         continue;
                     }
 
@@ -396,7 +396,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         {
             if (IsDead(unit))
             {
-                Discard(unit); // a unit before it in this batch was dead-lettered
+                await DiscardAsync(unit); // a unit before it in this batch was dead-lettered
                 continue;
             }
 
@@ -456,12 +456,23 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// later changes would apply them on top of a database without it (the item stays and the gold comes too).
     /// The other players of a unit (a trade) are dead-lettered with it.
     /// </summary>
-    private void Discard(in Op op)
+    private async Task DiscardAsync(Op op)
     {
         var items = new Dictionary<Guid, ItemOp>();
         var players = new Dictionary<uint, PlayerData>();
         Coalesce(op, items, players);
         _logger.LogError("Write-behind: discarded {Changes} queued changes of a dead-lettered player", Count(op));
+
+        // Like a written batch: a unit is cached before it is committed (ItemExtensions.SetAsync), so its entries
+        // can be ahead of the database. Gone before the disconnect, the next login reads the database.
+        await using (var scope = _scopeFactory.CreateAsyncScope())
+        {
+            if (scope.ServiceProvider.GetService<ICacheManager>()?.Server is { } cache)
+            {
+                await EvictAsync(cache, items.Keys, players.Values);
+            }
+        }
+
         Report(items, players);
         op.Done?.TrySetException(new DeadLetterException(
             "Discarded: a change of this player was refused before (write-behind dead letter)"));
@@ -545,16 +556,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         // the database), never a cached value older or newer than the database
         if (cache is not null)
         {
-            foreach (var id in items.Keys)
-            {
-                await BestEffortAsync(cache.DelAsync("item:" + id));
-            }
-
-            foreach (var player in players.Values)
-            {
-                await BestEffortAsync(cache.DelAsync(PlayerKey(player)));
-                await BestEffortAsync(cache.DelAsync(AccountSlotKey(player)));
-            }
+            await EvictAsync(cache, items.Keys, players.Values);
         }
 
         await using (var tx = await db.Database.BeginTransactionAsync(token))
@@ -648,6 +650,20 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 await BestEffortAsync(cache.SetAsync(PlayerKey(player), player));
                 await BestEffortAsync(cache.SetAsync(AccountSlotKey(player), player));
             }
+        }
+    }
+
+    private async Task EvictAsync(IRedisStore cache, IEnumerable<Guid> items, IEnumerable<PlayerData> players)
+    {
+        foreach (var id in items)
+        {
+            await BestEffortAsync(cache.DelAsync("item:" + id));
+        }
+
+        foreach (var player in players)
+        {
+            await BestEffortAsync(cache.DelAsync(PlayerKey(player)));
+            await BestEffortAsync(cache.DelAsync(AccountSlotKey(player)));
         }
     }
 
