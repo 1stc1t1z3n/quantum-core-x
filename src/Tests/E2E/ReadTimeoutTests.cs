@@ -58,8 +58,9 @@ public sealed class ReadTimeoutTests
         {
             Hosting = (mode, opts) =>
             {
-                // not 1 s: the login of the bot below hashes the password within it
-                if (mode == HostingOptions.MODE_AUTH) opts.LoginTimeout = TimeSpan.FromSeconds(3);
+                // the bot below logs in within it, hashing the password: 3 s were too few with the whole E2E suite
+                // running in parallel (its connection was closed halfway)
+                if (mode == HostingOptions.MODE_AUTH) opts.LoginTimeout = TimeSpan.FromSeconds(10);
             }
         };
         await server.InitializeAsync();
@@ -67,7 +68,7 @@ public sealed class ReadTimeoutTests
         using var client = new TcpClient();
         await client.ConnectAsync(server.Auth, ct);
 
-        await DrainUntilClosedAsync(client.GetStream(), ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await DrainUntilClosedAsync(client.GetStream(), ct).WaitAsync(TimeSpan.FromSeconds(30), ct);
         server.Logs.Should().Contain(m => m.Contains("not logged in after"));
 
         await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "ecralogin",

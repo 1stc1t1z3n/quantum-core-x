@@ -33,13 +33,7 @@ public sealed class AlignmentTests(TestServer server) : IClassFixture<TestServer
         // a level 1 dog: +7 for a negative alignment, −10005 + 7 = −9998, shown −999
         var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
         await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
-        // hits until the damage adds up to its HP (a hit on the corpse gets no DamageInfo)
-        for (int damage = 0, hits = 0; damage < dog.Proto.Hp; hits++)
-        {
-            hits.Should().BeLessThan(300);
-            damage += (await bot.AttackAsync(dog.Vid, ct)).Damage;
-        }
-        await bot.WaitForAsync<CharacterDead>(d => d.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+        await TestServer.KillAsync(bot, player, dog, ct);
         await bot.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.RankPoints == -999,
             HeadlessClient.DefaultTimeout, ct);
         player.Alignment.Should().Be(-9998);

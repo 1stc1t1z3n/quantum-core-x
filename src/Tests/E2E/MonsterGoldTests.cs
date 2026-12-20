@@ -18,7 +18,6 @@ namespace E2E;
 public sealed class MonsterGoldTests(TestServer server) : IClassFixture<TestServer>
 {
     private const uint Gold = 1;
-    private const int MaxHits = 300;
 
     [Fact]
     public async Task KillGoldMonster_DropsGoldPiles_PickupAddsThemAsync()
@@ -33,13 +32,7 @@ public sealed class MonsterGoldTests(TestServer server) : IClassFixture<TestServ
         var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
         await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
 
-        for (var (hits, damage) = (0, 0); damage < dog.Proto.Hp; hits++)
-        {
-            hits.Should().BeLessThan(MaxHits);
-            damage += (await bot.AttackAsync(dog.Vid, ct)).Damage;
-        }
-
-        await bot.WaitForAsync<CharacterDead>(d => d.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+        await TestServer.KillAsync(bot, player, dog, ct);
         var pile = await bot.WaitForAsync<GroundItemAdd>(g => g.ItemId == Gold, HeadlessClient.DefaultTimeout, ct);
         // The piles are announced by the tick of the kill. A chat line is no barrier for that (chat is handled off
         // the tick, S1-60: its answer could come back halfway through the piles); the answer to a TargetChange comes

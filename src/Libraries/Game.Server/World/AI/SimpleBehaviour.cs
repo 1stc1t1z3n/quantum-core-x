@@ -272,7 +272,9 @@ public class SimpleBehaviour : IBehaviour
             }
         }
 
-        if (_entity.State == EEntityState.IDLE)
+        // the random step only with no target, as the original's StateIdle: in a fight it walked off from the one
+        // hitting it every 10-20 s, out of the reach of the hits
+        if (Target is null && _entity.State == EEntityState.IDLE)
         {
             _nextMovementIn -= ctx.Delta;
 

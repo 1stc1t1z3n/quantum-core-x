@@ -447,6 +447,37 @@ public sealed class TestServer : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// The kill of the E2E: hits <paramref name="monster"/> (at the bot's <see cref="HeadlessClient.AttackInterval"/>,
+    /// timed from the server's reply) until the damage adds up to its HP, then waits for its death. A hit the server
+    /// refuses gets no DamageInfo: the timeout then says where both were, to tell a hit out of reach (300) from the
+    /// rest.
+    /// </summary>
+    public static async Task KillAsync(HeadlessClient bot, IPlayerEntity player, MonsterEntity monster,
+        CancellationToken ct, int damageSoFar = 0)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        ArgumentNullException.ThrowIfNull(player);
+        ArgumentNullException.ThrowIfNull(monster);
+        for (var hits = 0; damageSoFar < monster.Proto.Hp; hits++)
+        {
+            if (hits >= 300) throw new InvalidOperationException($"{hits} hits did not kill {monster.Vid}");
+            try
+            {
+                damageSoFar += (await bot.AttackAsync(monster.Vid, ct)).Damage;
+            }
+            catch (TimeoutException e)
+            {
+                throw new TimeoutException(
+                    $"Hit {hits} on {monster.Vid} got no DamageInfo: the monster (dead {monster.Dead}, HP " +
+                    $"{monster.Health}) at {monster.PositionX},{monster.PositionY}, the player (dead {player.Dead}) " +
+                    $"at {player.PositionX},{player.PositionY}", e);
+            }
+        }
+
+        await bot.WaitForAsync<CharacterDead>(d => d.Vid == monster.Vid, HeadlessClient.DefaultTimeout, ct);
+    }
+
     /// <summary>The online player called <paramref name="name"/></summary>
     public IPlayerEntity Player(string name) =>
         World.GetPlayer(name) ?? throw new InvalidOperationException($"{name} is not online");
