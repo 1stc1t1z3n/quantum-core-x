@@ -839,6 +839,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         await _player.DropGoldAsync(40);
         _player.Teleport(500, 500);
+        await WarpedAsync();
 
         (await DbGoldNowAsync()).Should().Be(60);
     }
@@ -853,9 +854,20 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         await shop.BuyAsync(_player, 0, 1);
         _player.Teleport(500, 500);
+        await WarpedAsync();
 
         (await DbGoldNowAsync()).Should().Be(990);
         (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync(TestContext.Current.CancellationToken)).Should().ContainSingle();
+    }
+
+    /// <summary>The warp goes on off the caller's thread (S1-02): waits for its last step, the despawn</summary>
+    private async Task WarpedAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!_world.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IWorld.DespawnPlayerAsync)))
+        {
+            await Task.Delay(10, timeout.Token);
+        }
     }
 
     // S1-36: ground items, like the original (item.cpp StartDestroyEvent/SetOwnership, char_item.cpp)
