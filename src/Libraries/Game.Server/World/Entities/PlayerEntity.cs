@@ -148,7 +148,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const ushort CLIENT_INVENTORY_PAGE_SIZE = InventoryConstants.DEFAULT_INVENTORY_WIDTH * InventoryConstants.DEFAULT_INVENTORY_HEIGHT;
     private const ushort CLIENT_EQUIPMENT_START = CLIENT_INVENTORY_PAGE_COUNT * CLIENT_INVENTORY_PAGE_SIZE;
 
+    // Held by PersistAsync while it uses _scope. Never disposed: SemaphoreSlim only needs it for AvailableWaitHandle,
+    // and a save that starts after Dispose must still be able to take it and see the scope is gone.
+#pragma warning disable CA2213 // see above: never disposed on purpose
     private readonly SemaphoreSlim _dbLock = new(1, 1);
+#pragma warning restore CA2213
+    private volatile bool _disposeRequested;
+    private int _scopeDisposed;
     private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
     private const int MANA_REGEN_INTERVAL = 3 * 1000;
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
@@ -1173,6 +1179,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         await _dbLock.WaitAsync();
         try
         {
+            // despawned and disposed by the tick: the save that ran with the despawn already has everything
+            if (Volatile.Read(ref _scopeDisposed) == 1) return;
+
             await QuickSlotBar.PersistAsync();
 
             Player.PositionX = PositionX;
@@ -1182,6 +1191,27 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
             await playerManager.SetPlayerAsync(Player);
+        }
+        finally
+        {
+            _dbLock.Release();
+            // Dispose ran while this save held the lock: it left the scope to us
+            if (_disposeRequested) TryDisposeScope();
+        }
+    }
+
+    /// <summary>
+    /// Disposes _scope (its DbContext) unless a save holds it; then the save does it when it ends. Never waits:
+    /// Dispose runs in the tick (Map.Update), and a second OnCloseAsync can still be saving this player on its
+    /// connection thread. Disposing under it closed the SQLite connection with an active statement ("Tick failed",
+    /// SQLite Error 5) or failed the save with ObjectDisposedException.
+    /// </summary>
+    private void TryDisposeScope()
+    {
+        if (!_dbLock.Wait(0)) return; // try-acquire, never blocks: the holder sees _disposeRequested on release
+        try
+        {
+            if (Interlocked.Exchange(ref _scopeDisposed, 1) == 0) _scope.Dispose();
         }
         finally
         {
@@ -1925,8 +1955,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 _writeBehind.PlayerDeadLettered -= OnDeadLettered;
             }
 
-            _dbLock.Dispose();
-            _scope.Dispose();
+            _disposeRequested = true; // before the try, so a save releasing the lock now sees it
+            TryDisposeScope();
         }
 
         _isDisposed = true;
