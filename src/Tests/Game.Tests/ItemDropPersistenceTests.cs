@@ -146,6 +146,34 @@ public class ItemDropPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Dispose_WhileTheLogoutSaveRuns_LeavesTheScopeToTheSaveAsync()
+    {
+        // CI "Tick failed" (SQLite Error 5 in PlayerEntity.Dispose ← Map.Update): Connection.Close runs
+        // OnCloseAsync twice, so a second save of the despawned player was still using its DbContext on the
+        // connection thread when the tick disposed the player's scope
+        var ct = TestContext.Current.CancellationToken;
+        var saving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _serverCache.HoldSet = key =>
+        {
+            if (!key.StartsWith("player:quickbar:", StringComparison.Ordinal)) return Task.CompletedTask;
+            saving.TrySetResult();
+#pragma warning disable VSTHRD003 // the test completes it below
+            return release.Task;
+#pragma warning restore VSTHRD003
+        };
+
+        var save = _player.OnDespawnAsync(); // QuickSlotBar.PersistAsync waits in the cache, before the database
+        await saving.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        _player.Dispose(); // what Map.Update does with a despawned player
+        release.SetResult();
+
+        await save; // before: ObjectDisposedException, the DbContext of the disposed scope
+        _serverCache.HoldSet = null;
+        await _player.OnDespawnAsync(); // after the dispose there is nothing left to save: returns, no exception
+    }
+
+    [Fact]
     public async Task DropWholeStack_KeepsOtherStacksOfSameItem()
     {
         var dropped = await GiveStackAsync(5);
@@ -909,14 +937,28 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         _player.CurrentQuest.Should().BeNull();
     }
 
-    /// <summary>The in-memory store, but <see cref="SetAsync"/> throws for the keys <see cref="FailSet"/> picks.</summary>
+    /// <summary>
+    /// The in-memory store, but <see cref="SetAsync"/> throws for the keys <see cref="FailSet"/> picks and waits for
+    /// the task <see cref="HoldSet"/> returns.
+    /// </summary>
     private sealed class FlakyRedisStore(IRedisStore inner) : IRedisStore
     {
         public Func<string, bool>? FailSet { get; set; }
+        public Func<string, Task>? HoldSet { get; set; }
 
         public ValueTask<string> SetAsync(string key, object item) => FailSet?.Invoke(key) == true
             ? throw new InvalidOperationException("simulated cache failure")
-            : inner.SetAsync(key, item);
+            : HoldSet is { } hold
+                ? HeldSetAsync(hold(key), key, item)
+                : inner.SetAsync(key, item);
+
+        private async ValueTask<string> HeldSetAsync(Task hold, string key, object item)
+        {
+#pragma warning disable VSTHRD003 // a task of the test that holds this set
+            await hold;
+#pragma warning restore VSTHRD003
+            return await inner.SetAsync(key, item);
+        }
 
         public IRedisListWrapper<T> CreateList<T>(string name) => inner.CreateList<T>(name);
         public ValueTask<long> DelAsync(string key) => inner.DelAsync(key);

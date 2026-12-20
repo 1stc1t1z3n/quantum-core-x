@@ -30,6 +30,7 @@ public class MapTests
     private readonly IWorld _world;
     private readonly GameServer _gameServer;
     private readonly EventSystem _events;
+    private readonly ILogger _logger = Substitute.For<ILogger>();
 
     public MapTests()
     {
@@ -130,9 +131,8 @@ public class MapTests
         var dropProvider = provider.GetRequiredService<IDropProvider>();
         var server = provider.GetRequiredService<IServerBase>();
         server.Clock.Returns(_clock);
-        var logger = provider.GetRequiredService<ILogger<MapTests>>();
         _world = provider.GetRequiredService<IWorld>();
-        _map = new Map(monsterManager, animationManager, cacheManager, _world, logger, spawnPointProvider,
+        _map = new Map(monsterManager, animationManager, cacheManager, _world, _logger, spawnPointProvider,
             attributeProvider, dropProvider, server,
             "Test", new Coordinates(), 4096, 4096, null, provider);
     }
@@ -211,6 +211,68 @@ public class MapTests
         _map.Entities.Should().HaveCount(3);
         var mobs = _map.Entities.Should().AllBeOfType<MonsterEntity>().Subject;
         mobs.Should().AllSatisfy(x => x.Proto.Id.Should().Be(101));
+    }
+
+    [Fact]
+    public void Update_EntityThatThrowsEveryTick_DoesNotStopTheOthers()
+    {
+        // "Tick failed": an exception in one entity aborted the rest of the map, and the maps after it, every tick
+        var broken = Entity(1);
+        broken.When(x => x.Update(Arg.Any<TickContext>())).Do(_ => throw new InvalidOperationException("broken"));
+        var healthy = Entity(2);
+        _map.SpawnEntity(broken); // first, so it runs before the healthy one
+        _map.SpawnEntity(healthy);
+
+        for (var i = 0; i < 3; i++) _map.Update(Tick(10));
+
+        healthy.Received(3).Update(Arg.Any<TickContext>());
+        // logged, but at most once a second (the three ticks take far less)
+        _logger.ReceivedCalls().Count(x => x.GetMethodInfo().Name == nameof(ILogger.Log) &&
+                                          x.GetArguments()[0] is LogLevel.Error).Should().Be(1);
+    }
+
+    [Fact]
+    public void Update_OnDespawnThatThrows_StillDisposesTheEntity()
+    {
+        var leaving = Substitute.For<IEntity, IDisposable>();
+        leaving.Vid.Returns(1u);
+        leaving.When(x => x.OnDespawn()).Do(_ => throw new InvalidOperationException("despawn"));
+        _map.SpawnEntity(leaving);
+        _map.Update(Tick(10));
+
+        _map.DespawnEntity(leaving);
+        _map.Update(Tick(10));
+
+        ((IDisposable)leaving).Received(1).Dispose();
+        _map.Entities.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Update_DespawnThatThrows_StillTakesTheEntityOffTheMap()
+    {
+        // CI: PlayerEntity.Dispose threw in the tick and left the player in the quad tree and nearby lists
+        var neighbour = Entity(1);
+        var leaving = Substitute.For<IEntity, IDisposable>();
+        leaving.Vid.Returns(2u);
+        ((IDisposable)leaving).When(x => x.Dispose()).Do(_ => throw new InvalidOperationException("dispose"));
+        leaving.NearbyEntities.Returns([neighbour]);
+        _map.SpawnEntity(neighbour);
+        _map.SpawnEntity(leaving);
+        _map.Update(Tick(10));
+
+        _map.DespawnEntity(leaving);
+        _map.Update(Tick(10));
+
+        _map.Entities.Should().ContainSingle().Which.Should().BeSameAs(neighbour);
+        neighbour.Received().RemoveNearbyEntity(leaving);
+        leaving.Map.Should().BeNull();
+    }
+
+    private static IEntity Entity(uint vid)
+    {
+        var entity = Substitute.For<IEntity>();
+        entity.Vid.Returns(vid);
+        return entity;
     }
 
     private TickContext Tick(double elapsedMilliseconds = 0)

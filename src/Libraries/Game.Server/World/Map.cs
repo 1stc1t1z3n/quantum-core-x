@@ -58,6 +58,10 @@ public class Map : IMap, IMovementTerrain
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
+
+    // tick thread only: at most one "entity failed" log a second, with the count of the ones it left out
+    private long _lastEntityErrorLog; // 0, not long.MinValue: now - MinValue overflows and nothing would be logged
+    private int _suppressedEntityErrors;
     private readonly IServerBase _server;
     private readonly IServiceProvider _serviceProvider;
     private IMapAttributeSet? _attributes;
@@ -164,10 +168,27 @@ public class Map : IMap, IMovementTerrain
                 _events.CancelEvent(groundItem.OwnershipEventId);
             }
 
-            entity.OnDespawn();
-            if (entity is IDisposable dis)
+            // each step on its own: a failed OnDespawn must not skip the Dispose (the player's scope), and the
+            // cleanup below still has to run, or the entity stays in the quad tree and nearby lists
+            try
             {
-                dis.Dispose();
+                entity.OnDespawn();
+            }
+            catch (Exception e)
+            {
+                LogEntityError(e, entity, "despawn");
+            }
+
+            try
+            {
+                if (entity is IDisposable dis)
+                {
+                    dis.Dispose();
+                }
+            }
+            catch (Exception e)
+            {
+                LogEntityError(e, entity, "dispose");
             }
 
             // Remove this entity from all nearby entities
@@ -185,7 +206,16 @@ public class Map : IMap, IMovementTerrain
 
         foreach (var entity in _entities)
         {
-            entity.Update(ctx);
+            try
+            {
+                entity.Update(ctx);
+            }
+            catch (Exception e)
+            {
+                // one broken entity must not stop the rest of the map (and the maps after it) every tick
+                LogEntityError(e, entity, "update");
+                continue;
+            }
 
             if (entity.PositionChanged)
             {
@@ -244,6 +274,21 @@ public class Map : IMap, IMovementTerrain
                 }
             }
         }
+    }
+
+    private void LogEntityError(Exception e, IEntity entity, string what)
+    {
+        var now = Environment.TickCount64;
+        if (now - _lastEntityErrorLog < 1000)
+        {
+            _suppressedEntityErrors++;
+            return;
+        }
+
+        _logger.LogError(e, "Entity {Entity} failed in {What} on map {Map} ({Suppressed} more since the last log)",
+            entity, what, Name, _suppressedEntityErrors);
+        _lastEntityErrorLog = now;
+        _suppressedEntityErrors = 0;
     }
 
     private void SpawnGroup(MonsterGroup groupInstance)
