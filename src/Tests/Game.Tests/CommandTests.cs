@@ -1730,7 +1730,7 @@ public class CommandTests : IAsyncLifetime
         player.AddAffect(1, EApplyType.STR, 5, berserk, -1, 0, isPassive: true);
         player.AddAffect(200, EApplyType.MOV_SPEED, 20, potion, -1, 0);
         player.AddAffect(200, EApplyType.MOV_SPEED, 30, potion, -1, 0); // the same flag, a new speed
-        player.AddAffect(94, EApplyType.ATTACK_SPEED, 10, berserk, -1, 0);
+        player.AddAffect(94, EApplyType.STR, 10, berserk, -1, 0); // no speed: only the flag sends it
         player.AffectFlags.Should().Be(potion | berserk);
 
         player.RemoveAffect(200, EApplyType.MOV_SPEED);
