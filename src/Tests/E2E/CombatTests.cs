@@ -1,8 +1,10 @@
 using AwesomeAssertions;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
+using QuantumCore.Game;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using Xunit;
@@ -35,6 +37,31 @@ public sealed class CombatTests(TestServer server) : IClassFixture<TestServer>
         var experience = points.Points[(int)EPoint.EXPERIENCE];
         experience.Should().Be(dog.Proto.Experience);
         player.GetPoint(EPoint.EXPERIENCE).Should().Be(experience);
+    }
+
+    /// <summary>
+    /// S1-39: the client sees each job's attack grade as the original: 2 × level + (4 × ST + 2 × the job's stat) / 3,
+    /// with ST for the warrior and the sura (2 × ST), DX for the ninja, IQ for the shaman
+    /// </summary>
+    [Theory]
+    [InlineData(EPlayerClassGendered.WARRIOR_MALE, "atkguerreiro")]
+    [InlineData(EPlayerClassGendered.NINJA_FEMALE, "atkninja")]
+    [InlineData(EPlayerClassGendered.SURA_MALE, "atksura")]
+    [InlineData(EPlayerClassGendered.SHAMAN_FEMALE, "atkxama")]
+    public async Task AttackGrade_ByTheJob_InCharacterPointsAsync(EPlayerClassGendered job, string name)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync(name, name, ct, job);
+        await using var _ = bot;
+        var data = server.Player(name).Player;
+        var stat = job.GetClass() switch
+        {
+            EPlayerClass.NINJA => data.Dx, EPlayerClass.SHAMAN => data.Iq, _ => data.St,
+        };
+        var expected = 2u * data.Level + (4u * data.St + 2u * stat) / 3;
+
+        await bot.WaitForAsync<CharacterPoints>(p => p.Points[(int)EPoint.ATTACK_GRADE] == expected,
+            HeadlessClient.DefaultTimeout, ct);
     }
 
     /// <summary>

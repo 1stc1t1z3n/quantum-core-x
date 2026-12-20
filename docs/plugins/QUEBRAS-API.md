@@ -28,6 +28,16 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## #115 (S1-39): `CalculateAttackDamage` e `GetHitRate` removidos
+
+- O `IPlayerEntity` perdeu o `CalculateAttackDamage(uint)` e o `GetHitRate()`. Nenhum código os chamava, e as
+  fórmulas não eram as do original. O grau de ataque está no `GetPoint(EPoint.ATTACK_GRADE)`, calculado por job
+  como no original.
+- O `Job.AttackStatus` passa a vir configurado nos defaults: ST, DX, ST e IQ para guerreiro, ninja, sura e
+  xamã.
+- **Plugins:** quem chamava um destes métodos passa a usar o `GetPoint(EPoint.ATTACK_GRADE)`. Os mocks do
+  `IPlayerEntity` deixam de os configurar.
+
 ## #105 (`9a8b4234`): sessões por core
 
 - O `IRedisStore` (e com ele o `ICacheManager`) ganhou duas sobrecargas:

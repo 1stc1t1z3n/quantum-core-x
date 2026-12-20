@@ -30,8 +30,6 @@ public interface IPlayerEntity : IEntity
     T? GetQuestInstance<T>() where T : class, IQuest;
     void Respawn(bool town);
     void Teleport(int x, int y);
-    uint CalculateAttackDamage(uint baseDamage);
-    uint GetHitRate();
     void AddPoint(EPoint point, int value);
     void SetPoint(EPoint point, uint value);
     Task DropItemAsync(ItemInstance item, byte count);

@@ -125,10 +125,31 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
     private uint this[EPoint point] => _player.GetPoint(point);
 
     /// <summary>
+    /// S1-39: the attack grade of each job, from the job's attack stat in the defaults (level 10, ST 20, DX 15, IQ 5):
+    /// warrior and sura 20 + 40; ninja 20 + (80 + 30) / 3 = 56; shaman 20 + (80 + 10) / 3 = 50
+    /// </summary>
+    [Theory]
+    [InlineData(EPlayerClassGendered.WARRIOR_FEMALE, 60u)]
+    [InlineData(EPlayerClassGendered.NINJA_MALE, 56u)]
+    [InlineData(EPlayerClassGendered.SURA_MALE, 60u)]
+    [InlineData(EPlayerClassGendered.SHAMAN_FEMALE, 50u)]
+    public void AttackGrade_ByTheJob(EPlayerClassGendered job, uint expected)
+    {
+        using var player = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+            new PlayerData
+            {
+                Id = 2, Name = "Job", Level = 10, St = 20, Ht = 10, Dx = 15, Iq = 5, PlayerClass = job,
+                Empire = EEmpire.CHUNJO,
+            }, Substitute.For<IGameConnection>());
+
+        player.GetPoint(EPoint.ATTACK_GRADE).Should().Be(expected);
+    }
+
+    /// <summary>
     /// A sword with +30 attack, +500 HP and 10 % critical among its bonuses, and a body armour with 10 % HP, +20
     /// defence and 15 % sword resistance. Worked out by hand from the original:
     /// <list type="bullet">
-    /// <item>ATT_GRADE = level + 2 × ST + ATT_GRADE_BONUS = 10 + 40 + 30 = 80 (50 without the sword)</item>
+    /// <item>ATT_GRADE (a warrior) = 2 × level + 2 × ST + ATT_GRADE_BONUS = 20 + 40 + 30 = 90 (60 without the sword)</item>
     /// <item>MAX_HP = real + min(3500, real × 10 / 100) + 500 = 1000 + 100 + 500 = 1600</item>
     /// <item>DEF_GRADE = level + ⌊0.8 × HT⌋ + armour value1 + 2 × value5 + DEF_GRADE_BONUS = 10 + 8 + 40 + 4 + 20
     /// = 82 (18 without the armour)</item>
@@ -138,13 +159,13 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
     [Fact]
     public void SwordAndArmourWithBonuses_PointsAsTheOriginal()
     {
-        (this[EPoint.ATTACK_GRADE], this[EPoint.MAX_HP], this[EPoint.DEFENCE_GRADE]).Should().Be((50u, 1000u, 18u));
+        (this[EPoint.ATTACK_GRADE], this[EPoint.MAX_HP], this[EPoint.DEFENCE_GRADE]).Should().Be((60u, 1000u, 18u));
 
         Wear(Piece(WEAPON, (EApplyType.ATT_GRADE_BONUS, 30), (EApplyType.MAX_HP, 500), (EApplyType.CRITICAL_PCT, 10)));
         Wear(Piece(ARMOR, (EApplyType.MAX_HP_PCT, 10), (EApplyType.DEF_GRADE_BONUS, 20),
             (EApplyType.RESIST_SWORD, 15)));
 
-        this[EPoint.ATTACK_GRADE].Should().Be(80);
+        this[EPoint.ATTACK_GRADE].Should().Be(90);
         this[EPoint.MAX_HP].Should().Be(1600);
         this[EPoint.DEFENCE_GRADE].Should().Be(82);
         this[EPoint.CRITICAL_PERCENTAGE].Should().Be(10);

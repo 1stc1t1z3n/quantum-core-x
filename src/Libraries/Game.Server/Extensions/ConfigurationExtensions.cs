@@ -36,6 +36,7 @@ public static class ConfigurationExtensions
             {"job:0:HpPerLevelMax", "44"},
             {"job:0:SpPerLevelMin", "18"},
             {"job:0:SpPerLevelMax", "22"},
+            {"job:0:AttackStatus", "ST"}, // the stat of the attack grade with ST (CHARACTER::ComputePoints)
             {"job:1:Id", "1"},
             {"job:1:Name", "assassin"},
             {"job:1:St", "4"},
@@ -50,6 +51,7 @@ public static class ConfigurationExtensions
             {"job:1:HpPerLevelMax", "44"},
             {"job:1:SpPerLevelMin", "18"},
             {"job:1:SpPerLevelMax", "22"},
+            {"job:1:AttackStatus", "DX"}, // the stat of the attack grade with ST (CHARACTER::ComputePoints)
             {"job:2:Id", "2"},
             {"job:2:Name", "sura"},
             {"job:2:St", "5"},
@@ -64,6 +66,7 @@ public static class ConfigurationExtensions
             {"job:2:HpPerLevelMax", "44"},
             {"job:2:SpPerLevelMin", "18"},
             {"job:2:SpPerLevelMax", "22"},
+            {"job:2:AttackStatus", "ST"}, // the stat of the attack grade with ST (CHARACTER::ComputePoints)
             {"job:3:Id", "3"},
             {"job:3:Name", "shamana"},
             {"job:3:St", "3"},
@@ -78,6 +81,7 @@ public static class ConfigurationExtensions
             {"job:3:HpPerLevelMax", "44"},
             {"job:3:SpPerLevelMin", "18"},
             {"job:3:SpPerLevelMax", "22"},
+            {"job:3:AttackStatus", "IQ"}, // the stat of the attack grade with ST (CHARACTER::ComputePoints)
         });
 
         // Item drop deltas: the original tables are the defaults of DeltaChances (GameOptions)

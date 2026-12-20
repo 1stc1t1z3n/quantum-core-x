@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.PlayerUtils;
@@ -25,6 +26,15 @@ public class JobManagerTests
         jobs.Get(first).Should().BeSameAs(jobs.Get(second));
         jobs.Get(second).StartHp.Should().Be(startHp);
     }
+
+    // S1-39: the stat of the attack grade with ST, as CHARACTER::ComputePoints
+    [Theory]
+    [InlineData(EPlayerClassGendered.WARRIOR_MALE, EPoint.ST)]
+    [InlineData(EPlayerClassGendered.NINJA_MALE, EPoint.DX)]
+    [InlineData(EPlayerClassGendered.SURA_FEMALE, EPoint.ST)]
+    [InlineData(EPlayerClassGendered.SHAMAN_FEMALE, EPoint.IQ)]
+    public void AttackStatusInTheDefaults(EPlayerClassGendered job, EPoint stat) =>
+        FromDefaults().Get(job).AttackStatus.Should().Be(stat);
 
     [Theory]
     [InlineData(3)]

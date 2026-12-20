@@ -872,26 +872,28 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         this.SendPoints();
     }
 
-    public uint CalculateAttackDamage(uint baseDamage)
+    /// <summary>
+    /// The attack grade as the original (CHARACTER::ComputePoints): twice the level plus the job's stat attack,
+    /// <c>(4·ST + 2·stat) / 3</c> with the job's <see cref="Job.AttackStatus"/> (ST for warrior and sura, which gives
+    /// 2·ST; DX for the ninja; IQ for the shaman). Mounted, the stat attack is at least 2·ST and the horse level adds
+    /// a thirtieth of the attack per level (a sixtieth for a sura of skill group 1). Then the attack grade bonus.
+    /// </summary>
+    internal static uint AttackGrade(uint level, uint st, uint jobStat, int bonus, bool mounted = false,
+        uint horseLevel = 0, bool suraGroup1 = false)
     {
-        var attackStatus = _jobManager.Get(Player.PlayerClass)?.AttackStatus;
+        var stat = (4L * st + 2L * jobStat) / 3;
+        if (mounted && stat < 2L * st)
+        {
+            stat = 2L * st; // a job stat set low does not weaken a rider
+        }
 
-        if (attackStatus is null) return 0;
+        var attack = 2L * level + stat;
+        if (mounted)
+        {
+            attack += attack * horseLevel / (suraGroup1 ? 60 : 30);
+        }
 
-        var levelBonus = GetPoint(EPoint.LEVEL) * 2;
-        var statusBonus = (
-            4 * GetPoint(EPoint.ST) +
-            2 * GetPoint(attackStatus.Value)
-        ) / 3;
-        var weaponDamage = baseDamage * 2;
-
-        return levelBonus + (statusBonus + weaponDamage) * GetHitRate() / 100;
-    }
-
-    public uint GetHitRate()
-    {
-        var b = (GetPoint(EPoint.DX) * 4 + GetPoint(EPoint.LEVEL) * 2) / 6;
-        return 100 * ((b > 90 ? 90 : b) + 210) / 300;
+        return (uint)Math.Clamp(attack + bonus, 0, uint.MaxValue);
     }
 
     public override void Update(TickContext ctx)
@@ -1261,8 +1263,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             case EPoint.MAX_ATTACK_DAMAGE:
                 return Player.MaxAttackDamage;
             case EPoint.ATTACK_GRADE:
-                return (uint)(GetPoint(EPoint.LEVEL) + GetPoint(EPoint.ST) * 2
-                    + Math.Max(0, GetBonus(EApplyType.ATT_GRADE_BONUS)));
+                // ponytail: never mounted until the mounts (F2-06) exist
+                return AttackGrade(GetPoint(EPoint.LEVEL), GetPoint(EPoint.ST),
+                    _jobManager.Get(Player.PlayerClass)?.AttackStatus is EPoint stat and (EPoint.ST or EPoint.DX or
+                        EPoint.IQ or EPoint.HT)
+                        ? GetPoint(stat)
+                        : GetPoint(EPoint.ST), GetBonus(EApplyType.ATT_GRADE_BONUS));
             case EPoint.DEFENCE:
             case EPoint.DEFENCE_GRADE:
                 return _defence + (uint)Math.Max(0,

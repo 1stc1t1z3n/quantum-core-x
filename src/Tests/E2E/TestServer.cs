@@ -265,7 +265,8 @@ public sealed class TestServer : IAsyncLifetime
     /// <c>IWorld.SpawnEntity</c> (<c>EnterGameHandler</c>), whereas <c>GcPhase(GAME)</c> comes before it.
     /// </summary>
     public async Task<(HeadlessClient Bot, Character Character)> EnterGameAsync(string username,
-        string characterName, CancellationToken cancellationToken)
+        string characterName, CancellationToken cancellationToken,
+        EPlayerClassGendered job = EPlayerClassGendered.SURA_MALE)
     {
         using (var scope = Services.CreateScope())
         {
@@ -279,7 +280,7 @@ public sealed class TestServer : IAsyncLifetime
             cancellationToken: cancellationToken);
         try
         {
-            var character = await bot.CreateOrSelectCharacterAsync(characterName, EPlayerClassGendered.SURA_MALE,
+            var character = await bot.CreateOrSelectCharacterAsync(characterName, job,
                 cancellationToken);
             await bot.EnterGameAsync(cancellationToken);
             await bot.WaitForAsync<SkillLevels>(null, HeadlessClient.DefaultTimeout, cancellationToken);
