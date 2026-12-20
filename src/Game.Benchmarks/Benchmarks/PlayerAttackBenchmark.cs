@@ -27,7 +27,7 @@ public class PlayerAttackBenchmark : IDisposable
     [GlobalSetup]
     public void GlobalSetup()
     {
-        _world = new TickWorld(mobs: 1, players: _playerAmount);
+        _world = new TickWorld(mobs: 1, players: _playerAmount, unpacedAttacks: true); // hits in a loop: none refused
         var mob = _world.AnyMonster;
         mob.Health = long.MaxValue / 2; // never dies
         // within the reach of a hit (S2-04): the monsters spawn up to 500 units from the players

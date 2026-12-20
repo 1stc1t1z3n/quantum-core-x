@@ -56,4 +56,35 @@ public sealed class AffectTests(TestServer server) : IClassFixture<TestServer>
         relogged.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
         relogged.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(10);
     }
+
+    [Fact]
+    public async Task Death_TakesTheBuffOffAndKeepsTheBookAffectAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const uint buff = 94;
+        var (bot, character) = await server.EnterGameAsync("morte", "Morte", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Morte");
+        player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 536870911, 0,
+            evenIfZero: true);
+        player.AddAffect(buff, EApplyType.ATTACK_SPEED, 10, 0, 600, 0);
+        await bot.WaitForAsync<AffectAdd>(a => a.Type == buff, HeadlessClient.DefaultTimeout, ct);
+
+        player.Die();
+
+        // as the original's ClearAffect at death: the client is told, the book affect (512) stays
+        await bot.WaitForAsync<AffectRemove>(r => r.Type == buff, HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<CharacterDead>(d => d.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
+        player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+        player.GetAffectBonus(EApplyType.ATTACK_SPEED).Should().Be(0);
+
+        // and saved that way: a relog after dying does not bring the buff back
+        await TestServer.WaitUntilAsync(async () =>
+        {
+            using var scope = server.Services.CreateScope();
+            var saved = await scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>()
+                .GetAffectsAsync(character.Id);
+            return saved.Length == 1 && saved[0].Type == PlayerSkills.AFFECT_SKILL_BOOK_BONUS;
+        }, "only the book affect is saved after the death", ct);
+    }
 }
