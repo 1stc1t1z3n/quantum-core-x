@@ -48,4 +48,41 @@ public class ServeTests
             await Serve.StopAsync(server);
         }
     }
+
+    /// <summary>
+    /// A bot kills a dog with no hit left unanswered (S2-29): every hit waits HeadlessClient.AttackInterval (the
+    /// server's IsSpeedHack refuses one under 294 ms, which a hit sent on the DamageInfo is on localhost), the first
+    /// waits until the bot has run to the dog, and the CharacterDead of the last is read before another hit goes out.
+    /// </summary>
+    [Fact]
+    public async Task FightAsync_KillsADogWithNoUnansweredHitAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var o = Options.Parse(["--bots", "1", "--monsters", "1", "--port", "0", "--game-port", "0"]);
+        var server = await Serve.StartAsync(o).WaitAsync(TimeSpan.FromSeconds(50), ct);
+        try
+        {
+            await using var client = await Client.ConnectAsync(new IPEndPoint(IPAddress.Loopback, server.AuthPort),
+                new IPEndPoint(IPAddress.Loopback, server.GamePort), o.Prefix + "0", o.Password,
+                cancellationToken: ct);
+            var character = await client.CreateOrSelectCharacterAsync("Lt0", EPlayerClassGendered.WARRIOR_MALE, ct);
+            await client.EnterGameAsync(ct);
+            var dog = await client.WaitForAsync<SpawnCharacter>(s => s.CharacterType == EEntityType.MONSTER,
+                Client.DefaultTimeout, ct);
+
+            var bot = new LoadRun.Bot(0) { Client = client, Position = (character.PositionX, character.PositionY) };
+            for (var fight = 0; fight < 5 && bot.Kills == 0; fight++)
+            {
+                bot.Monsters[dog.Vid] = (dog.PositionX, dog.PositionY);
+                await LoadRun.FightAsync(bot, new Random(0), ct);
+            }
+
+            bot.Kills.Should().Be(1, $"hits {bot.Hits}, misses {bot.Misses}, fights {bot.Fights}");
+            bot.Misses.Should().Be(0, "every hit at the player's pace gets its DamageInfo");
+        }
+        finally
+        {
+            await Serve.StopAsync(server);
+        }
+    }
 }

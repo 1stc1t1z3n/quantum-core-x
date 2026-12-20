@@ -49,7 +49,10 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private readonly TaskCompletionSource _listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <inheritdoc />
+    // the task is completed by this same instance, when it starts listening
+#pragma warning disable VSTHRD003
     public Task Listening => _listening.Task;
+#pragma warning restore VSTHRD003
 
     protected ServerBase(IPacketManager packetManager, ILogger logger,
         IServiceProvider serviceProvider, ServerClock clock, string mode)

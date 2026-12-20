@@ -169,7 +169,7 @@ namespace QuantumCore.LoadTest
         /// <summary>How far a step walks, and how far from where it entered the game a bot may go</summary>
         private const int StepRange = 700, HomeRange = 1500;
 
-        private sealed class Bot(int index)
+        internal sealed class Bot(int index)
         {
             public int Index { get; } = index;
             public Stopwatch Clock { get; } = Stopwatch.StartNew();
@@ -388,24 +388,31 @@ namespace QuantumCore.LoadTest
             bot.Moves++;
         }
 
+        /// <summary>A little under a player's run (600 units/s, PlayerEntity.FALLBACK_RUN_ANIMATION_SPEED)</summary>
+        private const double RunUnitsPerMs = 0.5;
+
         /// <summary>
         /// Runs next to a monster in view and hits it, at HeadlessClient.AttackInterval (400 ms, the server's limit is
         /// 294 bare-handed), until it dies, a hit misses or <see cref="MaxHitsPerFight"/>
         /// </summary>
-        private static async Task FightAsync(Bot bot, Random rng, CancellationToken ct)
+        internal static async Task FightAsync(Bot bot, Random rng, CancellationToken ct)
         {
             var client = bot.Client!;
             var (vid, (x, y)) = bot.Monsters.ElementAt(rng.Next(bot.Monsters.Count));
             bot.Fights++;
-            await MoveAsync(bot, x + 100, y, ct); // within the melee reach (300)
+            await RunToAsync(bot, x + 100, y, ct); // within the melee reach (300)
             var misses = 0;
             for (var hit = 0; hit < MaxHitsPerFight; hit++)
             {
+                // HeadlessClient.SendAsync waits AttackInterval since the previous hit: the server refuses a faster one
                 await client.SendAsync(new Attack { Vid = vid, Time = (uint)Environment.TickCount }, ct);
                 try
                 {
                     await client.WaitForAsync<DamageInfo>(d => d.Vid == vid, HitTimeout, ct);
                     bot.Hits++;
+                    // the CharacterDead of the last hit comes right after its DamageInfo: wait for it in the pause the
+                    // next hit takes anyway, or that hit goes to a dead monster and the kill is lost
+                    await Task.Delay(client.AttackInterval, ct);
                 }
                 catch (TimeoutException)
                 {
@@ -419,7 +426,7 @@ namespace QuantumCore.LoadTest
                         return;
                     }
 
-                    await MoveAsync(bot, at.X + 100, at.Y, ct);
+                    await RunToAsync(bot, at.X + 100, at.Y, ct);
                     continue;
                 }
 
@@ -430,6 +437,14 @@ namespace QuantumCore.LoadTest
                     return;
                 }
             }
+        }
+
+        /// <summary>Moves and waits until the server has the bot there: a hit before that is out of reach</summary>
+        private static async Task RunToAsync(Bot bot, int x, int y, CancellationToken ct)
+        {
+            var distance = Math.Sqrt(Math.Pow(x - bot.Position.X, 2) + Math.Pow(y - bot.Position.Y, 2));
+            await MoveAsync(bot, x, y, ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(distance / RunUnitsPerMs), ct);
         }
 
         /// <summary>
