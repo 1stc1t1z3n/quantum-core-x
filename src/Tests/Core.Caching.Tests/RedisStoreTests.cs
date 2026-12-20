@@ -1,8 +1,8 @@
 using AwesomeAssertions;
-using DotNet.Testcontainers.Builders;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.API;
 using QuantumCore.Caching;
+using QuantumCore.Tests;
 using StackExchange.Redis;
 using Testcontainers.Redis;
 
@@ -47,7 +47,7 @@ public sealed class RedisStoreTests(ValkeyFixture valkey) : RedisStoreContractTe
     }
 }
 
-/// <summary>One Valkey container, published only on 127.0.0.1 and removed at the end; no Ryuk container</summary>
+/// <summary>One Valkey container (see <see cref="LoopbackContainers"/>)</summary>
 public sealed class ValkeyFixture : IAsyncLifetime
 {
     private RedisContainer _container = null!;
@@ -61,15 +61,7 @@ public sealed class ValkeyFixture : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _container = new RedisBuilder("valkey/valkey:9.1.1-alpine3.24")
-            .WithCleanUp(false) // no Ryuk container (it listens on every interface)
-            .WithAutoRemove(true) // Docker removes it when DisposeAsync stops it
-            .WithCreateParameterModifier(parameters =>
-            {
-                foreach (var binding in parameters.HostConfig!.PortBindings!.Values.SelectMany(x => x))
-                {
-                    binding.HostIP = "127.0.0.1";
-                }
-            })
+            .OnLoopbackOnly()
             .Build();
         await _container.StartAsync();
 
