@@ -48,6 +48,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         _events = events;
         _lastTick = Clock.Now;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
+        Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
     }
 
     private void Update(TickContext ctx)
