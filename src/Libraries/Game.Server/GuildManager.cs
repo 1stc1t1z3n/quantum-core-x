@@ -84,7 +84,17 @@ public class GuildManager : IGuildManager
 #pragma warning disable VSTHRD103 // use async overload - no because efcore
         _db.Guilds.Add(guild);
 #pragma warning restore VSTHRD103
-        await _db.SaveChangesAsync(token);
+        try
+        {
+            await _db.SaveChangesAsync(token);
+        }
+        catch (DbUpdateException e) when (UniqueNames.Violates(e, UniqueNames.GUILD_INDEX))
+        {
+            // another create took the name (in any case) after the name check: the index refused this one
+            _db.ChangeTracker.Clear(); // the guild, its ranks and its leader were not written
+            throw new NameInUseException($"The guild name {name} is in use", e);
+        }
+
         await _db.Players
             .Where(x => x.Id == leaderId)
             .ExecuteUpdateAsync(setter => setter
