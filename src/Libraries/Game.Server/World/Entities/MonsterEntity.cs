@@ -21,7 +21,9 @@ public class MonsterEntity : Entity
     private readonly IDropProvider _dropProvider;
     private readonly ILogger _logger;
     public override EEntityType Type => EEntityType.MONSTER;
-    public bool IsStone => Proto.Type == EEntityType.METIN_STONE;
+    public override bool IsStone => Proto.Type == EEntityType.METIN_STONE;
+    public override bool IsBoss => Rank >= EMonsterLevel.BOSS;
+    public override ERaceFlags? MonsterRace => (ERaceFlags)Proto.RaceFlag;
     public EMonsterLevel Rank => (EMonsterLevel)Proto.Rank;
 
     public override IEntity? Target
@@ -221,6 +223,16 @@ public class MonsterEntity : Entity
                 return Proto.Experience;
             case EPoint.MAX_HP:
                 return Proto.Hp;
+            // the mob_proto resistances, in the order of both: sword, two-handed, dagger, bell, fan, bow, fire,
+            // lightning, magic, wind (the 11th, poison, has no point). Signed, as the original's char cResists: a
+            // negative one (more damage) comes back as its two's complement, read with (int)GetPoint
+            case >= EPoint.RESIST_SWORD and <= EPoint.RESIST_WIND:
+                return unchecked((uint)(sbyte)Proto.Resists.ElementAtOrDefault(point - EPoint.RESIST_SWORD));
+            // what the attack bonus (CalcAttBonus) asks of a monster: it has none of them (no items, no affects)
+            case >= EPoint.ATTACK_BONUS_HUMAN and <= EPoint.RESIST_SHAMAN:
+            case >= EPoint.RESIST_ICE and <= EPoint.RESIST_DARK:
+            case >= EPoint.ATTACK_BONUS_STONE and <= EPoint.ATTACK_BONUS_DARK:
+                return 0;
         }
 
         _logger.LogWarning("Point {Point} is not implemented on monster", point);

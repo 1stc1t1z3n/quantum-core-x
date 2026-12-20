@@ -5,6 +5,7 @@ using Bogus;
 using Core.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Quest;
@@ -213,6 +214,35 @@ public class OutgoingPacketTests
             new byte[] { 0x10 }
                 .Concat(obj.Points.SelectMany(BitConverter.GetBytes))
         );
+    }
+
+    /// <summary>
+    /// F2-03: the element points travel at the indices of the original's POINT_ATTBONUS_STONE (138) to
+    /// POINT_ATTBONUS_DARK (143), each a little-endian u32 at byte 1 + 4 × index of TPacketGCPoints
+    /// (<c>BYTE header; INT points[POINT_MAX_NUM]</c>, POINT_MAX_NUM = 255)
+    /// </summary>
+    [Theory]
+    [InlineData(EPoint.ATTACK_BONUS_STONE, 138)]
+    [InlineData(EPoint.ATTACK_BONUS_BOSS, 139)]
+    [InlineData(EPoint.ATTACK_BONUS_ELEC, 140)]
+    [InlineData(EPoint.ATTACK_BONUS_WIND, 141)]
+    [InlineData(EPoint.ATTACK_BONUS_EARTH, 142)]
+    [InlineData(EPoint.ATTACK_BONUS_DARK, 143)]
+    [InlineData(EPoint.ATTACK_BONUS_FIRE, 50)]
+    [InlineData(EPoint.ATTACK_BONUS_ICE, 51)]
+    [InlineData(EPoint.RESIST_ICE, 133)]
+    [InlineData(EPoint.RESIST_EARTH, 134)]
+    [InlineData(EPoint.RESIST_DARK, 135)]
+    public void CharacterPoints_ElementIndices(EPoint point, int index)
+    {
+        var obj = new CharacterPoints();
+        obj.Points[(int)point] = 0x11223344;
+
+        var bytes = _serializer.Serialize(obj);
+
+        bytes.Length.Should().Be(1 + 255 * 4);
+        bytes[(1 + index * 4)..(5 + index * 4)].Should().Equal(0x44, 0x33, 0x22, 0x11);
+        bytes.Count(b => b != 0).Should().Be(5, "the header and the four bytes of the one point");
     }
 
     [Fact]

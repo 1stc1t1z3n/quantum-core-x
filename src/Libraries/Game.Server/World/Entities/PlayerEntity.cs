@@ -32,6 +32,7 @@ namespace QuantumCore.Game.World.Entities;
 public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 {
     public override EEntityType Type => EEntityType.PLAYER;
+    public override EPlayerClass? Job => Player.PlayerClass.GetClass();
 
     public string Name => Player.Name;
     public IGameConnection Connection { get; }
@@ -143,6 +144,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         [EPoint.ATTACK_BONUS_SURA]        = EApplyType.ATTACK_BONUS_SURA,
         [EPoint.ATTACK_BONUS_SHAMAN]      = EApplyType.ATTACK_BONUS_SHAMAN,
         [EPoint.ATTACK_BONUS_MONSTER]     = EApplyType.ATTACK_BONUS_MONSTER,
+        [EPoint.ATTACK_BONUS_STONE]       = EApplyType.ATTACK_BONUS_STONE,
+        [EPoint.ATTACK_BONUS_BOSS]        = EApplyType.ATTACK_BONUS_BOSS,
+        [EPoint.ATTACK_BONUS_ELEC]        = EApplyType.ATTACK_BONUS_ELEC,
+        [EPoint.ATTACK_BONUS_FIRE]        = EApplyType.ATTACK_BONUS_FIRE, // the old race point 50 (as the original)
+        [EPoint.ATTACK_BONUS_ICE]         = EApplyType.ATTACK_BONUS_ICE, // the old race point 51 (as the original)
+        [EPoint.ATTACK_BONUS_WIND]        = EApplyType.ATTACK_BONUS_WIND,
+        [EPoint.ATTACK_BONUS_EARTH]       = EApplyType.ATTACK_BONUS_EARTH,
+        [EPoint.ATTACK_BONUS_DARK]        = EApplyType.ATTACK_BONUS_DARK,
         [EPoint.RESIST_WARRIOR]           = EApplyType.RESIST_WARRIOR,
         [EPoint.RESIST_ASSASSIN]          = EApplyType.RESIST_ASSASSIN,
         [EPoint.RESIST_SURA]              = EApplyType.RESIST_SURA,
