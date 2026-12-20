@@ -87,6 +87,36 @@ public class PhaseFilterTests
         server.Log.Messages.Should().NotContain(m => m.Contains("segredo"));
     }
 
+    [Fact]
+    public async Task PacketWithoutHandler_IsDroppedAndTheNextOneRunsAsync()
+    {
+        // S1-06: a known packet without handler was read whole, so it is dropped and the stream stays in sync
+        var (server, connection) =
+            CreateFor(EPhase.GAME, [typeof(ChatIncoming), typeof(CharacterMove)], [typeof(GameOnlyProbe)]);
+
+        await server.CallListenerAsync(connection, new CharacterMove());
+        await server.CallListenerAsync(connection, new ChatIncoming { Message = "x" });
+
+        GameOnlyProbe.Calls.Should().Be(1);
+        Closes(connection).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task HandlerException_IsLoggedOnceASecondAndKeepsTheConnectionAsync()
+    {
+        // S1-06 / SEC-07: the request is dropped, the connection and the next packets go on
+        var (server, connection) = Create(EPhase.GAME, typeof(ThrowingProbe));
+
+        for (var i = 0; i < 3; i++)
+        {
+            await server.CallListenerAsync(connection, new ChatIncoming { Message = "x" });
+        }
+
+        ThrowingProbe.Calls.Should().Be(3);
+        Closes(connection).Should().Be(0);
+        server.Log.Messages.Should().ContainSingle(m => m.Contains(nameof(ThrowingProbe)));
+    }
+
     private static int Closes(IConnection connection) =>
         connection.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IConnection.Close));
 
@@ -98,6 +128,7 @@ public class PhaseFilterTests
         GameOnlyProbe.Calls = 0;
         LoginOnlyProbe.Calls = 0;
         PluginProbe.Calls = 0;
+        ThrowingProbe.Calls = 0;
         var services = new ServiceCollection().AddOptions().BuildServiceProvider();
         var packetManager = new PacketManager(NullLogger<PacketManager>.Instance, packetTypes, handlerTypes);
         var connection = Substitute.For<IGameConnection>();
@@ -134,6 +165,17 @@ public class PluginProbe : IGamePacketHandler<ChatIncoming>
     {
         Calls++;
         return Task.CompletedTask;
+    }
+}
+
+public class ThrowingProbe : IGamePacketHandler<ChatIncoming>
+{
+    public static int Calls { get; set; }
+
+    public Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default)
+    {
+        Calls++;
+        throw new InvalidOperationException("handler bug");
     }
 }
 

@@ -102,23 +102,55 @@ public class NetworkingTests
         results[0].Should().BeEquivalentTo(obj);
     }
 
-    [Fact]
-    public async Task BufferToSmallAsync()
+    [Theory]
+    [InlineData(60_000)] // above NetworkingConstants.BufferSize (4096)
+    [InlineData(0)] // below the fixed part of the packet
+    public async Task DynamicSizeOutsideTheBuffer_EndsTheReadWithoutReadingThePayloadAsync(int declaredSize)
     {
-        var obj = new ChatIncoming
-        {
-            MessageType = ChatMessageType.NORMAL,
-            Message = new string(Enumerable.Range(0, 5000).Select(_ => 'i').ToArray())
-        };
-        var size = obj.GetSize();
-        var bytes = new byte[size];
-        obj.Serialize(bytes);
+        // SEC-05. ChatIncoming: header 0x03, ushort Size (whole packet), byte MessageType, message, sequence
+        var bytes = new byte[64];
+        bytes[0] = 0x03;
+        BitConverter.TryWriteBytes(bytes.AsSpan(1), (ushort)declaredSize).Should().BeTrue();
 
         using var stream = new MemoryStream(bytes);
+        var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            GetReader(4).EnumerateAsync(stream, TestContext.Current.CancellationToken)
-                .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken).AsTask());
+        // the read ends (and with it the connection) right after the size: no buffer grows with the declared size
+        results.Should().BeEmpty();
+        stream.Position.Should().Be(4);
+    }
+
+    [Fact]
+    public async Task UnknownHeader_EndsTheReadAsync()
+    {
+        // Without a size there is no next header to find, so the connection ends (SEC-03 / original UNKNOWN HEADER)
+        var attack = new Attack { Unknown = [0, 0], Vid = 1_000_000, SkillMotion = (ESkill)53 };
+        var bytes = new byte[1 + attack.GetSize()];
+        bytes[0] = 0xEE;
+        attack.Serialize(bytes, 1);
+
+        using var stream = new MemoryStream(bytes);
+        var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
+            .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        results.Should().BeEmpty();
+        stream.Position.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReadString_StopsAtItsSizeAsync()
+    {
+        // The pooled buffer still holds an earlier packet past this string's size (other connections too):
+        // a string without a terminator must not run into it
+        var buffer = new byte[64];
+        Array.Fill(buffer, (byte)'x');
+        buffer[^1] = 0;
+        using var stream = new MemoryStream("abc"u8.ToArray());
+
+        var value = await stream.ReadStringFromStreamAsync(buffer, 3);
+
+        value.Should().Be("abc");
     }
 
     [Fact]
