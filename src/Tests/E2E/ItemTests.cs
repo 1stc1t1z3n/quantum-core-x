@@ -248,11 +248,19 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         var player = server.Player("Efemero");
         await viewer.WaitForAsync<SpawnCharacter>(s => s.Vid == player.Vid, HeadlessClient.DefaultTimeout, ct);
         await WearAsync(bot, player, TestServer.Armour, ct);
+        // taken here, so the armour seen at the end is the one sent after the costume left, not this one
+        await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.Armour,
+            HeadlessClient.DefaultTimeout, ct);
         var worn = await WearAsync(bot, player, TestServer.TimedCostume, ct);
         await viewer.WaitForAsync<CharacterUpdate>(u => u.Vid == player.Vid && u.Parts[0] == TestServer.TimedCostume,
             HeadlessClient.DefaultTimeout, ct);
-        await bot.WaitForAsync<SetItem>(i => i.Position == worn.Position && i.Sockets[0] != 0,
-            HeadlessClient.DefaultTimeout, ct); // its end, sent once set
+        // its end, sent once set: in its own SetItem, or already in the one of the wear when the tick (once a
+        // second) saw the costume in the bag first; the test waited for a second one there, which never came
+        if (worn.Sockets[0] == 0)
+        {
+            await bot.WaitForAsync<SetItem>(i => i.Position == worn.Position && i.Sockets[0] != 0,
+                HeadlessClient.DefaultTimeout, ct);
+        }
         await bot.ChatAsync("/costume", ct);
         await bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("BODY: Timed Costume"),
             HeadlessClient.DefaultTimeout, ct);
