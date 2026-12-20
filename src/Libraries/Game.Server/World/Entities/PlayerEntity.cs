@@ -297,6 +297,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     public override int Damage(IEntity attacker, EDamageType damageType, int damage)
     {
+        // every hit on a player ends here (melee, range, and later skills and area), so the duel check lives here
+        if (attacker is IPlayerEntity hitter && !_pvp.CanAttack(hitter, this))
+        {
+            return -1;
+        }
+
         _lastDamagedTick = Environment.TickCount64;
         var wasDead = Dead;
         var dealt = base.Damage(attacker, damageType, damage);
