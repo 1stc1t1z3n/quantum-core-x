@@ -1183,6 +1183,27 @@ public class CommandTests : IAsyncLifetime
     private int AttackSpeedBonus => ((PlayerEntity)_player).GetAffectBonus(EApplyType.ATTACK_SPEED);
 
     [Fact]
+    public void GetAffectBonus_FollowsAddReplaceRemoveAndClear()
+    {
+        // kept as a sum per apply type next to the list (RegenGetPointBenchmark): every change must reach it
+        var player = (PlayerEntity)_player;
+        player.AddAffect(1, EApplyType.STR, 5, 0, -1, 0, isPassive: true);
+        player.AddAffect(2, EApplyType.STR, 3, 0, -1, 0);
+        player.AddAffect(2, EApplyType.STR, 4, 0, -1, 0); // replaces the 3
+        player.GetAffectBonus(EApplyType.STR).Should().Be(9);
+
+        player.ClearPassiveAffects();
+        player.GetAffectBonus(EApplyType.STR).Should().Be(4);
+
+        player.AddAffect(3, EApplyType.STR, 2, 0, -1, 0);
+        player.RemoveAffect(2, EApplyType.STR);
+        player.GetAffectBonus(EApplyType.STR).Should().Be(2);
+
+        player.ClearAffects();
+        player.GetAffectBonus(EApplyType.STR).Should().Be(0);
+    }
+
+    [Fact]
     public void UseActiveSkill_WithoutEnoughSp_FailsWithoutCooldown()
     {
         PrepareBerserk();
