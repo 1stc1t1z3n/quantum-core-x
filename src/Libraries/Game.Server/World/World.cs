@@ -10,6 +10,9 @@ using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore.Game.PacketHandlers.Game;
+using QuantumCore.Game.World.Entities;
 
 #pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
 
@@ -25,6 +28,8 @@ public class World : IWorld
     // lock and the VID is an Interlocked counter; S1-60 moves the handlers into the tick and the lock can go
     private readonly Dictionary<string, IPlayerEntity> _players = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _playersLock = new();
+    private readonly SimulationThread? _simulation;
+    private ILogger? _moveLogger;
     private readonly Dictionary<uint, SpawnGroup> _groups = new();
     private readonly Dictionary<uint, SpawnGroupCollection> _groupCollections = new();
 
@@ -50,6 +55,7 @@ public class World : IWorld
         _spawnGroupProvider = spawnGroupProvider;
         _serviceProvider = serviceProvider;
         _random = serviceProvider.GetService<Random>() ?? SecureRandom.Instance;
+        _simulation = serviceProvider.GetService<SimulationThread>();
         _shopProvider = shopProvider;
         _vid = 0;
     }
@@ -192,9 +198,31 @@ public class World : IWorld
     {
         // HookManager.Instance.CallHook<IHookWorldUpdate>(ctx);
 
+        DrainPlayerInboxes();
+
         foreach (var map in _maps.Values)
         {
             map.Update(ctx);
+        }
+    }
+
+    /// <summary>
+    /// S1-60 (ADR-001 step 1): first in the tick, the moves and placements the connections queued. Only the players
+    /// with something queued are visited; one queued again meanwhile waits for the next tick, so a flood cannot hold
+    /// the tick.
+    /// </summary>
+    private void DrainPlayerInboxes()
+    {
+        if (_simulation is null) return;
+
+        var pending = _simulation.Pending;
+#pragma warning disable CA2000 // the queue does not own the player: its connection disposes it
+        for (var n = pending.Count; n > 0 && pending.TryDequeue(out var player); n--)
+#pragma warning restore CA2000
+        {
+            _moveLogger ??= _serviceProvider.GetService<ILogger<CharacterMoveHandler>>() ??
+                            (ILogger)NullLogger.Instance;
+            player.DrainInbox(_moveLogger);
         }
     }
 

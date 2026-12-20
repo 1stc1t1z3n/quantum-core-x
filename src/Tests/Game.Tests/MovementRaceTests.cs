@@ -11,48 +11,124 @@ using QuantumCore.Game.World.Entities;
 namespace Game.Tests;
 
 /// <summary>
-/// S1-103: a player's Goto runs on its connection's thread (the move packet handler), its Update on the tick thread
-/// (ADR-001 is not done yet). A tick between Goto's first write (MOVING) and its target used the old target and
-/// set the entity IDLE: the move was lost, and the E2E wait for the position timed out now and then in the CI.
+/// S1-103, then S1-60: a player's Goto ran on its connection's thread, its Update on the tick thread, and a tick
+/// between Goto's writes lost the move (the E2E wait for the position timed out now and then). #129 locked them;
+/// since S1-60 the connection queues the move in a <see cref="PlayerInbox"/> and only the tick moves the entity,
+/// with no lock.
 /// </summary>
 public class MovementRaceTests
 {
+    private const int MOVES = 100_000;
+
     [Fact]
-    public void GotoDuringATick_IsNeverLost()
+    public async Task MovesQueuedFromAnotherThread_AllArriveInOrderAsync()
     {
         var clock = new ServerClock(new FakeTimeProvider());
         var walker = new Walker();
+        var inbox = new PlayerInbox();
         var ctx = new TickContext(clock, TimeSpan.FromMilliseconds(10), clock.Now);
-        var stop = false;
+        var last = 0;
+        var lost = 0;
+        var outOfOrder = 0;
+        var pending = new System.Collections.Concurrent.ConcurrentQueue<PlayerInbox>(); // SimulationThread.Pending
+        var stop = DateTime.UtcNow.AddSeconds(30);
         var tick = new Thread(() =>
         {
-            while (!Volatile.Read(ref stop)) walker.Update(ctx);
+            // the tick: visits only a scheduled queue, then the entity; no animation data, so a move ends at once.
+            // A schedule lost between the producer and the tick leaves moves queued forever: the deadline ends it
+            while (Volatile.Read(ref last) < MOVES && lost == 0 && outOfOrder == 0 && DateTime.UtcNow < stop)
+            {
+                if (!pending.TryDequeue(out _))
+                {
+                    walker.Update(ctx);
+                    continue;
+                }
+
+                inbox.Unschedule();
+                while (inbox.TryDequeue(out var item))
+                {
+                    if (item.X != last + 1) outOfOrder = item.X;
+                    walker.Goto(item.X, 0, clock.Now);
+                    walker.Update(ctx);
+                    if (walker.PositionX != item.X) lost = item.X;
+                    Volatile.Write(ref last, item.X);
+                }
+
+                inbox.SignalEmptied();
+                walker.Update(ctx);
+            }
         }) { IsBackground = true };
         tick.Start();
 
-        var lost = 0;
-        try
+        // the connection: queues, and now and then waits for the tick like a packet that is not queued
+        for (var x = 1; x <= MOVES && tick.IsAlive; x++)
         {
-            // no animation data: every move ends on the next tick; the tick thread spins, so ticks land everywhere
-            for (var x = 1; x <= 100_000 && lost == 0; x++)
-            {
-                walker.Goto(x, 0, clock.Now);
-                var spins = 0;
-                while (walker.PositionX != x && ++spins < 10_000_000) Thread.SpinWait(1);
-                if (walker.PositionX != x) lost = x;
-            }
-        }
-        finally
-        {
-            Volatile.Write(ref stop, true);
-            tick.Join();
+            while (!inbox.TryEnqueue(new PlayerInbox.Item(null, x, 0)) && tick.IsAlive) Thread.SpinWait(10);
+            if (inbox.TrySchedule()) pending.Enqueue(inbox);
+            if (x % 1000 == 0) (await inbox.WaitUntilEmptyAsync()).Should().BeTrue("the tick runs the queue");
         }
 
-        lost.Should().Be(0, "every Goto reaches its target");
+        tick.Join(TimeSpan.FromSeconds(35)).Should().BeTrue();
+        outOfOrder.Should().Be(0, "the tick runs a connection's moves in the order they came");
+        lost.Should().Be(0, "every move reaches its target");
+        last.Should().Be(MOVES);
     }
 
-    // like a PlayerEntity: moved by its packet handlers too
-    private sealed class Walker() : Entity(Substitute.For<IAnimationManager>(), 1, movedFromOtherThreads: true)
+    [Fact]
+    public async Task QueueingAndRunning_AllocateNothingAsync()
+    {
+        var inbox = new PlayerInbox();
+        var move = new QuantumCore.API.Packets.CharacterMove(); // the reader's packet, made before the queue
+        void Round()
+        {
+            for (var i = 0; i < PlayerInbox.Capacity; i++) inbox.TryEnqueue(new PlayerInbox.Item(move, i, 0));
+            while (inbox.TryDequeue(out _)) { }
+            inbox.SignalEmptied();
+        }
+
+        Round(); // JIT
+        (await inbox.WaitUntilEmptyAsync()).Should().BeTrue();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            Round();
+            _ = inbox.WaitUntilEmptyAsync(); // empty: a cached completed task
+        }
+
+        (GC.GetAllocatedBytesForCurrentThread() - before).Should().Be(0);
+    }
+
+    [Fact]
+    public void AFullQueue_RefusesMore()
+    {
+        var inbox = new PlayerInbox();
+        for (var i = 0; i < PlayerInbox.Capacity; i++)
+        {
+            inbox.TryEnqueue(new PlayerInbox.Item(null, i, 0)).Should().BeTrue();
+        }
+
+        inbox.TryEnqueue(new PlayerInbox.Item(null, -1, 0)).Should().BeFalse("a client cannot fill the tick's memory");
+        inbox.TryDequeue(out var first).Should().BeTrue();
+        first.X.Should().Be(0);
+        inbox.TryEnqueue(new PlayerInbox.Item(null, PlayerInbox.Capacity, 0)).Should().BeTrue("room again");
+    }
+
+    [Fact]
+    public async Task WaitUntilEmpty_EndsWhenTheTickRanTheQueueAsync()
+    {
+        var inbox = new PlayerInbox();
+        (await inbox.WaitUntilEmptyAsync()).Should().BeTrue("nothing queued");
+
+        inbox.TryEnqueue(new PlayerInbox.Item(null, 1, 0)).Should().BeTrue();
+        var wait = inbox.WaitUntilEmptyAsync();
+        wait.IsCompleted.Should().BeFalse("a move is still queued");
+
+        inbox.TryDequeue(out _).Should().BeTrue();
+        inbox.SignalEmptied();
+        (await wait).Should().BeTrue();
+    }
+
+    private sealed class Walker() : Entity(Substitute.For<IAnimationManager>(), 1)
     {
         public override EEntityType Type => EEntityType.MONSTER;
         public override byte HealthPercentage => 100;
