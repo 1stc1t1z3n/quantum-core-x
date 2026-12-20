@@ -190,7 +190,8 @@ public class BowTests
     /// <summary>
     /// Rule 5: an arrow allocates only its packets and the arrows' row: the DamageInfo (32 B) and the arrows' new count
     /// (SetItem, 344 B with its sockets and bonuses), which the connection queues and serializes later, and the
-    /// write-behind's copy of the row (185 B). The flight goes to no one here.
+    /// write-behind's op (193 B: the copy of the row and the op's place in the queue, which grows with the op: #181
+    /// added the skill row to it, 8 B more). The flight goes to no one here.
     /// </summary>
     [Fact]
     public void AShotAllocatesOnlyItsPackets()
@@ -223,7 +224,7 @@ public class BowTests
         allocated.Should().BeLessThanOrEqualTo(SHOTS * BYTES_PER_SHOT, $"{allocated / (double)SHOTS:F1} B per shot");
     }
 
-    private const int BYTES_PER_SHOT = 32 + 344 + 185;
+    private const int BYTES_PER_SHOT = 32 + 344 + 193;
 
     private static TickWorld World(int players = 1, bool paced = false) =>
         new(mobs: 1, players: players, unpacedAttacks: !paced, items: new TickAllocationTests.Protos(

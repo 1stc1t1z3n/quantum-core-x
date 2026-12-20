@@ -555,7 +555,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     /// <param name="affects">the affects as they will be once the item did its work (an affect added or used up),
     /// written in the same unit: a crash never keeps the item's use without its affect, nor the other way</param>
-    internal Task UseOneAsync(ItemInstance used, AffectData[]? affects = null) => UseAsync([(used, 1)], affects);
+    /// <param name="effect">what the item does to the player (a skill read, a stat reset), in memory: run inside the
+    /// unit, and the player row goes in it too, so the database gets the use and its effect together or neither. It
+    /// must not throw: the unit's Dispose would still queue what is in it while the counts are put back</param>
+    /// <param name="undo">puts back what <paramref name="effect"/> changed, when the unit is refused</param>
+    internal Task UseOneAsync(ItemInstance used, AffectData[]? affects = null, Action? effect = null,
+        Action? undo = null) => UseAsync([(used, 1)], affects, effect, undo);
 
     /// <summary>
     /// <see cref="UseOneAsync"/> for several uses of several stacks (prisms for chat links): every row in one write
@@ -563,7 +568,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <see cref="DeadLetterException"/>. Client and cache follow only after the commit.
     /// </summary>
     /// <param name="affects">as in <see cref="UseOneAsync"/>: written in the same unit</param>
-    internal async Task UseAsync(IReadOnlyList<(ItemInstance Item, byte Uses)> uses, AffectData[]? affects = null)
+    /// <param name="effect">as in <see cref="UseOneAsync"/></param>
+    /// <param name="undo">as in <see cref="UseOneAsync"/></param>
+    internal async Task UseAsync(IReadOnlyList<(ItemInstance Item, byte Uses)> uses, AffectData[]? affects = null,
+        Action? effect = null, Action? undo = null)
     {
         ArgumentNullException.ThrowIfNull(uses);
         var counts = new byte[uses.Count];
@@ -574,6 +582,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             counts[i] = uses[i].Item.Count;
         }
 
+        var effected = false;
         try
         {
             using var unit = BeginWriteUnit();
@@ -590,12 +599,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 }
             }
 
+            if (effect is not null)
+            {
+                effected = true;
+                effect();
+                SavePlayerSnapshot(); // the player row with the effect, in the unit
+            }
+
             if (affects is not null) QueueAffects(affects);
             await unit.CommitAsync();
         }
         catch
         {
             for (var i = 0; i < uses.Count; i++) uses[i].Item.Count = counts[i];
+            if (effected) undo?.Invoke();
             throw;
         }
 
@@ -2281,6 +2298,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             Player.PositionX = PositionX;
             Player.PositionY = PositionY;
 
+            // the skill rows queued by item uses (SaveSkill) first: written after this save, they would overwrite it
+            if (_writeBehind is not null) await _writeBehind.FlushAsync();
+            // the flush can end with a unit of this player refused (a book read): memory may still have it, the
+            // skills are written directly (not filtered by the dead letter), and the next login reads the database
+            if (_deadLettered) return;
             await Skills.PersistAsync();
             // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
             // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
@@ -2365,6 +2387,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             _logger.LogError("Disconnecting player {PlayerId}: a change of it could not be saved", playerId);
             Connection.Close();
         }
+    }
+
+    /// <summary>Queues the skill's row (no I/O): inside <see cref="BeginWriteUnit"/> it goes with the unit</summary>
+    internal void SaveSkill(Skill skill)
+    {
+        if (!_deadLettered) _writeBehind?.SaveSkill(skill);
     }
 
     /// <summary>Changes until the scope is disposed reach the database together (see <see cref="Shop"/>)</summary>
@@ -3246,6 +3274,37 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // not before RestoreAffects: an empty list would delete what the last session saved
         if (_deadLettered || _loadedAffects is not null) return;
         _writeBehind?.SaveAffects(Player.Id, affects);
+    }
+
+    /// <summary>
+    /// The original's chat block (AFFECT_BLOCK_CHAT, a GM's punishment): true while it lasts, after telling the
+    /// player, as the original's Chat (SendBlockChatInfo, with the time left) and Whisper (only that it is blocked)
+    /// </summary>
+    internal bool IsChatBlocked(bool withTimeLeft)
+    {
+        var block = _activeAffects.Find(a => a.Type == AFFECT_BLOCK_CHAT);
+        if (block is null) return false;
+
+        var left = !withTimeLeft || block.Duration <= 0 ? 0
+            : _events.Remaining(block.ExpiryEventId) is { } time ? (int)Math.Ceiling(time.TotalSeconds) : 0;
+        this.SendChatInfo(ChatBlockMessage(left));
+        return true;
+    }
+
+    /// <summary>The original's SendBlockChatInfo, with its PT texts (locale_string_PT)</summary>
+    internal static string ChatBlockMessage(int seconds)
+    {
+        if (seconds <= 0) return "O teu Chat está bloqueado.";
+
+        int hours = seconds / 3600, minutes = seconds % 3600 / 60;
+        seconds %= 60;
+        return (hours, minutes) switch
+        {
+            (> 0, > 0) => $"Faltam {hours} horas, {minutes} minutos e {seconds} segundos para o bloqueio de chat passar.",
+            (> 0, _) => $"Faltam {hours} horas e {seconds} segundos para o teu bloqueio de chat passar.",
+            (_, > 0) => $"Faltam {minutes} minutos e {seconds} segundos para o teu bloqueio de chat passar.",
+            _ => $"Faltam {seconds} segundos para o bloqueio do chat acabar.",
+        };
     }
 
     /// <summary>The original's FindAffect: an affect of this type, on <paramref name="applyOn"/> if given</summary>
