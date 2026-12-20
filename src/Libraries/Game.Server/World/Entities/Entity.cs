@@ -239,6 +239,20 @@ public abstract class Entity : IEntity
         MovementDuration = 0;
     }
 
+    // S2-08, the original's SetSyncOwner: the player whose client syncs this entity's position (knockback), since
+    // when, and the last sync it sent. Tick only.
+    internal uint SyncOwnerVid { get; set; }
+    internal TimeSpan? SyncOwnerAt { get; set; }
+    internal TimeSpan? LastSyncAt { get; set; }
+
+    /// <summary>Puts the entity where a client synced it (the original's <c>CHARACTER::Sync</c>). Tick only.</summary>
+    internal virtual void Sync(int x, int y)
+    {
+        Stop();
+        PositionX = x;
+        PositionY = y;
+    }
+
     public abstract EBattleType GetBattleType();
     public abstract int GetMinDamage();
     public abstract int GetMaxDamage();

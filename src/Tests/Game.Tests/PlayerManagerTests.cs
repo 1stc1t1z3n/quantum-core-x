@@ -1,3 +1,4 @@
+using Game.Tests.Extensions;
 using System.Security.Cryptography;
 using AwesomeAssertions;
 using Core.Persistence;
@@ -28,6 +29,7 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     private readonly IDbPlayerRepository _dbPlayerRepository;
     private readonly ICacheManager _cacheManager;
     private readonly ICachePlayerRepository _cachePlayer;
+    private readonly ServiceProvider _services;
     private readonly AsyncServiceScope _scope;
     private readonly MySqlGameDbContext _db;
     private readonly GameOptions _gameOptions;
@@ -35,7 +37,7 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
     public PlayerManagerTests(RedisFixture redisFixture,
         DatabaseFixture databaseFixture)
     {
-        var services = new ServiceCollection()
+        _services = new ServiceCollection()
             .AddLogging(cfg => cfg
                 .ClearProviders()
                 .AddSerilog(new LoggerConfiguration()
@@ -68,13 +70,13 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
             })
             .Configure<CacheOptions>(opts => { opts.Port = redisFixture.Container.GetMappedPublicPort(6379); })
             .BuildServiceProvider();
-        _playerManager = services.GetRequiredService<IPlayerManager>();
-        _dbPlayerRepository = services.GetRequiredService<IDbPlayerRepository>();
-        _cacheManager = services.GetRequiredService<ICacheManager>();
-        _cachePlayer = services.GetRequiredService<ICachePlayerRepository>();
-        _scope = services.CreateAsyncScope();
+        _playerManager = _services.GetRequiredService<IPlayerManager>();
+        _dbPlayerRepository = _services.GetRequiredService<IDbPlayerRepository>();
+        _cacheManager = _services.GetRequiredService<ICacheManager>();
+        _cachePlayer = _services.GetRequiredService<ICachePlayerRepository>();
+        _scope = _services.CreateAsyncScope();
         _db = _scope.ServiceProvider.GetRequiredService<MySqlGameDbContext>();
-        _gameOptions = services.GetRequiredService<IOptions<GameOptions>>().Value;
+        _gameOptions = _services.GetRequiredService<IOptions<GameOptions>>().Value;
     }
 
     public ValueTask InitializeAsync()
@@ -88,6 +90,7 @@ public class PlayerManagerTests : IClassFixture<RedisFixture>, IClassFixture<Dat
         await _db.Players.ExecuteDeleteAsync();
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
+        await _services.DisposeDrainedAsync();
     }
 
     [Theory]
