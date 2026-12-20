@@ -49,7 +49,7 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
         // GetItem only looks in the player's own windows, at that slot; the count must be one he has
         var item = player.GetItem(ctx.Packet.Window, ctx.Packet.Position);
         if (item is null || ctx.Packet.Count == 0 || ctx.Packet.Count > item.Count ||
-            (player is PlayerEntity timed && timed.IsExpired(item))) // F2-05: being destroyed
+            (player is PlayerEntity timed && timed.IsHeld(item))) // expired (F2-05) or in the sash window (F2-04)
         {
             _logger.LogDebug("Ignore item give from {Window}:{Position} x{Count}", ctx.Packet.Window,
                 ctx.Packet.Position, ctx.Packet.Count);
