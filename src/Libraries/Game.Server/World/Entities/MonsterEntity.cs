@@ -87,7 +87,7 @@ public class MonsterEntity : Entity
         PositionY = y;
         Rotation = rotation;
 
-        MovementSpeed = (byte)Proto.MoveSpeed;
+        MovementSpeed = LimitPoint(Proto.MoveSpeed, MONSTER_SPEED_LIMIT);
 
         Health = Proto.Hp;
         EntityClass = id;
@@ -362,8 +362,8 @@ public class MonsterEntity : Entity
             PositionX = PositionX,
             PositionY = PositionY,
             Class = (ushort)Proto.Id,
-            MoveSpeed = (byte)Proto.MoveSpeed,
-            AttackSpeed = (byte)Proto.AttackSpeed
+            MoveSpeed = LimitPoint(Proto.MoveSpeed, MONSTER_SPEED_LIMIT),
+            AttackSpeed = LimitPoint(Proto.AttackSpeed, MONSTER_SPEED_LIMIT)
         });
 
         if (Proto.Type == EEntityType.NPC)

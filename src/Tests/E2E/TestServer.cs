@@ -19,6 +19,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
@@ -71,6 +72,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The sash cleaning scroll (USE_DETACHMENT, VALUE0 7), not in the seed either (F2-24)</summary>
     public const uint SashClean = 85009;
 
+    /// <summary>The item that gives one <c>/stat-</c> (USE_SPECIAL), not in the seed either (S2-06)</summary>
+    public const uint StatReset = 70014;
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -106,6 +110,9 @@ public sealed class TestServer : IAsyncLifetime
 
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
+
+    /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
+    internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
@@ -215,13 +222,22 @@ public sealed class TestServer : IAsyncLifetime
         {
             opts.Port = gamePort;
             opts.MaxConnectionsPerIp = 0; // every bot is on 127.0.0.1; a test that wants the limit sets it in Hosting
+            // and the refused TokenLogins of some tests count on it: a limit no test reaches, so the count still runs
+            opts.MaxLoginFailuresPerIp = 10_000;
             Hosting(HostingOptions.MODE_GAME, opts);
         });
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_AUTH, opts =>
         {
             opts.Port = authPort;
             opts.MaxConnectionsPerIp = 0;
+            opts.MaxLoginFailuresPerIp = 10_000;
             Hosting(HostingOptions.MODE_AUTH, opts);
+        });
+        builder.Services.Configure<GameOptions>(opts =>
+        {
+            // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
+            opts.Chat.FloodLinesPerWindow = 10_000;
+            GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);
         var items = builder.Services.Single(x => x.ServiceType == typeof(IItemManager) && !x.IsKeyedService);
@@ -277,6 +293,11 @@ public sealed class TestServer : IAsyncLifetime
             Subtype = (byte)EItemSubtype.COSTUME_SASH, Values = [4, 0, 0, 0, 0, 0],
         };
 
+        private static readonly ItemData StatResetProto = new()
+        {
+            Id = StatReset, Name = "Stat Reset", Size = 1, Type = (byte)EItemType.USE, Subtype = 10,
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -287,7 +308,7 @@ public sealed class TestServer : IAsyncLifetime
             Prism => PrismProto,
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
-            Sash => SashProto, SashClean => SashCleanProto,
+            Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
             _ => items.GetItem(id),
         };
 

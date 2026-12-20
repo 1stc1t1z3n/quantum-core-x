@@ -97,7 +97,9 @@ public class UniqueNameTests(TestDatabases databases)
 
     /// <summary>
     /// A database from before the index, with names that differ only in case: the migration does not fail; the
-    /// lowest id keeps each name, the others become name~id (cut to fit), exactly as the host logged before migrating
+    /// lowest id keeps each name, the others become name~id (cut to fit), exactly as the host logged before migrating.
+    /// Only the index migration is undone (<see cref="UndoIndexMigrationAsync"/>): the repository writes every column
+    /// of today's model, and a newer migration adds one to Players (S2-06).
     /// </summary>
     [Theory]
     [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
@@ -109,7 +111,8 @@ public class UniqueNameTests(TestDatabases databases)
         var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
         var migrations = db.Database.GetMigrations().ToList();
         var index = migrations.FindIndex(x => x.EndsWith("_UniqueNamesIgnoreCase", StringComparison.Ordinal));
-        await db.GetService<IMigrator>().MigrateAsync(migrations[index - 1], cancellationToken: ct);
+        await db.Database.MigrateAsync(ct);
+        await UndoIndexMigrationAsync(db, migrations[index], ct);
 
         var repository = scope.ServiceProvider.GetRequiredService<IDbPlayerRepository>();
         var players = DuplicateNames.Select(Player).ToArray();
@@ -155,7 +158,7 @@ public class UniqueNameTests(TestDatabases databases)
         (await db.LogNamesTheMigrationRenamesAsync(NullLogger.Instance, ct)).Should().BeEmpty("already migrated");
 
         // Down drops the indexes: names that differ only in case are accepted again (the renames stay)
-        await db.GetService<IMigrator>().MigrateAsync(migrations[index - 1], cancellationToken: ct);
+        await UndoIndexMigrationAsync(db, migrations[index], ct);
         await repository.CreateAsync(Player("cAiXa"));
         await Guilds(scope).CreateGuildAsync("lobos", players[4].Id, ct);
         // compared here, not in SQL: MySQL's = ignores case
@@ -210,6 +213,20 @@ public class UniqueNameTests(TestDatabases databases)
         connection.Received(1).Send(Arg.Any<CreateCharacterFailure>());
         connection.DidNotReceive().Send(Arg.Any<CreateCharacterSuccess>());
         connection.DidNotReceiveWithAnyArgs().Close();
+    }
+
+    // The migration's Down run by hand and its history row deleted, the newer migrations kept: MigrateAsync runs it
+    // again on its own
+    private static async Task UndoIndexMigrationAsync(GameDbContext db, string id, CancellationToken ct)
+    {
+        var assembly = db.GetService<IMigrationsAssembly>();
+        var migration = assembly.CreateMigration(assembly.Migrations[id], db.Database.ProviderName!);
+        foreach (var command in db.GetService<IMigrationsSqlGenerator>().Generate(migration.DownOperations))
+        {
+            await db.Database.ExecuteSqlRawAsync(command.CommandText, ct);
+        }
+
+        await db.Database.ExecuteSqlRawAsync(db.GetService<IHistoryRepository>().GetDeleteScript(id), ct);
     }
 
     private static PlayerData Player(string name) => new() { AccountId = Guid.NewGuid(), Name = name };
