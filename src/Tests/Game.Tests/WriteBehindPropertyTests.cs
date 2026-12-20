@@ -371,8 +371,17 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
             {
                 case Crash:
                     session.Dispose();
-                    await world.KillAsync();
-                    _world = world = CreateWorld();
+                    try
+                    {
+                        await world.KillAsync();
+                    }
+                    finally
+                    {
+                        // a kill that throws still leaves a world for the next samples: on the dead one every
+                        // sample failed with "already stopped" and the shrink hid the real failure
+                        _world = world = CreateWorld();
+                    }
+
                     if (failing > 0) await world.FailItemsAsync(false);
                     failing = 0;
                     session = await world.LoginAsync(); // the ground was in memory: gone
@@ -824,9 +833,15 @@ public sealed class WriteBehindPropertyTests : IAsyncLifetime
         /// <summary>The process dies: the queue stops at once (no drain), the open transaction rolls back</summary>
         public async Task KillAsync()
         {
-            Queue.Dispose();
-            await Queue.Loop;
-            await DisposeAsync();
+            try
+            {
+                Queue.Dispose();
+                await Queue.Loop;
+            }
+            finally
+            {
+                await DisposeAsync(); // even when the loop throws: the dead world's services are not left behind
+            }
         }
 
         public async ValueTask DisposeAsync() => await Services.DisposeAsync();
