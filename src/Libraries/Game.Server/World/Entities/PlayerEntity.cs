@@ -1321,7 +1321,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     return;
                 }
 
-                (Map as Map)?.AddGroundItem(_itemManager.CreateItem(proto, count), PositionX, PositionY);
+                // The split part is the same item: it keeps the sockets and bonuses of the stack
+                var part = _itemManager.CreateItem(proto, count);
+                part.Sockets = [.. item.Sockets];
+                part.Attributes = [.. item.Attributes];
+                (Map as Map)?.AddGroundItem(part, PositionX, PositionY);
             }
             finally
             {

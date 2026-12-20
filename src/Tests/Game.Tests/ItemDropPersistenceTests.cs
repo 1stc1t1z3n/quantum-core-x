@@ -825,6 +825,27 @@ public class ItemDropPersistenceTests : IAsyncLifetime
         (await RowsAsync()).Should().ContainSingle().Which.Count.Should().Be(5);
     }
 
+    /// <summary>
+    /// F2-01: the part of a stack dropped on the ground is a new instance, but the same item: it keeps the
+    /// sockets and bonuses (as copies, so changing one does not change the other).
+    /// </summary>
+    [Fact]
+    public async Task DropPartStack_TheGroundPartKeepsTheSocketsAndBonuses()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        var item = WithBonuses(await GiveStackAsync(5));
+
+        await _player.DropItemAsync(item, 2);
+        Tick(map, TimeSpan.Zero);
+
+        var part = GroundItems(map).Should().ContainSingle().Which.Item;
+        part.Should().NotBeSameAs(item);
+        part.Count.Should().Be(2);
+        part.Sockets.Should().Equal(item.Sockets).And.NotBeSameAs(item.Sockets);
+        part.Attributes.Should().Equal(item.Attributes).And.NotBeSameAs(item.Attributes);
+    }
+
     private static ItemInstance WithBonuses(ItemInstance item)
     {
         item.Sockets = [28030, -1, 0x01020304];
