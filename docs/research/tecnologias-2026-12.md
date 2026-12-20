@@ -31,7 +31,7 @@ Datas das fontes: a de publicação quando a página a mostra; senão "consultad
 | Observabilidade | OpenTelemetry (OTLP, runtime, EF Core), meter `QuantumCore:Game` com `TickDuration` | 1.22.0 | [core-1.22.0](https://github.com/open-telemetry/opentelemetry-dotnet/releases), 14 dez. 2026 |
 | Testes | xUnit v3, MTP, Testcontainers (MySQL, PostgreSQL, Redis), NSubstitute, `TimeProvider.Testing` | 4.17.0 | [4.17.0](https://github.com/testcontainers/testcontainers-dotnet/releases), 16 nov. 2026 |
 | Benchmarks | BenchmarkDotNet em `Game.Benchmarks` | 0.15.8 | — |
-| Serialização | Gerador de código próprio (`Core.Networking.Generators`) | — | — |
+| Serialização | Gerador de código próprio (`QuantumCore.Protocol.Generators`) | — | — |
 | Cache | Valkey (Aspire) ou `InMemoryRedisStore`, via `IRedisStore` com `BeetleX.Redis` | 1.4.24 | sem versão desde mai. 2024 (ver tema 5) |
 
 ## Servidor
