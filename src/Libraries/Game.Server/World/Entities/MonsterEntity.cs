@@ -48,6 +48,7 @@ public class MonsterEntity : Entity
         {
             _behaviour = value;
             _behaviourInitialized = false;
+            Wake();
         }
     }
 
@@ -63,6 +64,7 @@ public class MonsterEntity : Entity
     private IBehaviour? _behaviour;
     private bool _behaviourInitialized;
     private ServerTimestamp? _diedAt;
+    private ServerTimestamp _asleepUntil; // default: awake
     private readonly IMap _map;
     private readonly INpcTranslationManager? _npcTranslations;
 
@@ -107,8 +109,21 @@ public class MonsterEntity : Entity
         }
     }
 
+    /// <summary>S2-02: asleep, until something happens to it or its next random step is due</summary>
+    internal bool Asleep => _asleepUntil != default;
+
+    /// <summary>
+    /// Whatever gives <see cref="Update"/> something to do before the next random step calls this: a new target, a hit,
+    /// a move, the death
+    /// </summary>
+    internal void Wake() => _asleepUntil = default;
+
     public override void Update(TickContext ctx)
     {
+        // most monsters of a map: standing idle, nobody to fight. All they do is wait for their next random step
+        if (ctx.Timestamp < _asleepUntil) return;
+        Wake();
+
         if (Map is null) return;
         if (Dead)
         {
@@ -134,13 +149,21 @@ public class MonsterEntity : Entity
         }
 
         base.Update(ctx);
+
+        if (!Dead && State == EEntityState.IDLE && _behaviour is SimpleBehaviour ai)
+        {
+            _asleepUntil = ai.SleepUntil(ctx) ?? default;
+        }
     }
 
     public override void Goto(int x, int y, ServerTimestamp startAt)
     {
         Rotation = (float)MathUtils.Rotation(x - PositionX, y - PositionY);
 
+        Wake();
         base.Goto(x, y, startAt);
+        if (NearbyEntities.Count == 0) return; // nobody to tell: most random steps are out of everyone's view
+
         // Send movement to nearby players
         var startTime = (Map as Map)!.Clock.ElapsedAt(startAt);
         var movement = new CharacterMoveOut
@@ -260,6 +283,7 @@ public class MonsterEntity : Entity
 
         CalculateDrops();
 
+        Wake();
         base.Die();
 
         var dead = new CharacterDead { Vid = Vid };

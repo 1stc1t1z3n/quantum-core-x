@@ -71,10 +71,19 @@ internal sealed class TickWorld : IDisposable
     /// </param>
     /// <param name="settings">More configuration, such as Game:Battle options</param>
     /// <param name="data">The game data instead of none (nothing is loaded from it but what the test loads)</param>
+    /// <param name="spreadMobs">
+    /// The monsters all over the map, as crowded as the fullest real maps (about 4000 on 6 × 6 map units), walking at a
+    /// run animation's speed on ground with attributes, instead of all around the players and arriving at once
+    /// </param>
+    /// <param name="dice">Every roll of the game, instead of the crypto one</param>
     public TickWorld(int mobs, int players, int affectsPerPlayer = 0, IItemManager? items = null,
-        bool unpacedAttacks = false, IReadOnlyDictionary<string, string?>? settings = null, IFileProvider? data = null)
+        bool unpacedAttacks = false, IReadOnlyDictionary<string, string?>? settings = null, IFileProvider? data = null,
+        bool spreadMobs = false, Random? dice = null)
     {
         _db.Open();
+        // spawn units (x100) from the centre: 0 = all at the same point; 4000 monsters = 6 map units (1536) across
+        var spread = spreadMobs ? (int)(768 * Math.Sqrt(mobs / 4000d)) : 0;
+        var centre = 500 + spread;
         var values = new Dictionary<string, string?>
         {
             // the players' periodic save goes through the write-behind queue, off the tick
@@ -135,10 +144,10 @@ internal sealed class TickWorld : IDisposable
                                     Monster = 42,
                                     // spawn units (x100): 495..505 after the random offset, far from the (0,0) edge: a random move there
                                     // would go negative and throw in Coordinates (checked uint), timing the exception path
-                                    X = 500,
-                                    Y = 500,
-                                    RangeX = 0,
-                                    RangeY = 0
+                                    X = centre,
+                                    Y = centre,
+                                    RangeX = spread,
+                                    RangeY = spread
                                 }
                             )
                     ]
@@ -159,6 +168,13 @@ internal sealed class TickWorld : IDisposable
             .AddSingleton<IServerBase>(provider => new FakeServer(provider.GetRequiredService<ServerClock>()))
             .AddSingleton<ILoggerProvider>(_logs); // after AddCoreServices: it clears the providers before it
         if (items is not null) collection.Replace(ServiceDescriptor.Singleton(items));
+        if (dice is not null) collection.Replace(ServiceDescriptor.Singleton(dice));
+        if (spreadMobs)
+        {
+            collection.Replace(ServiceDescriptor.Singleton<IAnimationManager>(new FakeRun()));
+            collection.Replace(ServiceDescriptor.Singleton<IMapAttributeProvider>(new FakeOpenGround()));
+        }
+
         var services = collection.BuildServiceProvider();
         _services = services;
         using (var scope = services.CreateScope())
@@ -182,8 +198,8 @@ internal sealed class TickWorld : IDisposable
             var player = new PlayerData
             {
                 // among the mobs (49500..50500), so their moves reach the players' connections (the broadcast)
-                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 50000,
-                PositionY = 50000
+                Name = i.ToString(), PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = centre * 100,
+                PositionY = centre * 100
             };
             var conn = new FakeConnection(services.GetRequiredService<IServerBase>());
             connections.Add(conn);
@@ -268,6 +284,22 @@ internal sealed class FakeJobManager : IJobManager
 {
     private readonly Job _job = new();
     public Job? Get(EPlayerClassGendered playerClass) => _job;
+}
+
+/// <summary>Everyone runs 500 units a second</summary>
+internal sealed class FakeRun : IAnimationManager
+{
+    private readonly Animation _run = new(1, 0, -500, 0);
+    public Animation? GetAnimation(uint id, AnimationType type, AnimationSubType subType) => _run;
+}
+
+/// <summary>Ground with attributes, all of it free to walk on</summary>
+internal sealed class FakeOpenGround : IMapAttributeProvider, IMapAttributeSet
+{
+    public Task<IMapAttributeSet?> GetAttributesAsync(string mapName, Coordinates position, uint mapWidth,
+        uint mapHeight, CancellationToken cancellationToken = default) => Task.FromResult<IMapAttributeSet?>(this);
+
+    public EMapAttributes GetAttributesAt(Coordinates coords) => EMapAttributes.NONE;
 }
 
 /// <summary>Counts what is logged at Error or above, or with an exception, whatever the category</summary>
