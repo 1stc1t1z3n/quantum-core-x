@@ -1,101 +1,102 @@
-# Estado persistente das missões (QM-03)
+# Persistent quest state (QM-03)
 
-Dono: `gameplay-engineer`. Base para o QM-04 (eventos), QM-05 (drops), QM-08 (timers) e QM-09 (flags do servidor).
+Owner: `gameplay-engineer`. Base for QM-04 (events), QM-05 (drops), QM-08 (timers) and QM-09 (server flags).
 
-## O que muda para o autor de uma missão
+## What changes for the quest author
 
 ```csharp
-[Quest("sino_01")]                       // id estável: é por ele que o progresso se grava, não pelo nome da classe
+[Quest("sino_01")]                       // stable id: progress is saved by it, not by the class name
 public sealed class RecemChegado(QuestState state, IPlayerEntity player) : Quest(state, player)
 {
     ...
-    State.SetName("cacar");              // o passo em que o jogador está
-    var mortos = State.AddFlag("caes", 1);   // contador por nome; 0 é o mesmo que "não existe"
-    State.GetFlag("caes");               // 0 se nunca foi posto
-    State.TryTransition("cacar", "entregar");   // só passa se estiver em "cacar" agora
+    State.SetName("cacar");              // the step the player is on
+    var mortos = State.AddFlag("caes", 1);   // counter by name; 0 is the same as "does not exist"
+    State.GetFlag("caes");               // 0 if it was never set
+    State.TryTransition("cacar", "entregar");   // only passes if it is in "cacar" right now
 
-    // o passo, os itens, o yang e a experiência da recompensa: tudo ou nada, uma só vez
+    // the step, the items, the yang and the experience of the reward: all or nothing, only once
     var r = await CompleteAsync("entregar", "feito",
         new QuestReward(Gold: 1000, Experience: 1000, Items: [new QuestRewardItem(espadaVnum)]));
 }
 ```
 
-- Não há nada a gravar: cada alteração ao `State` chega à base de dados pelo write-behind, sozinha, e volta no
-  login. Uma missão continua a poder ser só uma classe com `Init()`.
-- `[Quest]` sem id continua a funcionar, mas o estado só vive na sessão (as missões que já existem
-  não mudaram: `InternalQuest`, `GrandMasterQuest`, `SashQuest`).
-- Mudar o nome ou o espaço de nomes da classe não perde nada. Mudar o **id** perde, a não ser que o antigo fique em
-  `[Quest("novo", Aliases = ["antigo"])]`: o jogador que só tem estado sob `antigo` herda-o e a primeira gravação
-  passa-o para `novo`.
-- Uma missão removida deixa as linhas na base: nada as apaga nem as lê; se voltar com o mesmo id, o progresso volta.
+- There is nothing to save: each change to the `State` reaches the database through the write queue (write-behind) by itself, and comes back on
+  login. A quest can still be just a class with `Init()`.
+- `[Quest]` without an id still works, but the state only lives in the session (the quests that already exist
+  did not change: `InternalQuest`, `GrandMasterQuest`, `SashQuest`).
+- Changing the name or the namespace of the class loses nothing. Changing the **id** does, unless the old one stays in
+  `[Quest("new", Aliases = ["old"])]`: a player who only has state under `old` inherits it and the first save
+  moves it to `new`.
+- A removed quest leaves its rows in the database: nothing deletes or reads them; if it comes back with the same id, the progress comes back.
 
-## Limites (a missão que os passa tem um erro: lança `QuestLimitException` ou `ArgumentException`)
+## Limits (a quest that goes over them has an error: it throws `QuestLimitException` or `ArgumentException`)
 
-| O quê | Limite |
+| What | Limit |
 |---|---|
-| Id da missão, nome do estado, nome de uma flag | 1 a 32 caracteres de `a-z 0-9 _ .` |
-| Flags por missão | 64 |
-| Flags por jogador (todas as missões) | 256 |
-| Valor de uma flag | `int`; `AddFlag` para nos limites do `int` em vez de dar a volta |
+| Quest id, state name, flag name | 1 to 32 characters of `a-z 0-9 _ .` |
+| Flags per quest | 64 |
+| Flags per player (all quests) | 256 |
+| Value of a flag | `int`; `AddFlag` stops at the `int` limits instead of wrapping around |
 
-`TrySetFlag` devolve `false` em vez de lançar quando passa o número de flags. Na leitura, o que não cabe nos limites
-(uma linha editada à mão, um limite baixado) fica de fora com um aviso: o login nunca falha por isso.
+`TrySetFlag` returns `false` instead of throwing when the number of flags is exceeded. On read, what does not fit the limits
+(a line edited by hand, a lowered limit) is left out with a warning: login never fails because of it.
 
-## Como se grava
+## How it is saved
 
-- Tabelas `PlayerQuests` (jogador, id, estado) e `PlayerQuestFlags` (jogador, id, nome, valor), com migração em SQLite,
-  MySQL e PostgreSQL. Apagar o personagem apaga-as (chave estrangeira em cascata).
-- Uma gravação é o estado **inteiro** de uma missão de um jogador (`WriteBehindQueue.SaveQuestState`): junta-se por
-  jogador e missão como as affects, o que sai do estado sai da base, e um estado vazio não deixa linhas. Corre no
-  consumidor da fila, nunca no tick (o tick só põe uma cópia na fila).
-- A recompensa usa `BeginUnit` do ADR-003: o novo estado, os itens, o yang e a experiência (o snapshot do jogador)
-  entram na mesma transação, ou nenhum. Se a base recusar, é uma dead letter como a da loja: o jogador é desligado e o
-  próximo login lê a base.
-- Sessão do personagem (ADR-004): a gravação leva o número de sessão como as outras, por isso uma sessão antiga ou um
-  personagem apagado são recusados sem escrever.
-## A recompensa: um só passo, sem `await` a meio
+- Tables `PlayerQuests` (player, id, state) and `PlayerQuestFlags` (player, id, name, value), with a migration in SQLite,
+  MySQL and PostgreSQL. Deleting the character deletes them (cascading foreign key).
+- One save is the **whole** state of one quest of one player (`WriteBehindQueue.SaveQuestState`): it is merged per
+  player and quest like the affects, what leaves the state leaves the database, and an empty state leaves no rows. It runs on the
+  queue's consumer, never on the tick (the tick only puts a copy in the queue).
+- The reward uses `BeginUnit` of ADR-003: the new state, the items, the yang and the experience (the player's snapshot)
+  go in the same transaction, or none do. If the database refuses, it is a dead letter like the shop's: the player is disconnected and the
+  next login reads the database.
+- Character session (ADR-004): the save carries the session number like the others, so an old session or a
+  deleted character is refused without writing.
 
-`CompleteAsync` faz tudo o que decide e tudo o que muda num só passo síncrono, como o fim de uma troca:
+## The reward: one single step, no `await` in the middle
 
-1. Recusa antes de tocar em nada: o jogador não pode receber (morto, a sair, em warp, sessão antiga ou fila parada:
-   `Unavailable`), já há outra recompensa à espera da base (`Busy`, por isso um passo encadeado espera pela sua vez),
-   a missão não está em `from` (`WrongState`), o yang passava o máximo (`TooMuchGold`) ou algum item não cabe na mochila
-   (`NoSpace`, medido a colocar em memória, o maior primeiro, e a tirar tudo se falhar). Nada foi tocado: não há nada
-   a desfazer.
-2. Só então muda o estado, entram os itens, soma o yang e a experiência e põe **uma** unidade na fila (estado, itens,
-   linha do jogador). Duas respostas ao mesmo diálogo veem o estado novo: uma só recebe `Granted`.
-3. Espera pelo commit com os itens retidos (não se largam, vendem, dão nem usam). Só depois o client vê os itens e os
-   pontos. Se a base recusar, é a dead letter normal (a sessão acaba, o client não viu nada) e `CompleteAsync` lança
+`CompleteAsync` does everything it decides and everything it changes in one single synchronous step, like the end of a trade:
+
+1. It refuses before touching anything: the player cannot receive (dead, leaving, in warp, old session or stopped queue:
+   `Unavailable`), there is already another reward waiting for the database (`Busy`, so a chained step waits its turn),
+   the quest is not in `from` (`WrongState`), the yang would go over the maximum (`TooMuchGold`) or some item does not fit in the bag
+   (`NoSpace`, measured by placing in memory, the biggest first, and taking everything out if it fails). Nothing was touched: there is nothing
+   to undo.
+2. Only then does it change the state, add the items, add the yang and the experience and put **one** unit in the queue (state, items,
+   player row). Two answers to the same dialog see the new state: only one gets `Granted`.
+3. It waits for the commit with the items held (they cannot be dropped, sold, given or used). Only then does the client see the items and the
+   points. If the database refuses, it is the normal dead letter (the session ends, the client saw nothing) and `CompleteAsync` throws
    `DeadLetterException`.
-4. A recompensa descreve os itens (`QuestRewardItem(vnum, quantidade)`) e as instâncias criam-se em cada chamada: a
-   mesma `QuestReward` serve para vários jogadores e várias vezes. Sockets e bónus não fazem parte (nenhuma missão
-   precisa deles ainda).
-5. Uma troca aberta não impede: a troca volta a verificar a mochila ao ser aceite. O experiência passa por `AddPoint`, que
-   pode mostrar a subida de nível antes do commit; se a base recusar, a sessão acaba e o login seguinte tem o nível antigo.
+4. The reward describes the items (`QuestRewardItem(vnum, amount)`) and the instances are created on each call: the
+   same `QuestReward` serves several players and several times. Sockets and bonuses are not part of it (no quest
+   needs them yet).
+5. An open trade does not stop it: the trade checks the bag again when it is accepted. The experience goes through `AddPoint`, which
+   can show the level-up before the commit; if the database refuses, the session ends and the next login has the old level.
 
-`AddFlag` copia as flags da missão (no máximo 64 pares) em cada alteração para a fila. Adiar a cópia para uma vez por
-tick pedia uma lista suja por jogador e um gancho no tick; o custo é do tamanho do `AffectData`. Fica assim até o QM-04
-(eventos de `kill`) mostrar que pesa.
+`AddFlag` copies the quest's flags (at most 64 pairs) to the queue on every change. Postponing the copy to once per
+tick needed a dirty list per player and a hook in the tick; the cost is the size of the `AffectData`. It stays like this until QM-04
+(`kill` events) shows that it weighs.
 
-## O motor atual serve? Sim; o que ficou e o que melhorou
+## Does the current engine do? Yes; what stayed and what improved
 
-Não refiz o motor. As missões são classes C# com `Init()`, o diálogo (`Text`, `NextAsync`, `ChoiceAsync`) e os eventos de
-NPC por jogador estão certos para o que vem a seguir (QM-04 liga os eventos à mesma instância por jogador; QM-05 e
-QM-08 só precisam de ler e escrever o `State`). O que lhe faltava era só o estado, que estava a meio caminho
-(`QuestState` vazio, "todo load state").
+I did not redo the engine. Quests are C# classes with `Init()`, the dialog (`Text`, `NextAsync`, `ChoiceAsync`) and the NPC
+events per player are right for what comes next (QM-04 links the events to the same per-player instance; QM-05 and
+QM-08 only need to read and write the `State`). All it lacked was the state, which was half-way there
+(`QuestState` empty, "todo load state").
 
-Igual para o jogador: os diálogos, as respostas, o botão de continuar, a ordem dos eventos de NPC e o alcance
-do NPC (QM-02). Melhor: cada missão tem o seu espaço de flags (duas missões não se pisam), o novo passo e a recompensa desse passo
-gravam-se numa só transação (uma falha a meio não deixa o passo dado sem o prémio nem o prémio sem o passo), renomear a
-classe não perde o progresso, e a recompensa não se duplica com duas respostas seguidas.
+Same for the player: the dialogs, the answers, the continue button, the order of NPC events and the NPC range
+(QM-02). Better: each quest has its own flag space (two quests do not step on each other), the new step and the reward of that step
+are saved in a single transaction (a failure in the middle does not leave the step taken without the prize nor the prize without the step), renaming the
+class does not lose progress, and the reward is not duplicated by two answers in a row.
 
-## Testes
+## Tests
 
-- `Tests/Game.Tests/QuestStateTests.cs`: limites, nomes, zero remove, `TryTransition`, carregamento, ids e aliases,
-  missão removida, missão sem id.
-- `Tests/Game.Tests/QuestStatePersistenceTests.cs` (SQLite, MySQL e PostgreSQL; os dois últimos pedem Docker e correm no
-  CI): ida e volta, substituir, apagar, aliases, unidade com item e yang recusada ou não, dead letter, personagem
-  apagado, e o teste por propriedades (memória igual à base depois de operações ao acaso, também em unidades).
-- `Tests/Game.Tests/ItemDropPersistenceTests.QuestReward.cs`: `CompleteAsync` no jogador a sério (sem espaço, yang a
-  mais, estado errado, duas respostas, base recusa, relogin).
-- `Tests/E2E/QuestStateTests.cs`: o bot faz 3 de 5, sai, volta com o contador certo, acaba, recebe a recompensa uma vez.
+- `Tests/Game.Tests/QuestStateTests.cs`: limits, names, zero removes, `TryTransition`, loading, ids and aliases,
+  removed quest, quest without an id.
+- `Tests/Game.Tests/QuestStatePersistenceTests.cs` (SQLite, MySQL and PostgreSQL; the last two need Docker and run in
+  CI): round trip, replace, delete, aliases, unit with item and yang refused or not, dead letter, deleted
+  character, and the property test (memory equal to the database after random operations, also in units).
+- `Tests/Game.Tests/ItemDropPersistenceTests.QuestReward.cs`: `CompleteAsync` on the real player (no space, too much yang,
+  wrong state, two answers, database refuses, relogin).
+- `Tests/E2E/QuestStateTests.cs`: the bot does 3 of 5, leaves, comes back with the right counter, finishes, gets the reward once.

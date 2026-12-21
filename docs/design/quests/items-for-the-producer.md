@@ -1,50 +1,50 @@
-# Itens propostos para o BACKLOG: missões
+# Items proposed for the BACKLOG: quests
 
-Do `quest-designer` para o `producer`. Os ids `QM-xx` (motor) e `QC-xx` (cadeia 01) são
-provisórios: o `producer` dá os ids do sprint quando os puser no `docs/plan/BACKLOG.md`.
-Estimativas: S ≤ 1 dia, M 2–3 dias, L 1 semana. O contexto está em `README.md` e o conteúdo das
-missões em `chain-01-the-village-bell.md`.
+From the `quest-designer` to the `producer`. The ids `QM-xx` (engine) and `QC-xx` (chain 01) are
+provisional: the `producer` gives the sprint ids when putting them in `docs/plan/BACKLOG.md`.
+Estimates: S ≤ 1 day, M 2–3 days, L 1 week. The context is in `README.md` and the content of the
+quests in `chain-01-the-village-bell.md`.
 
-## Motor
+## Engine
 
-| ID | Título | Dono | Est. | Critério de aceitação (com o cenário E2E) |
+| ID | Title | Owner | Est. | Acceptance criteria (with the E2E scenario) |
 |---|---|---|---|---|
-| QM-01 | Strings dos pacotes em CP1252 em vez de ASCII (`Libraries/QuantumCore.Protocol/SerializerExtensions.cs`), nos dois sentidos. Hoje não há validação dos caracteres dos nomes de personagem e de guild: com CP1252 passam a aceitar acentos, e o `security-engineer` decide se os limita a ASCII (nomes parecidos, como "Joao" e "João") | protocol-engineer | M | Teste de bytes em `Tests/Core.Tests`: `QuestScript` com "Missão" tem `4D 69 73 73 E3 6F`; `ChatIncoming` com "ação" lê-se bem; os testes de pacotes existentes continuam verdes. E2E: o bot recebe um `QuestScript` com "ç" e "ã" e lê-o igual ao enviado |
-| QM-02 | Diálogo robusto: resposta fora do intervalo fecha o diálogo sem exceção; resposta > 250 é "continuar", como o original; `CurrentQuest` e a tarefa pendente limpam-se ao fechar, sair, morrer ou abrir outro diálogo; só um diálogo de cada vez; alcance ao NPC em cada clique e entrega; o `ItemGive` usa a contagem do servidor e a quest tira o item numa só operação | gameplay-engineer (com security-engineer) | M | Testes: `QuestAnswer` 7 numa escolha de 2 opções não rebenta e fecha a janela; 255 num `[NEXT]` continua; logout a meio de um `ChoiceAsync` não deixa a `PlayerEntity` presa (como o S1-23); entrega a 2 000 unidades ignorada. E2E: o bot abre um diálogo, envia uma resposta inválida e continua ligado |
-| QM-03 | Estado persistente das quests: id estável por quest (`[Quest("sino_01")]`), estado com nome, flags inteiras por jogador e quest; tabela nova com migração nos três providers; carregado no `LoadAsync` do jogador e gravado pelo write-behind (S1-03). Substitui o `QuestState` vazio | gameplay-engineer (com persistence-engineer) | M | Testes: pôr estado e flag, novo contexto (relogin), lê-se igual; a gravação não corre no tick. E2E: o bot avança a M1 até ao passo 5 com 5 kills, sai, volta a entrar e o contador está em 5 |
-| QM-04 | Eventos do motor, por jogador e com condição: `kill` (vnum do monstro, para o killer e para os membros do grupo no mesmo mapa a até N unidades), `login`, `logout`, `levelup`, `use` (usar item), `equip`, `shop_buy` (depois de o Yang ser debitado), `skill_up`, `duel_end` (do `PvpManager.Died`, com vencedor e perdedor), `party_join` | gameplay-engineer | M | Um teste por evento, com o que dispara e o que não dispara (ex.: kill de outro vnum não conta; compra recusada por falta de Yang não dispara). E2E: o bot abate um 101 e a quest de teste recebe o `kill` com o vnum certo; um membro do grupo ao lado também, um a 10 000 unidades não |
-| QM-05 | Drops de missão: tabela por quest e passo (vnum do monstro, item, probabilidade, máximo); só cai para quem tem o passo ativo e com dono, como os outros drops. Fecha o `todo` de `MonsterEntity.Die` | gameplay-engineer | S | Testes: sem a missão a garra nunca cai; com a missão e a probabilidade a 100 % cai sempre; quando o jogador já tem as que precisa deixa de cair. E2E: o passo 2 da M4 com drop forçado |
-| QM-06 | Cartas e janela de missões: pacote `QuestInfo` (GC 81, `packet_quest_info`) com começo/fim, título, contador e relógio; handler do `ScriptButton` (CG 66, `TPacketCGScriptButton`) que abre a carta (bit 31 = informação). Sem este handler o clique numa carta fecha a ligação | protocol-engineer (pacotes) e gameplay-engineer (API `SetTitle`, `SetCounter`, `SetClock`, `SendLetter`) | M | Testes de bytes contra as duas structs (regra 4), com cada combinação de flags. E2E: o bot recebe a carta da M1 no login, envia o `ScriptButton` com o índice dela, recebe o `QuestScript` com o texto e continua ligado |
-| QM-07 | Setas e locais: `TargetCreate` (GC 125), `TargetUpdate` (GC 123) e `TargetDelete` (GC 124); evento "chegou ao local" (raio à volta de um ponto, verificado no movimento validado do servidor) | protocol-engineer e gameplay-engineer | M | O `client-engineer` confirma antes se o `BL_PRIVATESHOP_SEARCH_SYSTEM` está ligado no build (muda o tamanho do `TargetUpdate`). Testes de bytes das três structs. E2E: o bot recebe a seta da M1, anda até ao ponto e recebe o `TargetDelete` e o passo seguinte |
-| QM-08 | Timers no tick: por jogador (cancelados no logout) e de servidor; hora de reset diário configurável (`Game:Quests:DailyResetTime`, 06:00 em `Europe/Lisbon` por omissão), com `TimeProvider` para os testes | gameplay-engineer | M | Depende do S1-60. Testes: timer de 5 s dispara uma vez; logout cancela-o; reset às 06:00 com o `TimeProvider` falso, também na mudança da hora de verão. E2E: o cenário da D1 |
-| QM-09 | Flags de servidor e por reino (`game_flag`), com cache, gravação pelo write-behind e comando de GM `/eventflag <nome> [valor]` | gameplay-engineer | S | Testes: somar uma flag em 100 jogadores ao mesmo tempo dá 100; o valor sobrevive a reiniciar o servidor; jogador normal recebe "sem permissão" no comando. E2E: o passo 4 da M7 |
-| QM-10 | Textos fora do código: um ficheiro por quest e por língua (por exemplo `data/quests/pt-PT/sino_01.json`), carregado no arranque, com aviso quando falta uma chave e verificação dos limites do `writing-guide.md` (50 caracteres por linha, 28 no título, 16 no contador) | gameplay-engineer (o tech-lead decide o formato) | S | Testes: a quest mostra o texto do ficheiro; linha com 51 caracteres falha no arranque em desenvolvimento e avisa em produção; trocar o ficheiro não obriga a recompilar |
-| QM-11 | Client headless para quests: ler `QuestScript` (texto e opções das tags) e `QuestInfo`; `AnswerAsync(opção)`, `ContinueAsync()`, `ClickLetterAsync(índice)`, `GiveItemAsync(npc, item)` | protocol-engineer (com qa-automation) | S | Testes em `Tests/HeadlessClient.Tests` com pacotes gravados. Pronto quando os cenários QC-xx se escrevem só com esta API |
+| QM-01 | Packet strings in CP1252 instead of ASCII (`Libraries/QuantumCore.Protocol/SerializerExtensions.cs`), in both directions. Today there is no validation of the characters of character and guild names: with CP1252 they start to accept accents, and the `security-engineer` decides whether to limit them to ASCII (similar names, such as "Joao" and "João") | protocol-engineer | M | Byte test in `Tests/Core.Tests`: `QuestScript` with "Missão" has `4D 69 73 73 E3 6F`; `ChatIncoming` with "ação" reads correctly; the existing packet tests stay green. E2E: the bot receives a `QuestScript` with "ç" and "ã" and reads it the same as sent |
+| QM-02 | Robust dialog: an answer out of range closes the dialog without an exception; an answer > 250 is "continue", as in the original; `CurrentQuest` and the pending task are cleared on closing, leaving, dying or opening another dialog; only one dialog at a time; range to the NPC on each click and handover; `ItemGive` uses the server's count and the quest takes the item in a single operation | gameplay-engineer (with security-engineer) | M | Tests: `QuestAnswer` 7 on a choice of 2 options does not blow up and closes the window; 255 on a `[NEXT]` continues; logout in the middle of a `ChoiceAsync` does not leave the `PlayerEntity` stuck (as S1-23); a handover at 2,000 units is ignored. E2E: the bot opens a dialog, sends an invalid answer and stays connected |
+| QM-03 | Persistent quest state: stable id per quest (`[Quest("sino_01")]`), state with a name, integer flags per player and quest; new table with a migration in the three providers; loaded in the player's `LoadAsync` and saved by the write queue (write-behind, S1-03). Replaces the empty `QuestState` | gameplay-engineer (with persistence-engineer) | M | Tests: set state and flag, new context (relogin), it reads the same; the save does not run on the tick. E2E: the bot advances M1 to step 5 with 5 kills, leaves, enters again and the counter is at 5 |
+| QM-04 | Engine events, per player and with a condition: `kill` (monster vnum, for the killer and for group members on the same map within N units), `login`, `logout`, `levelup`, `use` (use item), `equip`, `shop_buy` (after the Yang is debited), `skill_up`, `duel_end` (from `PvpManager.Died`, with winner and loser), `party_join` | gameplay-engineer | M | One test per event, with what fires and what does not fire (e.g. a kill of another vnum does not count; a purchase refused for lack of Yang does not fire). E2E: the bot kills a 101 and the test quest receives the `kill` with the right vnum; a group member next to it too, one at 10,000 units not |
+| QM-05 | Quest drops: table per quest and step (monster vnum, item, probability, maximum); only drops for whoever has the step active and with an owner, like the other drops. Closes the `todo` in `MonsterEntity.Die` | gameplay-engineer | S | Tests: without the quest the claw never drops; with the quest and the probability at 100 % it always drops; when the player already has the ones needed it stops dropping. E2E: step 2 of M4 with a forced drop |
+| QM-06 | Quest letters and window: packet `QuestInfo` (GC 81, `packet_quest_info`) with begin/end, title, counter and clock; handler of `ScriptButton` (CG 66, `TPacketCGScriptButton`) that opens the letter (bit 31 = information). Without this handler a click on a letter closes the connection | protocol-engineer (packets) and gameplay-engineer (API `SetTitle`, `SetCounter`, `SetClock`, `SendLetter`) | M | Byte tests against the two structs (rule 4), with each combination of flags. E2E: the bot receives the M1 letter on login, sends the `ScriptButton` with its index, receives the `QuestScript` with the text and stays connected |
+| QM-07 | Arrows and places: `TargetCreate` (GC 125), `TargetUpdate` (GC 123) and `TargetDelete` (GC 124); "arrived at the place" event (radius around a point, checked in the server's validated movement) | protocol-engineer and gameplay-engineer | M | The `client-engineer` confirms first whether `BL_PRIVATESHOP_SEARCH_SYSTEM` is on in the build (it changes the size of `TargetUpdate`). Byte tests of the three structs. E2E: the bot receives the M1 arrow, walks to the point and receives the `TargetDelete` and the next step |
+| QM-08 | Timers on the tick: per player (cancelled on logout) and for the server; configurable daily reset time (`Game:Quests:DailyResetTime`, 06:00 in `Europe/Lisbon` by default), with `TimeProvider` for the tests | gameplay-engineer | M | Depends on S1-60. Tests: a 5 s timer fires once; logout cancels it; reset at 06:00 with the fake `TimeProvider`, also on the summer time change. E2E: the D1 scenario |
+| QM-09 | Server and per-realm flags (`game_flag`), with a cache, saving through the write queue (write-behind) and the GM command `/eventflag <name> [value]` | gameplay-engineer | S | Tests: adding to a flag from 100 players at the same time gives 100; the value survives a server restart; a normal player gets "no permission" on the command. E2E: step 4 of M7 |
+| QM-10 | Texts outside the code: one file per quest and per language (for example `data/quests/pt-PT/sino_01.json`), loaded on startup, with a warning when a key is missing and a check of the limits in `writing-guide.md` (50 characters per line, 28 in the title, 16 in the counter) | gameplay-engineer (the tech-lead decides the format) | S | Tests: the quest shows the text from the file; a 51-character line fails on startup in development and warns in production; swapping the file does not require recompiling |
+| QM-11 | Headless client for quests: read `QuestScript` (text and options from the tags) and `QuestInfo`; `AnswerAsync(option)`, `ContinueAsync()`, `ClickLetterAsync(index)`, `GiveItemAsync(npc, item)` | protocol-engineer (with qa-automation) | S | Tests in `Tests/HeadlessClient.Tests` with recorded packets. Done when the QC-xx scenarios are written with this API alone |
 
-Ordem sugerida: QM-01, QM-02, QM-10 e QM-11 já (não dependem de nada); QM-03 depois do S1-03; QM-04
-e QM-05; QM-06 e QM-07 quando o client estiver confirmado; QM-08 depois do S1-60; QM-09.
+Suggested order: QM-01, QM-02, QM-10 and QM-11 now (they depend on nothing); QM-03 after S1-03; QM-04
+and QM-05; QM-06 and QM-07 when the client is confirmed; QM-08 after S1-60; QM-09.
 
-Ficam de fora até alguém precisar: caixa de texto (`QuestInputString`, CG 30), confirmação
-(`QuestConfirm`, CG 31 / GC 46), escolher item (`ScriptSelectItem`, CG 114) e o `NPCPosition`
-(GC 115) do minimapa.
+Left out until someone needs them: text box (`QuestInputString`, CG 30), confirmation
+(`QuestConfirm`, CG 31 / GC 46), choose item (`ScriptSelectItem`, CG 114) and the minimap
+`NPCPosition` (GC 115).
 
-## Cadeia 01 — O Sino da Aldeia
+## Chain 01 — O Sino da Aldeia
 
-Todos com dono `gameplay-engineer`; as recompensas acertam-se com o `balance-designer` antes do merge.
-O critério de aceitação de cada um é o "Cenário E2E" da missão em `chain-01-the-village-bell.md`,
-a correr verde em `Tests/E2E`, mais os testes das validações da secção "O servidor valida".
+All with owner `gameplay-engineer`; the rewards are agreed with the `balance-designer` before the merge.
+The acceptance criteria of each one is the quest's "E2E scenario" in `chain-01-the-village-bell.md`,
+running green in `Tests/E2E`, plus the tests of the validations in the "The server validates" section.
 
-| ID | Missão | Est. | Depende de | Critério de aceitação (resumo do E2E) |
+| ID | Quest | Est. | Depends on | Acceptance criteria (E2E summary) |
 |---|---|---|---|---|
-| QC-01 | M1 Recém-Chegado (`sino_01`) | S | QM-01, QM-02, QM-03, QM-04, QM-10, QM-11 | Bot novo: Capitão → Guarda (5× 27001) → 10 Cães Selvagens → Guarda; XP +1 000, Yang +1 000. Sair a meio mantém o contador |
-| QC-02 | M2 Bem Equipado (`sino_02`) | S | QC-01 | Compra uma 27001 no 9003, recebe e veste o elmo da classe no 9002; sem Yang o passo não avança |
-| QC-03 | M3 Os Dois Caminhos (`sino_03`) | S | QC-02 | Escolhe o caminho na 9006 (recebe `ChangeSkillGroup`), sobe uma habilidade, 15 Lobos; quem já usou `/skillgroup` não vê a escolha |
-| QC-04 | M4 O Badalo Rachado (`sino_04`) | S | QC-03, QM-05 | Drop forçado de 30028, entregas de 3 e de 4 (fica 1), arma da classe; duas entregas no mesmo instante descontam uma vez |
-| QC-05 | M5 A Pedra Caída (`sino_05`) | S | QC-04 | Dois bots em grupo destroem uma 8002 e avançam os dois; um terceiro fora do grupo não |
-| QC-06 | M6 A Prova do Capitão (`sino_06`) | S | QC-05 | Duelo `/pvp` acabado entre contas diferentes conta; entre personagens da mesma conta não; 20 Lobos Cinza |
-| QC-07 | M7 O Sino Volta a Tocar (`sino_07`) | S | QC-06, QM-09 | 15 Lobos Alfa Cinza; outro bot no mapa recebe a mensagem do sino; a flag do reino sobe 1 |
-| QC-08 | D1 Ronda ao Anoitecer (`sino_d1`) | S | QC-07, QM-08 | Ronda feita uma vez por dia; com o `TimeProvider` depois das 06:00 de Lisboa volta a estar disponível |
-| QC-09 | Cartas e setas na cadeia toda | S | QC-01 a QC-08, QM-06, QM-07 | Cada passo mostra a carta com o título e o contador certos e a seta no NPC da aldeia do jogador, nos três mapas |
+| QC-01 | M1 Recém-Chegado (`sino_01`) | S | QM-01, QM-02, QM-03, QM-04, QM-10, QM-11 | New bot: Capitão → Guarda (5× 27001) → 10 Cães Selvagens → Guarda; XP +1,000, Yang +1,000. Leaving midway keeps the counter |
+| QC-02 | M2 Bem Equipado (`sino_02`) | S | QC-01 | Buys a 27001 at 9003, receives and wears the class helmet at 9002; without Yang the step does not advance |
+| QC-03 | M3 Os Dois Caminhos (`sino_03`) | S | QC-02 | Chooses the path at 9006 (receives `ChangeSkillGroup`), raises a skill, 15 Lobos; whoever already used `/skillgroup` does not see the choice |
+| QC-04 | M4 O Badalo Rachado (`sino_04`) | S | QC-03, QM-05 | Forced drop of 30028, handovers of 3 and of 4 (1 is left), class weapon; two handovers at the same instant deduct once |
+| QC-05 | M5 A Pedra Caída (`sino_05`) | S | QC-04 | Two bots in a group destroy an 8002 and both advance; a third outside the group does not |
+| QC-06 | M6 A Prova do Capitão (`sino_06`) | S | QC-05 | A finished `/pvp` duel between different accounts counts; between characters of the same account it does not; 20 Lobos Cinza |
+| QC-07 | M7 O Sino Volta a Tocar (`sino_07`) | S | QC-06, QM-09 | 15 Lobos Alfa Cinza; another bot on the map receives the bell message; the realm flag goes up 1 |
+| QC-08 | D1 Ronda ao Anoitecer (`sino_d1`) | S | QC-07, QM-08 | Round done once a day; with the `TimeProvider` after 06:00 Lisbon time it is available again |
+| QC-09 | Letters and arrows across the whole chain | S | QC-01 to QC-08, QM-06, QM-07 | Each step shows the letter with the right title and counter and the arrow on the NPC of the player's village, on the three maps |
 
-QC-01 a QC-08 funcionam sem cartas nem setas (indicações por mensagem no chat); o QC-09 junta-as
-quando o QM-06 e o QM-07 estiverem feitos.
+QC-01 to QC-08 work without letters or arrows (indications by chat message); QC-09 adds them
+when QM-06 and QM-07 are done.

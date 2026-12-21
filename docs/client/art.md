@@ -1,75 +1,75 @@
-# Plano de arte do client
+# Client art plan
 
-Dono: `art-director`. Data: 20 dez. 2026. Estado: plano, nenhum asset alterado.
+Owner: `art-director`. Date: 20 Dec 2026. State: plan, no asset changed.
 
-Este ficheiro só resume o plano em texto. Pela regra 9 do `CLAUDE.md`, os assets do client (originais
-ou derivados), as imagens, a auditoria completa e o inventário dos packs ficam no workspace privado
-do client, que não tem remoto. Aqui não entra nenhum asset, imagem nem excerto de código.
+This file only summarizes the plan in text. By rule 9 of `CLAUDE.md`, the client assets (originals
+or derived), the images, the full audit and the pack inventory stay in the client's private
+workspace, which has no remote. No asset, image or code excerpt goes in here.
 
-## Estado atual
+## Current state
 
-- O client (Ulthar SF v2) tem 28 packs, cerca de 53 mil ficheiros e 2 GB. A maior parte são
-  modelos e animações Granny 2 (`.gr2`), texturas DDS e TGA, e scripts em texto (animações,
-  modelos, efeitos, som, UI em Python 2.7).
-- Já traz janelas para sash, pedras do Dragão (com o grau Mítico), lojas offline com pesquisa e
-  caixa de vendas. Dos elementos, só mostra o elemento do monstro na janela do alvo; a página de
-  elementos nos detalhes da personagem está desligada.
-- O locale PT existe, mas o client arranca em inglês. Os textos dos sistemas acrescentados pelo
-  Ulthar estão quase todos por traduzir no PT.
-- A UI não tem escala: fonte Tahoma de 12 px e janelas com tamanhos fixos, desenhadas para 1024×768.
+- The client (Ulthar SF v2) has 28 packs, about 53 thousand files and 2 GB. Most of it is
+  Granny 2 models and animations (`.gr2`), DDS and TGA textures, and text scripts (animations,
+  models, effects, sound, UI in Python 2.7).
+- It already has windows for sash, Dragon stones (with the Mythic grade), offline shops with search and
+  a sales box. Of the elements, it only shows the monster's element in the target window; the page of
+  elements in the character details is turned off.
+- The PT locale exists, but the client starts in English. The texts of the systems added by
+  Ulthar are almost all untranslated in PT.
+- The UI has no scaling: Tahoma font at 12 px and windows with fixed sizes, drawn for 1024×768.
 
-## Prioridades de UI/UX
+## UI/UX priorities
 
-1. Pôr o client em PT e traduzir os textos dos sistemas novos (lojas offline, pesquisa de lojas,
-   detalhes da personagem, sash, switchbot).
-2. Corrigir os erros de sentido e as chaves em falta no PT (mensagens de zona segura, opções,
-   resistências elementais com três padrões diferentes, tooltips do inventário de 4 páginas).
-3. Legibilidade em 1080p e 1440p: fonte maior pelo locale como medida provisória, e uma escala
-   global da UI (100/125/150%) no client, com o `client-engineer`, depois do Direct3D 9.
-4. Janelas de elementos: página de ataque e resistência por elemento nos detalhes da personagem e
-   destaque dos bónus elementais nos tooltips. Talismãs só se o `game-designer` os incluir.
-5. Rever as janelas de sash, pedras do Dragão e lojas offline que já existem: textos, coerência
-   visual e cores das pedras que não dependam só da cor.
+1. Put the client in PT and translate the texts of the new systems (offline shops, shop search,
+   character details, sash, switchbot).
+2. Fix the wrong meanings and the missing keys in PT (safe zone messages, options,
+   elemental resistances with three different patterns, tooltips of the 4-page inventory).
+3. Legibility at 1080p and 1440p: a larger font through the locale as a stopgap, and a global
+   UI scale (100/125/150%) in the client, with the `client-engineer`, after Direct3D 9.
+4. Element windows: page of attack and resistance per element in the character details and
+   highlight of the elemental bonuses in the tooltips. Talismans only if the `game-designer` includes them.
+5. Review the sash, Dragon stones and offline shops windows that already exist: texts, visual
+   consistency and stone colors that do not depend on color alone.
 
-A lista de sistemas e as regras do servidor estão em [`docs/design/client-systems.md`](../design/client-systems.md).
+The list of systems and the server rules are in [`docs/design/client-systems.md`](../design/client-systems.md).
 
-## Ferramentas
+## Tools
 
-| Formato | Ferramenta | Caminho limpo? |
+| Format | Tool | Clean path? |
 |---|---|---|
-| Modelos e animações novos | Blender (GPL-3.0), exportando glTF 2.0 | Sim |
-| Texturas e UI | GIMP 3.x e Krita (GPL-3.0); `texconv` do DirectXTex (MIT) para DDS em lote | Sim |
-| Scripts de animação, modelo, efeito e UI, `.sub`, locales | Editor de texto (locales em cp1252) | Sim |
-| Som | Audacity (GPL) | Sim |
-| `.gr2` (Granny 2) existentes | Leitura com opengr2 (MPL-2.0) ou Knit (conversão para glTF) | Só leitura |
-| `.gr2` novos | Granny SDK da RAD (comercial) | **Não** sem licença |
-| Malhas de efeito `.mde`, árvores SpeedTree `.spt`, terreno | Sem ferramenta pública ou com ferramentas sem licença | **Não** |
+| New models and animations | Blender (GPL-3.0), exporting glTF 2.0 | Yes |
+| Textures and UI | GIMP 3.x and Krita (GPL-3.0); `texconv` from DirectXTex (MIT) for batch DDS | Yes |
+| Animation, model, effect and UI scripts, `.sub`, locales | Text editor (locales in cp1252) | Yes |
+| Sound | Audacity (GPL) | Yes |
+| Existing `.gr2` (Granny 2) | Reading with opengr2 (MPL-2.0) or Knit (conversion to glTF) | Read only |
+| New `.gr2` | RAD Granny SDK (commercial) | **No** without a license |
+| Effect meshes `.mde`, SpeedTree trees `.spt`, terrain | No public tool, or tools without a license | **No** |
 
-Decisões:
+Decisions:
 
-- **Não produzir `.gr2` novos.** Os modelos e animações novos fazem-se no Blender e guardam-se em
-  glTF, para quando o client ler glTF em vez de Granny, que já está previsto no plano de
-  modernização para o x64. O exportador de Granny que circula na comunidade é o da RAD sem licença e
-  não se usa.
-- Efeitos novos só com partículas e sprites. Árvores e mapas novos ficam para quando o client deixar
-  o SpeedTree e tiver um editor de mapas nosso.
-- Ferramentas de terceiros que vêm nos packs (unpackers, `dump_proto`) não se executam.
+- **Do not produce new `.gr2`.** New models and animations are made in Blender and saved as
+  glTF, for when the client reads glTF instead of Granny, which is already foreseen in the
+  modernization plan for x64. The Granny exporter that circulates in the community is RAD's, unlicensed, and
+  is not used.
+- New effects only with particles and sprites. New trees and maps wait until the client drops
+  SpeedTree and has a map editor of our own.
+- Third-party tools that come in the packs (unpackers, `dump_proto`) are not run.
 
-## Assets novos de raiz
+## Brand-new assets
 
-- Partem de ficheiros de trabalho nossos (`.blend`, `.kra`, `.xcf`). Pode-se medir proporções e
-  esqueletos nos originais, mas não se copiam geometria, UVs nem pixels.
-- Recursos externos só com licença comercial e de modificação: CC0 de preferência (Poly Haven,
-  ambientCG, Kenney), CC-BY com atribuição, fontes OFL. A licença verifica-se na página do recurso no
-  dia do download.
-- Cada asset tem uma linha num registo privado: ficheiro, autor, data, ferramenta, origem (de raiz ou
-  derivado de outro asset nosso), licença, recursos externos usados e estado.
-- A UI desenha-se a 2× o tamanho final, para a escala de 150% e 200% ficar nítida.
+- They start from our own working files (`.blend`, `.kra`, `.xcf`). Proportions and
+  skeletons can be measured on the originals, but geometry, UVs and pixels are not copied.
+- External resources only with a commercial and modification license: CC0 preferably (Poly Haven,
+  ambientCG, Kenney), CC-BY with attribution, OFL fonts. The license is checked on the resource page on
+  the day of the download.
+- Each asset has a line in a private register: file, author, date, tool, origin (from scratch or
+  derived from another asset of ours), license, external resources used and state.
+- The UI is drawn at 2× the final size, so that the 150% and 200% scales stay sharp.
 
-## Fontes consultadas (20 dez. 2026)
+## Sources consulted (20 Dec 2026)
 
 - opengr2: <https://github.com/arves100/opengr2>
 - Knit: <https://codeberg.org/neptuwunium/Knit>
 - LSLib: <https://github.com/Norbyte/lslib>
 - Granny SDK (RAD): <https://www.radgametools.com/granny/sdk.html>
-- Exportação DDS no GIMP 3.2: <https://docs.gimp.org/3.2/pt/file-dds-export.html>
+- DDS export in GIMP 3.2: <https://docs.gimp.org/3.2/pt/file-dds-export.html>

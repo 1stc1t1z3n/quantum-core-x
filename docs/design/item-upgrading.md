@@ -1,88 +1,88 @@
-# Melhoria de itens no ferreiro (refinar, +0 a +9)
+# Item upgrading at the blacksmith (refining, +0 to +9)
 
-Dono: `gameplay-engineer`. Data: 21 dez. 2026. Fase 2, item F2-03 (pacote CG 96 do S2-18). Código:
+Owner: `gameplay-engineer`. Date: 21 Dec 2026. Phase 2, item F2-03 (packet CG 96 of S2-18). Code:
 `ItemRefinement`, `RefineTables`, `PlayerEntity.Refine.cs`, `RefineRequestHandler`.
 
-O jogador entrega um item ao ferreiro (arrasta-o para o NPC) ou usa um pergaminho sobre ele. O
-servidor mostra o custo em yang, os materiais e a probabilidade; o jogador confirma; o servidor
-sorteia, grava e só depois mostra o resultado.
+The player hands an item to the blacksmith (drags it to the NPC) or uses a scroll on it. The
+server shows the cost in yang, the materials and the probability; the player confirms; the server
+draws, saves and only then shows the result.
 
-## O que fica igual ao original
+## What stays the same as the original
 
-- **Cadeia de vnums:** no `item_proto`, `UpgradeId` é o vnum refinado (o seguinte) e `UpgradeSet` é o conjunto
-  de refinação (a linha da `refine_proto`). O sucesso passa o item ao vnum seguinte na mesma instância:
-  **pedras (sockets) e bónus ficam**.
-- **Ferreiro:** o item entregue ao NPC mostra a janela; na falha o item é destruído; materiais e yang gastam-se
-  sempre. A probabilidade é a da tabela. Os ferreiros são 20016, 20044 (armas), 20045 (armaduras), 20046
-  (acessórios) e 20091 (o segundo geral).
-- **Só itens da mochila:** os vestidos nunca se refinam (como no original).
-- **O nível de refinação** é o número depois do último `+` do nome do item (+0 a +9).
-- **Pergaminhos** (no original são itens `USE` de subtipo 2, e o primeiro valor diz o tipo). Todos cobram o
-  custo da tabela e os materiais, e gastam-se sempre. O que muda é a probabilidade e o que acontece na falha:
+- **Vnum chain:** in the `item_proto`, `UpgradeId` is the refined (next) vnum and `UpgradeSet` is the refine
+  set (the row of the `refine_proto`). Success moves the item to the next vnum on the same instance:
+  **stones (sockets) and bonuses stay**.
+- **Blacksmith:** the item handed to the NPC shows the window; on failure the item is destroyed; materials and yang are always
+  spent. The probability is the one in the table. The blacksmiths are 20016, 20044 (weapons), 20045 (armor), 20046
+  (accessories) and 20091 (the second general one).
+- **Only items from the bag:** worn items are never refined (as in the original).
+- **The refine level** is the number after the last `+` in the item name (+0 to +9).
+- **Scrolls** (in the original they are `USE` items of subtype 2, and the first value gives the type). All charge the
+  cost from the table and the materials, and are always spent. What changes is the probability and what happens on failure:
 
-| Tipo do original | Probabilidade | Na falha | Aqui (`refine_scrolls.txt`) |
+| Original type | Probability | On failure | Here (`refine_scrolls.txt`) |
 |---|---|---|---|
-| bênção | da tabela | desce um nível (ou fica, se não há nível abaixo) | `blessing` |
-| ferro de Hyun | da tabela | o item deveria ser destruído | `destroy` |
-| pergaminhos com probabilidade própria por nível (0 a 8) | por nível | desce um nível | `levels c0 ... c8` |
-| de Musin e de memória | 100 %, limitados a certos níveis | (não falham) | `fixed 100 min max` |
-| do dragão azul | 80 %, só para pedras de nível +4 | desce um nível | **não feito** (ver abaixo) |
+| blessing | from the table | goes down one level (or stays, if there is no level below) | `blessing` |
+| Hyun iron | from the table | the item should be destroyed | `destroy` |
+| scrolls with their own probability per level (0 to 8) | per level | goes down one level | `levels c0 ... c8` |
+| of Musin and of memory | 100 %, limited to certain levels | (do not fail) | `fixed 100 min max` |
+| of the blue dragon | 80 %, only for stones of level +4 | goes down one level | **not done** (see below) |
 
-- **Descontos e NPCs:** o único desconto do original está no edifício de refinação da guilda (10 % menos para
-  quem é da guilda; três vezes mais para outro império). Casamento e Yongbi não entram na refinação. Aqui não há
-  edifícios de guilda, por isso o custo é sempre o da tabela.
-- **Limites do original:** não se refina com loja própria aberta, janela da faixa, cubo, janela de almas de
-  dragão ou a mudar de mapa. Aqui: troca, janela da faixa, mudança de mapa, item ocupado ou expirado (ver abaixo).
+- **Discounts and NPCs:** the only discount in the original is at the guild's refine building (10 % less for
+  guild members; three times more for another empire). Marriage and Yongbi do not take part in refining. Here there are no
+  guild buildings, so the cost is always the one in the table.
+- **Limits of the original:** you cannot refine with your own shop open, the sash window, the cube, the dragon soul window
+  or while changing map. Here: trade, sash window, map change, busy or expired item (see below).
 
-### O que não copiámos, e porquê
+### What we did not copy, and why
 
-- **Os números** (custos, probabilidades por nível, listas de materiais): ficam em ficheiros de configuração
-  fora do repo. As probabilidades próprias dos pergaminhos também. O repo só tem o formato.
-- **Ferro de Hyun:** no original o aviso fala em destruição mas a falha deixa o item. Aqui destrói, como o aviso
-  diz ao jogador; quem quiser outra regra muda o tipo do pergaminho no ficheiro.
-- **Pergaminho do dragão azul** e o conjunto de refinação "501" que o original recusa para pergaminhos: são
-  regras para itens e conjuntos concretos. Quem as quiser configura-as com `fixed`.
-- **Refinação "só yang" da torre dos demónios, refinação grátis da missão do nível 7, bloqueio de 5 minutos por
-  evento e a falha das pedras de nível mínimo:** são ligações a missões e eventos que ainda não existem aqui.
-- **A descida da bênção** usa o vnum anterior (`vnum - 1`) se esse aponta para o item atual; o original
-  procura qualquer item cujo vnum refinado seja o atual. Para a cadeia normal (vnums seguidos) dá o mesmo.
+- **The numbers** (costs, probabilities per level, material lists): they stay in configuration files
+  outside the repo. The scrolls' own probabilities too. The repo only has the format.
+- **Hyun iron:** in the original the warning talks about destruction but the failure leaves the item. Here it destroys, as the warning
+  tells the player; whoever wants another rule changes the scroll type in the file.
+- **Blue dragon scroll** and the refine set "501" that the original refuses for scrolls: these are
+  rules for specific items and sets. Whoever wants them configures them with `fixed`.
+- **"Yang only" refining at the demon tower, free refining from the level 7 quest, a 5-minute block per
+  event and the failure of minimum level stones:** these are links to quests and events that do not exist here yet.
+- **The blessing's step down** uses the previous vnum (`vnum - 1`) if it points to the current item; the original
+  looks for any item whose refined vnum is the current one. For the normal chain (consecutive vnums) it gives the same.
 
-## Melhor do que o original
+## Better than the original
 
-O que fizemos de facto, e que o original não faz (ou faz em passos separados):
+What we actually did, and what the original does not do (or does in separate steps):
 
-| Ponto | Original | Aqui |
+| Point | Original | Here |
 |---|---|---|
-| Validação | ao abrir e, em parte, ao confirmar | **tudo é validado outra vez ao confirmar**: item (no inventário do jogador, na mesma célula, sem escrita em curso, não vestido, não expirado, fora da janela da faixa e da janela de troca), materiais, yang, distância ao ferreiro (2000), nível máximo, se a oferta ainda é a mostrada |
-| Escrita | item, materiais e yang em passos separados, gravados quando a BD calha | **uma só unidade de escrita** (ADR-003, 5a): o item, os materiais, o pergaminho e o yang entram na mesma transação ou nenhum |
-| Resultado | | **decidido e gravado antes de ser mostrado**: o client só vê o item novo, o yang e o resultado depois do commit |
-| Base de dados a recusar | | tudo volta ao que estava (vnum, quantidades, yang), o jogador é desligado como nas outras unidades e vê "Nada foi cobrado" |
-| Pedido repetido | | a oferta é descartada antes do primeiro `await`: o segundo pedido não faz nada |
-| Item ocupado | | `IsHeld`: escrita em curso, expirado, na janela da faixa ou da troca. Material recebido numa troca ainda por gravar não conta (está marcado) e a refinação espera que a troca esteja guardada |
-| Troca | | quem está a trocar não abre nem confirma uma melhoria; se a troca abre depois da oferta, a confirmação é recusada |
-| Probabilidade | o client mostra a da tabela mesmo quando o pergaminho usa outra | **mostra a real** (a do pergaminho, por nível) |
-| Mensagens | | recusas com mensagem clara em PT-PT (tabela abaixo) |
-| Sem ficheiros | | o servidor arranca, diz no log "Item refining is OFF" e o ferreiro responde "A melhoria de itens está desligada neste servidor." |
+| Validation | on opening and, in part, on confirming | **everything is validated again on confirming**: item (in the player's inventory, in the same cell, with no write in progress, not worn, not expired, outside the sash window and the trade window), materials, yang, distance to the blacksmith (2000), maximum level, whether the offer is still the one shown |
+| Write | item, materials and yang in separate steps, saved when the DB happens to | **one single write unit** (ADR-003, 5a): the item, the materials, the scroll and the yang go in the same transaction or none do |
+| Result | | **decided and saved before it is shown**: the client only sees the new item, the yang and the result after the commit |
+| Database refusing | | everything goes back to what it was (vnum, amounts, yang), the player is disconnected as in the other units and sees "Nada foi cobrado" |
+| Repeated request | | the offer is discarded before the first `await`: the second request does nothing |
+| Busy item | | `IsHeld`: write in progress, expired, in the sash window or the trade. Material received in a trade not yet saved does not count (it is marked) and the refine waits for the trade to be saved |
+| Trade | | whoever is trading does not open or confirm an upgrade; if the trade opens after the offer, the confirmation is refused |
+| Probability | the client shows the one from the table even when the scroll uses another | **shows the real one** (the scroll's, per level) |
+| Messages | | refusals with a clear message in PT-PT (table below) |
+| No files | | the server starts, says "Item refining is OFF" in the log and the blacksmith answers "A melhoria de itens está desligada neste servidor." |
 
-## Fluxo
+## Flow
 
-1. Ferreiro: o client envia `ITEM_GIVE` (CG 83) para o NPC; o servidor, se o NPC é um ferreiro, não abre
-   diálogo de quest. Pergaminho: `ITEM_USE_TO_ITEM` (CG 60) com um pergaminho de `refine_scrolls.txt`.
-2. O servidor valida o item e responde com `TPacketGCRefineInformationNew` (GC 119): tipo, célula, vnums,
-   custo, probabilidade e até 5 materiais. Nada muda no estado.
-3. O client mostra a janela e, ao aceitar, envia `TPacketCGRefine` (CG 96) com a célula e o tipo. `255, 255`
-   cancela.
-4. O servidor descarta a oferta, valida tudo de novo, sorteia (`1..100 <= prob`), grava numa unidade e
-   envia: o item (`SetItem` ou remoção), os materiais, o yang, uma mensagem e o comando `RefineSuceeded` ou
-   `RefineFailed` (os que o client já conhece).
+1. Blacksmith: the client sends `ITEM_GIVE` (CG 83) to the NPC; the server, if the NPC is a blacksmith, does not open a
+   quest dialog. Scroll: `ITEM_USE_TO_ITEM` (CG 60) with a scroll from `refine_scrolls.txt`.
+2. The server validates the item and answers with `TPacketGCRefineInformationNew` (GC 119): type, cell, vnums,
+   cost, probability and up to 5 materials. Nothing changes in the state.
+3. The client shows the window and, on accepting, sends `TPacketCGRefine` (CG 96) with the cell and the type. `255, 255`
+   cancels.
+4. The server discards the offer, validates everything again, draws (`1..100 <= prob`), saves in one unit and
+   sends: the item (`SetItem` or removal), the materials, the yang, a message and the command `RefineSuceeded` or
+   `RefineFailed` (the ones the client already knows).
 
-Os materiais são tirados por ordem de célula, de qualquer pilha do inventário (nunca o próprio item, nunca
-um item ocupado).
+The materials are taken in cell order, from any stack in the inventory (never the item itself, never
+a busy item).
 
-## Pacotes (structs C++ do client, pack 1)
+## Packets (C++ structs of the client, pack 1)
 
 ```c
-typedef struct SPacketCGRefine { BYTE header; BYTE pos; BYTE type; } TPacketCGRefine;       // 96, 3 bytes + sequência
+typedef struct SPacketCGRefine { BYTE header; BYTE pos; BYTE type; } TPacketCGRefine;       // 96, 3 bytes + sequence
 
 struct TMaterial { DWORD vnum; DWORD count; };
 typedef struct SRefineTable {
@@ -94,62 +94,62 @@ typedef struct SPacketGCRefineInformationNew {
 } TPacketGCRefineInformationNew;
 ```
 
-O `TPacketGCRefineInformation` (GC 95, sem `type`) existe também no client, mas só o 119 diz o tipo ao client
-(0 ferreiro, 2 bênção, 3 destrói, 5 sem pergunta, só com 100 %), por isso só enviamos o 119.
+`TPacketGCRefineInformation` (GC 95, without `type`) also exists in the client, but only 119 tells the client the type
+(0 blacksmith, 2 blessing, 3 destroys, 5 no question, only with 100 %), so we only send 119.
 
-## Mensagens (PT-PT)
+## Messages (PT-PT)
 
-| Situação | Mensagem |
+| Situation | Message |
 |---|---|
-| Servidor sem tabelas | A melhoria de itens está desligada neste servidor. |
-| Troca, janela da faixa ou mudança de mapa | Não podes melhorar itens durante uma troca, com a janela da faixa aberta ou a mudar de mapa. |
-| Troca ainda por gravar | A troca ainda está a ser guardada. Tenta outra vez daqui a pouco. |
-| Pergaminho fora dos seus níveis | Este pergaminho não funciona neste nível de melhoria. |
-| Item no nível máximo, sem refinação, ou o seguinte tem outro tamanho | Este item já está no nível máximo ou não pode ser melhorado. |
-| Sem linha na tabela | Este item não pode ser melhorado aqui. |
-| Ferreiro longe (mais de 2000) | O ferreiro está longe demais. |
-| Item mudou de célula, vestido ou de outro jogador | O item mudou de sítio. Mostra-o outra vez. |
-| Item ocupado | Este item não está disponível agora (em troca, na janela da faixa, expirado ou a ser gravado). |
-| Uma pilha em vez de um item | Só podes melhorar um item de cada vez. Separa a pilha primeiro. |
-| Célula ou tipo diferentes da oferta | O pedido não corresponde à melhoria que foi mostrada. |
-| Valores diferentes da oferta | Os valores da melhoria mudaram. Mostra o item outra vez. |
-| Sem yang | Não tens yang suficiente: a melhoria custa N. |
-| Sem materiais | Faltam materiais: Nx NOME. |
-| Base de dados recusou | Não foi possível gravar a melhoria. Nada foi cobrado. |
-| Sucesso | A melhoria correu bem: NOME. |
-| Falha no ferreiro | A melhoria falhou e o item foi destruído. |
-| Falha com bênção | A melhoria falhou e o item desceu um nível: NOME. |
-| Falha sem perda | A melhoria falhou. O item ficou como estava. |
+| Server without tables | A melhoria de itens está desligada neste servidor. |
+| Trade, sash window or map change | Não podes melhorar itens durante uma troca, com a janela da faixa aberta ou a mudar de mapa. |
+| Trade still being saved | A troca ainda está a ser guardada. Tenta outra vez daqui a pouco. |
+| Scroll outside its levels | Este pergaminho não funciona neste nível de melhoria. |
+| Item at the maximum level, with no refine, or the next one has another size | Este item já está no nível máximo ou não pode ser melhorado. |
+| No row in the table | Este item não pode ser melhorado aqui. |
+| Blacksmith far (more than 2000) | O ferreiro está longe demais. |
+| Item changed cell, worn or from another player | O item mudou de sítio. Mostra-o outra vez. |
+| Busy item | Este item não está disponível agora (em troca, na janela da faixa, expirado ou a ser gravado). |
+| A stack instead of one item | Só podes melhorar um item de cada vez. Separa a pilha primeiro. |
+| Cell or type different from the offer | O pedido não corresponde à melhoria que foi mostrada. |
+| Values different from the offer | Os valores da melhoria mudaram. Mostra o item outra vez. |
+| No yang | Não tens yang suficiente: a melhoria custa N. |
+| No materials | Faltam materiais: Nx NOME. |
+| Database refused | Não foi possível gravar a melhoria. Nada foi cobrado. |
+| Success | A melhoria correu bem: NOME. |
+| Failure at the blacksmith | A melhoria falhou e o item foi destruído. |
+| Failure with blessing | A melhoria falhou e o item desceu um nível: NOME. |
+| Failure with no loss | A melhoria falhou. O item ficou como estava. |
 
-## Dados: `refine_proto.txt` e `refine_scrolls.txt` (opcionais)
+## Data: `refine_proto.txt` and `refine_scrolls.txt` (optional)
 
-O servidor lê dois ficheiros opcionais da pasta de dados; sem o primeiro nada se refina, sem o segundo só funciona o ferreiro.
-`#` começa um comentário; uma linha inválida (também um custo acima de 2 147 483 647) é ignorada e registada; de um conjunto repetido vale a última linha.
+The server reads two optional files from the data folder; without the first nothing is refined, without the second only the blacksmith works.
+`#` starts a comment; an invalid line (also a cost above 2,147,483,647) is ignored and logged; for a repeated set the last line wins.
 
-`refine_proto.txt`, uma linha por conjunto, separada por espaços ou tabulações:
+`refine_proto.txt`, one line per set, separated by spaces or tabs:
 
 ```
-# conjunto  custo  prob  [vnum quantidade]...   (até 5 materiais; prob de 1 a 100)
+# set  cost  prob  [vnum amount]...   (up to 5 materials; prob from 1 to 100)
 7  10000  60  9001 3  9002 1
 ```
 
-O conjunto é o `refine_set` do `item_proto` do item (`UpgradeSet`). `refine_scrolls.txt`, uma linha por pergaminho (`vnum tipo [números]`):
+The set is the `refine_set` of the item's `item_proto` (`UpgradeSet`). `refine_scrolls.txt`, one line per scroll (`vnum type [numbers]`):
 
 ```
-# vnum  tipo
-9100  blessing                      # chance da tabela; falha: desce um nível
-9101  destroy                       # chance da tabela; falha: destrói
-9102  fixed 100 0 3                 # chance própria 100 %, só nos níveis 0 a 3 (os dois níveis são opcionais)
-9104  levels 100 90 80 70 60 50 40 30 20   # nove chances, uma por nível 0 a 8
+# vnum  type
+9100  blessing                      # table chance; failure: goes down one level
+9101  destroy                       # table chance; failure: destroys
+9102  fixed 100 0 3                 # own chance 100 %, only at levels 0 to 3 (the two levels are optional)
+9104  levels 100 90 80 70 60 50 40 30 20   # nine chances, one per level 0 to 8
 ```
 
-Os testes usam só dados inventados como estes.
+The tests only use invented data like this.
 
-## Por confirmar
+## To confirm
 
-- Os vnums dos pergaminhos de cada tipo e os seus números: vêm do ficheiro de configuração.
-- Se o `UpgradeId`/`UpgradeSet` do nosso carregador do `item_proto` está nas posições certas (a ordem dos campos
-  coincide com a do original, mas só foi testado com protos inventados).
-- O NPC de cada região depende dos dados do mapa.
-- A descida da bênção quando a cadeia de vnums não é seguida.
-- Nada foi experimentado com o client gráfico, só com o client headless.
+- The vnums of the scrolls of each type and their numbers: they come from the configuration file.
+- Whether the `UpgradeId`/`UpgradeSet` of our `item_proto` loader is at the right positions (the order of the fields
+  matches the original's, but it was only tested with invented protos).
+- The NPC of each region depends on the map data.
+- The blessing's step down when the vnum chain is not consecutive.
+- Nothing was tried with the graphical client, only with the headless client.

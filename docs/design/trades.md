@@ -1,42 +1,42 @@
-# Trocas entre jogadores
+# Trades between players
 
-Pacotes: CG 0x1B (`ExchangeRequest`) e GC 0x2A (`ExchangeReply`). Código: `PlayerUtils/Trade.cs`.
+Packets: CG 0x1B (`ExchangeRequest`) and GC 0x2A (`ExchangeReply`). Code: `PlayerUtils/Trade.cs`.
 
-## Regras
+## Rules
 
-- O clique noutro jogador abre a janela nos dois lados ao mesmo tempo. Não há pedido nem resposta, como no original.
-- A janela tem 12 casas (4x3). Um item ocupa a sua altura real (1 a 3 casas).
-- Cada lado põe e tira itens, define o yang oferecido (cada valor substitui o anterior; 0 é ignorado), aceita ou cancela.
-- Cada jogador abre no máximo uma troca por segundo.
-- Só se abre a menos de 1000 de distância, no mesmo mapa, com os dois vivos e sem loja, janela de missão, janela da faixa ou outra troca.
-- Só vão itens da mochila, sem a flag `GIVE` e fora de qualquer outra janela. Um item na janela não se move, usa, larga, destrói, vende nem equipa (`IsHeld`). Também não vai um item com uma escrita em curso (a usar, a ser largado, vendido ou colocado); se uma começar depois da oferta, o passo final cancela a troca.
-- O yang oferecido não passa do que o jogador tem. Quem acabaria com 2 000 000 000 ou mais, e com mais do que tinha, é recusado; quem só dá, ou já está no limite e não recebe nada, não é.
-- Cancela sozinha por distância, morte, mudança de mapa, saída do jogo, fecho da ligação, escolha de personagem e encerramento do servidor.
-- O cliente não é de confiança: posições, casas, quantidades, subcabeçalhos desconhecidos e pacotes fora de ordem são ignorados sem fechar a ligação.
+- A click on another player opens the window on both sides at the same time. There is no request or answer, as in the original.
+- The window has 12 cells (4x3). An item takes its real height (1 to 3 cells).
+- Each side adds and removes items, sets the yang offered (each value replaces the previous one; 0 is ignored), accepts or cancels.
+- Each player opens at most one trade per second.
+- It only opens at a distance under 1000, on the same map, with both alive and with no shop, quest window, sash window or other trade.
+- Only items from the bag go, without the `GIVE` flag and outside any other window. An item in the window does not move, get used, dropped, destroyed, sold or equipped (`IsHeld`). An item with a write in progress (being used, dropped, sold or placed) does not go either; if one starts after the offer, the final step cancels the trade.
+- The yang offered does not go over what the player has. A player who would end up with 2,000,000,000 or more, and with more than they had, is refused; one who only gives, or is already at the limit and receives nothing, is not.
+- It cancels by itself on distance, death, map change, leaving the game, closing the connection, choosing a character and server shutdown.
+- The client is not trusted: positions, cells, amounts, unknown subheaders and out-of-order packets are ignored without closing the connection.
 
-## Igual ao original
+## Same as the original
 
-Janela e casas, distância, sem passo de pedido, yang que substitui o valor, `Accept` zerado quando algo muda, cancelamento total se o passo final falha, flag `GIVE`.
+Window and cells, distance, no request step, yang that replaces the value, `Accept` reset to zero when something changes, full cancel if the final step fails, `GIVE` flag.
 
-## Melhor do que o original
+## Better than the original
 
-- Uma mudança depois de um aceite anula os dois aceites e avisa o outro jogador (o original bloqueava a mudança).
-- O passo final volta a verificar tudo no estado real das mochilas (dono, casa, quantidade, sockets, bónus, yang), não no que a janela mostrou.
-- O espaço conta os itens que saem da mochila, por isso duas mochilas cheias podem trocar.
-- A gravação é uma só unidade com os dois personagens (uma linha por personagem, também o que só dá ou só recebe). Se a base de dados a recusa, nenhum lado fica com a troca e as duas sessões terminam; no próximo login cada um lê o que a base tem.
-- Antes de contar um aceite, as duas sessões têm de ser as atuais e a fila de escrita tem de estar a aceitar.
-- O que chega por uma troca não se larga, vende, usa nem dá, e o yang recebido não se atira ao chão, até a base de dados decidir a unidade; assim uma unidade recusada nunca deixa a mesma coisa duas vezes.
-- O registo tem uma linha por item trocado (id, vnum, quantidade, de quem para quem) e uma de resumo.
-- Não se revela a posição da mochila ao outro jogador ao tirar um item.
+- A change after an accept voids both accepts and warns the other player (the original blocked the change).
+- The final step checks everything again against the real state of the bags (owner, cell, amount, sockets, bonuses, yang), not against what the window showed.
+- The space counts the items that leave the bag, so two full bags can trade.
+- The write is one single unit with both characters (one row per character, also for the one that only gives or only receives). If the database refuses it, neither side keeps the trade and both sessions end; on the next login each reads what the database has.
+- Before an accept is counted, both sessions must be the current ones and the write queue must be accepting.
+- What arrives through a trade is not dropped, sold, used or given, and the yang received is not thrown on the ground, until the database decides the unit; so a refused unit never leaves the same thing twice.
+- The log has one line per item traded (id, vnum, amount, from whom to whom) and one summary line.
+- The bag position is not revealed to the other player when an item is removed.
 
-## Mensagens
+## Messages
 
 - `Este item não pode ser trocado.` / `Este item está em uso e não pode ser trocado agora.`
 - `O item não cabe nesse lugar da janela de troca.`
 - `Não podes trocar agora.` / `{nome} não pode trocar agora.` / `Estás demasiado longe para trocar.`
 - `{nome} já está a trocar com outra pessoa.` / `Não tens esse yang.`
 - `Espera um segundo antes de abrir outra troca.`
-- `A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.` (ao largar yang)
+- `A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.` (when dropping yang)
 - `{nome} ficaria com demasiado yang.`
 - `{nome} alterou a troca. As aceitações foram anuladas.`
 - `{nome} cancelou a troca.`
@@ -45,4 +45,4 @@ Janela e casas, distância, sem passo de pedido, yang que substitui o valor, `Ac
 - `A troca foi cancelada: um item de {nome} mudou.` / `{nome} já não tem o yang oferecido.`
 - `Troca concluída com {nome}.`
 
-Fora do âmbito: won (F2-12).
+Out of scope: won (F2-12).

@@ -1,34 +1,34 @@
-# Benchmarks: resultados de referência
+# Benchmarks: reference results
 
-Referência para a regra 5 do `CLAUDE.md`: os benchmarks não podem regredir mais de 5 %. Compara sempre na mesma máquina e com o mesmo job. Entre máquinas diferentes, só as proporções contam.
+Reference for rule 5 of `CLAUDE.md`: the benchmarks must not regress by more than 5 %. Always compare on the same machine and with the same job. Between different machines, only the ratios count.
 
-## Execução
+## Run
 
 | | |
 |---|---|
-| Data | 2026-12-20 |
-| Código | commit `e1560789` (branch `perf/S1-82-alocacoes-tick`), sobre o `main` `b23ea80e` (S1-82: o servidor do benchmark e as ligações deixam de ser substitutos do NSubstitute) |
-| Máquina | AMD Ryzen AI 9 365 (10 núcleos / 20 threads), 32 GB de RAM (31 GB visíveis), Windows 11 |
+| Date | 2026-12-20 |
+| Code | commit `e1560789` (branch `perf/S1-82-alocacoes-tick`), on top of `main` `b23ea80e` (S1-82: the benchmark's server and connections stop being NSubstitute substitutes) |
+| Machine | AMD Ryzen AI 9 365 (10 cores / 20 threads), 32 GB of RAM (31 GB visible), Windows 11 |
 | Runtime | .NET SDK 11.0.101, .NET 11.0.1 X64 RyuJIT x86-64-v4 |
-| BenchmarkDotNet | 0.15.8, `Job=ShortRun` (3 iterações de aquecimento + 3 medidas), `InProcessEmitToolchain` |
+| BenchmarkDotNet | 0.15.8, `Job=ShortRun` (3 warmup iterations + 3 measured), `InProcessEmitToolchain` |
 
-Para correr, a partir de `src/`:
+To run, from `src/`:
 
 ```bash
 dotnet run --project Game.Benchmarks -c Release -- --job short --filter "*"
 ```
 
-O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar contra a regra dos 5 %, corre o benchmark afetado com `--job medium` antes e depois da alteração.
+`ShortRun` gives wide error margins (see the `Error` column). To compare against the 5 % rule, run the affected benchmark with `--job medium` before and after the change.
 
-## O que cada benchmark cobre
+## What each benchmark covers
 
-- `WorldUpdateBenchmark.World_Tick`: um tick do `World.Update`, que chama o `Map.Update` (spawns, IA e movimento dos mobs, atualização das entidades). Com jogadores no meio dos mobs, cobre também o broadcast dos movimentos às ligações próximas. O mundo vem de `Tests/Shared/TickWorld.cs`, partilhado com o teste de guarda. O servidor e as ligações são fakes escritos à mão (`FakeServer`, `FakeConnection`), que não alocam: a ligação descarta o pacote, por isso não há socket nem serialização.
-- `FarMonstersBenchmark.FarMonsters_Tick` (S2-02): um tick de 10 ms (100 Hz) com 10 jogadores juntos e os monstros espalhados pelo mapa, quase todos sem ninguém por perto. 4000 é o mapa real mais cheio; 70 000 é um processo com todos os mapas; 0 é o custo dos jogadores.
-- `PlayerMoveBenchmark.Player_Move`: um jogador a andar no meio de 10 ou 50 outros. Mede o `CharacterMoveHandler` (validação e broadcast a todos os jogadores à vista) e o tick a seguir (o `Map.Update` volta a ver quem está à vista do jogador que se mexeu).
-- `EventSystemBenchmark.Events_Tick` (S1-148): um tick dos eventos temporizados (pings, affects, itens no chão, renascimentos) com 1000 ou 20 000 pendentes, nenhum ou 1 % a vencer por tick.
-- `PacketSerializationBenchmark`: serialização de `CharacterMoveOut` (custo por pacote do broadcast) e de `ShopOpen` (o maior pacote: 40 itens com 7 bónus cada), e desserialização de `CharacterMove` a partir de um stream (o caminho de leitura).
+- `WorldUpdateBenchmark.World_Tick`: one tick of `World.Update`, which calls `Map.Update` (spawns, mob AI and movement, entity updates). With players among the mobs, it also covers the broadcast of movements to nearby connections. The world comes from `Tests/Shared/TickWorld.cs`, shared with the guard test. The server and the connections are hand-written fakes (`FakeServer`, `FakeConnection`) that do not allocate: the connection discards the packet, so there is no socket or serialization.
+- `FarMonstersBenchmark.FarMonsters_Tick` (S2-02): one 10 ms tick (100 Hz) with 10 players together and the monsters spread over the map, almost all with nobody near. 4000 is the fullest real map; 70 000 is a process with all the maps; 0 is the cost of the players.
+- `PlayerMoveBenchmark.Player_Move`: one player walking among 10 or 50 others. It measures the `CharacterMoveHandler` (validation and broadcast to all players in view) and the tick after it (`Map.Update` sees again who is in view of the player that moved).
+- `EventSystemBenchmark.Events_Tick` (S1-148): one tick of the timed events (pings, affects, items on the ground, respawns) with 1000 or 20 000 pending, none or 1 % due per tick.
+- `PacketSerializationBenchmark`: serialization of `CharacterMoveOut` (cost per packet of the broadcast) and of `ShopOpen` (the biggest packet: 40 items with 7 bonuses each), and deserialization of `CharacterMove` from a stream (the read path).
 
-## Resultados
+## Results
 
 ### PacketSerializationBenchmark
 
@@ -54,7 +54,7 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 
 ### PlayerMoveBenchmark
 
-Corrida à parte, no branch `perf/nearby-sem-boxing` (2026-12-20, mesma máquina, `--job short`). Os tempos têm o `Error` largo do `ShortRun`.
+Separate run, on branch `perf/nearby-sem-boxing` (2026-12-20, same machine, `--job short`). The times have the wide `Error` of `ShortRun`.
 
 | Method      | _playerAmount | Mean     | Error    | StdDev   | Gen0   | Allocated |
 |------------ |-------------- |---------:|---------:|---------:|-------:|----------:|
@@ -63,9 +63,9 @@ Corrida à parte, no branch `perf/nearby-sem-boxing` (2026-12-20, mesma máquina
 
 ### FarMonstersBenchmark
 
-Antes e depois de os monstros parados dormirem entre passos (branch `perf/monstros-perto`, 2026-12-21, mesma máquina, `--job medium --iterationTime 250`, duas corridas de cada, intercaladas).
+Before and after idle monsters sleep between steps (branch `perf/monstros-perto`, 2026-12-21, same machine, `--job medium --iterationTime 250`, two runs of each, interleaved).
 
-| _mobAmount | Antes | Depois | Alocado antes | Alocado depois |
+| _mobAmount | Before | After | Allocated before | Allocated after |
 |----------- |------:|-------:|--------------:|---------------:|
 | 0          | 180 / 183 ns | 184 / 182 ns | - | - |
 | 4000       | 53,4 / 42,9 µs | 24,4 / 25,5 µs | 102 B | 2 B |
@@ -73,7 +73,7 @@ Antes e depois de os monstros parados dormirem entre passos (branch `perf/monstr
 
 ### EventSystemBenchmark
 
-S1-148 (branch `perf/regen-e-ritmo`, 2026-12-21, mesma máquina, `--job short`, uma corrida com a máquina carregada a ~55 % de CPU: indicativo). Um tick do `EventSystem.Update` com N eventos pendentes; `_duePercent` 1: um em cada cem corre em cada tick (cada um de segundo a segundo a 100 Hz).
+S1-148 (branch `perf/regen-e-ritmo`, 2026-12-21, same machine, `--job short`, one run with the machine loaded at ~55 % CPU: indicative). One tick of `EventSystem.Update` with N pending events; `_duePercent` 1: one in every hundred runs on each tick (each one every second at 100 Hz).
 
 | _events | _duePercent | Mean | Allocated |
 |-------- |------------ |-----:|----------:|
@@ -82,16 +82,16 @@ S1-148 (branch `perf/regen-e-ritmo`, 2026-12-21, mesma máquina, `--job short`, 
 | 20000 | 0 | 33,8 µs | - |
 | 20000 | 1 | 39,9 µs | - |
 
-O custo é o de visitar todos os eventos em cada tick (~1,7 ns cada); os que correm somam pouco. 20 000 é o pior caso de todos os grupos de monstros de todos os mapas mortos ao mesmo tempo.
+The cost is that of visiting every event on each tick (~1,7 ns each); the ones that run add little. 20 000 is the worst case of every monster group on every map dead at the same time.
 
-## Notas
+## Notes
 
-- **Alocações do `World_Tick` (S1-82).** Antes do S1-82, os até 87 B por tick vinham quase todos dos substitutos do NSubstitute, que registam cada chamada recebida. Eram o `IServerBase.Clock`, lido em cada movimento de um mob, e o `Send` de cada ligação. Com 1000 mobs e 10 jogadores, eram ~70 de ~71 B por tick.
-- **O que o servidor ainda aloca** são ~0,6 B por tick, todos em movimentos de mobs:
-  - um `CharacterMoveOut` (40 B) por movimento, partilhado por todos os jogadores à vista. A ligação põe o objeto na fila e serializa-o mais tarde, por isso não pode ser reutilizado sem mudar a camada de rede;
-  - a quad tree a subdividir-se onde os mobs passeiam. Nunca junta nós, por isso cresce com a área visitada.
+- **`World_Tick` allocations (S1-82).** Before S1-82, the up to 87 B per tick came almost all from the NSubstitute substitutes, which record every call received. They were `IServerBase.Clock`, read on each mob move, and the `Send` of each connection. With 1000 mobs and 10 players, it was ~70 of ~71 B per tick.
+- **What the server still allocates** is ~0,6 B per tick, all in mob moves:
+  - one `CharacterMoveOut` (40 B) per move, shared by all players in view. The connection queues the object and serializes it later, so it cannot be reused without changing the network layer;
+  - the quad tree subdividing where the mobs walk. It never merges nodes, so it grows with the area visited.
 
-  O `BenchmarkDotNet` arredonda isto para 1 B. O `Game.Tests/TickAllocationTests` guarda este valor no CI, com um teto de 0,8 B por tick.
-- **Correção no S1-82:** o broadcast do movimento dos mobs (`MonsterEntity.Goto`) percorria `NearbyEntities` pela interface e alocava um enumerador (~40 B) por movimento. Passou a percorrer a lista diretamente.
-- O `Player_Move` (um jogador a andar no meio de outros, com o pacote de movimento e o tick a seguir) aloca só o seu `CharacterMoveOut` (40 B, partilhado por todos os jogadores à vista).
-- O `Deserialize_CharacterMoveFromStreamAsync` aloca 32 B por chamada: a máquina de estados do `async`.
+  `BenchmarkDotNet` rounds this to 1 B. `Game.Tests/TickAllocationTests` guards this value in CI, with a ceiling of 0,8 B per tick.
+- **Fix in S1-82:** the broadcast of mob movement (`MonsterEntity.Goto`) walked `NearbyEntities` through the interface and allocated an enumerator (~40 B) per move. It now walks the list directly.
+- `Player_Move` (one player walking among others, with the move packet and the tick after it) only allocates its own `CharacterMoveOut` (40 B, shared by all players in view).
+- `Deserialize_CharacterMoveFromStreamAsync` allocates 32 B per call: the `async` state machine.

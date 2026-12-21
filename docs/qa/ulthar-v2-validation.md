@@ -1,69 +1,69 @@
-# Validação contra o Ulthar SF v2 (19 dez. 2026)
+# Validation against Ulthar SF v2 (19 Dec 2026)
 
-Comparação do nosso servidor com o servidor e o client originais do Ulthar SF v2, feita pelo
-`protocol-engineer` e pelo `gameplay-engineer`. Os sources originais ficam **fora do repo**
-(`quantum-core-x-recursos`, regra 9 do CLAUDE.md): aqui só se descreve o comportamento, sem código.
+Comparison of our server with the original Ulthar SF v2 server and client, done by the
+`protocol-engineer` and the `gameplay-engineer`. The original sources stay **outside the repo**
+(`quantum-core-x-recursos`, rule 9 of CLAUDE.md): here only the behavior is described, without code.
 
-Defines ativos no Ulthar v2 que mudam pacotes: sash (5 partes de equipamento), info de mobs
-(Level e AIFlag), HP do alvo com decimais, cheque, encriptação melhorada de pacotes. `FULL_YANG`
-está desligado (yang em 4 bytes).
+Active defines in Ulthar v2 that change packets: sash (5 equipment parts), mob info
+(Level and AIFlag), target HP with decimals, cheque, improved packet encryption. `FULL_YANG`
+is off (yang in 4 bytes).
 
-## Pacotes
+## Packets
 
-Bate com o original: SyncPosition, AffectAdd/Remove, todos os `Party*` (layout), Pvp, ItemDestroy,
+Matches the original: SyncPosition, AffectAdd/Remove, all the `Party*` (layout), Pvp, ItemDestroy,
 FlyTargeting/AddFlyTargeting, Shoot, TargetInfoLoad/TargetChange, CharacterUpdate, CharacterInfo,
 SpawnCharacter, SetTarget, TokenLogin, Version, Handshake, Phase, GuildInvite, GuildInviteResponse.
 
-| Pacote | Diferença | Gravidade | Estado |
+| Packet | Difference | Severity | State |
 |---|---|---|---|
-| PartyInvite GC / PartyInviteAnswer CG | Levam o **VID** do líder; enviávamos o PID, e o client real descartava o convite | dados errados | corrigido (`35ef2225`) |
-| Attack CG 0x02 | Original: 8 bytes (tipo, VID da vítima, 2 de CRC). O nosso lê 48 (`da9eb47a` diz que bate com o client do Ulthar v2) | dessincroniza se o binário for o original | **confirmar com captura do client real (S0-02)** |
-| AttackBroadcast GC 0xDC | Não existe no client original: um header desconhecido fecha o client | fecha o client se o binário for o original | **confirmar com captura (S0-02)**; só funciona num client modificado |
-| HackCheck 0x69 | Buffer de 256 bytes no original; o nosso declara 255 | dessincroniza | confirmar com captura e corrigir |
-| ShopItem (em ShopOpen) | Preço é 4 bytes no original (e no upstream); o fork passou-o a 8 (`e4fb60b4`). Cada item fica com 51 bytes em vez de 47 | dados errados na loja | confirmar com captura e voltar a 4 bytes |
-| SyncPosition | Layout OK. Desde o S2-08, a posição é verificada como no original e reenviada (GC 0x05) a quem está perto, com o GC Ownership (0x3E). Mais apertado que o original: só se aceita a vítima de um golpe do dono há menos de 1 s, uma vez por golpe, e um jogador só enquanto o dono o pode atacar (sem isto um client arrastava qualquer um, revisão do #173) | — | feito (S2-08) |
+| PartyInvite GC / PartyInviteAnswer CG | They carry the leader's **VID**; we sent the PID, and the real client discarded the invite | wrong data | fixed (`35ef2225`) |
+| Attack CG 0x02 | Original: 8 bytes (type, victim VID, 2 of CRC). Ours reads 48 (`da9eb47a` says it matches the Ulthar v2 client) | desyncs if the binary is the original | **confirm with a capture of the real client (S0-02)** |
+| AttackBroadcast GC 0xDC | Does not exist in the original client: an unknown header closes the client | closes the client if the binary is the original | **confirm with a capture (S0-02)**; only works on a modified client |
+| HackCheck 0x69 | 256-byte buffer in the original; ours declares 255 | desyncs | confirm with a capture and fix |
+| ShopItem (in ShopOpen) | Price is 4 bytes in the original (and in upstream); the fork made it 8 (`e4fb60b4`). Each item becomes 51 bytes instead of 47 | wrong data in the shop | confirm with a capture and go back to 4 bytes |
+| SyncPosition | Layout OK. Since S2-08, the position is checked as in the original and resent (GC 0x05) to those nearby, with the GC Ownership (0x3E). Tighter than the original: only the victim of a hit by the owner less than 1 s ago is accepted, once per hit, and a player only while the owner can attack them (without this a client dragged anyone, review of #173) | — | done (S2-08) |
 
-Tamanhos esperados para os testes de bytes (com header): PartyInvite 5, PartyInviteRequest 5,
+Expected sizes for the byte tests (with header): PartyInvite 5, PartyInviteRequest 5,
 PartyInviteAnswer 6, PartyLeave 5, PartyAdd 30, PartyUpdate 21, PartyRemove 5, PartyLink/Unlink 9,
 PartyParameter 2, Pvp 10, ItemDestroy 4, FlyTargeting 13, HackCheck 257, Shoot 2, TargetInfoLoad 5,
 AffectAdd 22, AffectRemove 6, CharacterUpdate 41, CharacterInfo 56, SpawnCharacter 43, SetTarget 14,
-ShopItem 47 (ShopOpen com 40 itens: 1888), TokenLogin 52, Version 67, Handshake 13, Phase 2,
-GuildInvite 6, GuildInviteResponse 7. Os pacotes do client trazem mais 1 byte de sequência.
+ShopItem 47 (ShopOpen with 40 items: 1888), TokenLogin 52, Version 67, Handshake 13, Phase 2,
+GuildInvite 6, GuildInviteResponse 7. The client's packets carry 1 more byte of sequence.
 
-Ids: PartyInviteRequest, PartyInvite e PartyInviteAnswer usam VID; PartyLeave, PartyAdd,
-PartyUpdate e PartyRemove usam PID; PartyLink/Unlink levam os dois. GuildInvite usa VID.
+Ids: PartyInviteRequest, PartyInvite and PartyInviteAnswer use VID; PartyLeave, PartyAdd,
+PartyUpdate and PartyRemove use PID; PartyLink/Unlink carry both. GuildInvite uses VID.
 
-Encriptação (verificado no S0-04): o nosso servidor não encripta nada. Não há troca de chaves 0xFB/0xFA, e as chaves XTEA que o client manda no `LoginRequest` e no `TokenLogin` são lidas e ignoradas; o byte de sequência dos pacotes CG é lido e descartado sem validação. Um client com `_IMPROVED_PACKET_ENCRYPTION_` ativo espera a troca de chaves e não deve conseguir falar com o nosso servidor (confirmar na captura do S0-02); para o client do Ulthar v2 funcionar, ou o client é compilado sem encriptação ou o servidor tem de a implementar (a decidir).
+Encryption (checked in S0-04): our server encrypts nothing. There is no 0xFB/0xFA key exchange, and the XTEA keys the client sends in `LoginRequest` and `TokenLogin` are read and ignored; the sequence byte of the CG packets is read and discarded without validation. A client with `_IMPROVED_PACKET_ENCRYPTION_` active expects the key exchange and should not be able to talk to our server (confirm in the S0-02 capture); for the Ulthar v2 client to work, either the client is compiled without encryption or the server has to implement it (to be decided).
 
-## Regras de jogo
+## Game rules
 
-**Skills (o mais grave).** No original, `k` é a potência da skill: k = Potência[nível] / 100, com
-a tabela de potência do locale (nível 1 = 0,05; M1 = 0,50; G1 = 0,82; P = 1,25). As fórmulas usam
-também `lv`, `iq`, `str`, `dex`, `con`, `atk`, `def`, `maxhp`, entre outras, com parênteses,
-decimais e funções (`floor`, `min`, `max`, `sqrt`...); o resultado é truncado. O SP é verificado e
-gasto (custo maior a partir de G), as skills toggle desligam-se sem custo e algumas drenam SP por
-tick. O nosso usa `k` = nível inteiro, só avalia inteiros sem parênteses e não gasta SP.
+**Skills (the most serious).** In the original, `k` is the skill power: k = Power[level] / 100, with
+the locale's power table (level 1 = 0,05; M1 = 0,50; G1 = 0,82; P = 1,25). The formulas also use
+`lv`, `iq`, `str`, `dex`, `con`, `atk`, `def`, `maxhp`, among others, with parentheses,
+decimals and functions (`floor`, `min`, `max`, `sqrt`...); the result is truncated. SP is checked and
+spent (higher cost from G), toggle skills turn off at no cost and some drain SP per
+tick. Ours uses `k` = whole level, only evaluates integers without parentheses and does not spend SP.
 
-| Skill | Original | O nosso |
+| Skill | Original | Ours |
 |---|---|---|
-| Berserk em M1 | ATT_SPEED 25, MOV_SPEED 10, 105 s, SP 120, cooldown 68 s | 1000, 400, 1860 s, SP 0, 263 s |
-| Aura da Espada, nível 50, STR 60, M1 | ATT_GRADE 155, 55 s, SP 200 | 0 (não aplica o buff, mas aplica cooldown) |
+| Berserk at M1 | ATT_SPEED 25, MOV_SPEED 10, 105 s, SP 120, cooldown 68 s | 1000, 400, 1860 s, SP 0, 263 s |
+| Sword Aura, level 50, STR 60, M1 | ATT_GRADE 155, 55 s, SP 200 | 0 (does not apply the buff, but applies the cooldown) |
 | Hosin, IQ 60, M1 | RESIST_NORMAL 17, 160 s, SP 120 | 0 |
 
-**Party.** Máximo 8. Só o líder convida; o convite é bloqueado entre impérios, com diferença de
-nível acima de 30, em dungeon, se o alvo já tem party ou bloqueia convites. O convite pendente
-expira em 10 s. Se o líder sai, ou se ficam só 2, a party é dissolvida (não há passagem de
-liderança). Ao desligar, o membro fica na party como offline (unlink). O nosso não tem nenhum
-destes limites, promove um novo líder e não trata o desligar.
+**Party.** Maximum 8. Only the leader invites; the invite is blocked between empires, with a level difference
+above 30, in a dungeon, if the target already has a party or blocks invites. The pending invite
+expires in 10 s. If the leader leaves, or if only 2 remain, the party is dissolved (there is no
+leadership handover). On disconnect, the member stays in the party as offline (unlink). Ours has none of
+these limits, promotes a new leader and does not handle the disconnect.
 
-**Pontos de estado.** `/stat` e `/stat_val` só aceitam st/ht/dx/iq (já corrigido), com máximo de
-**90** por stat sobre o valor base, bloqueados durante a transformação. Existe `/stat-` com
-contador de resets. O nosso tem máximo 99, limita a 10 por comando e não tem `/stat-`.
+**Status points.** `/stat` and `/stat_val` only accept st/ht/dx/iq (already fixed), with a maximum of
+**90** per stat over the base value, blocked during transformation. There is `/stat-` with
+a reset counter. Ours has a maximum of 99, limits to 10 per command and has no `/stat-`.
 
-**PvP.** Qualquer jogador pode usar `/pvp`, mas é pedido e aceitação: o primeiro cria o pedido e
-avisa o alvo, o alvo aceita com `/pvp` de volta e só então entram em luta. Expira após 10 min sem
-combate, e há modo de vingança. O nosso põe os dois em luta logo, sem estado no servidor.
+**PvP.** Any player can use `/pvp`, but it is request and acceptance: the first creates the request and
+warns the target, the target accepts with `/pvp` back and only then do they enter the fight. It expires after 10 min without
+combat, and there is a revenge mode. Ours puts both in the fight at once, with no state on the server.
 
-**Guilda.** Convite por VID e bloqueado entre impérios (já corrigido). Expira em 10 s e é bloqueado
-também por quest em curso, penalização de saída recente, guerra e guilda cheia. O nosso não expira
-e as outras condições estão como TODO.
+**Guild.** Invite by VID and blocked between empires (already fixed). It expires in 10 s and is also blocked
+by a quest in progress, a recent leave penalty, war and a full guild. Ours does not expire
+and the other conditions are left as TODO.

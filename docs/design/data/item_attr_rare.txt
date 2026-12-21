@@ -1,7 +1,7 @@
-# Bónus 6 e 7 (item_attr_rare): design do quantum-core-x, não é um dump. Explicação e fontes em
-# docs/design/item-bonuses.md. O bónus raro sai sempre ao nível máximo do tipo de item, por isso a coluna
-# do tipo escolhe o valor. O peso não é usado (o sorteio dos raros é uniforme, como no original); fica a 1.
-# apply                 peso  lv1  lv2  lv3  lv4  lv5  weapon body wrist foots neck head shield ear
+# Bonuses 6 and 7 (item_attr_rare): a quantum-core-x design, not a dump. Explanation and sources in
+# docs/design/item-bonuses.md. A rare bonus is always drawn at the maximum level of the item type, so the column
+# of the type picks the value. The weight is not used (the draw of the rare ones is uniform, as in the original); it stays at 1.
+# apply                 weight lv1  lv2  lv3  lv4  lv5  weapon body wrist foots neck head shield ear
 ATT_GRADE_BONUS          1    5   10   20   35   50       5    3     3     3    3    3      3   3
 MAX_HP                   1   50  100  200  350  500       3    5     3     3    3    3      3   3
 MAX_SP                   1    5   10   20   40   80       3    3     3     3    5    3      3   3

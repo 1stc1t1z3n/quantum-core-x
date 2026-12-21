@@ -1,155 +1,154 @@
-# Tabelas de bónus aleatórios dos itens (bónus 1–5 e 6–7)
+# Random item bonus tables (bonuses 1–5 and 6–7)
 
-Dono: `game-designer` (com o `gameplay-engineer`). Data: 20 dez. 2026. Fase 2: adicionar e trocar bónus.
+Owner: `game-designer` (with the `gameplay-engineer`). Date: 20 Dec 2026. Phase 2: add and switch bonuses.
 
-Não temos o `item_attr` nem o `item_attr_rare` do servidor original: no original vêm de tabelas da
-BD e não temos dump. Estas tabelas são **design nosso**. Os valores ficam próximos do clássico e
-foram tirados de fontes públicas (abaixo) e da análise de `game-loop-and-balance.md`. Não
-copiámos nenhum ficheiro nem dump.
+We do not have the original server's `item_attr` or `item_attr_rare`: in the original they come from DB
+tables and we have no dump. These tables are **our own design**. The values stay close to the classic and
+were taken from public sources (below) and from the analysis in `game-loop-and-balance.md`. We did not
+copy any file or dump.
 
-**Ficheiros de dados** (no formato que o `ItemAttributeTables` já lê, F2-17):
+**Data files** (in the format `ItemAttributeTables` already reads, F2-17):
 
-- `docs/design/data/item_attr.txt`: bónus 1 a 5, com 45 linhas.
-- `docs/design/data/item_attr_rare.txt`: bónus 6 e 7, com 21 linhas.
+- `docs/design/data/item_attr.txt`: bonuses 1 to 5, with 45 lines.
+- `docs/design/data/item_attr_rare.txt`: bonuses 6 and 7, with 21 lines.
 
-Para usar, copia os dois ficheiros para a pasta de dados do servidor (`item_attr.txt` e
+To use them, copy the two files to the server's data folder (`item_attr.txt` and
 `item_attr_rare.txt`).
 
-Cada linha tem estas colunas:
+Each line has these columns:
 
-- `apply`: o nome do `EApplyType`.
-- `peso`: a probabilidade relativa do bónus.
-- `lv1`–`lv5`: o valor em cada nível.
-- O nível máximo em cada tipo de item, por esta ordem: `weapon body wrist foots neck head shield
-  ear`. 0 quer dizer que o bónus nunca sai nesse tipo.
+- `apply`: the name of the `EApplyType`.
+- `weight`: the relative probability of the bonus.
+- `lv1`–`lv5`: the value at each level.
+- The maximum level for each item type, in this order: `weapon body wrist foots neck head shield
+  ear`. 0 means the bonus is never drawn for that type.
 
-## Como as tabelas são usadas (regras que já estão no servidor)
+## How the tables are used (rules already in the server)
 
-Os pontos seguintes descrevem o código atual (`ItemBonuses`). Não são decisões novas.
+The following points describe the current code (`ItemBonuses`). They are not new decisions.
 
-- **Adicionar (bónus 1–5):**
-  - A probabilidade de sucesso depende de quantos bónus o item já tem: 100/80/60/50/30 %.
-  - O nível sai com 40/50/10/0/0 % para os níveis 1 a 5.
-  - O bónus é sorteado por peso entre os que podem sair nesse tipo de item. Nunca sai um que o
-    item já tenha, incluindo os do proto.
-  - O nível sorteado fica limitado ao máximo da coluna desse tipo de item.
-- **Trocar (bónus 1–5):** todos os bónus saem de novo. O nível sai com 0/10/40/35/15 %, ou com
-  0/10/50/39/1 % com o item 76014.
-- **Raros (bónus 6–7):**
-  - O sorteio é uniforme. O peso é ignorado, por isso está a 1.
-  - O bónus sai sempre ao nível máximo do tipo de item, por isso a coluna do tipo de item escolhe
-    o valor. Exemplo: Máx. HP raro dá 500 na armadura e 200 nas outras peças.
+- **Add (bonuses 1–5):**
+  - The chance of success depends on how many bonuses the item already has: 100/80/60/50/30 %.
+  - The level is drawn with 40/50/10/0/0 % for levels 1 to 5.
+  - The bonus is drawn by weight among those that can be drawn for that item type. One the item
+    already has is never drawn, including those from the proto.
+  - The level drawn is capped at the maximum of that item type's column.
+- **Switch (bonuses 1–5):** all bonuses are drawn again. The level is drawn with 0/10/40/35/15 %, or with
+  0/10/50/39/1 % with item 76014.
+- **Rare (bonuses 6–7):**
+  - The draw is uniform. The weight is ignored, so it is set to 1.
+  - The bonus is always drawn at the maximum level of the item type, so the item type's column picks
+    the value. Example: rare Max HP gives 500 on armor and 200 on the other pieces.
 
-## Bónus 1–5
+## Bonuses 1–5
 
-Legenda das colunas de tipo de item: Arma, Arm. (armadura), Pulso (bracelete), Sap. (sapatos),
-Col. (colar), Cap. (capacete), Esc. (escudo), Brinc. (brincos). 5 quer dizer que o bónus sai até
-ao nível 5 nesse tipo de item e — que não sai.
+Legend of the item type columns: Weapon, Body (armor), Wrist (bracelet), Foots (shoes),
+Neck (necklace), Head (helmet), Shield, Ear (earrings). 5 means the bonus is drawn up to
+level 5 on that item type and — means it is not drawn.
 
-| Bónus (`EApplyType`) | Peso | Nív. 1–5 | Onde sai |
+| Bonus (`EApplyType`) | Weight | Lv. 1–5 | Where it is drawn |
 |---|---|---|---|
-| Forte contra animais, orcs, místicos, mortos-vivos e demónios (`ATTACK_BONUS_ANIMAL`/`ORC`/`MILGYO`/`UNDEAD`/`DEVIL`) | 10 cada | 2/4/6/10/20 % | Arma, Pulso, Cap., Esc., Brinc. |
-| Forte contra semi-humanos (`ATTACK_BONUS_HUMAN`) | 4 | 1/2/3/5/6 % | Arma, Pulso, Cap., Esc., Brinc. |
-| Valor de ataque (`ATT_GRADE_BONUS`) | 6 | 5/10/15/30/50 | Arm. |
-| Velocidade de magia (`CAST_SPEED`) | 6 | 2/4/6/10/20 % | Arma, Arm. |
-| Velocidade de ataque (`ATTACK_SPEED`) | 4 | 1/2/3/5/8 % | Sap., Cap. |
-| Velocidade de movimento (`MOV_SPEED`) | 6 | 2/4/6/10/20 % | Brinc. |
-| Golpe crítico (`CRITICAL_PCT`) | 3 | 1/2/3/5/10 % | Arma, Sap., Col. |
-| Golpe perfurante (`PENETRATE_PCT`) | 3 | 1/2/3/5/10 % | Arma, Pulso |
-| Envenenar, atordoar e abrandar (`POISON_PCT`, `STUN_PCT`, `SLOW_PCT`) | 8, 6, 6 | 1/2/3/5/8 % | Veneno: Arma, Cap. Atordoar: Arma, Sap., Col. Abrandar: Arma, Sap. |
-| Resistência ao veneno (`POISON_REDUCE`) | 8 | 1/2/3/4/5 % | Brinc. |
-| Defesa contra atordoar e abrandar (`IMMUNE_STUN`, `IMMUNE_SLOW`) | 3 cada | 1 (nível 1) | Esc. |
-| FOR, DES, INT e VIT (`STR`, `DEX`, `INT`, `CON`) | 8 cada | 2/4/6/8/12 | Arma, Esc. |
-| Máx. HP (`MAX_HP`) | 5 | 500/1000/1500/2000 (máx. nível 4) | Arm., Pulso, Sap., Col. |
-| Máx. SP (`MAX_SP`) | 8 | 10/20/30/50/80 | Arm., Pulso, Sap., Col. |
-| Regeneração de HP e de SP (`HP_REGEN`, `SP_REGEN`) | 8 cada | 4/8/12/20/30 % | Col., Cap. |
-| Dano absorvido em HP (`STEAL_HP`) | 4 | 1/2/3/5/10 % | Arm., Pulso |
-| Dano absorvido em SP (`STEAL_SP`) | 6 | 1/2/3/5/10 % | Arm., Col., Cap. |
-| Roubar SP (`MANA_BURN_PCT`) | 6 | 1/2/3/5/10 % | Pulso, Brinc. |
-| Defesa contra espada, duas mãos, adaga, sino, leque e flecha (`RESIST_SWORD`/`TWO_HAND`/`DAGGER`/`BELL`/`FAN`/`BOW`) | 8 cada | 2/4/6/10/15 % | Arm., Sap., Col., Brinc. |
-| Resistência ao fogo, ao relâmpago e ao vento (`RESIST_FIRE`/`ELEC`/`WIND`) | 8 cada | 2/4/6/10/15 % | Arm., Pulso, Cap. |
-| Resistência à magia (`RESIST_MAGIC`) | 4 | 2/4/6/10/15 % | Arm., Pulso, Cap. |
-| Evitar flechas (`DODGE`) | 6 | 2/4/6/10/15 % | Sap., Cap. |
-| Bloquear golpes (`BLOCK`) | 5 | 2/4/6/10/15 % | Esc. |
-| Refletir golpes corpo a corpo (`REFLECT_MELEE`) | 5 | 1/2/3/6/10 % | Arm., Esc. |
-| Bónus de EXP e yang a dobrar (`EXP_DOUBLE_BONUS`, `GOLD_DOUBLE_BONUS`) | 6 cada | 2/4/6/8/20 % | Sap., Col., Esc. |
-| Itens a dobrar (`ITEM_DROP_BONUS`) | 6 | 2/4/6/8/20 % | Pulso, Brinc. |
+| Strong against animals, orcs, mystics, undead and devils (`ATTACK_BONUS_ANIMAL`/`ORC`/`MILGYO`/`UNDEAD`/`DEVIL`) | 10 each | 2/4/6/10/20 % | Weapon, Wrist, Head, Shield, Ear |
+| Strong against half-humans (`ATTACK_BONUS_HUMAN`) | 4 | 1/2/3/5/6 % | Weapon, Wrist, Head, Shield, Ear |
+| Attack value (`ATT_GRADE_BONUS`) | 6 | 5/10/15/30/50 | Body |
+| Cast speed (`CAST_SPEED`) | 6 | 2/4/6/10/20 % | Weapon, Body |
+| Attack speed (`ATTACK_SPEED`) | 4 | 1/2/3/5/8 % | Foots, Head |
+| Movement speed (`MOV_SPEED`) | 6 | 2/4/6/10/20 % | Ear |
+| Critical hit (`CRITICAL_PCT`) | 3 | 1/2/3/5/10 % | Weapon, Foots, Neck |
+| Piercing hit (`PENETRATE_PCT`) | 3 | 1/2/3/5/10 % | Weapon, Wrist |
+| Poison, stun and slow (`POISON_PCT`, `STUN_PCT`, `SLOW_PCT`) | 8, 6, 6 | 1/2/3/5/8 % | Poison: Weapon, Head. Stun: Weapon, Foots, Neck. Slow: Weapon, Foots |
+| Poison resistance (`POISON_REDUCE`) | 8 | 1/2/3/4/5 % | Ear |
+| Defense against stun and slow (`IMMUNE_STUN`, `IMMUNE_SLOW`) | 3 each | 1 (level 1) | Shield |
+| STR, DEX, INT and VIT (`STR`, `DEX`, `INT`, `CON`) | 8 each | 2/4/6/8/12 | Weapon, Shield |
+| Max HP (`MAX_HP`) | 5 | 500/1000/1500/2000 (max level 4) | Body, Wrist, Foots, Neck |
+| Max SP (`MAX_SP`) | 8 | 10/20/30/50/80 | Body, Wrist, Foots, Neck |
+| HP and SP regeneration (`HP_REGEN`, `SP_REGEN`) | 8 each | 4/8/12/20/30 % | Neck, Head |
+| Damage absorbed as HP (`STEAL_HP`) | 4 | 1/2/3/5/10 % | Body, Wrist |
+| Damage absorbed as SP (`STEAL_SP`) | 6 | 1/2/3/5/10 % | Body, Neck, Head |
+| Steal SP (`MANA_BURN_PCT`) | 6 | 1/2/3/5/10 % | Wrist, Ear |
+| Defense against sword, two-handed, dagger, bell, fan and arrow (`RESIST_SWORD`/`TWO_HAND`/`DAGGER`/`BELL`/`FAN`/`BOW`) | 8 each | 2/4/6/10/15 % | Body, Foots, Neck, Ear |
+| Resistance to fire, lightning and wind (`RESIST_FIRE`/`ELEC`/`WIND`) | 8 each | 2/4/6/10/15 % | Body, Wrist, Head |
+| Magic resistance (`RESIST_MAGIC`) | 4 | 2/4/6/10/15 % | Body, Wrist, Head |
+| Dodge arrows (`DODGE`) | 6 | 2/4/6/10/15 % | Foots, Head |
+| Block hits (`BLOCK`) | 5 | 2/4/6/10/15 % | Shield |
+| Reflect melee hits (`REFLECT_MELEE`) | 5 | 1/2/3/6/10 % | Body, Shield |
+| EXP and yang double bonus (`EXP_DOUBLE_BONUS`, `GOLD_DOUBLE_BONUS`) | 6 each | 2/4/6/8/20 % | Foots, Neck, Shield |
+| Double items (`ITEM_DROP_BONUS`) | 6 | 2/4/6/8/20 % | Wrist, Ear |
 
-## Bónus 6–7 (raros)
+## Bonuses 6–7 (rare)
 
-A coluna "Valor por tipo de item" dá o valor que o bónus tem em cada peça, porque o raro sai sempre
-ao nível máximo dessa peça.
+The "Value per item type" column gives the value the bonus has on each piece, because the rare one is always drawn
+at the maximum level of that piece.
 
-| Bónus | Nív. 1–5 | Valor por tipo de item |
+| Bonus | Lv. 1–5 | Value per item type |
 |---|---|---|
-| Valor de ataque (`ATT_GRADE_BONUS`) | 5/10/20/35/50 | 50 na arma, 20 nas outras peças |
-| Máx. HP (`MAX_HP`) | 50/100/200/350/500 | 500 na armadura, 200 nas outras peças |
-| Máx. SP (`MAX_SP`) | 5/10/20/40/80 | 80 no colar, 20 nas outras peças |
-| Envenenar e resistência ao veneno (`POISON_PCT`, `POISON_REDUCE`) | 1/2/3/4/5 % | 5 % em todas as peças |
-| Dano absorvido em SP (`STEAL_SP`) | 1/1/2/2/3 % | 3 % em todas as peças |
-| Dano absorvido em HP (`STEAL_HP`) | 1/1/2/2/3 % | 3 %, só nos sapatos |
-| Forte contra monstros (`ATTACK_BONUS_MONSTER`) | 2/4/6/8/10 % | 10 %, só na arma |
-| Forte contra pedras metin (`ATTACK_BONUS_STONE`) | 3/4/5/6/8 % | 8 %, na arma e no colar |
-| Forte contra chefes (`ATTACK_BONUS_BOSS`) | 1/2/3/4/5 % | 5 %, só no colar |
-| Força do relâmpago, fogo, gelo, vento, terra e trevas (`ATTACK_BONUS_ELEC`…`DARK`) | 2/4/6/8/10 % | 10 %, só na arma |
-| Resistência à magia, ao gelo, à terra e às trevas (`RESIST_MAGIC`, `RESIST_ICE`/`EARTH`/`DARK`) | 1/2/3/5/8 % | 8 %, só na armadura |
-| Resistência a quedas (`IMMUNE_FALL`) | 1 | Só na armadura |
+| Attack value (`ATT_GRADE_BONUS`) | 5/10/20/35/50 | 50 on the weapon, 20 on the other pieces |
+| Max HP (`MAX_HP`) | 50/100/200/350/500 | 500 on armor, 200 on the other pieces |
+| Max SP (`MAX_SP`) | 5/10/20/40/80 | 80 on the necklace, 20 on the other pieces |
+| Poison and poison resistance (`POISON_PCT`, `POISON_REDUCE`) | 1/2/3/4/5 % | 5 % on all pieces |
+| Damage absorbed as SP (`STEAL_SP`) | 1/1/2/2/3 % | 3 % on all pieces |
+| Damage absorbed as HP (`STEAL_HP`) | 1/1/2/2/3 % | 3 %, only on shoes |
+| Strong against monsters (`ATTACK_BONUS_MONSTER`) | 2/4/6/8/10 % | 10 %, only on the weapon |
+| Strong against metin stones (`ATTACK_BONUS_STONE`) | 3/4/5/6/8 % | 8 %, on the weapon and the necklace |
+| Strong against bosses (`ATTACK_BONUS_BOSS`) | 1/2/3/4/5 % | 5 %, only on the necklace |
+| Strength of lightning, fire, ice, wind, earth and dark (`ATTACK_BONUS_ELEC`…`DARK`) | 2/4/6/8/10 % | 10 %, only on the weapon |
+| Resistance to magic, ice, earth and dark (`RESIST_MAGIC`, `RESIST_ICE`/`EARTH`/`DARK`) | 1/2/3/5/8 % | 8 %, only on armor |
+| Fall resistance (`IMMUNE_FALL`) | 1 | Only on armor |
 
-## Decisões de balanceamento
+## Balance decisions
 
-1. **Nível máximo 99 e teto de 20 % na sash (decisões do dono, 2026-12-20).**
-   - Os níveis das tabelas são níveis de bónus, não de personagem, por isso o teto de 99 não mexe
-     nos valores.
-   - A sash absorve no máximo 20 % dos bónus da arma ou da armadura. Exemplos: 10 % de crítico
-     passam a 2 % e 2000 de HP passam a 400. Nenhum bónus absorvido chega a metade do nível 5 de
-     uma peça.
-2. **Crítico e perfurante raros no sorteio (peso 3).**
-   - Somados, os itens chegam a 30 % de crítico (arma, colar e sapatos ao nível 5) e a 20 % de
-     perfurante.
-   - O nível 5 é raro: 1 % na troca com o 76014 e 15 % na troca normal. Um conjunto de 30 % de
-     crítico custa muito.
-   - O teto suave dos golpes normais (BAL-06, secção 4.4) segura o pico.
-3. **Bónus contra semi-humanos a 6 % no máximo por peça e com peso baixo (4).**
-   - Somado nas cinco peças onde pode sair, dá no máximo 30 %. Não há nenhum raro contra humanos.
-   - O teto somado de 30 % contra classe e humano (secção 4.4) **ainda não existe no código**: o
-     `CalculateAttackBonus` não limita nenhum ponto. Até lá, quem segura o total é a tabela.
-   - Trabalho futuro (BAL-15 no backlog): aplicar o teto de 30 % na leitura do ponto e depois
-     subir o máximo para o clássico (1/2/3/5/10 %).
-4. **Sem bónus contra classe (`ATTACK_BONUS_WARRIOR`…) nem resistências a classe nos 1–5 e nos
-   raros.**
-   - No clássico vinham de itens específicos e não do sorteio.
-   - Pô-los no sorteio decidiria o PvP pelo equipamento (secção 4.3, ponto 5).
-5. **Elementos.**
-   - A força contra elementos e as resistências ao gelo, à terra e às trevas só saem nos raros.
-   - As resistências ao fogo, ao relâmpago e ao vento estão nos bónus 1–5, como no clássico.
-   - Tudo isto só conta contra monstros (F2-03), não em PvP.
-   - Na arma, os seis elementos são 6 dos 14 raros possíveis. É de propósito: a arma é a peça de PvE.
-6. **Raros contidos.** Fora da peça principal de cada raro, o valor fica em cerca de metade ou
-   menos do nível 5 dos bónus 1–5, para não competir com a troca de bónus nem com a sash. As
-   exceções são de propósito:
-   - 50 de ataque na arma, que não tem esse bónus nos 1–5;
-   - 500 de HP na armadura;
-   - 80 de SP no colar.
-7. **Ficaram de fora** os bónus que não existem no nosso `EApplyType`:
-   - garra (lycan) e sangramento;
-   - "resistência a semi-humanos";
-   - "bloquear perfurante";
-   - "bónus 1–5 +";
-   - bónus de skills específicas.
+1. **Maximum level 99 and a 20 % cap on the sash (owner's decisions, 2026-12-20).**
+   - The levels in the tables are bonus levels, not character levels, so the cap of 99 does not change
+     the values.
+   - The sash absorbs at most 20 % of the bonuses of the weapon or the armor. Examples: 10 % critical
+     becomes 2 % and 2000 HP becomes 400. No absorbed bonus reaches half of level 5 of
+     a piece.
+2. **Rare critical and piercing in the draw (weight 3).**
+   - Added up, the items reach 30 % critical (weapon, necklace and shoes at level 5) and 20 % piercing.
+   - Level 5 is rare: 1 % on the switch with 76014 and 15 % on the normal switch. A set with 30 %
+     critical costs a lot.
+   - The soft cap on normal hits (BAL-06, section 4.4) holds the peak.
+3. **Bonus against half-humans at 6 % at most per piece and with a low weight (4).**
+   - Added up over the five pieces where it can be drawn, it gives 30 % at most. There is no rare one against humans.
+   - The summed cap of 30 % against class and human (section 4.4) **does not exist in the code yet**: the
+     `CalculateAttackBonus` does not cap any point. Until then, the table holds the total.
+   - Future work (BAL-15 in the backlog): apply the 30 % cap when the point is read and then
+     raise the maximum to the classic (1/2/3/5/10 %).
+4. **No bonus against class (`ATTACK_BONUS_WARRIOR`…) or class resistances in 1–5 or in the
+   rare ones.**
+   - In the classic they came from specific items and not from the draw.
+   - Putting them in the draw would decide PvP by equipment (section 4.3, point 5).
+5. **Elements.**
+   - The strength against elements and the resistances to ice, earth and dark are only drawn in the rare ones.
+   - The resistances to fire, lightning and wind are in bonuses 1–5, as in the classic.
+   - All of this only counts against monsters (F2-03), not in PvP.
+   - On the weapon, the six elements are 6 of the 14 possible rare ones. This is on purpose: the weapon is the PvE piece.
+6. **Contained rares.** Outside each rare's main piece, the value stays at about half or
+   less of level 5 of bonuses 1–5, so as not to compete with the bonus switch or with the sash. The
+   exceptions are on purpose:
+   - 50 attack on the weapon, which does not have that bonus in 1–5;
+   - 500 HP on armor;
+   - 80 SP on the necklace.
+7. **Left out** are the bonuses that do not exist in our `EApplyType`:
+   - claw (lycan) and bleeding;
+   - "resistance to half-humans";
+   - "block piercing";
+   - "bonus 1–5 +";
+   - bonuses of specific skills.
 
-   Os valores "em % do total" dos raros recentes passaram a valores fixos.
+   The "% of the total" values of the recent rare ones became fixed values.
 
-## Fontes
+## Sources
 
-- Wiki oficial do Metin2 (Gameforge), página "Bonuses", consultada a 20 dez. 2026:
-  <https://en-wiki.metin2.gameforge.com/index.php/Bonuses>. Daí vêm os valores por nível, os tipos de
-  item de cada bónus 1–5 e os intervalos dos bónus 6/7. A wiki descreve o servidor oficial atual. Os
-  bónus recentes (garra, sangramento, zodíaco, etc.) ficaram de fora.
-- Valores que mudámos em relação à wiki:
-  - `BLOCK` de nível 4 e 5: a wiki dá 6 % e 8 %; nós usamos 10 % e 15 %, porque a própria wiki
-    lista 15 % na sequência.
-  - `MAX_HP`: a wiki não dá o nível 5, por isso o nível máximo fica 4.
-  - `ATTACK_BONUS_HUMAN` de nível 5: a wiki dá 10 %; nós usamos 6 % até haver o teto de 30 % (decisão 3).
-- Os pesos e os valores dos raros por tipo de item são nossos. Vêm da análise de
-  `docs/design/game-loop-and-balance.md` (secções 4.3 e 4.4) e das probabilidades de
-  adicionar e trocar que já estão no código.
+- Official Metin2 wiki (Gameforge), page "Bonuses", consulted on 20 Dec 2026:
+  <https://en-wiki.metin2.gameforge.com/index.php/Bonuses>. From it come the values per level, the item types
+  of each bonus 1–5 and the ranges of bonuses 6/7. The wiki describes the current official server. The recent
+  bonuses (claw, bleeding, zodiac, etc.) were left out.
+- Values we changed relative to the wiki:
+  - `BLOCK` at level 4 and 5: the wiki gives 6 % and 8 %; we use 10 % and 15 %, because the wiki itself
+    lists 15 % in the sequence.
+  - `MAX_HP`: the wiki does not give level 5, so the maximum level is 4.
+  - `ATTACK_BONUS_HUMAN` at level 5: the wiki gives 10 %; we use 6 % until there is the 30 % cap (decision 3).
+- The weights and the rare values per item type are ours. They come from the analysis in
+  `docs/design/game-loop-and-balance.md` (sections 4.3 and 4.4) and from the probabilities of
+  adding and switching that are already in the code.

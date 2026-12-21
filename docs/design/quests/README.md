@@ -1,133 +1,133 @@
-# Missões: estado do sistema
+# Quests: state of the system
 
-Dono: `quest-designer`. Última revisão: 20 dez. 2026, contra o `main` em `origin/main`.
+Owner: `quest-designer`. Last review: 20 Dec 2026, against `main` at `origin/main`.
 
-Ficheiros desta pasta:
+Files in this folder:
 
-- `README.md` (este): o que o motor de quests faz hoje, o que o client espera e o que falta.
-- `writing-guide.md`: tom, vocabulário PT-PT, tamanho das falas e o formato de uma spec.
-- `chain-01-the-village-bell.md`: primeira cadeia de missões original, níveis 1 a 20.
-- `items-for-the-producer.md`: os itens propostos para o BACKLOG (motor e missões).
-- `persistent-state.md`: o estado das missões (QM-03): API, limites, gravação e recompensa tudo-ou-nada.
+- `README.md` (this one): what the quest engine does today, what the client expects and what is missing.
+- `writing-guide.md`: tone, PT-PT vocabulary, length of lines and the format of a spec.
+- `chain-01-the-village-bell.md`: first original quest chain, levels 1 to 20.
+- `items-for-the-producer.md`: the items proposed for the BACKLOG (engine and quests).
+- `persistent-state.md`: the quest state (QM-03): API, limits, saving and all-or-nothing reward.
 
-## 1. O motor que temos
+## 1. The engine we have
 
-As quests são **classes C#** compiladas no `Game.Server`. Não há Lua nem ficheiros de dados de quests.
+Quests are **C# classes** compiled into `Game.Server`. There is no Lua and no quest data files.
 
-| Peça | Onde | O que faz |
+| Piece | Where | What it does |
 |---|---|---|
-| `IQuest`, `IQuestManager` | `CorePluginAPI/IQuest.cs`, `IQuestManager.cs` | Contrato: `Init()`, `Answer(byte)`, `InitializePlayer`, `RegisterQuest` |
-| `QuestManager` | `Game.Server/Quest/QuestManager.cs` | No arranque procura as classes com `[Quest]`. Quando um jogador carrega, cria uma instância de cada uma (`player.Quests[nomeDaClasse]`) e chama `Init()` |
-| `Quest` (base) | `Game.Server/Quest/Quest.cs` | API do diálogo: `Text`, `Next`, `ChoiceAsync`, `Done`, `SetSkin`; regista eventos de NPC por jogador (`RegisterNpcClickEvent`, `RegisterNpcGiveEvent`) |
-| `GameEventManager` | `Game.Server/GameEventManager.cs` | Junta os eventos partilhados (lojas, registados no arranque em `World.cs`) com os da quest do jogador. Com mais de um evento no mesmo NPC mostra uma escolha (`InternalQuest.SelectQuestAsync`) |
-| `InternalQuest` | `Game.Server/Quest/InternalQuest.cs` | A única quest com `[Quest]`: serve para o menu "qual destas conversas?" |
-| `TestQuest` | `Game.Server/Quest/TestQuest.cs` | Exemplo sem `[Quest]` (NPC 20354 e 20016). Só corre se for registada à mão |
-| `LevelUpQuest`, `QuestState` | `Game.Server/Quest/LevelUpQuest.cs`, `CorePluginAPI/Core/Models/QuestState.cs` | Classes vazias |
-| Pacotes | `Libraries/QuantumCore.Protocol/Packets/Game/Quest/` | `QuestScript` (GC 0x2D) e `QuestAnswer` (CG 0x1D) |
-| Testes | `Tests/Game.Tests/QuestEventTests.cs` | Loads concorrentes não escrevem os eventos partilhados e o jogador não fica preso depois do logout (S1-23) |
+| `IQuest`, `IQuestManager` | `CorePluginAPI/IQuest.cs`, `IQuestManager.cs` | Contract: `Init()`, `Answer(byte)`, `InitializePlayer`, `RegisterQuest` |
+| `QuestManager` | `Game.Server/Quest/QuestManager.cs` | On startup it looks for the classes with `[Quest]`. When a player loads, it creates one instance of each (`player.Quests[className]`) and calls `Init()` |
+| `Quest` (base) | `Game.Server/Quest/Quest.cs` | Dialog API: `Text`, `Next`, `ChoiceAsync`, `Done`, `SetSkin`; registers NPC events per player (`RegisterNpcClickEvent`, `RegisterNpcGiveEvent`) |
+| `GameEventManager` | `Game.Server/GameEventManager.cs` | Joins the shared events (shops, registered on startup in `World.cs`) with the player's quest ones. With more than one event on the same NPC it shows a choice (`InternalQuest.SelectQuestAsync`) |
+| `InternalQuest` | `Game.Server/Quest/InternalQuest.cs` | The only quest with `[Quest]`: it serves the "which of these conversations?" menu |
+| `TestQuest` | `Game.Server/Quest/TestQuest.cs` | Example without `[Quest]` (NPC 20354 and 20016). It only runs if registered by hand |
+| `LevelUpQuest`, `QuestState` | `Game.Server/Quest/LevelUpQuest.cs`, `CorePluginAPI/Core/Models/QuestState.cs` | Empty classes |
+| Packets | `Libraries/QuantumCore.Protocol/Packets/Game/Quest/` | `QuestScript` (GC 0x2D) and `QuestAnswer` (CG 0x1D) |
+| Tests | `Tests/Game.Tests/QuestEventTests.cs` | Concurrent loads do not write the shared events and the player is not stuck after logout (S1-23) |
 
-Como corre um diálogo hoje: o client clica num NPC (`ClickNpc`, CG 0x1A) → `ClickNpcHandler` →
-`GameEventManager.OnNpcClickAsync(vnum)` → callback da quest → `Text(...)` vai juntando linhas com
-`[ENTER]`, e `Next()` ou `ChoiceAsync(...)` envia o `QuestScript` e espera (com um
-`TaskCompletionSource`) pelo `QuestAnswer`, que o `QuestAnswerHandler` passa a `player.CurrentQuest`.
-Entregar um item é igual, por `ItemGive` (CG 0x53) → `OnNpcGiveAsync`.
+How a dialog runs today: the client clicks an NPC (`ClickNpc`, CG 0x1A) → `ClickNpcHandler` →
+`GameEventManager.OnNpcClickAsync(vnum)` → quest callback → `Text(...)` keeps joining lines with
+`[ENTER]`, and `Next()` or `ChoiceAsync(...)` sends the `QuestScript` and waits (with a
+`TaskCompletionSource`) for the `QuestAnswer`, which the `QuestAnswerHandler` passes to `player.CurrentQuest`.
+Handing over an item is the same, through `ItemGive` (CG 0x53) → `OnNpcGiveAsync`.
 
-As recompensas não têm API própria, mas o que é preciso já existe: `player.AddPoint(EPoint.EXPERIENCE, n)`,
-`player.AddPoint(EPoint.GOLD, n)`, `IItemManager.CreateItem(proto, count)` e `player.Inventory.PlaceItemAsync(item)`.
-Para escolher o caminho de skills há `PlayerSkills.SetSkillGroup` (o jogador também o faz com `/skillgroup`).
+Rewards have no API of their own, but what is needed already exists: `player.AddPoint(EPoint.EXPERIENCE, n)`,
+`player.AddPoint(EPoint.GOLD, n)`, `IItemManager.CreateItem(proto, count)` and `player.Inventory.PlaceItemAsync(item)`.
+To choose the skill path there is `PlayerSkills.SetSkillGroup` (the player also does it with `/skillgroup`).
 
-### O que suporta e o que falta, por tipo de quest
+### What it supports and what is missing, by type of quest
 
-| O que uma quest típica do Metin2 precisa | Hoje | Notas |
+| What a typical Metin2 quest needs | Today | Notes |
 |---|---|---|
-| Diálogo com páginas e escolhas | **sim** | `Text`/`Next`/`ChoiceAsync`. Falta validar a resposta: uma resposta fora do intervalo rebenta em `events[selected]` e o `QuestAnswer` com valor > 250 (o "continuar" do original) só é tratado se for 254 |
-| Clicar num NPC, entregar-lhe um item | **sim** | Por vnum do NPC. O `ItemGiveHandler` não verifica o alcance nem a contagem e não tira o item: cada quest tem de o fazer à mão |
-| Condições de nível, classe e reino | **sim**, em C# | O `condition` do evento recebe o `IPlayerEntity` (nível, job, reino) |
-| Guardar o estado (passo em que vai, contadores) | **sim** (QM-03) | `[Quest("id")]` e `State` (nome e flags), gravados pelo write-behind; ver `persistent-state.md` |
-| Flags por jogador | **sim** (QM-03) | `State.GetFlag`, `SetFlag`, `AddFlag`: até 64 por missão e 256 por jogador |
-| Flags de servidor (event flags) e por reino | **não** | Sem tabela, sem comando de GM |
-| Kill X de Y | **não** | `MonsterEntity.Die` não avisa ninguém; tem um `todo` para os drops de quest |
-| Drop exclusivo de missão | **não** | O mesmo `todo` |
-| Ir a um local | **não** | Não há evento de área nem seta no mapa (`TargetCreate`) |
-| Carta de missão e janela de missões (título, contador, relógio) | **não** | Falta o `QuestInfo` (GC 81) e o `ScriptButton` (CG 66). **Sem o handler do CG 66, o clique numa carta fecha a ligação** (header desconhecido, como o original) |
-| Eventos de login, logout e subida de nível | **não** | Só existe o `Init()` no load. `LevelUpQuest` está vazia |
-| Usar item, equipar, comprar na loja, subir skill, fim de duelo, entrar num grupo | **não** | Não há eventos para nada disto |
-| Timers (por jogador e de servidor) | **não** | Nada corre no tick para as quests |
-| Missões diárias e semanais | **não** | Precisam de estado guardado e de uma hora de reset |
-| Eventos de servidor (hora feliz, OX, drops de evento) | **não** | Precisam das flags de servidor e dos timers |
-| Texto com acentos | **não** | O serializador escreve as strings em ASCII (`Libraries/QuantumCore.Protocol/SerializerExtensions.cs`): "Missão" chega ao client como "Miss?o". O client europeu usa a página de código 1252 |
-| Caixa de texto, confirmação, escolher item do inventário | **não** | `QuestInputString` (CG 30), `QuestConfirm` (CG 31 / GC 46), `ScriptSelectItem` (CG 114). A cadeia 01 não precisa delas |
+| Dialog with pages and choices | **yes** | `Text`/`Next`/`ChoiceAsync`. The answer is not validated: an answer out of range blows up in `events[selected]` and a `QuestAnswer` with a value > 250 (the original's "continue") is only handled if it is 254 |
+| Click an NPC, hand it an item | **yes** | By NPC vnum. The `ItemGiveHandler` does not check range or count and does not take the item: each quest has to do it by hand |
+| Conditions of level, class and realm | **yes**, in C# | The event's `condition` receives the `IPlayerEntity` (level, job, realm) |
+| Save the state (step reached, counters) | **yes** (QM-03) | `[Quest("id")]` and `State` (name and flags), saved by the write queue (write-behind); see `persistent-state.md` |
+| Flags per player | **yes** (QM-03) | `State.GetFlag`, `SetFlag`, `AddFlag`: up to 64 per quest and 256 per player |
+| Server flags (event flags) and per realm | **no** | No table, no GM command |
+| Kill X of Y | **no** | `MonsterEntity.Die` tells nobody; it has a `todo` for quest drops |
+| Quest-only drop | **no** | The same `todo` |
+| Go to a place | **no** | There is no area event or arrow on the map (`TargetCreate`) |
+| Quest letter and quest window (title, counter, clock) | **no** | `QuestInfo` (GC 81) and `ScriptButton` (CG 66) are missing. **Without the CG 66 handler, a click on a letter closes the connection** (unknown header, as in the original) |
+| Login, logout and level-up events | **no** | Only `Init()` exists on load. `LevelUpQuest` is empty |
+| Use item, equip, buy in the shop, raise a skill, end of a duel, join a group | **no** | There are no events for any of this |
+| Timers (per player and server) | **no** | Nothing runs on the tick for quests |
+| Daily and weekly quests | **no** | They need saved state and a reset time |
+| Server events (happy hour, OX, event drops) | **no** | They need the server flags and the timers |
+| Text with accents | **no** | The serializer writes strings in ASCII (`Libraries/QuantumCore.Protocol/SerializerExtensions.cs`): "Missão" reaches the client as "Miss?o". The European client uses code page 1252 |
+| Text box, confirmation, choose an inventory item | **no** | `QuestInputString` (CG 30), `QuestConfirm` (CG 31 / GC 46), `ScriptSelectItem` (CG 114). Chain 01 does not need them |
 
-Riscos a ter em conta:
+Risks to keep in mind:
 
-- O callback do diálogo continua na thread que completa o `TaskCompletionSource`. Com o S1-60 os
-  handlers passam a correr no tick, e as quests também: o código de uma quest não pode fazer I/O
-  bloqueante. As recompensas passam pelo inventário e pelos pontos, que já usam o write-behind (S1-03).
-- `CurrentQuest` não é limpo quando o jogador fecha a janela, sai ou abre outro diálogo. A tarefa à
-  espera fica pendurada até ao próximo `ChoiceAsync` a cancelar.
-- O nome da quest é o `FullName` da classe. Se guardarmos o estado por esse nome, mudar o namespace
-  perde o progresso: o estado deve guardar-se com um id estável (por exemplo `[Quest("sino_01")]`).
+- The dialog callback continues on the thread that completes the `TaskCompletionSource`. With S1-60 the
+  handlers run on the tick, and so do the quests: the code of a quest cannot do
+  blocking I/O. Rewards go through the inventory and the points, which already use the write queue (S1-03).
+- `CurrentQuest` is not cleared when the player closes the window, leaves or opens another dialog. The waiting
+  task stays hanging until the next `ChoiceAsync` cancels it.
+- The quest name is the class's `FullName`. If we save the state under that name, changing the namespace
+  loses the progress: the state should be saved with a stable id (for example `[Quest("sino_01")]`).
 
-### Como o original faz (só como referência)
+### How the original does it (for reference only)
 
-O original (`questmanager.cpp`, `questlua*.cpp`, ficheiros `.quest`) compila cada quest para Lua, como
-uma máquina de estados: `quest X begin`, `state Y begin`, `when <evento> with <condição> begin`.
-Os eventos mais usados nas quests do Ulthar (contagem nossa das pastas `default`, `dungeon` e `guild`):
-`kill`, `letter`, `button`/`info`, `target.arrive`, `login`, `use`, `chat` (escolha no menu do NPC),
-`take` (entregar item), `click`, `enter`, `levelup`, `logout`. O estado de cada jogador fica em
-flags (`pc.setqf`, `pc.getqf`) e o do servidor em event flags (`game.set_event_flag`).
+The original (`questmanager.cpp`, `questlua*.cpp`, `.quest` files) compiles each quest to Lua, as
+a state machine: `quest X begin`, `state Y begin`, `when <event> with <condition> begin`.
+The events most used in Ulthar's quests (our count of the `default`, `dungeon` and `guild` folders):
+`kill`, `letter`, `button`/`info`, `target.arrive`, `login`, `use`, `chat` (choice in the NPC menu),
+`take` (hand over item), `click`, `enter`, `levelup`, `logout`. Each player's state is kept in
+flags (`pc.setqf`, `pc.getqf`) and the server's in event flags (`game.set_event_flag`).
 
-Não vamos copiar o formato nem o motor Lua. A proposta é manter as quests em C#, com o mesmo conjunto
-de eventos e um estado com nome e flags, e pôr os **textos** fora do código (ver o item QM-10).
+We are not going to copy the format or the Lua engine. The proposal is to keep quests in C#, with the same set
+of events and a state with a name and flags, and to put the **texts** outside the code (see item QM-10).
 
-## 2. O que o client espera
+## 2. What the client expects
 
-Structs do client do Ulthar SF v2 (`client_src/source/UserInterface/Packet.h`) e do servidor original
-(`server_src/src/game/src/packet.h`). Os campos estão descritos por palavras; nada de código copiado.
-Headers em decimal (hexadecimal entre parênteses).
+Structs of the Ulthar SF v2 client (`client_src/source/UserInterface/Packet.h`) and of the original server
+(`server_src/src/game/src/packet.h`). The fields are described in words; no code is copied.
+Headers in decimal (hexadecimal in parentheses).
 
-| Header | Sentido | Struct C++ | Campos | Temos? |
+| Header | Direction | C++ struct | Fields | Do we have it? |
 |---|---|---|---|---|
-| 45 (0x2D) | GC | `TPacketGCScript` (`packet_script`) | header; tamanho total do pacote (2 bytes, inclui os 6 do cabeçalho); skin (1 byte: 0 sem janela, 1 normal, 4 pergaminho, 5 cinemático); tamanho do texto (2 bytes); depois o texto do script com as tags. O client lê o texto pelo tamanho total e ignora o tamanho do texto | sim (`QuestScript`); o `SourceSize` nunca é preenchido, mas o client não o usa |
-| 29 (0x1D) | CG | `TPacketCGScriptAnswer` | header; resposta (1 byte): índice da opção a começar em 0; acima de 250 quer dizer "continuar" (botão do `[NEXT]`) | sim (`QuestAnswer`) |
-| 66 (0x42) | CG | `TPacketCGScriptButton` | header; índice (4 bytes): com o bit 31 ligado é um pedido de informação da carta, sem ele é o clique na carta; durante uma confirmação é o timeout | **não** |
-| 81 (0x51) | GC | `TPacketGCQuestInfo` (`packet_quest_info`) | header; tamanho (2 bytes); índice da quest (2 bytes); flags (1 byte) a dizer que blocos vêm a seguir, por esta ordem: começo/fim (1 byte: 1 cria a carta, 0 apaga-a), título (31 bytes, o client trata 28 como máximo útil), nome do relógio (17 bytes), valor do relógio (4 bytes, segundos), nome do contador (17 bytes), valor do contador (4 bytes), ficheiro do ícone (25 bytes). Sem o bloco de começo/fim é uma atualização | **não** |
-| 125 (0x7D) | GC | `TPacketGCTargetCreate` (no client `TPacketGCTargetCreateNew`) | header; id do alvo (4 bytes); nome (33 bytes); VID da entidade (4 bytes); tipo (1 byte: 1 local, 2 personagem). Põe a seta e o marcador no minimapa | **não** |
-| 123 (0x7B) | GC | `TPacketGCTargetUpdate` | header; id; x; y (4 bytes cada). **O client do Ulthar junta um booleano quando o `BL_PRIVATESHOP_SEARCH_SYSTEM` está ligado**: o `client-engineer` confirma no build (S0-10) antes de o implementarmos | **não** |
-| 124 (0x7C) | GC | `TPacketGCTargetDelete` | header; id do alvo (4 bytes) | **não** |
-| 115 (0x73) | GC | `TPacketGCNPCPosition` | header; tamanho; número de entradas; e por entrada: tipo (1 byte), nome (25 bytes), x, y. Os NPCs no minimapa grande; não é só das quests, mas ajuda a encontrá-los | **não** |
-| 30 (0x1E) | CG | `TPacketCGQuestInputString` | header; texto (65 bytes) | não (não é preciso já) |
-| 31 (0x1F) / 46 (0x2E) | CG / GC | `TPacketCGQuestConfirm` / `TPacketGCQuestConfirm` | CG: header, resposta (1 byte), PID de quem pediu (4 bytes). GC: header, mensagem (65 bytes), timeout (4 bytes), PID (4 bytes) | não (não é preciso já) |
-| 114 (0x72) | CG | `TPacketCGScriptSelectItem` | header; seleção (4 bytes) | não (não é preciso já) |
-| 26 (0x1A) | CG | `TPacketCGOnClick` | header; VID clicado | sim (`ClickNpc`) |
-| 83 (0x53) | CG | `TPacketCGGiveItem` | header; VID do NPC; posição do item (janela e célula); contagem (1 byte) | sim (`ItemGive`) |
+| 45 (0x2D) | GC | `TPacketGCScript` (`packet_script`) | header; total packet size (2 bytes, includes the 6 of the header); skin (1 byte: 0 no window, 1 normal, 4 scroll, 5 cinematic); text size (2 bytes); then the script text with the tags. The client reads the text by the total size and ignores the text size | yes (`QuestScript`); `SourceSize` is never filled, but the client does not use it |
+| 29 (0x1D) | CG | `TPacketCGScriptAnswer` | header; answer (1 byte): option index starting at 0; above 250 means "continue" (the `[NEXT]` button) | yes (`QuestAnswer`) |
+| 66 (0x42) | CG | `TPacketCGScriptButton` | header; index (4 bytes): with bit 31 on it is a request for the letter's info, without it it is the click on the letter; during a confirmation it is the timeout | **no** |
+| 81 (0x51) | GC | `TPacketGCQuestInfo` (`packet_quest_info`) | header; size (2 bytes); quest index (2 bytes); flags (1 byte) saying which blocks follow, in this order: begin/end (1 byte: 1 creates the letter, 0 deletes it), title (31 bytes, the client treats 28 as the useful maximum), clock name (17 bytes), clock value (4 bytes, seconds), counter name (17 bytes), counter value (4 bytes), icon file (25 bytes). Without the begin/end block it is an update | **no** |
+| 125 (0x7D) | GC | `TPacketGCTargetCreate` (in the client `TPacketGCTargetCreateNew`) | header; target id (4 bytes); name (33 bytes); entity VID (4 bytes); type (1 byte: 1 place, 2 character). Sets the arrow and the marker on the minimap | **no** |
+| 123 (0x7B) | GC | `TPacketGCTargetUpdate` | header; id; x; y (4 bytes each). **The Ulthar client adds a boolean when `BL_PRIVATESHOP_SEARCH_SYSTEM` is on**: the `client-engineer` confirms it in the build (S0-10) before we implement it | **no** |
+| 124 (0x7C) | GC | `TPacketGCTargetDelete` | header; target id (4 bytes) | **no** |
+| 115 (0x73) | GC | `TPacketGCNPCPosition` | header; size; number of entries; and per entry: type (1 byte), name (25 bytes), x, y. The NPCs on the big minimap; it is not only for quests, but it helps find them | **no** |
+| 30 (0x1E) | CG | `TPacketCGQuestInputString` | header; text (65 bytes) | no (not needed yet) |
+| 31 (0x1F) / 46 (0x2E) | CG / GC | `TPacketCGQuestConfirm` / `TPacketGCQuestConfirm` | CG: header, answer (1 byte), PID of whoever asked (4 bytes). GC: header, message (65 bytes), timeout (4 bytes), PID (4 bytes) | no (not needed yet) |
+| 114 (0x72) | CG | `TPacketCGScriptSelectItem` | header; selection (4 bytes) | no (not needed yet) |
+| 26 (0x1A) | CG | `TPacketCGOnClick` | header; clicked VID | yes (`ClickNpc`) |
+| 83 (0x53) | CG | `TPacketCGGiveItem` | header; NPC VID; item position (window and cell); count (1 byte) | yes (`ItemGive`) |
 
-Tags do texto do script que o client entende (`PythonEventManager.cpp`): `[ENTER]`, `[NEXT]`, `[DONE]`,
-`[QUESTION 1;texto|2;texto]`, `[DELAY]`, `[COLOR]`, `[WAIT]`, `[CLEAR]`, `[IMAGE]`, `[LETTER]`,
-`[INPUT]`, `[SELECT_ITEM]`, `[WINDOW_SIZE]`, `[TEXT_HORIZONTAL_ALIGN_CENTER]`, entre outras.
-**O client não parte as linhas sozinho**: cada linha acaba onde o servidor põe `[ENTER]`. Daí os
-limites do `writing-guide.md`.
+Tags of the script text that the client understands (`PythonEventManager.cpp`): `[ENTER]`, `[NEXT]`, `[DONE]`,
+`[QUESTION 1;text|2;text]`, `[DELAY]`, `[COLOR]`, `[WAIT]`, `[CLEAR]`, `[IMAGE]`, `[LETTER]`,
+`[INPUT]`, `[SELECT_ITEM]`, `[WINDOW_SIZE]`, `[TEXT_HORIZONTAL_ALIGN_CENTER]`, among others.
+**The client does not break lines by itself**: each line ends where the server puts `[ENTER]`. Hence the
+limits in `writing-guide.md`.
 
-## 3. O que falta
+## 3. What is missing
 
-Por ordem de dependência. As estimativas seguem o BACKLOG (S ≤ 1 dia, M 2–3 dias, L 1 semana). O
-detalhe e os critérios de aceitação estão em `items-for-the-producer.md`.
+In order of dependency. The estimates follow the BACKLOG (S ≤ 1 day, M 2–3 days, L 1 week). The
+detail and the acceptance criteria are in `items-for-the-producer.md`.
 
-| ID proposto | Peça | Dono | Est. | Precisa de |
+| Proposed ID | Piece | Owner | Est. | Needs |
 |---|---|---|---|---|
-| QM-01 | Texto com acentos: strings dos pacotes em CP1252 | protocol-engineer | M | — |
-| QM-02 | Diálogo robusto: validar respostas, fechar e limpar o diálogo, alcance e entrega de item validados | gameplay-engineer (com security-engineer) | M | — |
-| QM-03 | Estado persistente: estado com nome e flags por jogador e por quest, guardados na BD | gameplay-engineer (com persistence-engineer) | M | S1-03 |
-| QM-04 | Eventos do motor: kill (com grupo), login, logout, levelup, usar e equipar item, comprar na loja, subir skill, fim de duelo, entrar num grupo | gameplay-engineer | M | — |
-| QM-05 | Drops de missão | gameplay-engineer | S | QM-03, QM-04 |
-| QM-06 | Cartas e janela de missões: `QuestInfo` (GC 81) e `ScriptButton` (CG 66) | protocol-engineer (pacotes) e gameplay-engineer (API) | M | QM-03 |
-| QM-07 | Setas e locais: `TargetCreate/Update/Delete` e o evento "chegou ao local" | protocol-engineer e gameplay-engineer | M | confirmação do client (S0-10) |
-| QM-08 | Timers por jogador e de servidor no tick; missões diárias com reset às 06:00 de Lisboa | gameplay-engineer | M | S1-60, QM-03 |
-| QM-09 | Flags de servidor e por reino, com comando de GM | gameplay-engineer | S | QM-03 |
-| QM-10 | Textos fora do código (um ficheiro por quest e por língua) e um id estável por quest | gameplay-engineer (decisão do tech-lead) | S | — |
-| QM-11 | Client headless e E2E: ler `QuestScript`/`QuestInfo`, responder e clicar em cartas | protocol-engineer (com qa-automation) | S | QM-06 |
+| QM-01 | Text with accents: packet strings in CP1252 | protocol-engineer | M | — |
+| QM-02 | Robust dialog: validate answers, close and clear the dialog, range and item handover validated | gameplay-engineer (with security-engineer) | M | — |
+| QM-03 | Persistent state: state with a name and flags per player and per quest, saved in the DB | gameplay-engineer (with persistence-engineer) | M | S1-03 |
+| QM-04 | Engine events: kill (with group), login, logout, levelup, use and equip item, buy in the shop, raise skill, end of duel, join a group | gameplay-engineer | M | — |
+| QM-05 | Quest drops | gameplay-engineer | S | QM-03, QM-04 |
+| QM-06 | Quest letters and window: `QuestInfo` (GC 81) and `ScriptButton` (CG 66) | protocol-engineer (packets) and gameplay-engineer (API) | M | QM-03 |
+| QM-07 | Arrows and places: `TargetCreate/Update/Delete` and the "arrived at the place" event | protocol-engineer and gameplay-engineer | M | client confirmation (S0-10) |
+| QM-08 | Timers per player and for the server on the tick; daily quests with a reset at 06:00 Lisbon time | gameplay-engineer | M | S1-60, QM-03 |
+| QM-09 | Server and per-realm flags, with a GM command | gameplay-engineer | S | QM-03 |
+| QM-10 | Texts outside the code (one file per quest and per language) and a stable id per quest | gameplay-engineer (tech-lead's decision) | S | — |
+| QM-11 | Headless client and E2E: read `QuestScript`/`QuestInfo`, answer and click letters | protocol-engineer (with qa-automation) | S | QM-06 |
 
-Somado: cerca de 3 semanas de trabalho do `gameplay-engineer` e 1 a 1,5 do `protocol-engineer`,
-algumas em paralelo. Com QM-01 a QM-05 e QM-10 já se faz a cadeia 01 sem cartas nem setas (o
-jogador fala com os NPCs pela ordem que o diálogo indica); QM-06 e QM-07 dão a experiência completa;
-QM-08 e QM-09 são para as diárias e os eventos.
+Added up: about 3 weeks of work for the `gameplay-engineer` and 1 to 1.5 for the `protocol-engineer`,
+some of it in parallel. With QM-01 to QM-05 and QM-10, chain 01 can already be done without letters or arrows (the
+player talks to the NPCs in the order the dialog indicates); QM-06 and QM-07 give the full experience;
+QM-08 and QM-09 are for the dailies and the events.
