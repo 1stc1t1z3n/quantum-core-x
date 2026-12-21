@@ -87,7 +87,7 @@ What is missing compared to the classic game, by priority (the `game-designer` s
 5. Dungeons/instances: Demon Tower, Exile Caves, Dragon Island (Beran-Setaou)
 6. Guild wars, kingdom wars, OX and happy hour events
 7. Horses and mounts, fishing and mining
-8. Systems of the next era, if the design asks for them: sashes, costumes, dragon stones
+8. Systems of the next era, if the design asks for them: sashes, costumes, Dragon Soul stones
 
 ### Phase 3 — Operation and anti-cheat (in parallel with Phase 2)
 - Validation of movement, range, cadence and cooldowns; detection of bot patterns.
