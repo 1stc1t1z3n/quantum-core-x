@@ -2391,7 +2391,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>Queues the player row and waits for its commit; throws if it was refused or the player is dead-lettered</summary>
-    private Task SavePlayerCommittedAsync()
+    internal Task SavePlayerCommittedAsync()
     {
         if (_writeBehind is null)
         {

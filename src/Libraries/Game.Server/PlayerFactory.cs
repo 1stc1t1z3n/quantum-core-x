@@ -22,7 +22,15 @@ public class PlayerFactory : IPlayerFactory
         long sessionNumber = 0)
     {
         var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(_provider, [connection, player, sessionNumber]);
-        await entity.LoadAsync();
+        try
+        {
+            await entity.LoadAsync();
+        }
+        catch
+        {
+            entity.Dispose(); // it has its session and its subscriptions already
+            throw;
+        }
 
         return entity;
     }

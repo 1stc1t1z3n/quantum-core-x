@@ -83,6 +83,13 @@ public class SelectGameCharacterHandler : IGamePacketHandler<SelectCharacter>
             var entity = await _playerFactory.CreatePlayerAsync(ctx.Connection, player, session);
 
             ctx.Connection.Player = entity;
+            // The close that ran while this selection waited found no player to free: this one is no one's now
+            Interlocked.MemoryBarrier();
+            if (ctx.Connection is Connection { IsClosed: true })
+            {
+                (entity as IDisposable)?.Dispose();
+                return;
+            }
 
             // Send information about the player to the client
             entity.SendBasicData();

@@ -34,7 +34,8 @@ public interface IPlayerManager
     /// <exception cref="NameInUseException">Another character has this name, ignoring case (a create that raced this one)</exception>
     Task<PlayerData> CreateAsync(Guid accountId, string playerName, EPlayerClassGendered @class, byte appearance);
 
-    Task DeletePlayerAsync(PlayerData player);
+    /// <returns>false if the character is in play (a session of it is alive in this core): nothing was deleted</returns>
+    Task<bool> DeletePlayerAsync(PlayerData player);
     Task SetPlayerEmpireAsync(Guid accountId, uint playerId, EEmpire empire);
     Task SetPlayerAsync(PlayerData data);
 

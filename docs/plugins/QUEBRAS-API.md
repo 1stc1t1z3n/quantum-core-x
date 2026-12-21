@@ -16,6 +16,14 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Doação de experiência à guilda
+
+`IGuildManager.AddExperienceAsync(spenderId, guildId, amount)` recebe agora o id da guilda e devolve `Task<uint>` (a
+experiência que a guilda tomou) em vez de `Task<GuildData>`. Se a transação falhar ao confirmar lança
+`WriteOutcomeUnknownException`. A guilda toma só o que cabe até ao nível máximo e o chamador cobra só isso; um jogador sem guilda
+dá 0. Para os dados da guilda a seguir, usa `GetGuildByIdAsync`. A leitura e a escrita são uma transação, por isso
+duas doações ao mesmo tempo somam as duas.
+
 ## Número de sessão do personagem (ADR-003)
 
 A base de dados só aceita as gravações de um personagem que venham da última sessão que o selecionou, com um core

@@ -11,6 +11,8 @@ using QuantumCore.Core.Networking;
 using QuantumCore.Game;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.World.Entities;
+using QuantumCore.API.Game.Guild;
+using QuantumCore.API.Game.World;
 using QuantumCore.HeadlessClient;
 using Xunit;
 
@@ -208,6 +210,127 @@ public sealed class SingleSessionTests
         (await scope.ServiceProvider.GetRequiredService<GameDbContext>().Players.AsNoTracking()
             .Where(x => x.Id == character.Id).Select(x => x.SessionNumber).SingleAsync(ct))
             .Should().Be(1, "only the selection that created the character took a number");
+    }
+
+    /// <summary>A player of the world that is only its name and an id no character has</summary>
+    public class NamedPlayer : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name switch
+            {
+                "get_Name" => "Recusa",
+                "get_Player" => new PlayerData { Id = 0, Name = "Recusa" },
+                _ => null,
+            };
+    }
+
+    internal static Task WaitUntilFreedAsync(TestServer server, uint playerId, CancellationToken ct) =>
+        TestServer.WaitUntilAsync(() => Task.FromResult(!server.Services.GetRequiredService<WriteBehindQueue>()
+            .IsInPlay(playerId)), "the entity of the selection is freed", ct);
+
+    /// <summary>LOADING reaches the client before the entity exists: only then does the character have a session</summary>
+    internal static Task WaitUntilCreatedAsync(TestServer server, uint playerId, CancellationToken ct) =>
+        TestServer.WaitUntilAsync(() => Task.FromResult(server.Services.GetRequiredService<WriteBehindQueue>()
+            .IsInPlay(playerId)), "the entity of the selection is created", ct);
+
+    // The connection closes while the selection waits for its session number: the close found no player to free, so
+    // the selection frees the entity it creates after it
+    [Fact]
+    public async Task ASelectionThatIsClosedWhileItTakesItsNumber_FreesItsEntityAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var armed = 0;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer
+        {
+            ReplaceServices = services => CloseSaveTests.Decorate<IPlayerManager>(services, method =>
+            {
+                if (method != nameof(IPlayerManager.BeginSessionAsync) || Volatile.Read(ref armed) == 0)
+                {
+                    return Task.CompletedTask;
+                }
+
+                waiting.TrySetResult();
+#pragma warning disable VSTHRD003 // the test completes it below
+                return release.Task;
+#pragma warning restore VSTHRD003
+            }),
+        };
+        await server.InitializeAsync();
+        var (first, character) = await server.EnterGameAsync("fechada2", "Fechada2", ct);
+        var firstConnection = (Connection)server.Player("Fechada2").Connection;
+        await first.DisposeAsync();
+        await firstConnection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);
+        var accountId = (await SavedAsync(server, character.Id)).AccountId;
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "fechada2",
+            TestServer.Password, cancellationToken: ct);
+        Volatile.Write(ref armed, 1);
+        await bot.SendAsync(new SelectCharacter { Slot = 0 }, ct);
+        await waiting.Task.WaitAsync(TestServer.ConditionTimeout, ct);
+        var connection = ConnectionOf(server, accountId);
+        connection.Close();
+        await connection.Closing.WaitAsync(TestServer.ConditionTimeout, ct); // its close ran with no player
+        release.SetResult();
+        await connection.ExecuteTask!.WaitAsync(TestServer.ConditionTimeout, ct);
+
+        await WaitUntilFreedAsync(server, character.Id, ct);
+    }
+
+    // The entity cannot load (its guild is read last): nothing of it stays registered
+    [Fact]
+    public async Task AnEntityThatFailsToLoad_IsFreedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var armed = 0;
+        var loading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer
+        {
+            ReplaceServices = services => CloseSaveTests.Decorate<IGuildManager>(services, method =>
+            {
+                if (method != nameof(IGuildManager.GetGuildForPlayerAsync) || Volatile.Read(ref armed) == 0)
+                {
+                    return Task.CompletedTask;
+                }
+
+                loading.TrySetResult();
+                return Task.FromException(new IOException("the database is down"));
+            }),
+        };
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("falha");
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "falha",
+            TestServer.Password, cancellationToken: ct);
+        Volatile.Write(ref armed, 1);
+
+        var character = await bot.CreateOrSelectCharacterAsync("Falha", EPlayerClassGendered.SURA_MALE, ct); // LOADING
+        await loading.Task.WaitAsync(TestServer.ConditionTimeout, ct); // the load is at its last step, and fails
+        await TestServer.WaitUntilAsync(() => Task.FromResult(
+            server.Logs.Any(x => x.Contains("Handler SelectGameCharacterHandler failed"))), "the selection failed", ct);
+        await WaitUntilFreedAsync(server, character.Id, ct);
+    }
+
+    // The world refuses a second entity of the name (S1-64): the connection closes and its entity is freed
+    [Fact]
+    public async Task ARefusedEntry_FreesItsEntityAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("recusa");
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "recusa",
+            TestServer.Password, cancellationToken: ct);
+        var character = await bot.CreateOrSelectCharacterAsync("Recusa", EPlayerClassGendered.SURA_MALE, ct);
+        await WaitUntilCreatedAsync(server, character.Id, ct);
+        var standIn = System.Reflection.DispatchProxy.Create<IPlayerEntity, NamedPlayer>(); // holds the name in the world
+        var players = (Dictionary<string, IPlayerEntity>)typeof(QuantumCore.Game.World.World)
+            .GetField("_players", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(server.World)!;
+        lock (players) players["Recusa"] = standIn;
+
+        await bot.SendAsync(new EnterGame(), ct);
+
+        await WaitUntilFreedAsync(server, character.Id, ct);
     }
 
     private static GameConnection ConnectionOf(TestServer server, Guid accountId) =>

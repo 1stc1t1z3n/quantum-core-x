@@ -418,16 +418,54 @@ public class SessionNumberTests(TestDatabases databases) : IAsyncLifetime
         (await _db.Items.AsNoTracking().CountAsync(x => x.PlayerId == offline, ct)).Should().Be(0);
     }
 
-    /// <summary>Runs something after a transaction committed, once, as a connection that fails right after it</summary>
-    private sealed class CommitHook : DbTransactionInterceptor
+    // Delete: a character with a live session in this core is not deleted; once the session is gone it is, and a new
+    // character is created and written as before
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task DeleteCharacter_WhileItsSessionLives_KeepsItAsync(DatabaseProvider provider)
     {
-        public Func<Task>? After;
+        var ct = TestContext.Current.CancellationToken;
+        var p = _players[0];
+        var repository = new DbPlayerRepository(_db, _queue);
+        var data = await PlayerAsync(p, 0);
+        var session = await SelectAsync(_queue, p);
 
-        public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
-            CancellationToken cancellationToken = default)
-        {
-            var after = Interlocked.Exchange(ref After, null);
-            if (after is not null) await after();
-        }
+        await repository.DeletePlayerAsync(data);
+
+        (await _db.Players.AsNoTracking().AnyAsync(x => x.Id == p, ct)).Should().BeTrue();
+        await _queue.SavePlayerCommittedAsync(await PlayerAsync(p, 77), session);
+        (await GoldAsync(p)).Should().Be(77, "the session of the character still writes it");
+
+        session.Dispose();
+        (await repository.DeletePlayerAsync(data)).Should().BeTrue();
+        (await _db.Players.AsNoTracking().AnyAsync(x => x.Id == p, ct)).Should().BeFalse();
+
+        var created = new PlayerData { AccountId = Guid.NewGuid(), Name = "Nova" };
+        await repository.CreateAsync(created);
+        var again = await SelectAsync(_queue, created.Id);
+        await _queue.SaveItemCommittedAsync(new ItemInstance { ItemId = VNUM, PlayerId = created.Id, Count = 2 }, again);
+        (await _db.Items.AsNoTracking().CountAsync(x => x.PlayerId == created.Id, ct)).Should().Be(1);
+    }
+
+    // Deleted from another core (no way to know it is playing here): this core's session writes nothing of it, as an
+    // old session, and ends; nothing of the character comes back
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task ADeletedCharacter_ItsSessionInAnotherCoreWritesNothing_AndEndsAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var p = _players[0];
+        var old = await SelectAsync(_queue, p);
+        await new DbPlayerRepository(_db, _other).DeletePlayerAsync(await PlayerAsync(p, 0));
+
+        var item = () => _queue.SaveItemCommittedAsync(new ItemInstance { ItemId = VNUM, PlayerId = p, Count = 1 }, old);
+        await item.Should().ThrowExactlyAsync<DeadLetterException>();
+        var player = () => _queue.SavePlayerCommittedAsync(new PlayerData { Id = p, Gold = 5 }, old);
+        await player.Should().ThrowExactlyAsync<DeadLetterException>();
+
+        _queue.DeadLettered.Should().Be(0, "a character that is gone is a stale session, not a failing database");
+        _superseded.Should().Contain((p, 1L));
+        (await _db.Players.AsNoTracking().AnyAsync(x => x.Id == p, ct)).Should().BeFalse();
+        (await _db.Items.AsNoTracking().AnyAsync(x => x.PlayerId == p, ct)).Should().BeFalse();
     }
 }

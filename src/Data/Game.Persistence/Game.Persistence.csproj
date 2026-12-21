@@ -7,6 +7,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Game.Tests"/>
+        <InternalsVisibleTo Include="E2E"/>
     </ItemGroup>
 
     <ItemGroup>

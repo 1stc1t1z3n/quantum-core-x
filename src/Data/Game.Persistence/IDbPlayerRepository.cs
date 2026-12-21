@@ -9,7 +9,8 @@ public interface IDbPlayerRepository : IPlayerRepository
     Task<PlayerData[]> GetPlayersAsync(Guid accountId);
     Task<bool> IsNameInUseAsync(string name);
     Task CreateAsync(PlayerData player);
-    Task DeletePlayerAsync(PlayerData player);
+    /// <returns>false if a session of the character is alive in this core: nothing was deleted</returns>
+    Task<bool> DeletePlayerAsync(PlayerData player);
     Task UpdateEmpireAsync(Guid accountId, uint playerId, EEmpire empire);
 
     /// <summary>Completes when the row, and every change queued before it, is committed; throws if it was refused</summary>

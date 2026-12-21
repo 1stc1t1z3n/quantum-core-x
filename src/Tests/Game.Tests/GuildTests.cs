@@ -1,4 +1,7 @@
 ﻿using AwesomeAssertions;
+using Game.Tests.Extensions;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using QuantumCore.Game.Persistence;
 using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -12,7 +15,6 @@ using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
 using QuantumCore.Tests;
@@ -25,7 +27,8 @@ public class GuildTests(TestDatabases databases)
     public async Task AddExperience_CleanAsync()
     {
         var gm = await SetupGuildAsync();
-        var guild = await gm.AddExperienceAsync(1, 600_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 600_000, TestContext.Current.CancellationToken);
+        var guild = await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
             Level = 2,
@@ -55,8 +58,9 @@ public class GuildTests(TestDatabases databases)
     public async Task AddExperience_ExistingAsync()
     {
         var gm = await SetupGuildAsync();
-        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
-        var guild = await gm.AddExperienceAsync(1, 600_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 300_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 600_000, TestContext.Current.CancellationToken);
+        var guild = await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
             Level = 2,
@@ -86,8 +90,9 @@ public class GuildTests(TestDatabases databases)
     public async Task AddExperience_Existing_AddPerfectAsync()
     {
         var gm = await SetupGuildAsync();
-        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
-        var guild = await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 300_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 300_000, TestContext.Current.CancellationToken);
+        var guild = await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
             Level = 2,
@@ -111,6 +116,129 @@ public class GuildTests(TestDatabases databases)
             .Including(x => x.Experience)
             .Including(x => x.MaxMemberCount)
             .Including(x => x.Members));
+    }
+
+    // Absorb: the levels of the test table are 600 000 and 1 800 000, level 3 is the last
+    [Theory]
+    [InlineData(1, 0, 100u, 1, 100u, 100u)]
+    [InlineData(1, 500_000, 100_000u, 2, 0u, 100_000u)]
+    [InlineData(1, 0, 700_000u, 2, 100_000u, 700_000u)]
+    [InlineData(1, 0, 3_000_000u, 3, 0u, 2_400_000u)] // what does not fit is not taken
+    [InlineData(3, 0, 1_000u, 3, 0u, 0u)] // no row for level 3: the maximum
+    public void Absorb_TakesOnlyWhatFitsAsync(byte level, uint experience, uint amount, int newLevel,
+        uint newExperience, uint used)
+    {
+        var table = Substitute.For<IGuildExperienceManager>();
+        table.GetNeededExperience(1).Returns(600_000u);
+        table.GetNeededExperience(2).Returns(1_800_000u);
+
+        GuildManager.Absorb(table, level, experience, amount).Should()
+            .Be(((byte)newLevel, newExperience, used));
+    }
+
+    // The donations of two members at once, each in its own scope and connection: none is lost, on every provider
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AddExperience_TwoMembersAtOnce_NoDonationIsLostAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow),
+            database: (provider, await databases.CreateAsync(provider)));
+        var db = services.GetRequiredService<GameDbContext>();
+        var guildId = (await services.GetRequiredService<IGuildManager>().GetGuildForPlayerAsync(1, ct))!.Id;
+        db.Players.Add(new Player
+        {
+            Id = 2, AccountId = Guid.NewGuid(), Name = "Doador2", Empire = EEmpire.SHINSOO, CreatedAt = default,
+            UpdatedAt = default, PlayerClass = 0, SkillGroup = 0, PlayTime = 0, Level = 1, Experience = 0, Gold = 0,
+            St = 0, Ht = 0, Dx = 0, Iq = 0, PositionX = 0, PositionY = 0, Health = 1, Mana = 1, Stamina = 0,
+            BodyPart = 0, HairPart = 0, GivenStatusPoints = 0, AvailableStatusPoints = 0, AvailableSkillPoints = 0
+        });
+        db.GuildMembers.Add(new QuantumCore.Game.Persistence.Entities.Guilds.GuildMember
+            { PlayerId = 2, GuildId = guildId, RankPosition = GuildConstants.DEFAULT_JOIN_RANK });
+        await db.SaveChangesAsync(ct);
+
+        async Task DonateAsync(uint player)
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                using var scope = services.CreateScope();
+                await ActivatorUtilities.CreateInstance<GuildManager>(scope.ServiceProvider)
+                    .AddExperienceAsync(player, guildId, 1_000, ct);
+            }
+        }
+
+        await Task.WhenAll(Task.Run(() => DonateAsync(1), ct), Task.Run(() => DonateAsync(2), ct));
+
+        using var check = services.CreateScope();
+        var guild = (await ActivatorUtilities.CreateInstance<GuildManager>(check.ServiceProvider)
+            .GetGuildByIdAsync(guildId, ct))!;
+        guild.Experience.Should().Be(20_000);
+        guild.Members.Select(x => x.SpentExperience).Should().Equal(10_000, 10_000);
+    }
+
+    [Fact]
+    public async Task AddExperience_TheMaximumLevel_TakesWhatFitsAndNothingMoreAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gm = await SetupGuildAsync();
+
+        // level 1 needs 600 000, level 2 1 800 000, and level 3 is the last: 2 400 000 take it there
+        (await gm.AddExperienceAsync(1, 1, 3_000_000, ct)).Should().Be(2_400_000);
+        var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
+        (guild.Level, guild.Experience, guild.MaxMemberCount).Should().Be((3, 0u, (ushort)36));
+        guild.Members.Single().SpentExperience.Should().Be(2_400_000);
+
+        (await gm.AddExperienceAsync(1, 1, 100, ct)).Should().Be(0);
+    }
+
+    // The commit is the one step whose result can be unknown: it failed after it landed. On every provider.
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AddExperience_WhenTheConnectionFailsAtTheCommit_TheResultIsNotKnownAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var commits = new CommitHook();
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow),
+            database: (provider, await databases.CreateAsync(provider)), interceptors: commits);
+        var gm = services.GetRequiredService<IGuildManager>();
+        commits.After = () => throw new IOException("connection lost");
+
+        var add = () => gm.AddExperienceAsync(1, 1, 1_000, ct);
+
+        await add.Should().ThrowExactlyAsync<WriteOutcomeUnknownException>();
+        (await gm.GetGuildByIdAsync(1, ct))!.Experience.Should().Be(1_000, "the commit did land");
+    }
+
+    // A command that fails before the commit: its own exception comes out and nothing of the donation is left
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AddExperience_WhenACommandFails_TheExceptionComesOutAndNothingChangesAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var failures = new WriteFailures();
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow),
+            database: (provider, await databases.CreateAsync(provider)), interceptors: failures);
+        var gm = services.GetRequiredService<IGuildManager>();
+        await gm.AddExperienceAsync(1, 1, 1_000, ct);
+        failures.On("UPDATE", "GuildMembers"); // after the lock and the reads, before the guild's own update
+
+        var add = () => gm.AddExperienceAsync(1, 1, 2_000, ct);
+
+        (await add.Should().ThrowAsync<Exception>()).Which.Should().NotBeOfType<WriteOutcomeUnknownException>();
+        failures.Stop();
+        var guild = (await gm.GetGuildByIdAsync(1, ct))!;
+        guild.Experience.Should().Be(1_000);
+        guild.Members.Single().SpentExperience.Should().Be(1_000);
+    }
+
+    [Fact]
+    public async Task AddExperience_ForAPlayerWithoutGuild_TakesNothingAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var gm = await SetupGuildAsync();
+        await gm.RemoveMemberAsync(1, ct);
+
+        (await gm.AddExperienceAsync(1, 1, 100, ct)).Should().Be(0);
     }
 
     [Fact]
@@ -288,7 +416,8 @@ public class GuildTests(TestDatabases databases)
 
     /// <param name="database">Provider and connection string; the SQLite test.db by default</param>
     private static async Task<ServiceProvider> SetupServicesAsync(TimeProvider time,
-        Action<GameOptions>? configure = null, (DatabaseProvider Provider, string ConnectionString)? database = null)
+        Action<GameOptions>? configure = null, (DatabaseProvider Provider, string ConnectionString)? database = null,
+        params IInterceptor[] interceptors)
     {
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddSingleton(time);
@@ -305,6 +434,7 @@ public class GuildTests(TestDatabases databases)
         guildExperienceManager.GetMaxPlayers(2).Returns((ushort)34);
         guildExperienceManager.GetMaxPlayers(3).Returns((ushort)36);
         guildExperienceManager.MaxLevel.Returns((byte)3);
+        foreach (var interceptor in interceptors) serviceCollection.AddSingleton(interceptor);
         var services = serviceCollection
             .AddLogging()
             .AddGameDatabase()
