@@ -6,7 +6,7 @@ namespace QuantumCore.Networking.Cipher;
 /// <summary>
 /// The two directions of an encrypted connection (ADR-005, sections 3 and 4): AES-256-GCM, a key and a nonce prefix per
 /// direction, the nonce is the prefix and a counter that is not sent. One thread seals (the only writer) and one opens
-/// (the only reader); neither needs a lock. Any failure leaves the session unusable: the connection closes.
+/// (the only reader); neither needs a lock. After a record that does not open no other opens: the connection closes.
 /// </summary>
 public sealed class CipherSession : IDisposable
 {
@@ -21,6 +21,7 @@ public sealed class CipherSession : IDisposable
     private readonly ulong _maxRecords;
     private ulong _sent;
     private ulong _received;
+    private bool _failed; // a record that did not open: nothing opens after it
     private bool _disposed;
 
     private CipherSession(AesGcm send, byte[] sendPrefix, AesGcm receive, byte[] receivePrefix, ulong maxRecords)
@@ -129,6 +130,8 @@ public sealed class CipherSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         length = 0;
+        if (_failed) return false;
+        _failed = true; // until this record opens
         if (!TryReadLength(record, allowEmpty, out var declared) ||
             record.Length != declared + CipherConstants.RecordOverhead || plaintext.Length < declared ||
             _received >= _maxRecords)
@@ -146,6 +149,7 @@ public sealed class CipherSession : IDisposable
             return false;
         }
 
+        _failed = false;
         _received++;
         length = declared;
         return true;

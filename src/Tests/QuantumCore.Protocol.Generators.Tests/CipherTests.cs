@@ -211,7 +211,7 @@ public class CipherTests
     }
 
     [Fact]
-    public void Lengths_AreChecked_AndTheCutRecordIsRefused()
+    public void Lengths_AreChecked()
     {
         var (server, client) = Pair();
         CipherSession.TryReadLength([0x00, 0x00], false, out _).Should().BeFalse();
@@ -224,11 +224,30 @@ public class CipherTests
         var empty = new byte[CipherConstants.RecordOverhead];
         server.TrySeal([], empty, out _).Should().BeTrue();
         client.TryOpen(empty, false, new byte[16], out _).Should().BeFalse();
-        var record = Seal(server, [1, 2, 3]);
-        client.TryOpen(record[..^1], false, new byte[16], out _).Should().BeFalse();
-        client.TryOpen([.. record, 0], false, new byte[16], out _).Should().BeFalse();
         // a plaintext above the limit is not sealed
         server.TrySeal(new byte[4097], new byte[4097 + 18], out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(-1)] // cut
+    [InlineData(1)] // a byte too many
+    public void RecordOfAnotherSize_IsRefused(int difference)
+    {
+        var (server, client) = Pair();
+        var record = Seal(server, [1, 2, 3]);
+        Array.Resize(ref record, record.Length + difference);
+        client.TryOpen(record, false, new byte[16], out _).Should().BeFalse();
+    }
+
+    [Fact]
+    public void AfterARecordThatDoesNotOpen_NoOtherOpens()
+    {
+        var (server, client) = Pair();
+        var good = Seal(server, [1, 2, 3]);
+        var altered = (byte[])good.Clone();
+        altered[^1] ^= 1;
+        client.TryOpen(altered, false, new byte[16], out _).Should().BeFalse();
+        client.TryOpen(good, false, new byte[16], out _).Should().BeFalse("the connection closes at the first one");
     }
 
     [Fact]
