@@ -71,7 +71,7 @@ public class GameConnection : Connection, IGameConnection
             {
                 Send(ping);
                 return pingInterval;
-            }, pingInterval);
+            }, pingInterval, retryAfter: pingInterval);
         }
     }
 

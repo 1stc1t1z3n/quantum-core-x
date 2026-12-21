@@ -75,8 +75,17 @@ internal sealed class MockedGameConnection : IGameConnection
         Closed.TrySetResult(Environment.CurrentManagedThreadId);
     }
 
+    /// <summary>The next Send throws, once</summary>
+    public bool FailNextSend { get; set; }
+
     public void Send<T>(T packet) where T : IPacketSerializable
     {
+        if (FailNextSend)
+        {
+            FailNextSend = false;
+            throw new InvalidOperationException("send");
+        }
+
         // ReSharper disable once SuspiciousTypeConversion.Global
         if (packet is ChatOutcoming chat)
         {
@@ -2093,6 +2102,26 @@ public class CommandTests : IAsyncLifetime
         AttackSpeedBonus.Should().Be(25);
 
         _services.GetRequiredService<EventSystem>().Update(Tick(1000));
+        _player.Mana.Should().Be(5);
+        AttackSpeedBonus.Should().Be(0);
+    }
+
+    [Fact]
+    public void UseActiveSkill_ADrainThatFailsOnce_GoesOnInTheNextSecond()
+    {
+        // an event that throws is removed unless it asks for a retry: without its drain the buff would stay for free
+        var proto = PrepareBerserk();
+        proto.DurationSpCostPoly = "10";
+        _player.Mana = 145;
+        _player.Skills.UseActiveSkill(ESkill.BERSERKER_FURY).Should().BeTrue();
+        _player.Mana.Should().Be(25);
+        var events = _services.GetRequiredService<EventSystem>();
+
+        ((MockedGameConnection)_connection).FailNextSend = true;
+        events.Update(Tick(1000));
+        AttackSpeedBonus.Should().Be(25);
+        for (var i = 0; i < 3; i++) events.Update(Tick(1000));
+
         _player.Mana.Should().Be(5);
         AttackSpeedBonus.Should().Be(0);
     }

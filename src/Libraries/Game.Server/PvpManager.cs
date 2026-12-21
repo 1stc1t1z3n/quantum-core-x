@@ -90,7 +90,6 @@ public sealed class PvpManager
             state = duel.State;
         }
 
-        // Outside our lock: Expire runs under the EventSystem's lock and then takes ours.
         if (!started) _events.EnqueueEvent(() => Expire(duel), Expiry);
 
         Broadcast(duel, state);
