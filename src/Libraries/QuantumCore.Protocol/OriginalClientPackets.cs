@@ -25,7 +25,6 @@ public static class OriginalClientPackets
         [0x4D] = 9, // safebox item move
         [0x51] = 15, // answer make guild
         [0x52] = 3, // fishing
-        [0x60] = 4, // refine
         [0x64] = 9, // mark login (no sequence)
         [0x65] = 322, // mark crc list (no sequence)
         [0x66] = 773, // mark upload (no sequence)

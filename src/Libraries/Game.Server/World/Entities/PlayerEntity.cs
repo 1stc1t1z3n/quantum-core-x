@@ -31,7 +31,7 @@ using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game.World.Entities;
 
-public class PlayerEntity : Entity, IPlayerEntity, IDisposable
+public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 {
     public override EEntityType Type => EEntityType.PLAYER;
     public override EPlayerClass? Job => Player.PlayerClass.GetClass();

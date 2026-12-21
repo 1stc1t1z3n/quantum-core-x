@@ -97,6 +97,7 @@ public static class ServiceExtensions
         services.AddLoadable<IMonsterManager, MonsterManager>();
         services.AddLoadable<IExperienceManager, ExperienceManager>();
         services.AddLoadable<ItemAttributeTables, ItemAttributeTables>();
+        services.AddLoadable<RefineTables, RefineTables>();
         services.AddLoadable<ComboSpeeds, ComboSpeeds>();
         services.AddLoadable<IQuestManager, QuestManager>();
         services.AddLoadable<IDropProvider, DropProvider>();

@@ -23,6 +23,12 @@ vai para a janela de troca. O pacote CG 0x1B (`ExchangeRequest`) e o GC 0x2A (`E
 definidos. `PlayerEntity.IsHeld` passa a incluir os itens com uma escrita em curso (usar, largar, vender, colocar):
 um plugin que mova ou apague itens por fora desses fluxos deve perguntar `IsHeld` primeiro.
 
+## Melhoria de itens
+
+Sem quebra de binário. Um item entregue aos ferreiros 20016, 20044, 20045, 20046 e 20091 abre a janela de melhoria e
+já não chega ao evento de entrega das quests, mesmo com a melhoria desligada. Os pacotes CG 0x60 (`RefineRequest`) e
+GC 0x77 (`RefineInformation`) passam a estar definidos.
+
 ## Headers 0xF6 e 0xF7 reservados à cifra (ADR-005)
 
 Os headers `0xF6` (`CipherHello`, client para servidor) e `0xF7` (`CipherAccept`, servidor para client) pertencem à

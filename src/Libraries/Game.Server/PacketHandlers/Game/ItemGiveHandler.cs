@@ -56,6 +56,13 @@ public class ItemGiveHandler : IGamePacketHandler<ItemGive>
             return Task.CompletedTask;
         }
 
+        // The blacksmith refines what is given to it (F2-03): its own window, not a dialog
+        if (player is PlayerEntity smith && smith.Refinement.IsBlacksmith(entity.EntityClass))
+        {
+            smith.Refinement.OpenAtNpc(smith, entity, item);
+            return Task.CompletedTask;
+        }
+
         _logger.LogInformation("Item give to {Entity}", entity);
         // Not awaited, like ClickNpcHandler: the quest may answer with a dialog
         GameEventManager.RunWithoutWaiting(
