@@ -16,6 +16,10 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Player language (PR 253)
+
+The default of `GameConnection.Locale` goes from `en` to `pt` (it is set at login from the account, `Game:DefaultLanguage` when it never chose one), and the `/locale` command is gone: `/language pt|en` replaces it and is kept with the account.
+
 ## Estado persistente das missões (QM-03)
 
 `QuestState` passa a `sealed`: um plugin que a estendia deixa de compilar. Deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,

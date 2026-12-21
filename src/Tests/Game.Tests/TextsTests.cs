@@ -1,8 +1,10 @@
 using System.Reflection;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using QuantumCore.API;
+using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.Game;
 using QuantumCore.Game.Commands;
@@ -109,7 +111,7 @@ public class TextsTests
         connection.Packets = [];
         var writer = Substitute.For<IAccountLanguageWriter>();
 
-        await new LanguageCommand(writer, Substitute.For<ILogger<LanguageCommand>>()).ExecuteAsync(
+        await new LanguageCommand(writer, TimeProvider.System, Substitute.For<ILogger<LanguageCommand>>()).ExecuteAsync(
             new CommandContext<LanguageCommandOptions>(world.Players[0], new LanguageCommandOptions { Language = argument }));
 
         connection.Locale.Should().Be(locale);
@@ -130,7 +132,7 @@ public class TextsTests
         connection.Packets = [];
         var writer = Substitute.For<IAccountLanguageWriter>();
 
-        await new LanguageCommand(writer, Substitute.For<ILogger<LanguageCommand>>()).ExecuteAsync(
+        await new LanguageCommand(writer, TimeProvider.System, Substitute.For<ILogger<LanguageCommand>>()).ExecuteAsync(
             new CommandContext<LanguageCommandOptions>(world.Players[0], new LanguageCommandOptions { Language = argument }));
 
         connection.Locale.Should().Be("en");
@@ -149,11 +151,79 @@ public class TextsTests
         var writer = Substitute.For<IAccountLanguageWriter>();
         writer.SaveAsync(default, default, CancellationToken.None).ReturnsForAnyArgs(Task.FromException(new HttpRequestException("down")));
 
-        await new LanguageCommand(writer, Substitute.For<ILogger<LanguageCommand>>()).ExecuteAsync(
+        await new LanguageCommand(writer, TimeProvider.System, Substitute.For<ILogger<LanguageCommand>>()).ExecuteAsync(
             new CommandContext<LanguageCommandOptions>(world.Players[0], new LanguageCommandOptions { Language = "en" }));
 
         connection.Locale.Should().Be("en");
         connection.Packets.OfType<ChatOutcoming>().Select(m => m.Message).Should()
             .Equal("Language: English.", Texts.LanguageNotSaved.Format(Language.En));
+    }
+    private static Task RunAsync(LanguageCommand command, IPlayerEntity player, string language) =>
+        command.ExecuteAsync(new CommandContext<LanguageCommandOptions>(player, new LanguageCommandOptions { Language = language }));
+
+    [Fact]
+    public async Task TheSameLanguage_IsNotSavedAgainAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 1);
+        world.Connections[0].AccountId = Guid.NewGuid();
+        world.Connections[0].Locale = "pt";
+        var writer = Substitute.For<IAccountLanguageWriter>();
+        var command = new LanguageCommand(writer, new FakeTimeProvider(), Substitute.For<ILogger<LanguageCommand>>());
+
+        await RunAsync(command, world.Players[0], "pt");
+
+        await writer.DidNotReceiveWithAnyArgs().SaveAsync(default, default, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task ChangesInsideTheWait_ChangeTheConnectionAtOnce_AndTheLastIsSavedWhenItEndsAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 1);
+        var connection = world.Connections[0];
+        connection.AccountId = Guid.NewGuid();
+        connection.Locale = "pt";
+        var writer = Substitute.For<IAccountLanguageWriter>();
+        var clock = new FakeTimeProvider();
+        var command = new LanguageCommand(writer, clock, Substitute.For<ILogger<LanguageCommand>>());
+
+        await RunAsync(command, world.Players[0], "en"); // saved at once
+        var waiting = RunAsync(command, world.Players[0], "pt");
+        connection.Locale.Should().Be("pt");
+        waiting.IsCompleted.Should().BeFalse("the second save waits for the interval");
+        await RunAsync(command, world.Players[0], "en"); // inside the wait: only the connection
+        await RunAsync(command, world.Players[0], "pt");
+        connection.Locale.Should().Be("pt");
+        await writer.Received(1).SaveAsync(connection.AccountId!.Value, Arg.Any<Language>(), Arg.Any<CancellationToken>());
+
+        clock.Advance(LanguageCommand.SaveInterval);
+        await waiting;
+
+        Received.InOrder(() =>
+        {
+            _ = writer.SaveAsync(connection.AccountId!.Value, Language.En, Arg.Any<CancellationToken>());
+            _ = writer.SaveAsync(connection.AccountId!.Value, Language.Pt, Arg.Any<CancellationToken>());
+        });
+        await writer.Received(2).SaveAsync(connection.AccountId!.Value, Arg.Any<Language>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task BackToTheSavedLanguageInsideTheWait_SavesNothingMoreAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 1);
+        var connection = world.Connections[0];
+        connection.AccountId = Guid.NewGuid();
+        connection.Locale = "pt";
+        var writer = Substitute.For<IAccountLanguageWriter>();
+        var clock = new FakeTimeProvider();
+        var command = new LanguageCommand(writer, clock, Substitute.For<ILogger<LanguageCommand>>());
+
+        await RunAsync(command, world.Players[0], "en");
+        var waiting = RunAsync(command, world.Players[0], "pt");
+        await RunAsync(command, world.Players[0], "en");
+        clock.Advance(LanguageCommand.SaveInterval);
+        await waiting;
+
+        await writer.Received(1).SaveAsync(connection.AccountId!.Value, Language.En, Arg.Any<CancellationToken>());
+        await writer.Received(1).SaveAsync(connection.AccountId!.Value, Arg.Any<Language>(), Arg.Any<CancellationToken>());
     }
 }
