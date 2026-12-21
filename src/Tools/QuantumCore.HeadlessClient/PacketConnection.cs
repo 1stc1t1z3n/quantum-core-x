@@ -1,11 +1,14 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
+using QuantumCore.API.Game.Types;
 using QuantumCore.API.Packets;
 using QuantumCore.Core.Packets;
+using System.Security.Cryptography;
 using QuantumCore.Networking;
+using QuantumCore.Networking.Cipher;
 
 namespace QuantumCore.HeadlessClient;
 
@@ -33,7 +36,13 @@ public sealed class PacketConnection : IAsyncDisposable
 
     private readonly IPacketReader _reader;
     private readonly Action<PacketConnection, bool, object> _log;
-    private NetworkStream? _stream;
+    private Stream? _stream;
+    private CipherStream? _cipher;
+    private CipherClientOptions? _cipherOptions;
+    private CipherService _service;
+    private ECDiffieHellman? _ephemeral;
+    private byte[]? _helloWire;
+    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task _readLoop = Task.CompletedTask;
     private Exception? _closedBecause;
     private long _lastPong;
@@ -57,9 +66,17 @@ public sealed class PacketConnection : IAsyncDisposable
     /// <param name="log">Called for every packet: (connection, sent, packet)</param>
     /// <param name="timeout">Connect timeout</param>
     /// <param name="cancellationToken"></param>
+    /// <inheritdoc cref="ConnectAsync(string, IPEndPoint, IPacketReader, Action{PacketConnection, bool, object}, TimeSpan, CipherClientOptions, CipherService, CancellationToken)"/>
+    public static Task<PacketConnection> ConnectAsync(string name, IPEndPoint endpoint, IPacketReader reader,
+        Action<PacketConnection, bool, object> log, TimeSpan timeout, CancellationToken cancellationToken = default)
+        => ConnectAsync(name, endpoint, reader, log, timeout, null, CipherService.Game, cancellationToken);
+
+    /// <param name="cipher">Asks for the cipher of ADR-005 as soon as the handshake is over and returns when the keys
+    /// are confirmed; null talks in the clear, with no wrapper over the stream</param>
+    /// <param name="service">Which server this is, for the cipher: what the signature has to say</param>
     public static async Task<PacketConnection> ConnectAsync(string name, IPEndPoint endpoint, IPacketReader reader,
-        Action<PacketConnection, bool, object> log, TimeSpan timeout,
-        CancellationToken cancellationToken = default)
+        Action<PacketConnection, bool, object> log, TimeSpan timeout, CipherClientOptions? cipher,
+        CipherService service, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentNullException.ThrowIfNull(reader);
@@ -71,7 +88,20 @@ public sealed class PacketConnection : IAsyncDisposable
             cts.CancelAfter(timeout);
             await connection._tcp.ConnectAsync(endpoint, cts.Token);
             connection._stream = connection._tcp.GetStream();
+            if (cipher is not null)
+            {
+                connection._cipherOptions = cipher;
+                connection._service = service;
+                connection._stream = connection._cipher = new CipherStream(connection._stream, oneByteReads: true);
+            }
+
             connection._readLoop = Task.Run(connection.ReadLoopAsync, CancellationToken.None);
+            if (cipher is not null)
+            {
+                // the negotiation runs on the read loop; nothing else is sent before the keys are confirmed
+                await connection._ready.Task.WaitAsync(timeout, cts.Token);
+            }
+
             return connection;
         }
         catch
@@ -81,11 +111,15 @@ public sealed class PacketConnection : IAsyncDisposable
         }
     }
 
-    public async Task SendAsync<T>(T packet, CancellationToken cancellationToken = default)
+    public Task SendAsync<T>(T packet, CancellationToken cancellationToken = default)
+        where T : IPacketSerializable => SendAsync(packet, false, cancellationToken);
+
+    private async Task SendAsync<T>(T packet, bool internalSend, CancellationToken cancellationToken)
         where T : IPacketSerializable
     {
         ArgumentNullException.ThrowIfNull(packet);
         var stream = _stream ?? throw new InvalidOperationException("Not connected");
+        if (!internalSend && _cipherOptions is not null) await _ready.Task.WaitAsync(cancellationToken);
         // GetSize() and Serialize() already include the trailing sequence byte for Sequence = true packets.
         // Our server reads that byte and ignores its value, so it stays 0.
         var size = packet.GetSize();
@@ -115,6 +149,7 @@ public sealed class PacketConnection : IAsyncDisposable
     internal async Task SendRawAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken = default)
     {
         var stream = _stream ?? throw new InvalidOperationException("Not connected");
+        if (_cipherOptions is not null) await _ready.Task.WaitAsync(cancellationToken);
         await _sendLock.WaitAsync(cancellationToken);
         try
         {
@@ -203,10 +238,18 @@ public sealed class PacketConnection : IAsyncDisposable
                 switch (obj)
                 {
                     case GcHandshake handshake:
-                        await SendAsync(AnswerHandshake(handshake), _cts.Token);
+                        await SendAsync(AnswerHandshake(handshake), true, _cts.Token);
+                        break;
+                    case GcPhase { Phase: not EPhase.HANDSHAKE } when _cipherOptions is not null && _helloWire is null:
+                        await StartNegotiationAsync();
+                        Deliver(obj);
+                        break;
+                    case CipherAccept accept:
+                        HandleAccept(accept);
                         break;
                     case Ping:
-                        if (AnswerPings && ShouldAnswerPing())
+                        // before the cipher is on a Ping is not answered: it would go in the clear
+                        if (AnswerPings && ShouldAnswerPing() && (_cipherOptions is null || _ready.Task.IsCompleted))
                         {
                             await SendAsync(new Pong(), _cts.Token);
                         }
@@ -223,6 +266,7 @@ public sealed class PacketConnection : IAsyncDisposable
             reason = e;
         }
 
+        _ready.TrySetException(new IOException($"Connection {Name} closed before the cipher was on", reason));
         lock (_inbox)
         {
             _closedBecause = reason;
@@ -230,6 +274,70 @@ public sealed class PacketConnection : IAsyncDisposable
             {
                 waiter.Tcs.TrySetException(new IOException($"Connection {Name} is closed", reason));
             }
+        }
+    }
+
+    /// <summary>The hello: sent once, when the handshake is over (the first phase), and nothing else until the accept</summary>
+    private async Task StartNegotiationAsync()
+    {
+        _ephemeral = CipherKeyAgreement.CreateEphemeral();
+        var hello = new CipherHello
+        {
+            Flags = _cipherOptions!.Required ? CipherHello.RequireCipher : (byte)0,
+            Point = CipherKeyAgreement.ExportPoint(_ephemeral),
+        };
+        _helloWire = CipherSigning.Wire(hello);
+        await SendAsync(hello, true, _cts.Token);
+    }
+
+    /// <summary>
+    /// Checks the server: the key it names is one we know, and its signature covers what we expect of this endpoint (its
+    /// service and realm, its mode, our hello, its answer). Then the keys are made and the stream is turned on; the
+    /// negotiation ends when the first record of the server opens. Anything wrong ends the connection, with no fallback
+    /// to the clear.
+    /// </summary>
+    private void HandleAccept(CipherAccept accept)
+    {
+        try
+        {
+            var options = _cipherOptions ?? throw new CryptographicException();
+            var key = _service == CipherService.Auth ? options.AuthKey : options.GameKey;
+            if (_helloWire is null || accept.Version != CipherConstants.Version ||
+                !CipherSigning.KeyFingerprint(key).AsSpan().SequenceEqual(accept.Fingerprint))
+                throw new CryptographicException("The server's key is not one this client knows");
+            var mode = options.Required ? CipherServerMode.Required : CipherServerMode.Optional;
+            var transcript = CipherSigning.Transcript(_service, options.Realm, mode, _helloWire,
+                CipherSigning.AcceptSignedBytes(accept));
+            if (!CipherSigning.Verify(key, transcript, accept.Signature))
+                throw new CryptographicException("The server's signature does not verify");
+            var local = _ephemeral!;
+            _ephemeral = null;
+#pragma warning disable CA2000 // owned by the stream, which disposes it
+            if (!CipherSession.TryCreate(local, accept.Point, transcript, CipherRole.Client, out var session))
+                throw new CryptographicException("The server's key agreement is not valid");
+            _cipher!.EnableReading(session!);
+#pragma warning restore CA2000
+            _cipher.EnableWriting();
+            _ = ConfirmAsync(_cipher.KeysConfirmed);
+        }
+        catch (CryptographicException e)
+        {
+            // never falls back to the clear: the connection ends
+            _ready.TrySetException(e);
+            _tcp.Dispose();
+        }
+    }
+
+    private async Task ConfirmAsync(Task confirmed)
+    {
+        try
+        {
+            await confirmed.WaitAsync(TimeSpan.FromSeconds(10));
+            _ready.TrySetResult();
+        }
+        catch (Exception e)
+        {
+            _ready.TrySetException(new IOException("The server's first record did not open", e));
         }
     }
 
@@ -286,7 +394,9 @@ public sealed class PacketConnection : IAsyncDisposable
         }
 
         await _cts.CancelAsync();
+        _ephemeral?.Dispose();
         _tcp.Dispose();
+        _cipher?.Dispose();
         // the read loop catches everything and records why it ended
 #pragma warning disable VSTHRD003 // the loop was started by this instance
         await _readLoop;

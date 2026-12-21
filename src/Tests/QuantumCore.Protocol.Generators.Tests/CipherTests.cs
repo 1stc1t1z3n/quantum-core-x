@@ -407,13 +407,4 @@ public class CipherTests
         var open = new byte[8];
         client!.TryOpen(Seal(server!, [7]), open, out _).Should().BeTrue();
     }
-
-    [Fact]
-    public void Packets_AreNotRegistered_SoTheServerStillReadsThemAsUnknownHeaders()
-    {
-        ProtocolPackets.Auth(EDirection.INCOMING).Should().NotContain(typeof(CipherHello));
-        ProtocolPackets.Game(EDirection.INCOMING).Should().NotContain(typeof(CipherHello));
-        ProtocolPackets.Game(EDirection.OUTGOING).Should().NotContain(typeof(CipherAccept));
-        ProtocolPackets.Auth(EDirection.OUTGOING).Should().NotContain(typeof(CipherAccept));
-    }
 }

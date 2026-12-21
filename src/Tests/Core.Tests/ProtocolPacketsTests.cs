@@ -7,6 +7,7 @@ using QuantumCore.Auth.Packets;
 using QuantumCore.Core.Packets;
 using QuantumCore.Game;
 using QuantumCore.Networking;
+using QuantumCore.Networking.Cipher;
 using Xunit;
 
 namespace Core.Tests;
@@ -25,7 +26,7 @@ public class ProtocolPacketsTests
         ProtocolPackets.Auth(EDirection.INCOMING).Concat(ProtocolPackets.Auth(EDirection.OUTGOING)).Distinct()
             .Should().BeEquivalentTo([
                 typeof(LoginRequest), typeof(LoginSuccess), typeof(LoginFailed), typeof(GcHandshake), typeof(GcPhase),
-                typeof(ClientVersion), typeof(MinClientVersion)
+                typeof(ClientVersion), typeof(MinClientVersion), typeof(CipherHello), typeof(CipherAccept)
             ]);
     }
 
@@ -34,15 +35,13 @@ public class ProtocolPacketsTests
     {
         var all = Protocol.GetTypes()
             .Where(x => typeof(IPacketSerializable).IsAssignableFrom(x) && x.GetCustomAttribute<PacketAttribute>() != null)
-            // ADR-005: the cipher packets belong to neither server until the negotiation is wired (PR 2), so a server
-            // reads 0xF6 as the unknown header it is today
-            .Where(x => x.Namespace != "QuantumCore.Networking.Cipher")
             .ToArray();
         var auth = ProtocolPackets.Auth(EDirection.INCOMING).Concat(ProtocolPackets.Auth(EDirection.OUTGOING)).ToHashSet();
         var game = ProtocolPackets.Game(EDirection.INCOMING).Concat(ProtocolPackets.Game(EDirection.OUTGOING)).ToHashSet();
 
-        game.Should().BeEquivalentTo(all.Where(x => !auth.Contains(x) || x.Namespace == "QuantumCore.Core.Packets"));
-        game.Intersect(auth).Should().BeEquivalentTo([typeof(GcHandshake), typeof(GcPhase)]);
+        game.Should().BeEquivalentTo(all.Where(x => !auth.Contains(x) || x.Namespace is "QuantumCore.Core.Packets" or "QuantumCore.Networking.Cipher"));
+        // the cipher negotiation (ADR-005) is read by both servers, like the handshake
+        game.Intersect(auth).Should().BeEquivalentTo([typeof(GcHandshake), typeof(GcPhase), typeof(CipherHello), typeof(CipherAccept)]);
     }
 
     [Theory]

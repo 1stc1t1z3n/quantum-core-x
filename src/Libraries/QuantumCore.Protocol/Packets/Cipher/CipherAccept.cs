@@ -8,7 +8,7 @@ namespace QuantumCore.Networking.Cipher;
 /// </summary>
 [Packet(0xF7, EDirection.OUTGOING)]
 [PacketGenerator]
-public partial class CipherAccept
+public sealed partial class CipherAccept
 {
     [Field(0)] public byte Version { get; set; } = CipherConstants.Version;
 

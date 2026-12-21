@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -13,6 +13,8 @@ using QuantumCore.Core.Packets;
 using QuantumCore.Core.Utils;
 using QuantumCore.Extensions;
 using QuantumCore.Networking;
+using QuantumCore.API.Packets;
+using QuantumCore.Networking.Cipher;
 
 namespace QuantumCore.Core.Networking;
 
@@ -33,6 +35,16 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
 
     private TcpClient? _client;
     private Stream? _stream;
+
+    /// <summary>ADR-005: set by the server before the connection starts when its cipher is not Off</summary>
+    internal CipherNegotiator? Negotiator { get; set; }
+
+    private CipherStream? Cipher => _stream as CipherStream;
+    private bool _handshakeDone;
+    private bool _cipherWindowOpen = true; // nothing but the handshake and the StateCheck has come yet
+    private bool _helloSeen;
+    private bool _cipherOn;
+    private object? _cipherMarker; // the CipherAccept in the queue: what comes after it is sealed
     private ServerTimestamp _lastHandshakeTime;
     private CancellationTokenSource? _cts;
     private int _closed;
@@ -106,6 +118,10 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         _logger.LogInformation("New connection from {RemoteEndPoint}", _client.Client.RemoteEndPoint?.ToString());
 
         _stream = _client.GetStream();
+        if (Negotiator is { } negotiator)
+        {
+            _stream = new CipherStream(_stream, onRefused: () => negotiator.Refused("record refused"));
+        }
 
         // SEC-06: a client that announces a packet and never sends the rest, sends nothing, or stops answering the
         // Ping (every 5 s) held its connection forever, as the read waits for the bytes. Closing the connection ends
@@ -142,6 +158,22 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
 
                 if (packet is SkippedPacket) continue; // SEC-04: read past, counted above, nothing to handle
 
+                if (packet is CipherHello hello)
+                {
+                    if (!await HandleCipherHelloAsync(hello, stoppingToken)) break;
+                    continue;
+                }
+
+                if (Negotiator is { } cipher && !_cipherOn && packet is not (GcHandshake or StateCheckPacket))
+                {
+                    _cipherWindowOpen = false;
+                    if (cipher.Required)
+                    {
+                        cipher.Refused("a packet before the cipher");
+                        break;
+                    }
+                }
+
                 // _logger.LogDebug(" IN: {Type} {Data}", packet.GetType(), JsonSerializer.Serialize(packet));
                 await OnReceiveAsync((IPacketSerializable) packet);
             }
@@ -165,6 +197,31 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         // here before its last packets left: it reads on until the writer closes the socket
         _client.Close();
         Close(false);
+    }
+
+    /// <summary>
+    /// ADR-005: the hello is valid once, with the handshake done and before any packet but the handshake and the
+    /// StateCheck. Handled here, on the read loop, so the reader is stopped when the cipher turns on: it does not read
+    /// again until the stream decrypts. False: the connection closes.
+    /// </summary>
+    private async Task<bool> HandleCipherHelloAsync(CipherHello hello, CancellationToken token)
+    {
+        var negotiator = Negotiator;
+        if (negotiator is null) return false; // Off: as an unknown header
+        if (_helloSeen || _cipherOn || !_cipherWindowOpen || !_handshakeDone)
+        {
+            negotiator.Refused("request out of its place");
+            return false;
+        }
+
+        _helloSeen = true;
+        var result = await negotiator.NegotiateAsync(hello, RemoteIpAddress, token);
+        if (result is not var (accept, session)) return false;
+        Cipher!.EnableReading(session);
+        _cipherOn = true;
+        Volatile.Write(ref _cipherMarker, accept);
+        Send(accept);
+        return true;
     }
 
     /// <summary>S2-35: the limits of the connection and of the header, before any handler</summary>
@@ -388,6 +445,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         try
         {
             int served;
+            var cipherNext = false;
             do
             {
                 served = Volatile.Read(ref _flushes);
@@ -395,11 +453,18 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 var bytes = ArrayPool<byte>.Shared.Rent(Math.Max(Volatile.Read(ref _queuedBytes), 1));
                 try
                 {
-                    var (length, counted) = SerializeQueued(ref bytes);
-                    if (length > 0)
+                    var (length, counted) = SerializeQueued(ref bytes, out cipherNext);
+                    if (cipherNext)
+                    {
+                        // the accept and the first record leave in one write; what follows is sealed
+                        SocketWrites++;
+                        await Cipher!.WriteAndEnableAsync(bytes.AsMemory(0, length), _cts!.Token)
+                            .ConfigureAwait(false);
+                    }
+                    else if (length > 0)
                     {
                         SocketWrites++;
-                        await _client!.GetStream().WriteAsync(bytes.AsMemory(0, length), _cts!.Token)
+                        await (_stream ?? _client!.GetStream()).WriteAsync(bytes.AsMemory(0, length), _cts!.Token)
                             .ConfigureAwait(false);
                     }
 
@@ -415,7 +480,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                     _client!.Close();
                     return;
                 }
-            } while (Interlocked.Add(ref _flushes, -served) > 0);
+            } while (Interlocked.Add(ref _flushes, -served) > 0 || cipherNext); // after the accept the rest of the queue still goes
         }
         catch (Exception e)
         {
@@ -437,8 +502,10 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
 
     /// <summary>Empties the queue into <paramref name="bytes"/>, swapped for a bigger one if it does not fit</summary>
     /// <returns>The bytes written and the ones counted in <see cref="_queuedBytes"/> for them</returns>
-    private (int Length, int Counted) SerializeQueued(ref byte[] bytes)
+    private (int Length, int Counted) SerializeQueued(ref byte[] bytes, out bool cipherNext)
     {
+        cipherNext = false;
+        var marker = Volatile.Read(ref _cipherMarker); // null unless the cipher is being turned on
         var length = 0;
         var counted = 0;
         while (_packetsToSend.TryDequeue(out var queued))
@@ -460,6 +527,11 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 packet.Serialize(bytes, length);
                 length += size;
                 if (_logger.IsEnabled(LogLevel.Debug)) LogSent(packet, bytes.AsSpan(length - size, size));
+                if (marker is not null && ReferenceEquals(packet, marker))
+                {
+                    cipherNext = true;
+                    break;
+                }
             }
             catch (Exception e)
             {
@@ -528,6 +600,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
             // if we difference is less than or equal to 50ms the handshake is done and client time is synced enough
             _logger.LogInformation("Handshake done");
             Handshaking = false;
+            _handshakeDone = true;
 
             OnHandshakeFinished();
         }

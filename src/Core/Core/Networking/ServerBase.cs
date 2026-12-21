@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Reflection;
 using System.Net;
@@ -42,6 +42,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private long _handlerErrorCount;
     private long _handlerErrorLastLog;
     private readonly ConnectionLimiter _perIp;
+    private readonly CipherNegotiator? _cipher;
     private long _overLimitCount;
     private long _overLimitLastLog;
 
@@ -81,6 +82,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             : IpAddress;
         Listener = new TcpListener(IpAddress, Port);
         _perIp = new ConnectionLimiter(hostingOptions.MaxConnectionsPerIp);
+        _cipher = CipherNegotiator.Create(hostingOptions, mode, logger); // fails the start if its key is not usable
         _ = hostingOptions.PacketLimits.HeaderLimits(); // S2-35: a bad header key fails the start, not each connection
         _knownMode = mode is HostingOptions.MODE_GAME or HostingOptions.MODE_AUTH;
         _routes = packetManager.Packets
@@ -156,6 +158,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
 
             // cannot inject tcp client here
             var connection = ActivatorUtilities.CreateInstance<T>(scope.ServiceProvider, client, this);
+            if (_cipher is not null && connection is Connection core) core.Negotiator = _cipher;
             Connections.TryAdd(connection.Id, connection);
 
             await connection.StartAsync(_stoppingToken.Token);
@@ -306,5 +309,6 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         GC.SuppressFinalize(this);
         base.Dispose();
         _stoppingToken.Dispose();
+        _cipher?.Dispose();
     }
 }
