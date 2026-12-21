@@ -117,6 +117,6 @@ bytes por alteração na fila). O cálculo e as linhas são do consumidor, na me
 ## Fica de fora
 
 - Dividir uma pilha ao largar parte dela: a linha do item de origem diz a quantidade que saiu e a do item novo (criada quando alguém o apanha) traz `RelatedItemId` com o id da origem. Uma parte que ninguém apanha não deixa linha própria.
-- Os alertas de duplicação do backoffice (somas por tipo e dia, yang acima do habitual) lêem este registo e vêm depois.
+- Os alertas sobre este registo (somas por tipo e dia) vêm depois.
 - O motivo `StackMerged` está reservado: a junção de pilhas pelo cliente ainda não apaga a pilha de origem.
 - Totais pendentes perdem-se se o processo morrer sem parar (ver acima).
