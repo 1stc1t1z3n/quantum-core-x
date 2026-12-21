@@ -31,6 +31,7 @@ public class MapTests
     private readonly FakeTimeProvider _timeProvider = new();
     private readonly ServerClock _clock;
     private readonly Map _map;
+    private readonly Map _otherMap;
     private readonly IWorld _world;
     private readonly GameServer _gameServer;
     private readonly EventSystem _events;
@@ -135,9 +136,12 @@ public class MapTests
         var server = provider.GetRequiredService<IServerBase>();
         server.Clock.Returns(_clock);
         _world = provider.GetRequiredService<IWorld>();
-        _map = new Map(monsterManager, animationManager, cacheManager, _world, _logger, spawnPointProvider,
-            attributeProvider, dropProvider, server,
-            "Test", new Coordinates(), 4096, 4096, null, provider);
+        _map = NewMap("Test");
+        _otherMap = NewMap("Other");
+
+        Map NewMap(string name) => new(monsterManager, animationManager, cacheManager, _world, _logger,
+            spawnPointProvider, attributeProvider, dropProvider, server,
+            name, new Coordinates(), 4096, 4096, null, provider);
     }
 
     [Fact]
@@ -505,6 +509,78 @@ public class MapTests
 
         _map.Entities.Should().HaveCount(expected);
         _events.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public void GetEntity_FindsTheOnesOnTheMap_AndNoOther()
+    {
+        Probe[] entities = [new(1), new(2, EEntityType.PLAYER), new(3)];
+        foreach (var entity in entities) _map.SpawnEntity(entity);
+        _map.GetEntity(1).Should().BeNull("it enters in the next tick");
+
+        _map.Update(Tick(10));
+
+        foreach (var entity in entities) _map.GetEntity(entity.Vid).Should().BeSameAs(entity);
+        _map.GetEntity(0).Should().BeNull();
+        _map.GetEntity(99).Should().BeNull();
+
+        _map.DespawnEntity(entities[1]);
+        _map.GetEntity(2).Should().BeSameAs(entities[1], "it leaves in the next tick");
+        _map.Update(Tick(10));
+
+        _map.GetEntity(2).Should().BeNull();
+        _map.GetEntity(1).Should().BeSameAs(entities[0]);
+        _map.GetEntity(3).Should().BeSameAs(entities[2]);
+        _map.Entities.Should().Equal([entities[0], entities[2]], "the updates keep the order of entry");
+    }
+
+    [Fact]
+    public void GetEntity_DoesNotFindOneThatDidNotEnter()
+    {
+        var broken = new Probe(1) { TypeFails = true };
+        var outside = new Probe(2) { PositionX = -1 };
+        var next = new Probe(3, EEntityType.PLAYER);
+        foreach (var entity in (Probe[])[broken, outside, next]) _map.SpawnEntity(entity);
+
+        _map.Update(Tick(10));
+
+        _map.GetEntity(1).Should().BeNull();
+        _map.GetEntity(2).Should().BeNull();
+        _map.GetEntity(3).Should().BeSameAs(next);
+    }
+
+    [Fact]
+    public void GetEntity_AfterAChangeOfMap_FindsItOnlyOnTheNewOne()
+    {
+        var entity = new Probe(1, EEntityType.PLAYER);
+        _map.SpawnEntity(entity);
+        _map.Update(Tick(10));
+
+        _map.DespawnEntity(entity);
+        _map.Update(Tick(10));
+        _otherMap.SpawnEntity(entity);
+        _otherMap.Update(Tick(10));
+
+        _map.GetEntity(1).Should().BeNull();
+        _otherMap.GetEntity(1).Should().BeSameAs(entity);
+    }
+
+    [Fact]
+    public void GetEntity_WithARepeatedVid_KeepsTheFirst_WhenTheOtherLeaves()
+    {
+        // World.GenerateVid never repeats one, but an entity that leaves must not take another's place with it
+        var first = new Probe(1);
+        var second = new Probe(1);
+        _map.SpawnEntity(first);
+        _map.SpawnEntity(second);
+        _map.Update(Tick(10));
+        _map.GetEntity(1).Should().BeSameAs(first);
+
+        _map.DespawnEntity(second);
+        _map.Update(Tick(10));
+
+        _map.GetEntity(1).Should().BeSameAs(first);
+        _map.Entities.Should().Equal(first);
     }
 
     private int ErrorLogs() => _logger.ReceivedCalls().Count(x =>
