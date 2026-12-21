@@ -1,5 +1,9 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using QuantumCore.API;
+using QuantumCore.Caching;
+using QuantumCore.Caching.InMemory;
 using QuantumCore.Game.Persistence;
 using Serilog;
 using Serilog.Events;
@@ -8,6 +12,18 @@ namespace Game.Tests.Extensions;
 
 public static class ServiceExtensions
 {
+    /// <summary>
+    /// The two cache stores in memory, as Single does: the real ones connect to a Redis that is not there and block
+    /// the first <see cref="ICacheManager"/> for the connect timeout (~4 s per test class instance)
+    /// </summary>
+    public static IServiceCollection UseInMemoryCache(this IServiceCollection services)
+    {
+        services.Replace(new ServiceDescriptor(typeof(IRedisStore), CacheStoreType.SHARED, typeof(InMemoryRedisStore),
+            ServiceLifetime.Singleton));
+        return services.Replace(new ServiceDescriptor(typeof(IRedisStore), CacheStoreType.SERVER,
+            typeof(InMemoryRedisStore), ServiceLifetime.Singleton));
+    }
+
     public static IServiceCollection AddQuantumCoreTestLogger(this IServiceCollection services)
     {
         services.AddLogging(logging =>

@@ -54,6 +54,7 @@ public sealed class AlignmentTests : IAsyncDisposable
             .AddGameServices()
             .AddSingleton(Substitute.For<IServerBase>())
             .AddQuantumCoreTestLogger()
+            .UseInMemoryCache()
             .AddSingleton(Substitute.For<IHostEnvironment>())
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
                 .AddQuantumCoreDefaults()
