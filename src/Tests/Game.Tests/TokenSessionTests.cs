@@ -294,6 +294,33 @@ public sealed class TokenSessionTests : IAsyncLifetime
         (await _shared.ExistsAsync(SessionManager.OwnerKey(AccountId))).Should().Be(1);
     }
 
+    [Fact]
+    public async Task DropConnection_ClosesEveryConnectionOfTheAccountAsync()
+    {
+        Action<Guid>? drop = null;
+        var subscriber = Substitute.For<IRedisSubscriber>();
+        subscriber.Register("account:drop-connection", Arg.Do<Action<Guid>>(x => drop = x));
+        _sharedSpy.Subscribe().Returns(subscriber);
+        IGameConnection[] connections = [Connection(AccountId), Connection(AccountId), Connection(Guid.NewGuid())];
+        var server = Substitute.For<IGameServer>();
+        server.Connections.Returns([.. connections]);
+        using var manager = new SessionManager(new ListLogger<SessionManager>(), _cache, server, Core(13001));
+        await manager.LoadAsync(TestContext.Current.CancellationToken);
+
+        drop!(AccountId);
+
+        connections[0].Received(1).Close();
+        connections[1].Received(1).Close();
+        connections[2].DidNotReceiveWithAnyArgs().Close();
+
+        static IGameConnection Connection(Guid accountId)
+        {
+            var connection = Substitute.For<IGameConnection>();
+            connection.AccountId.Returns(accountId);
+            return connection;
+        }
+    }
+
     private async Task RestartAsync(IServerBase core, IRedisStore? shared = null)
     {
         var cache = Substitute.For<ICacheManager>();

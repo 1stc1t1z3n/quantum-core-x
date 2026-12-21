@@ -75,14 +75,6 @@ public class GameConnection : Connection, IGameConnection
         }
     }
 
-    /// <summary>
-    /// In the game a player still in the world: quit, logout, kick and warp took it out and saved it already (with
-    /// the played time; saving again counted that time twice). Loading and character select: never, the player
-    /// has not been in the world in this session (or /phase_select took it out and saved it).
-    /// </summary>
-    private bool NeedsLogoutSave(IPlayerEntity player) =>
-        Phase == EPhase.GAME && ReferenceEquals(_world.GetPlayer(player.Name), player);
-
     private void StopPing()
     {
         lock (_pingLock)
@@ -105,25 +97,46 @@ public class GameConnection : Connection, IGameConnection
         // connection, a handler's Close() (anti-cheat, bad phase), a command and the server shutdown. So it saves
         // the player itself, whatever `expected` says: before, a handler's Close() only took the player out of the
         // world, and the save came from the second Close of the read loop, racing with the tick.
-        if (Player is not null)
+        // Each step on its own: a cache or database that fails at one of them never skips the ones after it.
+        if (Player is { } player)
         {
-            if (NeedsLogoutSave(Player))
+            // Started first: a cache that fails does not stop the save; one that hangs delays it until its timeout.
+            // The one way out of the game: when a command, a kick or a warp began it, this waits for that same one; a
+            // player not in the world has nothing to save
+            var despawn = _world.DespawnPlayerAsync(player);
+            if (!despawn.IsCompleted) await StepAsync("holding the session", HoldSessionDuringSaveAsync);
+            try
             {
-                await HoldSessionDuringSaveAsync();
-                // counts the play time too, if the player was in the world
-                await _world.DespawnPlayerAsync(Player);
+                await despawn;
+            }
+            catch (Exception e)
+            {
+                _log.LogError(e, "Closing the connection of {Name}: the logout save failed", player.Name);
             }
 
             // The Server store only: player:{id} (CachePlayerRepository, the write-behind queue) is this core's
             // cache, and the Shared store never holds it. What Shared holds for the player is the account session,
             // which EndSessionAsync below ends, or on a warp keeps for 30 s so the destination core can take it over.
             // One key: a DEL, not a SCAN of the whole database on every logout.
-            await _cacheManager.Server.DelAsync($"player:{Player!.Player.Id}");
+            await StepAsync("dropping the cached player",
+                async () => await _cacheManager.Server.DelAsync($"player:{player.Player.Id}"));
         }
 
-        await EndSessionAsync();
+        await StepAsync("ending the session", EndSessionAsync);
 
         Server.RemoveConnection(this);
+    }
+
+    private async Task StepAsync(string what, Func<Task> step)
+    {
+        try
+        {
+            await step();
+        }
+        catch (Exception e)
+        {
+            _log.LogError(e, "Closing connection {Id}: {Step} failed", Id, what);
+        }
     }
 
     /// <summary>

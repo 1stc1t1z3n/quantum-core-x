@@ -385,7 +385,7 @@ public class World : IWorld
             if (!TryAddPlayer(player))
             {
                 // S1-64: never two entities of one character. The one in the world has the live state: this one loaded
-                // the database before that session saved, so it goes, unsaved (GameConnection.NeedsLogoutSave). A
+                // the database before that session saved, so it goes, unsaved (DespawnPlayerAsync). A
                 // second login kicks the old session in auth, which saves it before the new one can load
                 _logger.LogWarning("Player {PlayerName} is already in the game: second entry refused", player.Name);
                 if (player is PlayerEntity refused) refused.LeftTheGame = true; // EnterGame stops here
@@ -420,21 +420,37 @@ public class World : IWorld
 
     /// <summary>
     /// On the tick (S1-60, S1-53): every way out of the game ends here (logout, lost connection, warp, kick), from
-    /// any thread. The saves are awaited off the tick; the world is changed on it.
+    /// any thread. The saves are awaited off the tick; the world is changed on it. A player leaves once: every caller
+    /// gets the same task, which ends when the player is saved and out of the map. Awaited, never blocked on: it needs
+    /// the tick to run.
     /// </summary>
     public Task DespawnPlayerAsync(IPlayerEntity player)
     {
         ArgumentNullException.ThrowIfNull(player);
-        return _simulation is null ? DespawnPlayerOnTheTickAsync(player)
-            : _simulation.RunAsync(() => DespawnPlayerOnTheTickAsync(player));
+        if (player is not PlayerEntity entity) return RunDespawnAsync(player);
+
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+#pragma warning disable VSTHRD003 // started by the first caller, below
+        if (Interlocked.CompareExchange(ref entity.Leaving, done.Task, null) is { } leaving) return leaving;
+#pragma warning restore VSTHRD003
+
+        _ = RunDespawnAsync(player).ContinueWith(static (t, d) => ((TaskCompletionSource)d!).TrySetFromTask(t), done,
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return done.Task;
     }
+
+    private Task RunDespawnAsync(IPlayerEntity player) => _simulation is null
+        ? DespawnPlayerOnTheTickAsync(player)
+        : _simulation.RunAsync(() => DespawnPlayerOnTheTickAsync(player));
 
     private async Task DespawnPlayerOnTheTickAsync(IPlayerEntity player)
     {
         _simulation?.AssertTick();
         if (player is PlayerEntity entity) entity.LeftTheGame = true; // before any await: SpawnEntity checks it
-        var removed = TryRemovePlayer(player);
-        if (removed)
+        // not in the world: still loading, or a refused second entry. It has nothing newer than the database to save
+        if (!TryRemovePlayer(player)) return;
+
+        try
         {
             // every way out of the game passes here once (quit, logout, phase select, warp, kick, lost connection):
             // the session's play time is counted here, before the save, and not by each caller
@@ -447,13 +463,22 @@ public class World : IWorld
                 // the save below matters more than the play time
                 _logger.LogError(e, "Counting the play time of {Name} failed", player.Name);
             }
+
+            await player.OnDespawnAsync();
         }
-
-        await player.OnDespawnAsync();
-
-        _simulation?.AssertTick();
-        player.Map?.DespawnEntity(player);
-        if (removed) NotifyParty(player, login: false);
+        catch
+        {
+            // whoever asked for this stops at the exception: the session ends here, it has no player in the world
+            player.Disconnect();
+            throw;
+        }
+        finally
+        {
+            _simulation?.AssertTick();
+            // Map is only set by the map's next update after the spawn: until then, the map it was spawned on
+            (player.Map ?? GetMapAt((uint)player.PositionX, (uint)player.PositionY))?.DespawnEntity(player);
+            NotifyParty(player, login: false);
+        }
     }
 
     public uint GenerateVid()

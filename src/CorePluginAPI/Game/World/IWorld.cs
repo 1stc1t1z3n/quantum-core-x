@@ -25,7 +25,8 @@ public interface IWorld : ILoadable
     void DespawnEntity(IEntity entity);
 
     /// <summary>
-    /// Despawns a player and waits for persistence to be finished before returning
+    /// Saves a player in the world and takes it out of the map. The first call starts it and the others get the same
+    /// task. Never block on it: it needs the tick. A player not in the world is not saved.
     /// </summary>
     Task DespawnPlayerAsync(IPlayerEntity player);
 

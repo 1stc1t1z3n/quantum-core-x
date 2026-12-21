@@ -94,6 +94,34 @@ public class WorldPartyTests
     }
 
     [Fact]
+    public async Task SaveFailsAtTheDespawn_ThePlayerStillLeavesTheMapAndTheSessionEndsAsync()
+    {
+        var world = await WorldAsync(new PartyManager(new FakeTimeProvider()));
+        var player = Player(pid: 1);
+        player.OnDespawnAsync().ThrowsAsync(new InvalidOperationException("boom"));
+        world.SpawnEntity(player);
+
+        await FluentActions.Awaiting(() => world.DespawnPlayerAsync(player)).Should()
+            .ThrowAsync<InvalidOperationException>("the caller knows the save failed");
+
+        _map.Received(1).DespawnEntity(player);
+        player.Received(1).Disconnect();
+    }
+
+    [Fact]
+    public async Task DespawnBeforeTheMapTookTheSpawn_StillTakesThePlayerOutOfTheMapAsync()
+    {
+        var world = await WorldAsync(new PartyManager(new FakeTimeProvider()));
+        var player = Player(pid: 1);
+        player.Map.Returns((IMap?)null); // the map sets it in its next update
+        world.SpawnEntity(player);
+
+        await world.DespawnPlayerAsync(player);
+
+        _map.Received(1).DespawnEntity(player);
+    }
+
+    [Fact]
     public async Task RefusedSession_DoesNotRemoveTheSessionInTheGameAsync()
     {
         var world = await WorldAsync(new PartyManager(new FakeTimeProvider()));

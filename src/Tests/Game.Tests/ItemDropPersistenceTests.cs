@@ -22,6 +22,7 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Shop;
@@ -276,6 +277,23 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         await again.QuickSlotBar.LoadAsync();
         again.QuickSlotBar.Slots[0].Should().BeEquivalentTo(new QuickSlotData { Type = 1, Position = 3 });
         again.QuickSlotBar.Slots[1].Should().BeNull("the database refused it");
+    }
+
+    [Fact]
+    public async Task QuickBar_DatabaseRefusesTheSave_TheSkillsAndTheCharacterAreSavedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _player.Skills.LoadAsync();
+        _player.Skills.SetLevel(ESkill.LEADERSHIP, (ESkillLevel)7);
+        _player.Player.Gold = 4321;
+        _player.QuickSlotBar.Add(0, new QuickSlotData { Type = 1, Position = 3 });
+        await FailOnAsync("INSERT PlayerQuickSlots");
+
+        await _player.OnDespawnAsync();
+
+        (await DbGoldAsync()).Should().Be(4321);
+        (await _db.PlayerSkills.AsNoTracking()
+            .SingleAsync(x => x.PlayerId == PLAYER_ID && x.SkillId == (uint)ESkill.LEADERSHIP, ct)).Level.Should().Be(7);
     }
 
     [Fact]
