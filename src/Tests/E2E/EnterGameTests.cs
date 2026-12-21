@@ -62,4 +62,42 @@ public sealed class EnterGameTests
         await SingleSessionTests.WaitUntilFreedAsync(server, character.Id, ct);
         entity.PlayTimeCountedTo.Should().BeNull("a refused entry starts no session");
     }
+
+    // The saved position is in no map of this core: the player is not placed, so nothing of the entry goes on
+    [Fact]
+    public async Task APositionWithoutAMap_StartsNoTimers_ClosesTheConnection_AndFreesTheEntityAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("semmapa");
+        uint id;
+        await using (var first = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "semmapa",
+                         TestServer.Password, cancellationToken: ct))
+        {
+            id = (await first.CreateOrSelectCharacterAsync("Semmapa", EPlayerClassGendered.SURA_MALE, ct)).Id;
+        }
+
+        using (var scope = server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            await db.Players.Where(x => x.Id == id).ExecuteUpdateAsync(x => x
+                .SetProperty(p => p.PositionX, 1).SetProperty(p => p.PositionY, 1), ct);
+            db.PlayerAffects.Add(new PlayerAffect { PlayerId = id, Type = 1, ApplyOn = 1, Value = 5, Duration = 600 });
+            await db.SaveChangesAsync(ct);
+        }
+
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "semmapa",
+            TestServer.Password, cancellationToken: ct);
+        await bot.CreateOrSelectCharacterAsync("Semmapa", EPlayerClassGendered.SURA_MALE, ct);
+        await SingleSessionTests.WaitUntilCreatedAsync(server, id, ct);
+        var entity = await EntityOfAsync(server, id, ct);
+        var events = server.Services.GetRequiredService<EventSystem>();
+
+        await bot.SendAsync(new EnterGame(), ct);
+
+        await SingleSessionTests.WaitUntilFreedAsync(server, id, ct);
+        events.Count.Should().Be(0, "the affects of a player that never entered the world start no timers");
+        entity.PlayTimeCountedTo.Should().BeNull("the entry was not accepted: no session");
+    }
 }

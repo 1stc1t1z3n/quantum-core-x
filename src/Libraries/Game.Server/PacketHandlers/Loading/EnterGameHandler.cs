@@ -42,6 +42,15 @@ public class EnterGameHandler : IGamePacketHandler<EnterGame>
         player.ShowEntity(ctx.Connection);
         _world.SpawnEntity(player);
         if (player is PlayerEntity { LeftTheGame: true }) return Task.CompletedTask; // logged out meanwhile, or the entry was refused
+        if (player is PlayerEntity { SpawnedOn: null })
+        {
+            // no map of this core holds the saved position: the player is not in the world, so nothing of the entry
+            // goes on (no affects, no play time) and the connection ends, which frees the entity
+            _logger.LogWarning("Player {PlayerName} has no map in this core at its position: entry closed",
+                player.Name);
+            player.Disconnect();
+            return Task.CompletedTask;
+        }
 
         // only an accepted entry starts the session's play time, before anything can leave the tick
         if (player is PlayerEntity entity) entity.PlayTimeCountedTo = ctx.Connection.Server.Clock.Elapsed;
