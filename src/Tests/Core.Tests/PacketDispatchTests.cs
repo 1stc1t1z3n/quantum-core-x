@@ -118,10 +118,12 @@ public class PacketDispatchTests
         Closes(connection).Should().Be(0);
     }
 
-    [Fact]
-    public async Task HandlerThatCannotBeCreated_IsLoggedAsAHandlerErrorAndTheConnectionKeptAsync()
+    [Theory]
+    [InlineData(typeof(NotCreatable))]
+    [InlineData(typeof(OpenGeneric<>))] // an ArgumentException, not an InvalidOperationException
+    public async Task HandlerThatCannotBeCreated_IsLoggedAsAHandlerErrorAndTheConnectionKeptAsync(Type handler)
     {
-        var (server, connection, state) = Create(typeof(NotCreatable));
+        var (server, connection, state) = Create(handler);
 
         await server.CallListenerAsync(connection, new ChatIncoming { Message = "x" });
 
@@ -324,6 +326,13 @@ public class NotCreatable : IGamePacketHandler<ChatIncoming>
     public static NotCreatable Create() => new();
 
     public Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default) => Task.CompletedTask;
+}
+
+/// <summary>Nothing says what <typeparamref name="T"/> is</summary>
+public class OpenGeneric<T> : IGamePacketHandler<ChatIncoming>
+{
+    public Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default) =>
+        Task.FromResult(default(T));
 }
 
 /// <summary>As a plugin may have: nothing registers the <see cref="Uri"/> of the second one</summary>
