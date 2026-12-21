@@ -287,7 +287,7 @@ Spec: `docs/design/sistemas-do-client.md` (`game-designer`, 20 dez. 2026). Ordem
 
 ## Criar conteúdo (sprint a definir)
 
-Plano em `docs/design/criar-conteudo.md` (PR #238, ainda aberto). O CT-07 e o CT-08 estão em curso, fora da ordem do plano. Dependências entre parênteses.
+Plano em `docs/design/criar-conteudo.md` (PR #238). O CT-07 e o CT-08 estão em curso, fora da ordem do plano. Dependências entre parênteses.
 
 | ID | Título | Dono | Est. | Critério de aceitação | Estado |
 |---|---|---|---|---|---|
