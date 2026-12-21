@@ -39,7 +39,9 @@ propriedades verifica as duas somas com mudanças aleatórias e com uma primeira
 | 5 | `Trade` | 14 | `Destroyed` |
 | 6 | `UpgradeSuccess` (melhoria e refinação que dá) | 16 | `YangPickedUp` (em totais) |
 | 7 | `UpgradeFailed` (o item destruído) | 17 | `YangDropped` |
-| 8 | `Used` (em totais) | | |
+| 8 | `Used` (em totais; uma linha com o id se o item tem bónus ou sockets, ou é pedra, livro, transformação, traje, arma ou armadura) | 18 | `PlayerCommand` |
+
+`Used` em totais só vale para consumíveis simples: uma poção, uma seta. Pedras, livros, itens com bónus ou sockets escrevem uma linha com o id, porque são o que uma investigação procura. O motivo 0 conta-se sempre (`WriteBehindUnspecifiedMovements`) e o log leva um só aviso por minuto, com quantos houve desde o anterior e o último.
 
 Um item que um monstro largou não tem linhas antes do `PickedUp`; um que um jogador largou tem o `Dropped` antes,
 porque o item largado conserva o seu id no chão.
@@ -57,7 +59,7 @@ Um lote repetido escreve cada linha uma vez (`RetriedBatch_WritesEachLineOnce`).
 ## Um só ponto de passagem
 
 Os fluxos não escrevem linhas: abrem um âmbito `MoveScope.Begin(MoveReason.X)` (`CorePluginAPI`) onde começam e a fila
-guarda o motivo com cada alteração que recebe dentro dele (um ponteiro, sem alocação nos motivos em totais). Quem
+guarda o motivo com cada alteração que recebe dentro dele (um ponteiro; os motivos em totais partilham um só objeto, mas mudar uma `AsyncLocal` aloca sempre um pouco, como qualquer mudança do contexto de execução). Quem
 esquece o âmbito não perde a linha: sai com motivo 0, e os testes de cada fluxo (e o E2E) falham com uma linha de
 motivo 0. O que não é movimento (mudar de casa da mochila, equipar, atalhos) não escreve linha, seja qual for o motivo.
 A mudança de dono, de quantidade, de vnum, o aparecer e o desaparecer são calculados pelo consumidor, não pelo fluxo.
@@ -77,6 +79,7 @@ Fluxos cobertos (cada um com um teste em `ItemDropPersistenceTests.Movements.cs`
 | item destruído pelo jogador | `Destroyed` | `DestroyItemAsync` |
 | item expirado | `Expired` | `ExpireAsync` |
 | comandos de GM (`/item`, `/gold`, `/give`, `/set`...) | `GmCommand` | `CommandManager.HandleAsync` |
+| comandos de qualquer jogador (`[CommandNoPermission]`) | `PlayerCommand` | `CommandManager.HandleAsync` |
 | personagem apagado | `CharacterDeleted` | `DbPlayerRepository.DeletePlayerAsync` |
 
 `TakeItemAsync` e `DestroyItemAsync` usam o âmbito de quem os chama (a venda na loja, uma missão) e só abrem o seu se
@@ -112,7 +115,11 @@ As tabelas de sanções e do registo de GM de outro item ficam à parte, na base
 ## Desempenho
 
 Nada no tick além de pôr na fila: o âmbito é uma `AsyncLocal` e a alteração leva um ponteiro para o motivo (mais 8
-bytes por alteração na fila). O cálculo e as linhas são do consumidor, na mesma transação. As linhas de um lote entram de uma vez (`AddRange`), não uma a uma. Medição (`Measure_TheQueueWithAndWithoutTheLogAsync`, SQLite, 3000 itens e 300 jogadores por corrida, 6 corridas alternadas, pior caso: todas as alterações geram linha, máquina com carga): até ao commit, 0,45 s sem registo contra 0,9 a 1,3 s com ele (2 a 2,8 vezes; antes 3 a 4 vezes, com cinco índices por tabela e uma entidade a cada vez). Pôr na fila continua abaixo de 1 µs por operação.
+bytes por alteração na fila). O cálculo e as linhas são do consumidor, na mesma transação. As linhas de um lote entram de uma vez (`AddRange`), não uma a uma. Medição (`Measure_TheQueueWithAndWithoutTheLogAsync`, SQLite, 3000 itens e 300 jogadores por corrida, 6 corridas alternadas, pior caso: todas as alterações geram linha, máquina com carga): até ao commit, 0,45 s sem registo contra 0,9 a 1,3 s com ele (2 a 2,8 vezes; antes 3 a 4 vezes, com cinco índices por tabela e uma entidade a cada vez). Pôr na fila continua abaixo de 1 µs por operação. Em contentores locais (MySQL 9.7.2 e PostgreSQL 17, a mesma carga, máquina com carga): MySQL 3,35 s sem registo contra 5,8 s com ele (1,7 vezes, cerca de 0,8 ms a mais por alteração em fila); PostgreSQL 1,08 s contra 1,67 s (1,6 vezes); SQLite 0,63 s contra 1,54 s. O custo absoluto no MySQL é dominado pelo commit do lote, não pelas linhas.
+
+## Largar e apanhar em ciclo
+
+Um jogador pode largar e apanhar o mesmo item `MAX_DROPS_PER_SECOND` (4) vezes por segundo: 8 linhas por segundo, cerca de 2 KB/s com índices (250 bytes por linha), 7 MB por hora e 170 MB por dia por conta que o faça sem parar. Não juntei as idas e voltas: para o fazer sem perder o caso de outro apanhar, a linha do `Dropped` teria de ficar retida em memória até se saber quem apanha, e um crash nesse intervalo deixaria o item apagado sem linha, que é o que este registo existe para evitar (a linha sai na mesma transação da alteração). Quem faz isto de propósito também o faz entre duas contas, e isso nunca se junta. O custo fica limitado pelo limite de largadas, a retenção (`Movements:RetentionDays`, desligada por omissão) apaga o que passa da idade e o arranque avisa quando uma tabela passa de `Movements:WarnRows` linhas (50 milhões; lê-se pelo intervalo dos ids, nunca com `COUNT`). O ciclo é também um sinal para a segurança, que o encontra por jogador e data.
 
 ## Fica de fora
 

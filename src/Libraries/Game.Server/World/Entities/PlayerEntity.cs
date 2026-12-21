@@ -626,6 +626,11 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     internal Task UseOneAsync(ItemInstance used, AffectData[]? affects = null, Action? effect = null,
         Action? undo = null) => UseAsync([(used, 1)], affects, effect, undo);
 
+    private bool HasTrailOfItsOwn(ItemInstance item) =>
+        item.Sockets.Any(s => s != 0) || item.Attributes.Any(a => a.Type != 0) ||
+        (EItemType?)_itemManager.GetItem(item.ItemId)?.Type is EItemType.METIN or EItemType.SKILLBOOK or EItemType.POLYMORPH
+            or EItemType.COSTUME or EItemType.WEAPON or EItemType.ARMOR;
+
     /// <summary>
     /// <see cref="UseOneAsync"/> for several uses of several stacks (prisms for chat links): every row in one write
     /// unit, so the database gets all or nothing; a refusal puts every count back and throws
@@ -638,7 +643,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Action? effect = null, Action? undo = null)
     {
         ArgumentNullException.ThrowIfNull(uses);
-        using var move = MoveScope.Begin(MoveReason.Used);
+        // Plain consumables are a total per player; stones, books and items with bonuses or sockets keep a line with their id
+        using var move = uses.Any(u => HasTrailOfItsOwn(u.Item)) ? MoveScope.BeginWithLines(MoveReason.Used) : MoveScope.Begin(MoveReason.Used);
         foreach (var (item, _) in uses) Bag.Mark(item);
         try
         {

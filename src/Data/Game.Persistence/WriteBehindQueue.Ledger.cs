@@ -54,6 +54,21 @@ public sealed partial class WriteBehindQueue
     }
 
     /// <summary>One line per step of every item of the batch whose owner, count or vnum changed (or that an upgrade changed)</summary>
+    private long _unspecifiedWarnedAt;
+    private int _unspecified;
+
+    /// <summary>A change with no reason: counted every time, logged once a minute with how many came since (a flow that forgot its scope would otherwise flood the log)</summary>
+    private void NoteUnspecified(string what)
+    {
+        UnspecifiedCounter.Add(1);
+        _unspecified++;
+        var now = Environment.TickCount64;
+        if (_unspecifiedWarnedAt != 0 && now - _unspecifiedWarnedAt < 60_000) return;
+        _unspecifiedWarnedAt = now;
+        _logger.LogWarning("{Count} movements with no reason since the last warning (a flow did not open a MoveScope); the last one: {What}", _unspecified, what);
+        _unspecified = 0;
+    }
+
     private readonly List<ItemMovement> _itemLines = [];
     private readonly List<YangMovement> _yangLines = [];
 
@@ -129,8 +144,7 @@ public sealed partial class WriteBehindQueue
 
             if (wrote && reason == MoveReason.Unspecified)
             {
-                UnspecifiedCounter.Add(1);
-                _logger.LogWarning("Item {ItemId} moved with no reason (a flow did not open a MoveScope)", op.Id);
+                NoteUnspecified($"item {op.Id}");
             }
         }
 
@@ -148,8 +162,7 @@ public sealed partial class WriteBehindQueue
             var reason = tag?.Reason ?? MoveReason.Unspecified;
             if (reason == MoveReason.Unspecified)
             {
-                UnspecifiedCounter.Add(1);
-                _logger.LogWarning("Yang of {PlayerId} changed with no reason (a flow did not open a MoveScope)", data.Id);
+                NoteUnspecified($"yang of player {data.Id}");
             }
 
             if (tag is { Aggregated: true })

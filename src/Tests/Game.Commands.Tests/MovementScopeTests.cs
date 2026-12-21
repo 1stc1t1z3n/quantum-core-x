@@ -9,6 +9,7 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.World;
 using QuantumCore.Game.Commands;
+using QuantumCore.Game.Persistence.Entities;
 
 namespace Game.Commands.Tests.Scope;
 
@@ -25,13 +26,25 @@ public class ScopeCheckCommand : ICommandHandler<ScopeCheckOptions>
     }
 }
 
+[Command("scopegm", "Reads the movement scope it runs in, with permission")]
+public class ScopeGmCommand : ICommandHandler
+{
+    public static MoveTag? Seen { get; set; }
+
+    public Task ExecuteAsync(CommandContext context)
+    {
+        Seen = MoveScope.Current;
+        return Task.CompletedTask;
+    }
+}
+
 public class ScopeCheckOptions;
 
 public class MovementScopeTests
 {
-    /// <summary>Whatever a GM command gives or takes is a GmCommand movement, without each command saying so</summary>
+    /// <summary>A GM command (needs permission) runs in GmCommand; one every player may use runs in PlayerCommand</summary>
     [Fact]
-    public async Task EveryCommand_RunsInAGmCommandScopeAsync()
+    public async Task TheScopeFollowsThePermissionOfTheCommandAsync()
     {
         var services = new ServiceCollection()
             .AddSingleton(_ =>
@@ -39,6 +52,7 @@ public class MovementScopeTests
                 var conn = Substitute.For<IGameConnection>();
                 var player = Substitute.For<IPlayerEntity>();
                 player.Connection.Returns(conn);
+                player.Groups.Returns([PermGroup.OperatorGroup]);
                 conn.Player.Returns(player);
                 conn.BoundIpAddress.Returns(IPAddress.Loopback);
                 return conn;
@@ -54,7 +68,10 @@ public class MovementScopeTests
         await commands.HandleAsync(services.GetRequiredService<IGameConnection>(), "/scopecheck");
 
         ScopeCheckCommand.Seen.Should().NotBeNull();
-        ScopeCheckCommand.Seen.Reason.Should().Be(MoveReason.GmCommand);
+        ScopeCheckCommand.Seen.Reason.Should().Be(MoveReason.PlayerCommand);
+        await commands.HandleAsync(services.GetRequiredService<IGameConnection>(), "/scopegm");
+        ScopeGmCommand.Seen.Should().NotBeNull();
+        ScopeGmCommand.Seen.Reason.Should().Be(MoveReason.GmCommand);
         MoveScope.Current.Should().BeNull("the scope ends with the command");
     }
 }

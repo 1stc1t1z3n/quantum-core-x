@@ -44,6 +44,9 @@ public enum MoveReason : short
 
     /// <summary>Yang from a player to the ground</summary>
     YangDropped = 17,
+
+    /// <summary>A command every player may use (no permission needed) moved something</summary>
+    PlayerCommand = 18,
 }
 
 /// <summary>Who and why of a change: kept with each queued write and written with it in the movement log</summary>
@@ -90,11 +93,19 @@ public static class MoveScope
     /// <summary>Like <see cref="Begin"/>, but keeps the scope of the flow that called when there is one (a helper used by many flows)</summary>
     public static Scope BeginIfNone(MoveReason reason) => Tag.Value is { } current ? new Scope(current) : Begin(reason);
 
-    /// <summary>Opens the scope; dispose it (or leave the method) to restore the one outside. The totals reasons allocate nothing.</summary>
+    /// <summary>Opens the scope; dispose it (or leave the method) to restore the one outside. The totals reasons share one tag (no new tag per call; setting the AsyncLocal still allocates a little, as any change of the execution context does).</summary>
     public static Scope Begin(MoveReason reason)
     {
         var previous = Tag.Value;
         Tag.Value = Shared.TryGetValue(reason, out var shared) ? shared : new MoveTag(reason, Guid.NewGuid(), false);
+        return new Scope(previous);
+    }
+
+    /// <summary>Like <see cref="Begin(MoveReason)"/> for a reason that is normally a total, but one line per change (with the item id)</summary>
+    public static Scope BeginWithLines(MoveReason reason)
+    {
+        var previous = Tag.Value;
+        Tag.Value = new MoveTag(reason, Guid.NewGuid(), false);
         return new Scope(previous);
     }
 

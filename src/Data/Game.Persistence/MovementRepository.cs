@@ -64,6 +64,9 @@ public class MovementOptions
     public int BatchSize { get; set; } = 2000;
 
     public TimeSpan Interval { get; set; } = TimeSpan.FromHours(1);
+
+    /// <summary>The server warns (at start and every interval) when a table holds more lines than this and the retention is off; 0 turns the warning off</summary>
+    public long WarnRows { get; set; } = 50_000_000;
 }
 
 /// <summary>Deletes the old lines of the log in batches; off unless <see cref="MovementOptions.RetentionDays"/> is set</summary>
@@ -76,6 +79,7 @@ public sealed class MovementRetentionService(IServiceScopeFactory scopes, IOptio
         {
             try
             {
+                await WarnWhenBigAsync(stoppingToken);
                 await PurgeAsync(stoppingToken);
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -93,6 +97,28 @@ public sealed class MovementRetentionService(IServiceScopeFactory scopes, IOptio
             }
         }
     }
+
+    /// <summary>Lines are only ever added, so the span of the ids (two reads of the key, never a COUNT) is the size</summary>
+    internal async Task<long> WarnWhenBigAsync(CancellationToken token)
+    {
+        var o = options.Value;
+        if (o.WarnRows <= 0) return 0;
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        var items = await SpanAsync(db.ItemMovements.Select(x => x.Id), token);
+        var yang = await SpanAsync(db.YangMovements.Select(x => x.Id), token);
+        if (Math.Max(items, yang) > o.WarnRows)
+        {
+            logger.LogWarning(
+                "The movement log is big: about {Items} item lines and {Yang} yang lines (Movements:WarnRows {Limit}); retention is {Retention}. Set Movements:RetentionDays to keep it small",
+                items, yang, o.WarnRows, o.RetentionDays > 0 ? $"{o.RetentionDays} days" : "off");
+        }
+
+        return Math.Max(items, yang);
+    }
+
+    private static async Task<long> SpanAsync(IQueryable<long> ids, CancellationToken token) =>
+        await ids.AnyAsync(token) ? await ids.MaxAsync(token) - await ids.MinAsync(token) + 1 : 0;
 
     /// <summary>Deletes the lines older than the retention, a batch at a time; returns how many</summary>
     internal async Task<int> PurgeAsync(CancellationToken token)

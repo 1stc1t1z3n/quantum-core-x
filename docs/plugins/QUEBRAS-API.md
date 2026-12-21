@@ -477,3 +477,7 @@ mude itens ou yang fora dos fluxos do servidor (loja, troca, missão, comando de
 `using var _ = MoveScope.Begin(MoveReason.X);` onde o fluxo começa; sem ele a alteração escreve-se na mesma, mas com o
 motivo 0 (`Unspecified`) e um aviso no log. Os comandos de GM de um plugin já correm num âmbito `GmCommand`.
 Ver `docs/design/historico-de-itens.md`.
+
+Acrescentos do mesmo item, sem quebra: `MoveReason.PlayerCommand` (os comandos `[CommandNoPermission]` deixam de correr em
+`GmCommand`), `MoveScope.BeginWithLines` (um motivo que normalmente é total, mas com uma linha por alteração e o id do
+item) e `ItemInstance.SplitFrom` (só em memória).

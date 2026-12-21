@@ -8,6 +8,7 @@ using NSubstitute;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Packets.Exchange;
 using Game.Tests.Extensions;
@@ -245,6 +246,26 @@ public partial class ItemDropPersistenceTests
             .Should().Be((R(MoveReason.Used), Guid.Empty, (uint?)PLAYER_ID, 3, 3, VNUM));
     }
 
+    /// <summary>An item with bonuses, sockets or of a kind that matters (stone, book) keeps a line with its id; only plain consumables are totals</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Used_ItemsThatMatterKeepALineWithTheirIdAsync(bool byKind)
+    {
+        var stack = await GiveStackAsync(3);
+        if (byKind) _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, Type = (byte)EItemType.METIN });
+        else stack.Attributes[0] = new ItemAttribute(1, 5);
+        await ClearLogAsync();
+        Queue.AggregateWindow = TimeSpan.FromHours(1);
+
+        await _player.UseOneAsync(stack);
+
+        var (items, _) = await LogAsync(); // nothing waits for the window
+        var line = items.Should().ContainSingle().Subject;
+        (line.Reason, line.ItemId, line.FromPlayerId, line.ToPlayerId, line.Count, line.Events)
+            .Should().Be((R(MoveReason.Used), stack.Id, (uint?)PLAYER_ID, (uint?)null, 1, 1));
+    }
+
     /// <summary>Arrows shot are consumables too: one total, the last arrow included</summary>
     [Fact]
     public async Task ArrowsShot_AreATotal_TheLastOneTooAsync()
@@ -406,6 +427,50 @@ public partial class ItemDropPersistenceTests
         (await _db.ItemMovements.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
     }
 
+    /// <summary>The purge reads the oldest lines by id (no date index) and stops at the first one that is not old; the size warning reads the span of the ids</summary>
+    [Fact]
+    public async Task Retention_DeletesTheOldPrefixInBatches_AndSizeIsTheSpanOfTheIdsAsync()
+    {
+        await ClearLogAsync();
+        var old = DateTime.UtcNow.AddDays(-10);
+        for (var i = 0; i < 5; i++)
+        {
+            _db.ItemMovements.Add(new ItemMovement { At = i < 3 ? old : DateTime.UtcNow, Reason = R(MoveReason.Dropped), Count = 1 });
+            _db.YangMovements.Add(new YangMovement { At = i < 3 ? old : DateTime.UtcNow, Reason = R(MoveReason.YangDropped), PlayerId = PLAYER_ID });
+        }
+
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        using var service = new MovementRetentionService(_services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Options.Options.Create(new MovementOptions { RetentionDays = 5, BatchSize = 2, WarnRows = 4 }),
+            TimeProvider.System, NullLogger<MovementRetentionService>.Instance);
+
+        (await service.WarnWhenBigAsync(TestContext.Current.CancellationToken)).Should().Be(5);
+        (await service.PurgeAsync(TestContext.Current.CancellationToken)).Should().Be(6, "3 item and 3 yang lines, two at a time");
+
+        _db.ChangeTracker.Clear();
+        (await _db.ItemMovements.CountAsync(TestContext.Current.CancellationToken)).Should().Be(2);
+        (await _db.YangMovements.CountAsync(TestContext.Current.CancellationToken)).Should().Be(2);
+    }
+
+    /// <summary>From the bag to the equipment window (and back), saved with no scope: no line and no movement without a reason</summary>
+    [Fact]
+    public async Task MovingBetweenWindows_LeavesNoLineAndNoUnspecifiedReasonAsync()
+    {
+        var item = await GiveAsync(WEAPON_A);
+        await ClearLogAsync();
+
+        item.Window = WindowType.EQUIPMENT;
+        item.Position = 4;
+        Queue.SaveItem(item);
+        item.Window = WindowType.INVENTORY;
+        item.Position = 9;
+        Queue.SaveItem(item);
+
+        var (lines, yang) = await LogAsync(); // also asserts that no line has reason 0
+        lines.Should().BeEmpty();
+        yang.Should().BeEmpty();
+    }
+
     /// <summary>The change and its line are one transaction: if the line is refused, so is the item (and the other way round)</summary>
     [Theory]
     [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
@@ -457,8 +522,9 @@ public partial class ItemDropPersistenceTests
     /// Measures (run by hand: <c>-explicit only</c>) the write-behind queue with and without the log, alternating short
     /// runs. Worst case: every change is a movement (the count of an item changes each time), and a player row each tenth.
     /// </summary>
-    [Fact(Explicit = true)]
-    public async Task Measure_TheQueueWithAndWithoutTheLogAsync()
+    [Theory(Explicit = true)]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task Measure_TheQueueWithAndWithoutTheLogAsync(DatabaseProvider provider)
     {
         const int ops = 3000, items = 300, rounds = 6;
         var ids = Enumerable.Range(0, items).Select(_ => Guid.NewGuid()).ToArray();
@@ -502,11 +568,11 @@ public partial class ItemDropPersistenceTests
         static double Median(IEnumerable<double> values) => values.Order().ElementAt(values.Count() / 2);
         var lines = new List<string>();
         void output_WriteLine(string s) { lines.Add(s); TestContext.Current.TestOutputHelper!.WriteLine(s); }
-        output_WriteLine($"{ops} item saves and {ops / 10} player saves per run, {rounds} runs of each, alternating; {Environment.ProcessorCount} cores");
+        output_WriteLine($"{TestDatabases.CurrentProvider}: {ops} item saves and {ops / 10} player saves per run, {rounds} runs of each, alternating; {Environment.ProcessorCount} cores");
         output_WriteLine($"log off: enqueue {Median(off.Select(x => x.Item1)):F2} us per op, until committed {Median(off.Select(x => x.Item2)):F0} ms");
         output_WriteLine($"log on : enqueue {Median(on.Select(x => x.Item1)):F2} us per op, until committed {Median(on.Select(x => x.Item2)):F0} ms");
         output_WriteLine($"lines written: {await _db.ItemMovements.CountAsync(TestContext.Current.CancellationToken)} item, {await _db.YangMovements.CountAsync(TestContext.Current.CancellationToken)} yang");
-        await File.WriteAllLinesAsync(Path.Combine(Path.GetTempPath(), "movement-measure.txt"), lines, TestContext.Current.CancellationToken);
+        await File.WriteAllLinesAsync(Path.Combine(Path.GetTempPath(), $"movement-measure-{TestDatabases.CurrentProvider}.txt"), lines, TestContext.Current.CancellationToken);
     }
 
     private sealed record Step(int Kind, int Item, int Player, int Count, int Gold, bool InUnit);
