@@ -67,7 +67,9 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
 
     public void Init(TcpClient client)
     {
+        ArgumentNullException.ThrowIfNull(client);
         _client = client;
+        client.NoDelay = true; // a tick is one write already: Nagle could hold a small one until the ACK of the last
         BoundIpAddress = ((IPEndPoint) _client.Client.LocalEndPoint!).Address;
         var remote = ((IPEndPoint) _client.Client.RemoteEndPoint!).Address;
         // A dual-stack listener reports IPv4 clients as ::ffff:a.b.c.d; auth and game must compare the same form

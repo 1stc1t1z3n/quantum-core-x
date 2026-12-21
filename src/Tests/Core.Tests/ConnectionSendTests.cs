@@ -129,6 +129,14 @@ public class ConnectionSendTests
         test.Connection.SocketClosed.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task AnAcceptedSocket_HasNoDelayAsync()
+    {
+        await using var test = await Pair.StartAsync();
+
+        test.Connection.NoDelay.Should().BeTrue("a tick is one write already: Nagle would only hold it back");
+    }
+
     [Theory]
     [InlineData(true)] // the Dispose cancels the read loop, which closes
     [InlineData(false)]
@@ -238,6 +246,8 @@ public class ConnectionSendTests
         public bool Ticking { get; set; }
         public int Closes => _closes;
         public bool SocketClosed => _socket!.Client is null or { Connected: false };
+
+        public bool NoDelay => _socket!.Client.GetSocketOption(SocketOptionLevel.Tcp, SocketOptionName.NoDelay) is not 0;
 
         public void Accept(TcpClient socket)
         {
