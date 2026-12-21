@@ -1383,7 +1383,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var arrow = arrows is null ? null : _itemManager.GetItem(arrows.ItemId);
         if (arrows is not { Count: > 0 } || bow is null || !bow.IsType(EItemType.WEAPON) ||
             bow.Subtype != (byte)EWeaponType.BOW || arrow is null || !arrow.IsType(EItemType.WEAPON) ||
-            arrow.Subtype != (byte)EWeaponType.ARROW)
+            arrow.Subtype != (byte)EWeaponType.ARROW || IsHeld(arrows))
         {
             return;
         }
