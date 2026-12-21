@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore;
@@ -34,6 +34,9 @@ public class ProtocolPacketsTests
     {
         var all = Protocol.GetTypes()
             .Where(x => typeof(IPacketSerializable).IsAssignableFrom(x) && x.GetCustomAttribute<PacketAttribute>() != null)
+            // ADR-005: the cipher packets belong to neither server until the negotiation is wired (PR 2), so a server
+            // reads 0xF6 as the unknown header it is today
+            .Where(x => x.Namespace != "QuantumCore.Networking.Cipher")
             .ToArray();
         var auth = ProtocolPackets.Auth(EDirection.INCOMING).Concat(ProtocolPackets.Auth(EDirection.OUTGOING)).ToHashSet();
         var game = ProtocolPackets.Game(EDirection.INCOMING).Concat(ProtocolPackets.Game(EDirection.OUTGOING)).ToHashSet();
