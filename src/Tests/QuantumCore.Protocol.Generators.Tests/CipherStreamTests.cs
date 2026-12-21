@@ -198,4 +198,23 @@ public class CipherStreamTests
         var seal = () => client.TrySeal([1], new byte[32], out _);
         seal.Should().Throw<ObjectDisposedException>("the session is disposed with the stream");
     }
+
+    [Fact]
+    public async Task AReadAfterTheDispose_DoesNotKeepTheKeys_WhenAnotherWasRunningAsync()
+    {
+        var (_, client) = Pair();
+        var pipe = new System.IO.Pipelines.Pipe();
+        var stream = new CipherStream(pipe.Reader.AsStream(leaveOpen: true));
+        stream.EnableReading(client);
+        var running = stream.ReadAsync(new byte[1], Ct).AsTask();
+        await stream.DisposeAsync();
+        var late = async () => await stream.ReadAsync(new byte[1], Ct);
+        await late.Should().ThrowAsync<ObjectDisposedException>();
+
+        await pipe.Writer.CompleteAsync();
+        await Task.WhenAny(running); // how it ends does not matter here
+
+        var seal = () => client.TrySeal([1], new byte[32], out _);
+        seal.Should().Throw<ObjectDisposedException>("the last one that was running released the session");
+    }
 }

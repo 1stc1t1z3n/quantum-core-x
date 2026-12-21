@@ -1,13 +1,17 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore;
+using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Packets;
 using QuantumCore.Core.Networking;
+using QuantumCore.Core.Packets;
 using QuantumCore.Networking;
+using QuantumCore.Networking.Cipher;
 using Xunit;
 
 namespace Core.Tests;
@@ -189,6 +193,102 @@ public class ConnectionSendTests
         (await test.ReadAsync(2 * good.GetSize())).Should().Equal([.. Bytes(good), .. Bytes(good)]);
     }
 
+    [Fact]
+    public async Task WhenTheCipherTurnsOn_ThereIsStillOneWriterAsync()
+    {
+        // after the accept a second writer could start next to the first, and two sealed at once
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, key.ExportPkcs8PrivateKeyPem(), TestContext.Current.CancellationToken);
+            using var negotiator = CipherNegotiator.Create(
+                new HostingOptions { Cipher = new CipherOptions { Mode = CipherPolicy.Optional, Realm = "r", KeyFile = file } },
+                HostingOptions.MODE_GAME, NullLogger.Instance)!;
+            await TurnOnWithASlowPacketBehindAsync(negotiator);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    private static async Task TurnOnWithASlowPacketBehindAsync(CipherNegotiator negotiator)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var test = await Pair.StartAsync(negotiator: negotiator);
+        await test.Connection.StartAsync(ct);
+        await test.ReadAsync(new GcPhase().GetSize() + new GcHandshake(0, 0, 0).GetSize());
+        test.Connection.FinishHandshake();
+        using var local = CipherKeyAgreement.CreateEphemeral();
+        var hello = new CipherHello { Point = CipherKeyAgreement.ExportPoint(local) };
+        using var slow = new SlowPacket();
+
+        // the accept and the slow packet in one flush: the writer sends the accept alone and comes back for the other
+        test.Connection.Ticking = true;
+        (await test.Connection.HandleCipherHelloAsync(hello, ct)).Should().BeTrue();
+        test.Connection.Send(slow);
+        test.Connection.EndTick();
+        test.Connection.Ticking = false;
+        (await slow.Started.WaitAsync(Limit, ct)).Should().BeTrue();
+        test.Connection.Send(new CharacterMoveOut { Vid = 2 });
+        await Task.Delay(100, ct); // time for a second writer, if one could start
+        slow.Go.Set();
+        test.Connection.Close();
+        var wire = await test.ReadToEndAsync();
+
+        wire[0].Should().Be(0xF7);
+        var accept = new CipherAccept { Fingerprint = wire[2..10], Point = wire[10..75], Signature = wire[75..139] };
+        var transcript = CipherSigning.Transcript(CipherService.Game, "r", CipherServerMode.Optional,
+            CipherSigning.Wire(hello), CipherSigning.AcceptSignedBytes(accept));
+        CipherSession.TryCreate(local, accept.Point, transcript, CipherRole.Client, out var client).Should().BeTrue();
+        using var session = client!;
+        var plain = new List<byte>();
+        var opened = new byte[CipherConstants.MaxRecordPlaintext];
+        for (var at = 139; at < wire.Length;)
+        {
+            CipherSession.TryReadLength(wire.AsSpan(at), session.NextMayBeEmpty, out var length).Should().BeTrue();
+            var record = wire.AsSpan(at, length + CipherConstants.RecordOverhead);
+            session.TryOpen(record, opened, out var n).Should().BeTrue();
+            plain.AddRange(opened.AsSpan(0, n));
+            at += record.Length;
+        }
+
+        plain.Should().Equal([.. "slow"u8, .. Bytes(new CharacterMoveOut { Vid = 2 })], "they leave in the order of the queue");
+    }
+
+    /// <summary>Holds the writer of the connection until <see cref="Go"/></summary>
+    private sealed class SlowPacket : IPacketSerializable, IDisposable
+    {
+        public SemaphoreSlim Started { get; } = new(0);
+        public ManualResetEventSlim Go { get; } = new();
+        public static byte Header => (byte)'s';
+        public static byte? SubHeader => null;
+        public static int SubHeaderOffset => 0;
+        public static bool HasStaticSize => true;
+        public static bool HasSequence => false;
+
+        public void Serialize(byte[] bytes, in int offset = 0)
+        {
+            Started.Release();
+            Go.Wait(Limit);
+            "slow"u8.CopyTo(bytes.AsSpan(offset));
+        }
+
+        public ushort GetSize() => 4;
+
+        public static T Deserialize<T>(ReadOnlySpan<byte> bytes, in int offset = 0) where T : IPacketSerializable =>
+            throw new NotSupportedException();
+
+        public static ValueTask<object> DeserializeFromStreamAsync(Stream stream) => throw new NotSupportedException();
+
+        public void Dispose()
+        {
+            Started.Dispose();
+            Go.Dispose();
+        }
+    }
+
     private static byte[] Bytes(IPacketSerializable packet)
     {
         var bytes = new byte[packet.GetSize()];
@@ -202,14 +302,16 @@ public class ConnectionSendTests
         private readonly TcpClient _client = new();
         public required TestConnection Connection { get; init; }
 
-        public static async Task<Pair> StartAsync(int? maxQueued = null, TimeSpan? lastSend = null)
+        public static async Task<Pair> StartAsync(int? maxQueued = null, TimeSpan? lastSend = null,
+            CipherNegotiator? negotiator = null)
         {
             var ct = TestContext.Current.CancellationToken;
             var options = new HostingOptions();
             if (maxQueued is { } max) options.MaxQueuedSendBytes = max;
             var pair = new Pair
             {
-                Connection = new TestConnection(options) { LastSendTimeout = lastSend ?? TimeSpan.FromSeconds(5) }
+                Connection = new TestConnection(options) 
+                    { LastSendTimeout = lastSend ?? TimeSpan.FromSeconds(5), Negotiator = negotiator }
             };
             pair._listener.Start();
             await pair._client.ConnectAsync((IPEndPoint)pair._listener.LocalEndpoint, ct);
@@ -272,6 +374,9 @@ public class ConnectionSendTests
         }
 
         public void EndTick() => FlushTick();
+
+        public void FinishHandshake() => HandleHandshake(new GcHandshakeData
+            { Handshake = Handshake, Time = _clock.Elapsed, Delta = TimeSpan.Zero }).Should().BeTrue();
 
         public void SendAny(object packet)
         {

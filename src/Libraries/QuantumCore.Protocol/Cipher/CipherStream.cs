@@ -231,7 +231,9 @@ public sealed class CipherStream : Stream
     private void Enter()
     {
         Interlocked.Increment(ref _active);
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeRequested) == 1, this);
+        if (Volatile.Read(ref _disposeRequested) == 0) return;
+        Exit(); // not counted, or the session and the buffers would never be released
+        throw new ObjectDisposedException(nameof(CipherStream));
     }
 
     private void Exit()

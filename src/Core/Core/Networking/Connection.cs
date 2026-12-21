@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
@@ -204,7 +204,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     /// StateCheck. Handled here, on the read loop, so the reader is stopped when the cipher turns on: it does not read
     /// again until the stream decrypts. False: the connection closes.
     /// </summary>
-    private async Task<bool> HandleCipherHelloAsync(CipherHello hello, CancellationToken token)
+    internal async Task<bool> HandleCipherHelloAsync(CipherHello hello, CancellationToken token)
     {
         var negotiator = Negotiator;
         if (negotiator is null) return false; // Off: as an unknown header
@@ -475,12 +475,14 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                     ArrayPool<byte>.Shared.Return(bytes);
                 }
 
-                if (closing)
+                if (closing && !cipherNext)
                 {
                     _client!.Close();
                     return;
                 }
-            } while (Interlocked.Add(ref _flushes, -served) > 0 || cipherNext); // after the accept the rest of the queue still goes
+                // after the accept the rest of the queue still goes; asked first, while _flushes is above 0: at 0 another
+                // writer can start, and two would seal at once
+            } while (cipherNext || Interlocked.Add(ref _flushes, -served) > 0);
         }
         catch (Exception e)
         {
