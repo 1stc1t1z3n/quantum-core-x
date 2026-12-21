@@ -123,6 +123,17 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
 
         _logger.LogDebug("Logged in user {UserName} ({AccountId})", token.Username, token.AccountId);
 
+        // One live connection per account: the account's other connections are closed, and waited for,
+        // before the characters are loaded, so what they save is in the database by then. The login is refused
+        // when one takes too long to close.
+        if (!await CloseOtherConnectionsOfAccountAsync(ctx.Connection, token.AccountId) ||
+            await _cacheManager.Shared.GetAsync<uint>(accountTokenKey) != ctx.Packet.Key)
+        {
+            _logger.LogWarning("The previous connection of {Username} did not end, refusing this login", token.Username);
+            ctx.Connection.Close(); // ends the session: the account key goes with it
+            return;
+        }
+
         // Load players of account
         var characters = new Characters();
         var charactersFromCacheOrDb = await _playerManager.GetPlayersAsync(token.AccountId);
@@ -154,6 +165,28 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         ctx.Connection.SetPhase(EPhase.SELECT);
         ctx.Connection.Send(characters);
     }
+
+    private static async Task<bool> CloseOtherConnectionsOfAccountAsync(IGameConnection self, Guid accountId)
+    {
+        var closing = (self.Server as IGameServer)?.Connections
+            .Where(c => !ReferenceEquals(c, self) && c.AccountId == accountId)
+            .OfType<Connection>().Select(c =>
+            {
+                c.Close();
+                return c.Closing;
+            }).ToArray() ?? [];
+        try
+        {
+            await Task.WhenAll(closing).WaitAsync(OtherConnectionCloseTimeout);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private static readonly TimeSpan OtherConnectionCloseTimeout = TimeSpan.FromSeconds(10);
 
     private static IPAddress ResolveAdvertisedAddress(IPAddress mapHostAddress, IPAddress connectionLocalAddress)
     {

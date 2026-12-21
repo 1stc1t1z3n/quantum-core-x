@@ -77,15 +77,11 @@ public class GameConnection : Connection, IGameConnection
 
     /// <summary>
     /// In the game a player still in the world: quit, logout, kick and warp took it out and saved it already (with
-    /// the played time; saving again counted that time twice). Loading: always. Character select: never, the player
-    /// is the one /phase_select took out of the world and saved.
+    /// the played time; saving again counted that time twice). Loading and character select: never, the player
+    /// has not been in the world in this session (or /phase_select took it out and saved it).
     /// </summary>
-    private bool NeedsLogoutSave(IPlayerEntity player) => Phase switch
-    {
-        EPhase.GAME => ReferenceEquals(_world.GetPlayer(player.Name), player),
-        EPhase.LOADING => true,
-        _ => false
-    };
+    private bool NeedsLogoutSave(IPlayerEntity player) =>
+        Phase == EPhase.GAME && ReferenceEquals(_world.GetPlayer(player.Name), player);
 
     private void StopPing()
     {
@@ -101,6 +97,9 @@ public class GameConnection : Connection, IGameConnection
     {
         // before any await: Close() does not wait for this method, and the ping must stop with the connection
         StopPing();
+
+        // an EnterGame still waiting for the cache must not put this player in the world after the close
+        if (Player is PlayerEntity leaving) leaving.LeftTheGame = true;
 
         // Runs once per connection (Connection.Close is idempotent), for every way a connection ends: a lost
         // connection, a handler's Close() (anti-cheat, bad phase), a command and the server shutdown. So it saves
@@ -183,6 +182,9 @@ public class GameConnection : Connection, IGameConnection
 
     protected override async Task OnReceiveAsync(IPacketSerializable packet)
     {
+        // after a Warp this connection only answers pings: the session continues on the connection that reconnects
+        if (WarpPending && packet is not Pong) return;
+
         // S1-60 (ADR-001): movement and combat go to the player's inbox for the tick (TickPacketHandlers). The other
         // packets run on the tick too (step 3), after the tick ran the ones before them, so the order of the
         // connection holds; their awaits (database, cache) let the tick go meanwhile
