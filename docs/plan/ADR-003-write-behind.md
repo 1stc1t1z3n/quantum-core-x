@@ -1,6 +1,7 @@
 # ADR-003 — Persistência write-behind
 
 Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do plano de migração do ADR-001.
+A sessão, a saída e o warp que usam esta fila estão no [ADR-004](ADR-004-sessao-e-gravacao.md).
 
 ## Contexto
 
@@ -13,8 +14,8 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
 
 ## Decisão
 
-1. **O que é gravado (agora):** linhas de `items` (por instância, `Guid`) e de `players`. Fora, por agora:
-   skills, quickslots, guildas, permissões (continuam como estão, ver "Fora").
+1. **O que é gravado:** linhas de `items` (por instância, `Guid`), de `players`, os affects, as skills e a barra
+   rápida (`SaveAffects`, `SaveSkill`, `SaveQuickSlotsCommittedAsync`). Fora: guildas e permissões (ver "Fora").
 2. **Snapshot:** cópia imutável no momento do pedido. Item: `struct` com id, dono, vnum, janela,
    posição e quantidade (sem alocação por operação). Jogador: `PlayerData.Clone()`.
    Sem número de versão: a fila é FIFO com um só consumidor, e a ordem de chegada é a versão.
@@ -46,9 +47,11 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
      ouro fica no chão para quem o apanhar.
    Uma `DeadLetterException` quer dizer que nada foi escrito, por isso o pickup de um item que a recebe
    liberta o item no chão. As outras exceções (a cache depois do commit) mantêm-no preso.
-5c. **Warp:** o core de destino lê o jogador da BD quando o client volta a ligar. O `Warp` põe o snapshot do
-   jogador na fila e espera pelo `FlushAsync` antes de enviar o pacote (na thread da ligação, fora do tick),
-   ou o destino carregava o ouro antigo (dupe do que foi largado ou pago).
+5c. **Warp:** o core de destino lê o jogador da BD quando o client volta a ligar. A saída do mundo
+   (`World.DespawnPlayerAsync`) grava o jogador (com o tempo de jogo), os affects e as skills e espera pelo commit,
+   que vem depois dos itens já na fila; a barra rápida grava-se a seguir e, se falhar, não impede o warp. Depois o
+   `Warp` espera pelo `FlushAsync` e só então emite a chave de sessão e envia o pacote. Se a gravação do personagem
+   falhar, a sessão fecha sem `Warp` (ADR-004).
 6. **Falhas (lote envenenado):** o lote falhado é repetido inteiro até 5 vezes, com espera a dobrar de 1 s
    até 30 s. Depois, `SELECT 1` com 5 s de limite:
    - **A BD responde:** o lote é partido nas suas unidades e cada uma é tentada sozinha até 3 vezes (200 ms,
@@ -124,18 +127,18 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 
 ## Fora (por agora)
 
-- Guildas continuam com I/O direto (saem do tick com o S1-01).
-- Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot periódico;
-  falta um snapshot de todos no `StopAsync` do `GameServer`.
+- Guildas e permissões continuam com I/O direto, fora da fila; os handlers esperam por ele sem parar o tick. A
+  doação de experiência grava primeiro o jogador pela fila (ADR-004, ponto 8).
+- Os jogadores online no shutdown são gravados pelo fecho de cada ligação, que o `StopAsync` do servidor espera até
+  10 s; o que passar disso fica registado como aviso.
 - A lista `items:{pid}:{janela}` na cache foi removida (S1-79): o login refazia-a sempre a partir da BD, por
   isso só era escrita.
 - A troca entre jogadores (quando existir) tem de ser uma unidade com os dois jogadores, para o descarte da
   dead letter a apanhar inteira.
 - `ponytail:` recusar logins e trocas acima de um limite de alterações pendentes (hoje só há o aviso).
 - O upsert também atualiza o `ItemId` (vnum), para o refine que muda o vnum da mesma instância.
-- `ponytail:` corrida entre o snapshot do tick e o do handler até ao S1-01 (os dois correm em threads
-  diferentes; um snapshot do tick a meio de uma unidade pode entrar antes dela).
-- `ponytail:` o `Warp().Wait()` passa a esperar também pela fila (BD lenta = warp lento); sai com o S1-02.
+- `ponytail:` o snapshot periódico e os handlers correm os dois no tick, mas um handler cede o tick nos seus
+  `await`; um snapshot pedido a meio de uma unidade entra na fila antes dela.
 - `ponytail:` o `Warp` esvazia a fila toda, não só a do jogador; flush por jogador se os warps esperarem demais.
 - `ponytail:` os movimentos no inventário (`SetPositionAsync`) esperam pelo commit, como no #43; passar para
   `SaveItemAsync` (sem esperar) se a latência pesar.

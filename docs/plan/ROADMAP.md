@@ -1,6 +1,6 @@
 # Roadmap — QuantumCore PT
 
-Última revisão: 20 dez. 2026 (estados do Sprint 1; antes, 19 dez. 2026, com a investigação ao upstream e ao open-mt2). Dono: `producer` (com o `tech-lead` e o `game-designer`).
+Última revisão: 21 dez. 2026 (princípio de diferenciação; antes, 20 dez. 2026, estados do Sprint 1; antes, 19 dez. 2026, com a investigação ao upstream e ao open-mt2). Dono: `producer` (com o `tech-lead` e o `game-designer`).
 
 ## 1. Onde estamos
 
@@ -58,6 +58,8 @@ de meses e anti-cheat fraco (a maior parte corre o mesmo source C++ antigo).
    com a qualidade de vida que os jogadores já esperam.
 4. **Loja sem poder:** só cosmética e conveniência que não mexe em combate.
 5. **Engine própria e aberta:** muda-se depressa, sem depender de sources C++ vazados e frágeis.
+
+**Princípio de diferenciação (decisão do dono do projeto).** Esta versão é melhorada e moderna. Cada spec de um sistema clássico diz o que fica igual e o que fazemos melhor. As melhorias são também técnicas (rapidez, segurança, estabilidade). Uma afirmação de desempenho precisa de números medidos. O ritmo de combate e de progressão não muda sem decisão do dono.
 
 ## 4. Fases
 
