@@ -299,6 +299,21 @@ public abstract class Entity : IEntity
     public abstract void SetPoint(EPoint point, uint value);
     public abstract uint GetPoint(EPoint point);
 
+    /// <summary>
+    /// The one check of the zones without PvP (the map attribute NON_PVP): a hit stays out when the attacker or the
+    /// victim stands in one. A player who hits another is told, at most once every <see cref="PlayerEntity.SafeZoneNoticeInterval"/>.
+    /// </summary>
+    internal static bool InSafeZone(IEntity attacker, IEntity victim)
+    {
+        if (!attacker.PositionIsAttr(EMapAttributes.NON_PVP) && !victim.PositionIsAttr(EMapAttributes.NON_PVP))
+        {
+            return false;
+        }
+
+        if (attacker is PlayerEntity player && victim is IPlayerEntity) player.NoticeSafeZone();
+        return true;
+    }
+
     public void Attack(IEntity victim)
     {
         ArgumentNullException.ThrowIfNull(victim);
@@ -308,12 +323,7 @@ public abstract class Entity : IEntity
             return;
         }
 
-        if (this.PositionIsAttr(EMapAttributes.NON_PVP))
-        {
-            return;
-        }
-
-        if (victim.PositionIsAttr(EMapAttributes.NON_PVP))
+        if (InSafeZone(this, victim))
         {
             return;
         }
@@ -620,7 +630,7 @@ public abstract class Entity : IEntity
             return -1;
         }
 
-        if (this.PositionIsAttr(EMapAttributes.NON_PVP))
+        if (InSafeZone(attacker, this))
         {
             if (TracesDamage(attacker)) SendDebugDamage(attacker,
                 $"{attacker}->{this} Ignoring damage inside NoPvP zone -> {damage} (should never happen)");
