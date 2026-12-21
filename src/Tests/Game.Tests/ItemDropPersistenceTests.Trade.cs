@@ -994,7 +994,10 @@ public partial class ItemDropPersistenceTests
         PlayerEntity P(bool first) => first ? players[0] : players[1];
         switch (op)
         {
-            case TStart o: await SendAsync(P(o.First), ExchangeAction.Start, P(!o.First).Vid); break;
+            case TStart o:
+                _time.Advance(TimeSpan.FromSeconds(1.1)); // past the opening rate
+                await SendAsync(P(o.First), ExchangeAction.Start, P(!o.First).Vid);
+                break;
             case TOffer o:
                 var item = originals[o.First ? 0 : 1][o.Item];
                 await SendAsync(P(o.First), ExchangeAction.ItemAdd, slot: o.Slot, cell: (ushort)item.Position);
