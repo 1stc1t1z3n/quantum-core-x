@@ -18,4 +18,7 @@ public class Skill : ISkill
     /// training_grandmaster_skill.skill{vnum}): past the level's maximum the read always succeeds
     /// </summary>
     public uint GrandMasterReads { get; set; }
+
+    /// <summary>A copy of every field, for what is handed to another thread (the write-behind queue)</summary>
+    public Skill Clone() => (Skill)MemberwiseClone();
 }

@@ -6,7 +6,11 @@ namespace QuantumCore.API.Game.Skills;
 public interface IPlayerSkills
 {
     Task LoadAsync();
-    Task PersistAsync();
+
+    /// <summary>
+    /// Queues a copy of every skill row for the write-behind (no I/O): inside a write unit they commit with it
+    /// </summary>
+    void Save();
 
     ISkill? this[ESkill skillId] { get; }
 

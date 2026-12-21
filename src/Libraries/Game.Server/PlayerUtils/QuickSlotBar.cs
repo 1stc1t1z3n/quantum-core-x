@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.World;
@@ -14,45 +13,22 @@ namespace QuantumCore.Game.PlayerUtils;
 
 public class QuickSlotBar : IQuickSlotBar
 {
-    private readonly IRedisStore _cacheManager;
-    private readonly ILogger _logger;
+    private readonly WriteBehindQueue? _writeBehind;
     private readonly GameDbContext _db;
     public IPlayerEntity Player { get; }
     public ImmutableArray<QuickSlotData?> Slots => [.. _slots];
     private readonly QuickSlotData?[] _slots = new QuickSlotData?[8];
 
-    public QuickSlotBar(ICacheManager cacheManager, ILogger<QuickSlotBar> logger, PlayerEntity player, GameDbContext db)
+    public QuickSlotBar(PlayerEntity player, GameDbContext db, WriteBehindQueue? writeBehind = null)
     {
-        ArgumentNullException.ThrowIfNull(cacheManager);
-        _cacheManager = cacheManager.Server;
-        _logger = logger;
+        _writeBehind = writeBehind;
         _db = db;
         Player = player;
     }
 
     public async Task LoadAsync()
     {
-        var key = $"player:quickbar:{Player.Player.Id}";
-
-        if (await _cacheManager.ExistsAsync(key) > 0)
-        {
-            var slots = await _cacheManager.GetAsync<QuickSlotData[]>(key);
-            if (slots.Length != _slots.Length)
-            {
-                _logger.LogWarning("Removing cached quick slots, length mismatch");
-                await _cacheManager.DelAsync(key);
-            }
-            else
-            {
-                for (var i = 0; i < slots.Length; i++)
-                {
-                    _slots[i] = slots[i];
-                }
-            }
-
-            return;
-        }
-
+        // Always the database: the write-behind queue has committed the last logout before a login can load
         var dbSlots = await _db.PlayerQuickSlots
             .AsNoTracking()
             .Where(x => x.PlayerId == Player.Player.Id)
@@ -64,44 +40,11 @@ public class QuickSlotBar : IQuickSlotBar
                 ? new QuickSlotData { Type = dbSlot.Type, Position = dbSlot.Value }
                 : null;
         }
-
-        await _cacheManager.SetAsync(key, _slots);
     }
 
-    public async Task PersistAsync()
-    {
-        var key = $"player:quickbar:{Player.Player.Id}";
-
-        // Login reads the cache first: it is never ahead of the database. Removed before the write (a refused
-        // write or a crash leaves a miss, read from the database) and written only once the database has it.
-        await _cacheManager.DelAsync(key);
-        try
-        {
-            var dbPlayer = await _db.Players
-                .Include(x => x.QuickSlots)
-                .FirstAsync(x => x.Id == Player.Player.Id);
-            dbPlayer.QuickSlots.Clear();
-            for (var i = 0; i < _slots.Length; i++)
-            {
-                var slot = _slots[i];
-                if (slot is null) continue;
-                dbPlayer.QuickSlots.Add(new PlayerQuickSlot
-                {
-                    Slot = (byte)i, Type = slot.Type, Value = slot.Position
-                });
-            }
-
-            await _db.SaveChangesAsync();
-        }
-        finally
-        {
-            // The skills are saved next through this same context: a refused write must not be tried again with them.
-            // Nothing else is pending in it: every other write through it saves at once
-            _db.ChangeTracker.Clear();
-        }
-
-        await _cacheManager.SetAsync(key, _slots);
-    }
+    /// <summary>Queues the bar and completes when it is committed; throws if the database refused it</summary>
+    public Task PersistAsync() =>
+        _writeBehind?.SaveQuickSlotsCommittedAsync(Player.Player.Id, _slots) ?? Task.CompletedTask;
 
     public void Send()
     {

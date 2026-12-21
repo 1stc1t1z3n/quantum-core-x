@@ -95,7 +95,7 @@ acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nun
 
 ## Fora (por agora)
 
-- Skills (`PlayerSkills.PersistAsync`), quickslots e guildas continuam com I/O direto (saem do tick com o S1-01).
+- Guildas continuam com I/O direto (saem do tick com o S1-01).
 - Os jogadores online no shutdown: gravados pelo caminho de desligar que já existe e pelo snapshot periódico;
   falta um snapshot de todos no `StopAsync` do `GameServer`.
 - A lista `items:{pid}:{janela}` na cache foi removida (S1-79): o login refazia-a sempre a partir da BD, por

@@ -18,6 +18,7 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Party;
+using QuantumCore.API.Game.Skills;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -240,14 +241,15 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _serverCache.HoldSet = key =>
         {
-            if (!key.StartsWith("player:quickbar:", StringComparison.Ordinal)) return Task.CompletedTask;
+            // the queue sets the character in the cache once it is committed: the save still holds the DbContext's lock
+            if (key != $"player:{PLAYER_ID}") return Task.CompletedTask;
             saving.TrySetResult();
 #pragma warning disable VSTHRD003 // the test completes it below
             return release.Task;
 #pragma warning restore VSTHRD003
         };
 
-        var save = _player.OnDespawnAsync(); // QuickSlotBar.PersistAsync waits in the cache, before Skills.PersistAsync
+        var save = _player.OnDespawnAsync(); // waits for the commit of the character, which waits in the cache
         await saving.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
         _player.Dispose(); // what Map.Update does with a despawned player
         release.SetResult();
@@ -257,8 +259,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         await _player.OnDespawnAsync(); // after the dispose there is nothing left to save: returns, no exception
     }
 
-    // The quick bar was cached before its database write: a refused write left the cache ahead of the database,
-    // and login reads the cache first
+    // The quick bar has no cache of its own any more: a refused write leaves the database bar, and login reads it
     [Fact]
     public async Task QuickBar_DatabaseRefusesTheSave_NextLoginHasTheDatabaseBar()
     {
@@ -270,7 +271,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         _player.QuickSlotBar.Add(1, new QuickSlotData { Type = 1, Position = 4 });
         var persist = () => _player.QuickSlotBar.PersistAsync();
-        await persist.Should().ThrowAsync<DbUpdateException>();
+        await persist.Should().ThrowAsync<DeadLetterException>();
 
         using var again = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
             new PlayerData { Id = PLAYER_ID, Name = "Dropper", Empire = EEmpire.CHUNJO },
@@ -278,6 +279,31 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         await again.QuickSlotBar.LoadAsync();
         again.QuickSlotBar.Slots[0].Should().BeEquivalentTo(new QuickSlotData { Type = 1, Position = 3 });
         again.QuickSlotBar.Slots[1].Should().BeNull("the database refused it");
+    }
+
+    // The bar was saved through the cache (removed first): with the cache down the change of the bar was lost
+    [Fact]
+    public async Task QuickBar_CacheDown_TheLogoutSavesTheBarAndTheGrandMasterReadsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _player.Skills.LoadAsync();
+        _player.Skills.SetLevel(ESkill.LEADERSHIP, (ESkillLevel)7);
+        ((Skill)_player.Skills[ESkill.LEADERSHIP]!).GrandMasterReads = 3;
+        _player.QuickSlotBar.Add(2, new QuickSlotData { Type = 1, Position = 5 });
+        _serverCache.FailSet = _ => true;
+        _serverCache.FailDel = _ => true;
+
+        await _player.OnDespawnAsync();
+
+        _serverCache.FailSet = null;
+        _serverCache.FailDel = null;
+        await Queue.FlushAsync();
+        (await _db.PlayerQuickSlots.AsNoTracking().SingleAsync(x => x.PlayerId == PLAYER_ID, ct))
+            .Should().BeEquivalentTo(new { Slot = (byte)2, Type = (byte)1, Value = (byte)5 },
+                o => o.Including(x => x.Slot).Including(x => x.Type).Including(x => x.Value));
+        (await _db.PlayerSkills.AsNoTracking()
+            .SingleAsync(x => x.PlayerId == PLAYER_ID && x.SkillId == (uint)ESkill.LEADERSHIP, ct))
+            .GrandMasterReads.Should().Be(3);
     }
 
     [Fact]
@@ -289,9 +315,14 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         _player.Player.Gold = 4321;
         _player.QuickSlotBar.Add(0, new QuickSlotData { Type = 1, Position = 3 });
         await FailOnAsync("INSERT PlayerQuickSlots");
+        _world.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
 
-        await _player.OnDespawnAsync();
+        // the warp goes on although the database refuses the bar (without _exiting the connection closes)
+        _player.Teleport(500, 500);
+        await Warps.DoneAsync(_player);
 
+        _connection.DidNotReceive().Close(Arg.Any<bool>());
+        _connection.Received(1).Send(Arg.Any<Warp>());
         (await DbGoldAsync()).Should().Be(4321);
         (await _db.PlayerSkills.AsNoTracking()
             .SingleAsync(x => x.PlayerId == PLAYER_ID && x.SkillId == (uint)ESkill.LEADERSHIP, ct)).Level.Should().Be(7);

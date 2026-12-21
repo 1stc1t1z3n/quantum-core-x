@@ -57,6 +57,16 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## Gravações pela fila write-behind: skills e barra rápida
+
+- `IPlayerSkills.PersistAsync()` foi substituído por `void Save()`: põe na fila uma cópia de cada skill, sem I/O,
+  e dentro de uma unidade de escrita grava com ela. Quem chamava `await Skills.PersistAsync()` chama `Skills.Save()`.
+- `IQuickSlotBar.PersistAsync()` mantém a assinatura, mas já não usa a cache nem um `DbContext` do jogador: põe a
+  barra na fila e termina quando está gravada, ou lança `DeadLetterException` se a BD a recusou. O `LoadAsync` lê
+  sempre da BD; a chave `player:quickbar:{id}` deixou de ser lida e pode ser apagada do Redis.
+- `Skill.Clone()` é novo (sem quebra). O `IDbPlayerSkillsRepository.SavePlayerSkillAsync` foi removido: grava-se
+  com `WriteBehindQueue.SaveSkill`.
+
 ## #203 (S1-137): nome genérico para o tipo de entidade pedra
 
 - O membro 2 do enum `EEntityType` passou de `METIN_STONE` a `STONE`. O valor numérico não muda, nem os bytes

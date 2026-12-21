@@ -242,6 +242,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly ConcurrentQueue<ItemInstance> _expired = new(); // deleted in the database, out of memory next tick
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
+    private volatile bool _exiting; // the logout save began: see PersistAsync
     private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
     // read at login, put on at EnterGame (RestoreAffects); until then nothing saves the affects over them
     private AffectData[]? _loadedAffects;
@@ -2312,30 +2313,38 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // despawned and disposed by the tick: the save that ran with the despawn already has everything
             if (Volatile.Read(ref _scopeDisposed) == 1) return;
 
+            using (var unit = BeginWriteUnit())
+            {
+                // Skills, the time left of the affects (the original's SaveAffect at logout) and the character in
+                // one transaction, after what was queued before (FIFO). On the tick: only the logout
+                // (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
+                Skills.Save();
+                SaveAffects();
+                SyncPosition();
+                var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
+                await playerManager.SetPlayerAsync(Player);
+                try
+                {
+                    await unit.CommitAsync();
+                }
+                catch (DeadLetterException e) when (e.InnerException is null && _deadLettered)
+                {
+                    return; // discarded: an earlier change (a book read) was refused; memory has it, the next login reads the database
+                }
+            }
+
+            _saved = true;
+            // The character is in the database: a bar it refuses (alone, queued behind it) must neither disconnect
+            // nor fail the warp. It is not in the unit: refused with the character, it would take it along.
+            _exiting = true;
             try
             {
                 await QuickSlotBar.PersistAsync();
             }
             catch (Exception e)
             {
-                // it needs the cache, the character does not: the rest is saved either way
                 _logger.LogError(e, "Saving the quick slots of {Name} failed", Name);
             }
-
-            // the skill rows queued by item uses (SaveSkill) first: written after this save, they would overwrite it
-            if (_writeBehind is not null) await _writeBehind.FlushAsync();
-            // the flush can end with a unit of this player refused (a book read): memory may still have it, the
-            // skills are written directly (not filtered by the dead letter), and the next login reads the database
-            if (_deadLettered) return;
-            await Skills.PersistAsync();
-            // the time left, as the original's SaveAffect at logout; SetPlayerAsync flushes it.
-            // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
-            SaveAffects();
-
-            SyncPosition();
-            var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
-            await playerManager.SetPlayerAsync(Player);
-            _saved = true;
         }
         finally
         {
@@ -2407,7 +2416,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // The database refused a change of this player (ADR-003): the next login reads it from the database again
     private void OnDeadLettered(uint playerId)
     {
-        if (playerId == Player.Id)
+        if (playerId == Player.Id && !_exiting)
         {
             _deadLettered = true;
             _logger.LogError("Disconnecting player {PlayerId}: a change of it could not be saved", playerId);
