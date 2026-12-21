@@ -625,6 +625,7 @@ public partial class PlayerSkills : IPlayerSkills
         }
 
         if (cost > 0) _player.SendPoints();
+        if (cooldownMs / 1000 > _skillsOptions.CooldownSaveSeconds) _player.SaveAffects(); // the wait goes on after a relog
 
         // an attack skill: its hits follow (attack packets or shots), or come now if it hits around its user
         OpenCast(skillId, proto, level, grandMaster, cooldownMs, target?.Vid ?? 0);

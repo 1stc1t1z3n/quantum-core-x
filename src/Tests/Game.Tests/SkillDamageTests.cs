@@ -177,6 +177,33 @@ public class SkillCastTests
         cast.CountTarget(8, 3).Should().BeTrue("another victim has its own count");
     }
 
+    [Theory]
+    [InlineData(0, 12, 12)] // no MaxHit in the table: the default, never unlimited
+    [InlineData(5, 12, 5)]
+    public void Start_NeverLeavesAnUnlimitedBudget(int maxHit, int fallback, int expected)
+    {
+        var cast = new QuantumCore.Game.Skills.PlayerSkills.SkillCast();
+        cast.Start(new QuantumCore.API.Core.Models.SkillData { Id = QuantumCore.API.Game.Types.Skills.ESkill.THREE_WAY_CUT, Name = "t", MaxHit = (short)maxHit }, 1, false, 0, 0, fallback, 16);
+        cast.HitsLeft.Should().Be(expected);
+    }
+
+    [Fact]
+    public void CountTarget_StopsAtTheMostDifferentVictims()
+    {
+        var cast = new QuantumCore.Game.Skills.PlayerSkills.SkillCast();
+        cast.Start(new QuantumCore.API.Core.Models.SkillData { Id = QuantumCore.API.Game.Types.Skills.ESkill.THREE_WAY_CUT, Name = "t" }, 1, false, 0, 0, 12, 3);
+        for (uint vid = 1; vid <= 3; vid++) cast.CountTarget(vid, 1).Should().BeTrue();
+        cast.CountTarget(4, 1).Should().BeFalse("a fourth victim");
+    }
+
+    [Theory]
+    [InlineData(100, 20, 20)]
+    [InlineData(100, 0, 0)]
+    [InlineData(100, -50, 0)] // a table's negative percentage takes nothing
+    [InlineData(-100, 50, 0)]
+    public void AbsorbShare_NeverTakes(int dealt, int percent, int expected) =>
+        SkillDamage.AbsorbShare(dealt, percent).Should().Be(expected);
+
     [Fact]
     public void Stop_LeavesNoHits()
     {

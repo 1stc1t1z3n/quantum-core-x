@@ -274,6 +274,20 @@ public class SkillsOptions
         [140] = 5 // horse wild attack (bow)
     };
 
+    /// <summary>
+    /// The hits one cast lands over all its victims when the table gives no <c>MaxHit</c> (0): never unlimited
+    /// </summary>
+    public int DefaultMaxHit { get; set; } = 12;
+
+    /// <summary>The most different victims one cast may reach, whatever its budget</summary>
+    public int MaxTargetsPerCast { get; set; } = 16;
+
+    /// <summary>
+    /// A skill's wait is saved with the player, to go on after a relog, when more than this many seconds are left
+    /// (shorter ones are not worth a row)
+    /// </summary>
+    public int CooldownSaveSeconds { get; set; } = 5;
+
     /// <summary>Seconds between the hits of poison and fire</summary>
     public int StatusIntervalSeconds { get; set; } = 3;
 

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using QuantumCore.API.Core.Models;
+using QuantumCore.Game.Persistence;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
@@ -24,6 +25,30 @@ public partial class PlayerSkills
 {
     private const ESkillFlags DamageFlags = ESkillFlags.ATTACK | ESkillFlags.USE_MELEE_DAMAGE | ESkillFlags.USE_MAGIC_DAMAGE;
 
+    /// <summary>
+    /// A running wait is saved as a row of the affects (this plus the skill's number, the seconds left), which the
+    /// client never sees: <see cref="PlayerEntity.RestoreAffects"/> hands it back here
+    /// </summary>
+    internal const uint CooldownRowBase = 0x10000;
+
+    /// <summary>Adds a row for each wait still over <see cref="SkillsOptions.CooldownSaveSeconds"/> seconds</summary>
+    internal void AppendCooldowns(List<AffectData> rows)
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (skill, expiry) in _cooldownExpiry)
+        {
+            var left = (int)Math.Ceiling((expiry - now).TotalSeconds);
+            if (left > _skillsOptions.CooldownSaveSeconds) rows.Add(new AffectData(CooldownRowBase + (uint)skill, 0, 0, 0, left, 0));
+        }
+    }
+
+    /// <summary>A wait saved at the last logout goes on from what was left; one for a skill that does not exist is dropped</summary>
+    internal void RestoreCooldown(uint skill, int seconds)
+    {
+        if (skill is 0 or > byte.MaxValue || seconds <= 0) return;
+        _cooldownExpiry[(ESkill)skill] = DateTimeOffset.UtcNow.AddSeconds(Math.Min(seconds, 3600));
+    }
+
     private readonly Dictionary<ESkill, SkillCast> _casts = new();
     private readonly List<Entity> _victims = new(16);
     private double _lastSkillMs = double.NegativeInfinity;
@@ -40,7 +65,7 @@ public partial class PlayerSkills
         /// <summary>The server clock (ms) after which the cast's hits do not count; 0: they never end</summary>
         public double ExpiresMs { get; private set; }
 
-        /// <summary>Hits it may still land, over every victim; -1: no limit</summary>
+        /// <summary>Hits it may still land, over every victim</summary>
         public int HitsLeft { get; set; }
 
         /// <summary>The victim the skill was aimed at: the others take the table's lower share</summary>
@@ -48,13 +73,18 @@ public partial class PlayerSkills
 
         public bool Used { get; private set; }
 
-        public void Start(SkillData proto, double k, bool grandMaster, double expiresMs, uint mainVid)
+        /// <summary>The most different victims; a hit on one more is refused</summary>
+        private int _maxTargets = int.MaxValue;
+
+        public void Start(SkillData proto, double k, bool grandMaster, double expiresMs, uint mainVid, int hits,
+            int maxTargets)
         {
+            _maxTargets = maxTargets;
             Proto = proto;
             K = k;
             GrandMaster = grandMaster;
             ExpiresMs = expiresMs;
-            HitsLeft = proto.MaxHit > 0 ? proto.MaxHit : -1;
+            HitsLeft = proto.MaxHit > 0 ? proto.MaxHit : hits; // never unlimited
             MainVid = mainVid;
             Used = true;
             _targets.Clear();
@@ -74,6 +104,7 @@ public partial class PlayerSkills
                 return true;
             }
 
+            if (_targets.Count >= _maxTargets) return false;
             _targets.Add((vid, 1));
             return true;
         }
@@ -85,7 +116,7 @@ public partial class PlayerSkills
     /// </summary>
     private static bool IsShotSkill(ESkill skill) => skill is ESkill.REPETITIVE_SHOT or ESkill.ARROW_SHOWER
         or ESkill.FIRE_ARROW or ESkill.POISON_ARROW or ESkill.HORSE_WILD_ATTACK_RANGE or ESkill.DARK_STRIKE
-        or ESkill.SPIRIT_STRIKE or ESkill.FLYING_TALISMAN or ESkill.LIGHTNING_THROW or ESkill.SHOCKWAVE
+        or ESkill.SPIRIT_STRIKE or ESkill.FLYING_TALISMAN or ESkill.LIGHTNING_THROW or ESkill.SWORD_STRIKE
         or ESkill.POISONOUS_CLOUD or ESkill.DARK_ORB or ESkill.DISPEL or ESkill.LIGHTNING_CLAW;
 
     private static bool UsesArrow(ESkill skill) => skill is ESkill.REPETITIVE_SHOT or ESkill.ARROW_SHOWER
@@ -107,7 +138,8 @@ public partial class PlayerSkills
         var now = _player.ClockMs;
         _lastSkillMs = now;
         cast.Start(proto, SkillFormula.ClassSkillK(level, proto.MaxLevel), grandMaster,
-            cooldownMs > 0 ? now + cooldownMs : 0, (proto.Flags & ESkillFlags.SELF_ONLY) != 0 ? _player.Vid : target);
+            cooldownMs > 0 ? now + cooldownMs : 0, (proto.Flags & ESkillFlags.SELF_ONLY) != 0 ? _player.Vid : target,
+            Math.Max(1, _skillsOptions.DefaultMaxHit), Math.Max(1, _skillsOptions.MaxTargetsPerCast));
 
         if (HitsAtOnce(proto)) HitAround(cast, _player, _player);
     }
@@ -115,8 +147,10 @@ public partial class PlayerSkills
     /// <summary>
     /// A hit of <paramref name="skillId"/> on <paramref name="victim"/>, from an attack packet or a shot: false if
     /// nothing was done. Refused, with nothing counted, when the skill was not used, its cast ended or has no hits
-    /// left, the packet is of the wrong kind for the skill, the victim is out of the skill's reach or may not be hurt;
-    /// at most <see cref="SkillsOptions.HitsPerTarget"/> attack packets count on the same victim of a cast.
+    /// left, the packet is of the wrong kind for the skill, the victim is out of the skill's reach or may not be hurt.
+    /// Past those checks every victim hit, the one of the packet or shot and the ones around it, takes a hit of the
+    /// cast's budget and one of <see cref="SkillsOptions.HitsPerTarget"/> (1 by default) on that victim, and a cast
+    /// reaches <see cref="SkillsOptions.MaxTargetsPerCast"/> victims at most.
     /// </summary>
     internal bool HitWithSkill(ESkill skillId, IEntity victim, bool byShot)
     {
@@ -138,15 +172,8 @@ public partial class PlayerSkills
         if (_skillsOptions.CastWindowMs > 0 && now - _lastSkillMs > _skillsOptions.CastWindowMs) return false;
         if (cast.ExpiresMs > 0 && now > cast.ExpiresMs) return false;
 
-        if (byShot)
-        {
-            // each target of a shot is the one the skill was used on, for the share of the victims around it
-            cast.MainVid = victim.Vid;
-        }
-        else if (!cast.CountTarget(victim.Vid, _skillsOptions.HitsPerTarget.GetValueOrDefault((byte)skillId, 1)))
-        {
-            return false;
-        }
+        // each target of a shot is the one the skill was used on, for the share of the victims around it
+        if (byShot) cast.MainVid = victim.Vid;
 
         if (!_player.CanHurt(victim) || !_player.AcceptSkillTarget(proto, victim)) return false;
 
@@ -181,7 +208,7 @@ public partial class PlayerSkills
         _victims.Clear();
         if (center != _player) _victims.Add(center);
         var range = (long)proto.SplashRange;
-        foreach (var other in center.NearbyEntities)
+        foreach (var other in _player.NearbyEntities) // the ones the user sees: a monster has no list of its own
         {
             if (other is not Entity entity || entity == _player || entity == center) continue;
             if (MathUtils.DistanceApprox(entity.PositionX - center.PositionX, entity.PositionY - center.PositionY) <= range)
@@ -190,7 +217,7 @@ public partial class PlayerSkills
             }
         }
 
-        for (var i = 0; i < _victims.Count && cast.HitsLeft != 0; i++)
+        for (var i = 0; i < _victims.Count && cast.HitsLeft > 0; i++)
         {
             var victim = _victims[i];
             if (victim != center && !_player.CanHurt(victim)) continue;
@@ -211,8 +238,15 @@ public partial class PlayerSkills
         var random = player.Random;
         if (victim.Dead || program.Point is null) return false;
 
-        if (cast.HitsLeft == 0) return false;
-        if (cast.HitsLeft > 0) cast.HitsLeft--;
+        // the budget over all, and the packets on this victim and the victims of the cast: also the ones around the
+        // victim of a packet (the cast's count, not the packet's)
+        if (cast.HitsLeft <= 0 ||
+            !cast.CountTarget(victim.Vid, _skillsOptions.HitsPerTarget.GetValueOrDefault((byte)proto.Id, 1)))
+        {
+            return false;
+        }
+
+        cast.HitsLeft--;
 
         var variables = BuildVariables(cast.K) with
         {
@@ -346,7 +380,7 @@ public partial class PlayerSkills
             return;
         }
 
-        var share = (int)(dealt * (long)percent / 100);
+        var share = SkillDamage.AbsorbShare(dealt, (int)percent);
         if ((flags & ESkillFlags.HP_ABSORB) != 0)
         {
             _player.Health = Math.Min(_player.GetPoint(EPoint.MAX_HP), _player.Health + share);

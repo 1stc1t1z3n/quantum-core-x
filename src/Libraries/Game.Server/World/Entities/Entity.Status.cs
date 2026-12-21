@@ -118,6 +118,13 @@ public abstract partial class Entity
     {
         if (dot.Left <= 0) return;
 
+        // whoever put it on has left (the game, or this map): it ends, with no credit for a gone entity
+        if (dot.Source is { } origin && origin != this && (origin.Map is null || origin.Map != Map))
+        {
+            dot = default;
+            return;
+        }
+
         dot.Wait -= delta;
         // a long tick may owe more than one: they all come, in order
         while (dot.Left > 0 && dot.Wait <= TimeSpan.Zero && !Dead)

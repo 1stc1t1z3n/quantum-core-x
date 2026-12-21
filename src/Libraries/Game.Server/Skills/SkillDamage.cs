@@ -48,6 +48,9 @@ internal static class SkillDamage
         return roll <= chanceByDifference[delta];
     }
 
+    /// <summary>What a skill gives back of the damage it did: a percentage under 0 gives nothing (it never takes)</summary>
+    internal static int AbsorbShare(int dealt, int percent) => (int)(Math.Max(0, dealt) * (long)Math.Max(0, percent) / 100);
+
     /// <summary>The poison's hit: per mille of the maximum HP, none for a rate of 0 or less</summary>
     internal static int PoisonPerTick(long maxHp, int ratePerMille) => (int)(maxHp * Math.Max(0, ratePerMille) / 1000);
 

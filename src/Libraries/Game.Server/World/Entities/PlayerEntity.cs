@@ -3581,6 +3581,12 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (_loadedAffects is not { } saved) return;
         foreach (var a in saved)
         {
+            if (a.Type >= PlayerSkills.CooldownRowBase)
+            {
+                (Skills as PlayerSkills)?.RestoreCooldown(a.Type - PlayerSkills.CooldownRowBase, a.Duration);
+                continue;
+            }
+
             AddAffect(a.Type, (EApplyType)a.ApplyOn, a.Value, a.Flag, a.Duration, a.SpCost, evenIfZero: true);
         }
 
@@ -3609,6 +3615,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             rows.Add(new AffectData(a.Type, (byte)a.ApplyOn, a.Value, a.Flag, left, a.SpCost));
         }
 
+        (Skills as PlayerSkills)?.AppendCooldowns(rows);
         return rows;
     }
 
@@ -3671,7 +3678,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>Queues the affects as they are now (no I/O: also from the tick, when one ends)</summary>
     // ponytail: the whole set on every change (a list and an array, 1 DELETE + N INSERT per player and batch, coalesced);
     // write only what changed if profiling ever shows the buffs of a fight here
-    private void SaveAffects() => QueueAffects([.. AffectsToSave()]);
+    internal void SaveAffects() => QueueAffects([.. AffectsToSave()]);
 
     private void QueueAffects(AffectData[] affects)
     {
