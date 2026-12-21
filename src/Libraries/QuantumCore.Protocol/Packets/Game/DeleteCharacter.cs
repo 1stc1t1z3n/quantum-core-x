@@ -4,7 +4,7 @@ namespace QuantumCore.API.Packets;
 
 [Packet(0x05, EDirection.INCOMING, Sequence = true)]
 [PacketGenerator]
-public partial class DeleteCharacter
+public partial class DeleteCharacter : ISensitivePacket
 {
     [Field(0)] public byte Slot { get; set; }
 
