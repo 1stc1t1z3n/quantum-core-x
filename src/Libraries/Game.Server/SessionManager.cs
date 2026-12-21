@@ -45,9 +45,10 @@ public sealed class SessionManager : ILoadable, IDisposable
 
     private void OnAuthDrop(Guid accountId)
     {
-        var connection = _server.Connections.FirstOrDefault(x => x.AccountId == accountId);
-
-        connection?.Close();
+        foreach (var connection in _server.Connections)
+        {
+            if (connection.AccountId == accountId) connection.Close();
+        }
     }
 
     public async Task LoadAsync(CancellationToken token = default)

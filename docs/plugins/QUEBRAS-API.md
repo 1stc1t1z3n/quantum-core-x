@@ -21,6 +21,10 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
 diferença.
 
+- **S1-141: uma só saída do mundo por jogador.** O `IWorld.DespawnPlayerAsync` corre uma só vez por jogador: quem o
+  chama outra vez recebe a mesma `Task`, que termina com o jogador gravado e fora do mapa. Um jogador que não está
+  no mundo (ainda a carregar, por exemplo) não é gravado. Se a gravação falhar, o jogador sai do mapa na mesma, a
+  ligação é fechada e a `Task` termina com a exceção.
 - **#187: velocidades como no original.** A velocidade de movimento base de um jogador passa de 150 para
   100, como o `POINT_MOV_SPEED` do original: o client anda a 100/100 e não a 150/100. Os bónus de
   `MOV_SPEED`/`ATTACK_SPEED` somam-se em pontos (+10 dá 110) em vez de serem uma percentagem da base.

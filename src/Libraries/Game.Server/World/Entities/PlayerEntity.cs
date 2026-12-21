@@ -276,6 +276,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     internal bool LeftTheGame { get => _leftTheGame; set => _leftTheGame = value; }
     private volatile bool _leftTheGame;
+
+    /// <summary>The one logout of this entity, set by the first World.DespawnPlayerAsync and given to the others</summary>
+    internal Task? Leaving;
+
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -2284,7 +2288,15 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // despawned and disposed by the tick: the save that ran with the despawn already has everything
             if (Volatile.Read(ref _scopeDisposed) == 1) return;
 
-            await QuickSlotBar.PersistAsync();
+            try
+            {
+                await QuickSlotBar.PersistAsync();
+            }
+            catch (Exception e)
+            {
+                // it needs the cache, the character does not: the rest is saved either way
+                _logger.LogError(e, "Saving the quick slots of {Name} failed", Name);
+            }
 
             Player.PositionX = PositionX;
             Player.PositionY = PositionY;

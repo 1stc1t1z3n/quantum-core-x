@@ -75,18 +75,31 @@ public class QuickSlotBar : IQuickSlotBar
         // Login reads the cache first: it is never ahead of the database. Removed before the write (a refused
         // write or a crash leaves a miss, read from the database) and written only once the database has it.
         await _cacheManager.DelAsync(key);
-        var dbPlayer = await _db.Players
-            .Include(x => x.QuickSlots)
-            .FirstAsync(x => x.Id == Player.Player.Id);
-        dbPlayer.QuickSlots.Clear();
-        for (var i = 0; i < _slots.Length; i++)
+        try
         {
-            var slot = _slots[i];
-            if (slot is null) continue;
-            dbPlayer.QuickSlots.Add(new PlayerQuickSlot { Slot = (byte)i, Type = slot.Type, Value = slot.Position });
+            var dbPlayer = await _db.Players
+                .Include(x => x.QuickSlots)
+                .FirstAsync(x => x.Id == Player.Player.Id);
+            dbPlayer.QuickSlots.Clear();
+            for (var i = 0; i < _slots.Length; i++)
+            {
+                var slot = _slots[i];
+                if (slot is null) continue;
+                dbPlayer.QuickSlots.Add(new PlayerQuickSlot
+                {
+                    Slot = (byte)i, Type = slot.Type, Value = slot.Position
+                });
+            }
+
+            await _db.SaveChangesAsync();
+        }
+        finally
+        {
+            // The skills are saved next through this same context: a refused write must not be tried again with them.
+            // Nothing else is pending in it: every other write through it saves at once
+            _db.ChangeTracker.Clear();
         }
 
-        await _db.SaveChangesAsync();
         await _cacheManager.SetAsync(key, _slots);
     }
 

@@ -138,6 +138,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
     internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
+    /// <summary>Applied last to the services, e.g. to put a cache that fails or a save that waits in their place</summary>
+    internal Action<IServiceCollection> ReplaceServices { get; init; } = _ => { };
+
     /// <summary>Time from building the host until the game server accepts logins</summary>
     public TimeSpan StartupTime { get; private set; }
 
@@ -295,6 +298,7 @@ public sealed class TestServer : IAsyncLifetime
         builder.Services.Remove(items);
         builder.Services.AddSingleton<IItemManager>(provider =>
             new SeedItems((IItemManager)ActivatorUtilities.CreateInstance(provider, items.ImplementationType!)));
+        ReplaceServices(builder.Services);
         return builder.Build();
     }
 
