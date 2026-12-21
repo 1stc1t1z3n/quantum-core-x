@@ -1,5 +1,8 @@
+using System.Diagnostics;
 using AwesomeAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using QuantumCore.Game;
 using Xunit;
 
@@ -53,6 +56,27 @@ public class TickLoopTests
         Run(3, TimeSpan.Zero, k => k == 0 ? TimeSpan.FromSeconds(2) : TimeSpan.Zero);
 
         _ticks.Should().Equal((0, 10), (2000, 500), (2010, 10));
+    }
+
+    [Fact]
+    public void TickSleeper_TheTimerFails_WarnsOnceWithTheErrorAndSleepsWithoutIt()
+    {
+        // S1-65: it tried (and failed) the timer again before the Thread.Sleep of every tick
+        Assert.SkipUnless(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17134), "the timer is Windows'");
+        var log = Substitute.For<ILogger>();
+#pragma warning disable CA2000 // the sleeper's
+        var notATimer = new EventWaitHandle(false, EventResetMode.ManualReset).SafeWaitHandle;
+#pragma warning restore CA2000
+        using var sleeper = new TickSleeper(log, notATimer);
+        sleeper.HighResolution.Should().BeTrue();
+
+        var started = Stopwatch.GetTimestamp();
+        for (var i = 0; i < 5; i++) sleeper.Sleep(TimeSpan.FromMilliseconds(10));
+
+        Stopwatch.GetElapsedTime(started).Should().BeGreaterThan(TimeSpan.FromMilliseconds(40), "it still sleeps");
+        sleeper.HighResolution.Should().BeFalse();
+        log.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log)).Should().ContainSingle()
+            .Which.GetArguments()[2]!.ToString().Should().Contain("Win32 error 6", "ERROR_INVALID_HANDLE");
     }
 
     [Fact]
