@@ -21,7 +21,13 @@ public class SkillManager : ISkillManager, ILoadable
 
     public SkillData? GetSkill(ESkill id)
     {
-        return _skills.FirstOrDefault(skill => skill.Id == id);
+        // a loop, not FirstOrDefault: the lambda would allocate on every hit of every skill
+        foreach (var skill in _skills)
+        {
+            if (skill.Id == id) return skill;
+        }
+
+        return null;
     }
 
     public SkillData? GetSkillByName(ReadOnlySpan<char> name)

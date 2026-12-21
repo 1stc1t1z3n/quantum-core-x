@@ -3,6 +3,8 @@ using QuantumCore.API;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.Game.Skills;
 using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
@@ -53,6 +55,18 @@ public class AttackHandler : IGamePacketHandler<Attack>
             return;
         }
 
+        // a skill's hit (the motion is the skill's number): the cast decides whether it counts and what it does
+        if (ctx.Packet.SkillMotion != ESkill.UNKNOWN)
+        {
+            if (attacker is PlayerEntity { Skills: PlayerSkills skills } &&
+                skills.HitWithSkill(ctx.Packet.SkillMotion, entity, byShot: false))
+            {
+                Broadcast(attacker, ctx.Packet);
+            }
+
+            return;
+        }
+
         // the zone first: a refused hit must not keep a duel alive
         if (entity is IPlayerEntity victim && (Entity.InSafeZone(attacker, victim) || !pvp.CanAttack(attacker, victim)))
         {
@@ -67,19 +81,25 @@ public class AttackHandler : IGamePacketHandler<Attack>
         }
 
         attacker.Attack(entity);
+        Broadcast(attacker, ctx.Packet);
+    }
 
-        // Broadcast attack sync data to nearby clients so they can update the
-        // victim's push position in real time instead of waiting for SYNC_POSITION.
+    /// <summary>
+    /// Attack sync data to nearby clients so they can update the victim's push position in real time instead of
+    /// waiting for SYNC_POSITION
+    /// </summary>
+    private static void Broadcast(IPlayerEntity attacker, Attack packet)
+    {
         var broadcast = new AttackBroadcast
         {
             AttackerVid   = attacker.Vid,
-            VictimVid     = ctx.Packet.Vid,
-            Packet        = ctx.Packet.Packet,
-            DestX         = ctx.Packet.DestX,
-            DestY         = ctx.Packet.DestY,
-            SyncDestX     = ctx.Packet.SyncDestX,
-            SyncDestY     = ctx.Packet.SyncDestY,
-            BlendDuration = ctx.Packet.BlendDuration,
+            VictimVid     = packet.Vid,
+            Packet        = packet.Packet,
+            DestX         = packet.DestX,
+            DestY         = packet.DestY,
+            SyncDestX     = packet.SyncDestX,
+            SyncDestY     = packet.SyncDestY,
+            BlendDuration = packet.BlendDuration,
         };
 
         foreach (var nearby in attacker.NearbyEntities)

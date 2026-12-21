@@ -254,4 +254,74 @@ public class SkillsOptions
     /// Identifier for the soul stone item
     /// </summary>
     public int SoulStoneId { get; set; } = 50513;
+
+    /// <summary>
+    /// How long after a skill is used its hits still count, in ms: a hit that comes later is refused (the original's
+    /// check of too long a skill term). 0 turns it off.
+    /// </summary>
+    public int CastWindowMs { get; set; } = 1500;
+
+    /// <summary>
+    /// The hits one cast may land on the same target with attack packets (a skill number and its count); every other
+    /// skill: one. The client sends a packet per hit of a skill with more.
+    /// </summary>
+    public Dictionary<byte, int> HitsPerTarget { get; set; } = new()
+    {
+        [1] = 3, // three-way cut
+        [33] = 3, // rolling dagger
+        [46] = 7, // repetitive shot
+        [139] = 10, // horse escape
+        [140] = 5 // horse wild attack (bow)
+    };
+
+    /// <summary>
+    /// The hits one cast lands over all its victims when the table gives no <c>MaxHit</c> (0): never unlimited
+    /// </summary>
+    public int DefaultMaxHit { get; set; } = 12;
+
+    /// <summary>The most different victims one cast may reach, whatever its budget</summary>
+    public int MaxTargetsPerCast { get; set; } = 16;
+
+    /// <summary>
+    /// A skill's wait is saved with the player, to go on after a relog, when more than this many seconds are left
+    /// (shorter ones are not worth a row)
+    /// </summary>
+    public int CooldownSaveSeconds { get; set; } = 5;
+
+    /// <summary>Seconds between the hits of poison and fire</summary>
+    public int StatusIntervalSeconds { get; set; } = 3;
+
+    /// <summary>How many times poison hurts, and how many fire</summary>
+    public int PoisonTicks { get; set; } = 10;
+
+    public int FireTicks { get; set; } = 5;
+
+    /// <summary>Poison per mille of the victim's maximum HP at each hit: a player, and a monster by rank (pawn to king)</summary>
+    public int PoisonRatePlayer { get; set; } = 50;
+
+    public IReadOnlyList<int> PoisonRateByRank { get; set; } = [80, 50, 40, 30, 25, 1];
+
+    /// <summary>
+    /// The chance in percent that poison takes on a victim of a higher level, by levels of difference (0 to 8 or more):
+    /// the same level or lower always takes.
+    /// </summary>
+    public IReadOnlyList<int> PoisonLevelChance { get; set; } = [100, 90, 80, 70, 50, 30, 10, 5, 0];
+
+    /// <summary>The movement speed points a slow takes away</summary>
+    public int SlowPoints { get; set; } = 30;
+
+    /// <summary>How many seconds the stun of a skill that sends its target flying lasts, on the target it was used on</summary>
+    public int CrushStunSeconds { get; set; } = 4;
+
+    /// <summary>The ambush from behind or the side, the dagger's addition and the angle that counts as behind</summary>
+    public double AmbushBehindAdjust { get; set; } = 1.5;
+
+    public double AmbushOtherAdjust { get; set; } = 1.0;
+
+    public double AmbushDaggerAddition { get; set; } = 0.5;
+
+    public int AmbushBehindAngle { get; set; } = 35;
+
+    /// <summary>What a dagger multiplies the fast attack's damage by</summary>
+    public double FastAttackDaggerAdjust { get; set; } = 1.35;
 }

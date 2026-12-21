@@ -23,7 +23,7 @@ using static QuantumCore.API.Game.Types.Skills.ESkillLevelUtils;
 
 namespace QuantumCore.Game.Skills;
 
-public class PlayerSkills : IPlayerSkills
+public partial class PlayerSkills : IPlayerSkills
 {
     private readonly ConcurrentDictionary<ESkill, Skill>
         _skills = new(); //todo: probably no need for concurrent variant
@@ -553,7 +553,11 @@ public class PlayerSkills : IPlayerSkills
         if ((proto.Flags & ESkillFlags.TOGGLE) != 0 && _player.RemoveAffects((uint)skillId)) return true;
 
         if (_cooldownExpiry.TryGetValue(skillId, out var expiry) && DateTimeOffset.UtcNow < expiry)
+        {
+            // used again before the cooldown ended: the hits of the last use stop too
+            if (_casts.TryGetValue(skillId, out var running)) running.Stop();
             return false;
+        }
 
         // S2-04, the original's ComputeSkill: a target too far refuses the skill, here before it is paid for
         if (target is not null && target != _player && (proto.Flags & ESkillFlags.SELF_ONLY) == 0 &&
@@ -612,16 +616,19 @@ public class PlayerSkills : IPlayerSkills
         if (proto.PointOnType2 != EApplyType.NONE)
             _player.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
 
-        // Attack component handled client-side; server damage formula is Sprint 2.A
-
+        var cooldownMs = 0;
         if (cooldown > 0)
         {
             var castSpeed = 100 + _player.GetBonus(EApplyType.CAST_SPEED);
-            _cooldownExpiry[skillId] =
-                DateTimeOffset.UtcNow.AddMilliseconds(CooldownForCastSpeed(cooldown * 1000, castSpeed));
+            cooldownMs = CooldownForCastSpeed(cooldown * 1000, castSpeed);
+            _cooldownExpiry[skillId] = DateTimeOffset.UtcNow.AddMilliseconds(cooldownMs);
         }
 
         if (cost > 0) _player.SendPoints();
+        if (cooldownMs / 1000 > _skillsOptions.CooldownSaveSeconds) _player.SaveAffects(); // the wait goes on after a relog
+
+        // an attack skill: its hits follow (attack packets or shots), or come now if it hits around its user
+        OpenCast(skillId, proto, level, grandMaster, cooldownMs, target?.Vid ?? 0);
         return true;
     }
 

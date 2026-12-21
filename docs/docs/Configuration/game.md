@@ -49,6 +49,24 @@ Section: `Game:Skills`
 |`SkillBookDelayMin`|`int`|`64800`|`false`|`64800`|Minimum delay to wait after using a skill book|
 |`SkillBookDelayMax`|`int`|`108000`|`false`|`108000`|Maximum delay to wait after using a skill book|
 |`SoulStoneId`|`int`|`50513`|`false`|`50513`|Identifier for the soul stone item|
+|`CastWindowMs`|`int`|`1500`|`false`|`1000`, `0`|How long after an attack skill is used its hits still count, in ms. `0` turns the check off|
+|`HitsPerTarget`|`map byte to int`|`{1:3, 33:3, 46:7, 139:10, 140:5}`|`false`|`{"1": 3}`|Hits one use of the skill (its number) may land on the same victim, by attack packet, shot or area. Any skill not listed: `1`|
+|`DefaultMaxHit`|`int`|`12`|`false`|`8`|Hits one use lands over all its victims when the skill table gives no `MaxHit` (`0`). Never unlimited|
+|`MaxTargetsPerCast`|`int`|`16`|`false`|`10`|Most different victims one use may reach|
+|`CooldownSaveSeconds`|`int`|`5`|`false`|`10`|A skill's wait is saved with the player, to go on after a relog, when more than this many seconds are left|
+|`StatusIntervalSeconds`|`int`|`3`|`false`|`2`|Seconds between the hits of poison and fire|
+|`PoisonTicks`|`int`|`10`|`false`|`10`|Hits of a poison|
+|`FireTicks`|`int`|`5`|`false`|`5`|Hits of a burn|
+|`PoisonRatePlayer`|`int`|`50`|`false`|`50`|Per mille of the maximum HP a poison takes on a player each hit, less the player's poison reduction|
+|`PoisonRateByRank`|`int[]`|`[80,50,40,30,25,1]`|`false`||Per mille of the maximum HP a poison takes on a monster each hit, by rank (pawn to king)|
+|`PoisonLevelChance`|`int[]`|`[100,90,80,70,50,30,10,5,0]`|`false`||Percent chance a poison takes on a victim of a higher level, by levels of difference (the last entry for more). The same level or lower always takes|
+|`SlowPoints`|`int`|`30`|`false`|`30`|Movement speed points a slow takes away|
+|`CrushStunSeconds`|`int`|`4`|`false`|`4`|Seconds a skill that throws its victim stuns the one it was aimed at|
+|`AmbushBehindAngle`|`int`|`35`|`false`|`35`|Degrees between the two facings under which a hit counts as from behind|
+|`AmbushBehindAdjust`|`double`|`1.5`|`false`|`1.5`|The ambush's multiplier from behind|
+|`AmbushOtherAdjust`|`double`|`1.0`|`false`|`1.0`|The ambush's multiplier from the side|
+|`AmbushDaggerAddition`|`double`|`0.5`|`false`|`0.5`|What a dagger adds to the ambush's multiplier|
+|`FastAttackDaggerAdjust`|`double`|`1.35`|`false`|`1.35`|What a dagger multiplies the fast attack's damage by|
 
 ### Drops
 

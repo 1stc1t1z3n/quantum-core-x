@@ -112,8 +112,12 @@ public sealed class TestServer : IAsyncLifetime
     public const byte WildDogListedItemCount = 3;
 
     // one warrior skill of group A (Three-Way Cut), for the soul stone: the columns ParserService reads
+    // 1: a melee hit of a fixed 400 (the tables write the damage negative) at what is aimed at (3 hits, a packet each); 2: a spin around its user, 300 on
+    // every victim within 500, 5 at most; 16: a small hit on the one aimed at and all around it, no MaxHit
     private const string SkillTable =
-        "1\tThreeWayCut\t1\t1\t40\t0\tNONE\t0\t0\t0\t0\t0\t0\t0\t\t\tNONE\t0\t0\t\t0\t0\tNORMAL\t1\t0\t0\t0\n";
+        "1\tThreeWayCut\t1\t1\t40\t0\tNONE\t-400\t0\t0\t0\t0\t-400\t0\tATTACK\t\tNONE\t0\t0\t\t0\t0\tMELEE\t3\t1\t500\t0\n" +
+        "2\tSwordSpin\t1\t1\t40\t0\tNONE\t-300\t0\t0\t0\t60\t-300\t0\tATTACK,SELF_ONLY,SPLASH\t\tNONE\t0\t0\t\t0\t0\tMELEE\t5\t1\t0\t500\n" +
+        "16\tShockwave\t1\t1\t40\t0\tNONE\t-60\t0\t0\t0\t0\t-60\t0\tATTACK,SPLASH\t\tNONE\t0\t0\t\t0\t0\tMELEE\t0\t1\t500\t500\n";
 
     private const string MobDropItems = "Group\tDog\n{\n\tMob\t101\n\tType\tdrop\n\t1\t99999\t3\t0.0001\n}\n";
 

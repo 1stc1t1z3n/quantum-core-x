@@ -29,7 +29,7 @@ public class TickAllocationTests
     /// blocking GCs, even 400 per count, add nothing). Starting the region waits for a background GC in progress,
     /// and none starts inside it. If the other tests allocate past the budget a GC ends the region: counted again.
     /// </summary>
-    private static long AllocatedWithoutGc(Action run, int attempts = 5)
+    internal static long AllocatedWithoutGc(Action run, int attempts = 5)
     {
         for (var attempt = 1;; attempt++)
         {
