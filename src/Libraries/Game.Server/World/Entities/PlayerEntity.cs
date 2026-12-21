@@ -841,6 +841,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // no core has a map there: it does not exist, or the core of that map has not registered yet. Either way
             // there is nowhere to send the player: it stays where it is, and nothing of it changes
             _logger.LogWarning("Warp of {Name} to {X}|{Y} refused: no core has a map there (yet)", Name, x, y);
+            this.SendChatInfo("Não é possível viajar para esse local neste momento.");
             return;
         }
 

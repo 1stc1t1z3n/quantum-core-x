@@ -310,9 +310,9 @@ public class World : IWorld
         {
             if (remoteMap.Host is null)
             {
-                _logger.LogCritical("Remote maps IP is null. This should never happen. Name: {MapName}",
-                    remoteMap.Name);
-                throw new InvalidOperationException("Cannot handle this situation. See logs.");
+                // the core of that map has not registered yet (or never will): refused as a place with no map
+                _logger.LogWarning("No core has registered the map {MapName} yet", remoteMap.Name);
+                return new CoreHost { Ip = IPAddress.None, Port = 0 };
             }
 
             return new CoreHost { Ip = remoteMap.Host, Port = remoteMap.Port };
