@@ -9,6 +9,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.API.Packets.Quest;
+using QuantumCore.API.Packets.Refine;
 using QuantumCore.API.Packets.Sash;
 using QuantumCore.Extensions;
 using QuantumCore.Networking;
@@ -576,6 +577,40 @@ public class OriginalPacketSizeTests
         (bytes[7], bytes[8]).Should().Be(((byte)1, (byte)WindowType.INVENTORY));
         U16(bytes, 9).Should().Be(0x0102);
         (U32(bytes, 11), U32(bytes, 15), U32(bytes, 19)).Should().Be((85004u, 18u, 100u));
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGRefine: header, BYTE pos, BYTE type; 3 bytes
+    [Fact]
+    public void RefineRequest_Is3()
+    {
+        var packet = new RefineRequest { Position = 0x2A, Type = 3 };
+        var bytes = Serialize(packet, 3, header: 0x60, sequence: true);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)0x2A, (byte)3));
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketGCRefineInformationNew: header, BYTE type, BYTE pos, TRefineTable { DWORD src_vnum, DWORD result_vnum,
+    // BYTE material_count, int cost, int prob, TMaterial materials[5] { DWORD vnum, DWORD count } }; 60 bytes
+    [Fact]
+    public void RefineInformation_Is60()
+    {
+        var packet = new RefineInformation
+        {
+            Type = 2, Position = 0x2A, SourceVnum = 0x01020304, ResultVnum = 0x05060708, MaterialCount = 2,
+            Cost = 0x0A0B0C0D, Probability = 60,
+        };
+        packet.Materials[0] = new RefineMaterial { Vnum = 0x11121314, Count = 3 };
+        packet.Materials[4] = new RefineMaterial { Vnum = 0x21222324, Count = 9 };
+        var bytes = Serialize(packet, 60, header: 0x77, sequence: false);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)2, (byte)0x2A));
+        (U32(bytes, 3), U32(bytes, 7)).Should().Be((0x01020304u, 0x05060708u));
+        bytes[11].Should().Be(2);
+        (U32(bytes, 12), U32(bytes, 16)).Should().Be((0x0A0B0C0Du, 60u));
+        (U32(bytes, 20), U32(bytes, 24)).Should().Be((0x11121314u, 3u));
+        (U32(bytes, 20 + 4 * 8), U32(bytes, 24 + 4 * 8)).Should().Be((0x21222324u, 9u));
         ReadsBack(packet, bytes);
     }
 }

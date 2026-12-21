@@ -1,0 +1,303 @@
+using QuantumCore.API;
+using QuantumCore.API.Core.Models;
+using QuantumCore.API.Extensions;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets.Refine;
+using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.World.Entities;
+
+namespace QuantumCore.Game.PlayerUtils;
+
+/// <summary>What a refine does to the item (see <see cref="Refine.Decide"/>)</summary>
+public enum RefineOutcome
+{
+    /// <summary>It becomes the next vnum; sockets and bonuses stay</summary>
+    Upgraded,
+
+    /// <summary>The item is gone</summary>
+    Destroyed,
+
+    /// <summary>The blessing took it one level down</summary>
+    Downgraded,
+
+    /// <summary>Materials and yang are gone, the item stays as it was</summary>
+    Unchanged,
+}
+
+/// <summary>The rules of the refine as pure functions (tables of cases in the tests)</summary>
+internal static class Refine
+{
+    /// <summary>The type of the blacksmith's refine (the client's REFINE_TYPE_NORMAL)</summary>
+    public const byte NORMAL = 0;
+
+    /// <summary>The refine set of the item and its row, or null when the item can't be refined (no next vnum, no row)</summary>
+    public static RefineRow? Row(ItemData proto, RefineTables tables)
+    {
+        ArgumentNullException.ThrowIfNull(proto);
+        ArgumentNullException.ThrowIfNull(tables);
+        return proto.UpgradeId != 0 && tables.Rows.TryGetValue(proto.UpgradeSet, out var row) ? row : null;
+    }
+
+    /// <summary>Works when the draw (1 to 100) is not above the chance</summary>
+    public static bool Succeeds(int roll, int probability) => roll <= probability;
+
+    /// <summary>What happens to the item: <paramref name="scroll"/> is null at the blacksmith, where a failure destroys it</summary>
+    public static RefineOutcome Decide(RefineScrollKind? scroll, bool success, bool hasLowerLevel) =>
+        success ? RefineOutcome.Upgraded : scroll switch
+        {
+            RefineScrollKind.Blessing => hasLowerLevel ? RefineOutcome.Downgraded : RefineOutcome.Unchanged,
+            RefineScrollKind.Safe => RefineOutcome.Unchanged,
+            _ => RefineOutcome.Destroyed,
+        };
+
+    /// <summary>The vnum one level down (the previous vnum, if its next one is this item), or 0</summary>
+    public static uint LowerVnum(IItemManager items, ItemData proto)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(proto);
+        return proto.Id > 0 && items.GetItem(proto.Id - 1) is { } lower && lower.UpgradeId == proto.Id
+            ? lower.Id
+            : 0;
+    }
+}
+
+/// <summary>
+/// The refine of one player (F2-03): an offer the blacksmith or a scroll made, and its confirmation. The offer shows
+/// what the server will charge; at the confirmation everything is checked again (the item, the materials, the yang,
+/// the distance, the numbers shown), the draw is made, the result reaches the database in one unit
+/// (<see cref="PlayerEntity.RefineAsync"/>) and only then the player sees it.
+/// </summary>
+// All of it runs on the tick (ADR-001). The offer is dropped before the first await of the confirmation, so a repeated
+// request finds nothing; the items in the commit are held (Inventory.Mark) until it is decided.
+internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
+{
+    /// <summary>How far from the blacksmith the confirmation still works (as the sash window)</summary>
+    internal const int MAX_DISTANCE = 2000;
+
+    private Offer? _offer;
+
+    /// <summary>What the player was shown: the same numbers must hold at the confirmation</summary>
+    private sealed record Offer(ItemInstance Item, ItemInstance? Scroll, IEntity? Npc, byte Type, byte Cell,
+        uint ResultVnum, RefineRow Row)
+    {
+        public bool Same(Offer other) =>
+            ResultVnum == other.ResultVnum && Row.Cost == other.Row.Cost &&
+            Row.Probability == other.Row.Probability && Row.Materials.SequenceEqual(other.Row.Materials);
+    }
+
+    public bool IsOpen => _offer is not null;
+
+    /// <summary>The NPC refines what is given to it</summary>
+    public bool IsBlacksmith(uint npc) => tables.Blacksmiths.Contains(npc);
+
+    /// <summary>The item given to a blacksmith: shows the window, or says why not</summary>
+    public void OpenAtNpc(PlayerEntity player, IEntity npc, ItemInstance item) =>
+        Open(player, item, null, npc);
+
+    /// <summary>A refine scroll used on an item: shows the window, or says why not</summary>
+    public void OpenWithScroll(PlayerEntity player, ItemInstance scroll, ItemInstance item) =>
+        Open(player, item, scroll, null);
+
+    public void Cancel() => _offer = null;
+
+    private void Open(PlayerEntity player, ItemInstance item, ItemInstance? scroll, IEntity? npc)
+    {
+        _offer = null;
+        if (Check(player, item, scroll, npc, out var offer) is { } refusal)
+        {
+            if (refusal.Length > 0) player.SendChatInfo(refusal);
+            return;
+        }
+
+        _offer = offer;
+        var info = new RefineInformation
+        {
+            Type = offer!.Type, Position = offer.Cell, SourceVnum = item.ItemId, ResultVnum = offer.ResultVnum,
+            MaterialCount = (byte)offer.Row.Materials.Length, Cost = (int)Math.Min(offer.Row.Cost, int.MaxValue),
+            Probability = offer.Row.Probability,
+        };
+        for (var i = 0; i < offer.Row.Materials.Length; i++)
+        {
+            info.Materials[i] = new RefineMaterial { Vnum = offer.Row.Materials[i].Vnum, Count = offer.Row.Materials[i].Count };
+        }
+
+        player.Connection.Send(info);
+    }
+
+    /// <summary>What the client answers (CG REFINE): 255 and 255 cancel; the rest confirms the offer</summary>
+    public async Task ConfirmAsync(PlayerEntity player, byte cell, byte type)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        if (cell == RefineRequest.CANCEL && type == RefineRequest.CANCEL)
+        {
+            _offer = null;
+            return;
+        }
+
+        if (_offer is not { } shown)
+        {
+            return; // no offer (cancelled, already confirmed, or never made): a repeated request does nothing twice
+        }
+
+        _offer = null; // before anything awaits
+        if (cell != shown.Cell || type != shown.Type)
+        {
+            player.SendChatInfo("O pedido não corresponde à melhoria que foi mostrada.");
+            return;
+        }
+
+        if (Check(player, shown.Item, shown.Scroll, shown.Npc, out var now) is { } refusal)
+        {
+            if (refusal.Length > 0) player.SendChatInfo(refusal);
+            return;
+        }
+
+        if (!shown.Same(now!))
+        {
+            player.SendChatInfo("Os valores da melhoria mudaram. Mostra o item outra vez.");
+            return;
+        }
+
+        var item = shown.Item;
+        var proto = items.GetItem(item.ItemId)!;
+        var cost = now!.Row.Cost;
+        if (player.GetPoint(EPoint.GOLD) < cost)
+        {
+            player.SendChatInfo($"Não tens yang suficiente: a melhoria custa {cost}.");
+            return;
+        }
+
+        if (Plan(player, item, shown.Scroll, now.Row, out var uses) is { } missing)
+        {
+            player.SendChatInfo(missing);
+            return;
+        }
+
+        var success = Refine.Succeeds(player.RollInclusive(1, 100), now.Row.Probability);
+        RefineScrollKind? kind = shown.Scroll is null ? null : tables.Scrolls[shown.Scroll.ItemId];
+        var lower = Refine.LowerVnum(items, proto);
+        var outcome = Refine.Decide(kind, success, lower != 0);
+        var (vnum, destroy) = outcome switch
+        {
+            RefineOutcome.Upgraded => (now.ResultVnum, false),
+            RefineOutcome.Downgraded => (lower, false),
+            RefineOutcome.Destroyed => (0u, true),
+            _ => (0u, false),
+        };
+
+        try
+        {
+            await player.RefineAsync(uses, item, vnum, destroy, cost);
+        }
+        catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
+        {
+            player.SendChatInfo("Não foi possível gravar a melhoria. Nada foi cobrado.");
+            throw;
+        }
+
+        // decided and written: now the player sees it
+        var name = Name(vnum != 0 && items.GetItem(vnum) is { } result ? result : proto);
+        player.SendChatInfo(outcome switch
+        {
+            RefineOutcome.Upgraded => $"A melhoria correu bem: {name}.",
+            RefineOutcome.Destroyed => "A melhoria falhou e o item foi destruído.",
+            RefineOutcome.Downgraded => $"A melhoria falhou e o item desceu um nível: {name}.",
+            _ => "A melhoria falhou. O item ficou como estava.",
+        });
+        player.SendChatCommand(success ? "RefineSuceeded" : "RefineFailed");
+    }
+
+    /// <summary>Why the offer can't be made or kept (null: it can, <paramref name="offer"/> is it; "": say nothing)</summary>
+    private string? Check(PlayerEntity player, ItemInstance item, ItemInstance? scroll, IEntity? npc, out Offer? offer)
+    {
+        offer = null;
+        if (player.Dead || player.CurrentQuest is not null)
+        {
+            return "";
+        }
+
+        if (npc is not null && (npc.Map != player.Map || player.DistanceTo(npc) > MAX_DISTANCE))
+        {
+            return "O ferreiro está longe demais.";
+        }
+
+        if (!InBag(player, item) || (scroll is not null && (!InBag(player, scroll) || ReferenceEquals(item, scroll))))
+        {
+            return "O item mudou de sítio. Mostra-o outra vez.";
+        }
+
+        if (player.IsHeld(item) || (scroll is not null && player.IsHeld(scroll)))
+        {
+            return "Este item não está disponível agora (em troca, na janela da faixa, expirado ou a ser gravado).";
+        }
+
+        if (items.GetItem(item.ItemId) is not { } proto)
+        {
+            return "";
+        }
+
+        if (proto.UpgradeId == 0 || items.GetItem(proto.UpgradeId) is null)
+        {
+            return "Este item já está no nível máximo ou não pode ser melhorado.";
+        }
+
+        if (scroll is not null && !tables.Scrolls.ContainsKey(scroll.ItemId))
+        {
+            return "";
+        }
+
+        if (Refine.Row(proto, tables) is not { } row)
+        {
+            return "Este item não pode ser melhorado aqui.";
+        }
+
+        var type = scroll is null ? Refine.NORMAL : (byte)tables.Scrolls[scroll.ItemId];
+        offer = new Offer(item, scroll, npc, type, (byte)item.Position, proto.UpgradeId, row);
+        return null;
+    }
+
+    /// <summary>
+    /// The scroll and the materials to take (stack by stack, in the order of the bag), or what is missing. Every item
+    /// is counted once: a stack never gives more than it holds.
+    /// </summary>
+    private string? Plan(PlayerEntity player, ItemInstance item, ItemInstance? scroll, RefineRow row,
+        out List<(ItemInstance Item, byte Uses)> uses)
+    {
+        var taken = new Dictionary<ItemInstance, byte>(ReferenceEqualityComparer.Instance);
+        if (scroll is not null) taken[scroll] = 1;
+        var stacks = player.Inventory.Items.Where(x => InBag(player, x) && !ReferenceEquals(x, item) && !player.IsHeld(x))
+            .OrderBy(x => x.Position).ToList();
+        string? missing = null;
+        foreach (var (vnum, count) in row.Materials)
+        {
+            var left = count;
+            foreach (var stack in stacks.Where(x => x.ItemId == vnum))
+            {
+                var free = stack.Count - taken.GetValueOrDefault(stack);
+                var use = (byte)Math.Min(left, free);
+                if (use == 0) continue;
+                taken[stack] = (byte)(taken.GetValueOrDefault(stack) + use);
+                left -= use;
+                if (left == 0) break;
+            }
+
+            if (left > 0)
+            {
+                var proto = items.GetItem(vnum);
+                missing ??= $"Faltam materiais: {left}x {(proto is null ? vnum.ToString() : Name(proto))}.";
+            }
+        }
+
+        uses = [.. taken.Select(x => (x.Key, x.Value))];
+        return missing;
+    }
+
+    private static bool InBag(PlayerEntity player, ItemInstance item) =>
+        item.Window == WindowType.INVENTORY && item.Position < player.Inventory.Size && item.Position <= byte.MaxValue &&
+        item.PlayerId == player.Player.Id && ReferenceEquals(player.Inventory.GetItem((ushort)item.Position), item);
+
+    private static string Name(ItemData proto) => proto.TranslatedName.Length > 0 ? proto.TranslatedName : proto.Name;
+}

@@ -16,7 +16,8 @@ namespace QuantumCore.Game.PacketHandlers.Game;
 /// the player's own, in the inventory and not worn, nor held (expired, or in the sash window). A refused use keeps the
 /// item; a failed roll uses it up.
 /// </summary>
-internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTables tables)
+internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTables tables,
+    RefineTables? refine = null)
     : IGamePacketHandler<ItemUseToItem>
 {
     // EUseSubTypes
@@ -46,6 +47,12 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             itemManager.GetItem(target.ItemId) is not { } targetProto ||
             player.IsHeld(source) || player.IsHeld(target)) // expired (F2-05) or in the sash window (F2-04)
         {
+            return;
+        }
+
+        if (refine?.Scrolls.ContainsKey(source.ItemId) == true) // a refine scroll (F2-03): the window, then the confirmation
+        {
+            player.Refinement.OpenWithScroll(player, source, target);
             return;
         }
 
