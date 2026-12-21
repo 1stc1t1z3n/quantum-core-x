@@ -164,6 +164,21 @@ public class LoginRequestHandlerTests
         (await LoginAsync(Connection(Victim))).Should().Be("BLOCK");
     }
 
+    /// <summary>A name without an account gets the answers of one, at the same failure</summary>
+    [Theory]
+    [InlineData(USERNAME)]
+    [InlineData("ninguem")]
+    public async Task ANameWithoutAnAccount_AnswersLikeOneAsync(string name)
+    {
+        _limits.MaxLoginFailuresPerIp = 0;
+        for (var i = 0; i < _limits.MaxLoginFailuresPerAccount; i++)
+        {
+            (await LoginAsync(Connection(Attacker), name, WRONG)).Should().Be("WRONGPWD", $"failure {i + 1}");
+        }
+
+        (await LoginAsync(Connection(Attacker), name, WRONG)).Should().Be("BLOCK");
+    }
+
     /// <summary>The lock ends once <see cref="HostingOptions.LoginLockout"/> passes after the last failure</summary>
     [Fact]
     public async Task Lock_EndsAfterTheLockoutAsync()

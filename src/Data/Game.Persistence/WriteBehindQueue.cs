@@ -107,6 +107,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// <summary>Changes committed since start, in enqueue order (dead letters count as done)</summary>
     internal long Committed => Interlocked.Read(ref _committed);
 
+    /// <summary>Writes that gave up (dead letters and stale sessions) since the start; read by the management API</summary>
+    public long Refused => Interlocked.Read(ref _deadLettered) + Interlocked.Read(ref _staleRefused);
+
     internal long DeadLettered => Interlocked.Read(ref _deadLettered);
 
     /// <summary>Units refused because they came from a session older than the database's (not dead letters)</summary>

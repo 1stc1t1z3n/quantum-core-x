@@ -18,6 +18,7 @@
         <Project Path="Libraries/QuantumCore.Protocol.Generators/QuantumCore.Protocol.Generators.csproj" />
         <Project Path="Libraries/Game.Commands/Game.Commands.csproj" />
         <Project Path="Libraries/Game.Server/Game.Server.csproj" />
+        <Project Path="Libraries/Management/Management.csproj" />
     </Folder>
     <Folder Name="/Tests/">
         <Project Path="Tests/Auth.Tests/Auth.Tests.csproj" />
