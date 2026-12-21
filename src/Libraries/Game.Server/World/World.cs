@@ -404,6 +404,7 @@ public class World : IWorld
                 player.Vid, map.Name);
         }
 
+        if (player is PlayerEntity spawned) spawned.SpawnedOn = map;
         map.SpawnEntity(e);
         if (player is not null) NotifyParty(player, login: true);
     }
@@ -452,6 +453,17 @@ public class World : IWorld
 
         try
         {
+            // the one place for every way out: nobody answers pings for the session while a slow save runs
+            try
+            {
+                await _cacheManager.HoldSessionDuringSaveAsync(player.Connection);
+            }
+            catch (Exception e)
+            {
+                // a cache that fails does not stop the save; one that hangs delays it until its timeout
+                _logger.LogError(e, "Holding the session of {Name} failed", player.Name);
+            }
+
             // every way out of the game passes here once (quit, logout, phase select, warp, kick, lost connection):
             // the session's play time is counted here, before the save, and not by each caller
             try
@@ -475,8 +487,11 @@ public class World : IWorld
         finally
         {
             _simulation?.AssertTick();
-            // Map is only set by the map's next update after the spawn: until then, the map it was spawned on
-            (player.Map ?? GetMapAt((uint)player.PositionX, (uint)player.PositionY))?.DespawnEntity(player);
+            // Map is only set by the map's next update after the spawn: until then, the map it was spawned on,
+            // whatever its position is by now
+            (player.Map ?? (player is PlayerEntity { SpawnedOn: { } map }
+                ? map
+                : GetMapAt((uint)player.PositionX, (uint)player.PositionY)))?.DespawnEntity(player);
             NotifyParty(player, login: false);
         }
     }

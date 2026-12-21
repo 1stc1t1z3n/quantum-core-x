@@ -11,6 +11,8 @@ public interface IDbPlayerRepository : IPlayerRepository
     Task CreateAsync(PlayerData player);
     Task DeletePlayerAsync(PlayerData player);
     Task UpdateEmpireAsync(Guid accountId, uint playerId, EEmpire empire);
+
+    /// <summary>Completes when the row, and every change queued before it, is committed; throws if it was refused</summary>
     Task SetPlayerAsync(PlayerData data);
 
     /// <summary>The player's saved affects, as the database has them (flush the queue first)</summary>

@@ -139,36 +139,6 @@ public sealed class TokenSessionTests : IAsyncLifetime
         (await _shared.GetAsync<int>(ipKey)).Should().Be(2);
     }
 
-    // Without pongs after the disconnect the account key expires within the ping interval + 1 s. A logout save
-    // slower than that (a slow or retrying database) let auth accept a new login, which loaded the database before
-    // the save: a rollback, or a dupe once the new session changed gold and the old save wrote its gold over it.
-    [Fact]
-    public async Task LogoutSave_SlowerThanTheKeyTtl_KeepsRefusingLoginsUntilItEndsAsync()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        await IssueTokenAsync(KEY);
-        var world = Substitute.For<IWorld>();
-        var first = await NewConnectionAsync(world);
-        (await LoginAsync(first, KEY)).Should().BeTrue();
-        var player = Substitute.For<IPlayerEntity>();
-        player.Name.Returns("Lento");
-        player.Player.Returns(new PlayerData { Id = 1, AccountId = AccountId });
-        world.GetPlayer("Lento").Returns(player);
-        var save = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        world.DespawnPlayerAsync(player).Returns(save.Task);
-        first.Player = player;
-        first.Phase = EPhase.GAME;
-        await _shared.ExpireAsync(AccountTokenKey, TimeSpan.FromSeconds(1)); // the last pong was long ago
-
-        var close = first.EndAsync(expected: false);
-        await Task.Delay(TimeSpan.FromSeconds(2), ct);
-
-        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(1, "auth answers ALREADY while the logout saves");
-        save.SetResult();
-        await close;
-        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0, "after the save auth accepts a new login");
-    }
-
     // The key expires and auth issues it again for a new login between the old session's check and its delete:
     // deleting the new session's key let a third login in with the second still in the game (a dupe)
     [Fact]

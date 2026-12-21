@@ -100,14 +100,11 @@ public class GameConnection : Connection, IGameConnection
         // Each step on its own: a cache or database that fails at one of them never skips the ones after it.
         if (Player is { } player)
         {
-            // Started first: a cache that fails does not stop the save; one that hangs delays it until its timeout.
             // The one way out of the game: when a command, a kick or a warp began it, this waits for that same one; a
             // player not in the world has nothing to save
-            var despawn = _world.DespawnPlayerAsync(player);
-            if (!despawn.IsCompleted) await StepAsync("holding the session", HoldSessionDuringSaveAsync);
             try
             {
-                await despawn;
+                await _world.DespawnPlayerAsync(player);
             }
             catch (Exception e)
             {
@@ -120,6 +117,11 @@ public class GameConnection : Connection, IGameConnection
             // One key: a DEL, not a SCAN of the whole database on every logout.
             await StepAsync("dropping the cached player",
                 async () => await _cacheManager.Server.DelAsync($"player:{player.Player.Id}"));
+
+            // a warp this close ran into ends first: whether the client got the Warp decides how the session ends
+#pragma warning disable VSTHRD003 // it needs the tick, never this close
+            if (player is PlayerEntity { Warping: { } warping }) await warping;
+#pragma warning restore VSTHRD003
         }
 
         await StepAsync("ending the session", EndSessionAsync);
@@ -137,28 +139,6 @@ public class GameConnection : Connection, IGameConnection
         {
             _log.LogError(e, "Closing connection {Id}: {Step} failed", Id, what);
         }
-    }
-
-    /// <summary>
-    /// The account key is what makes auth answer ALREADY, on every core. Without pongs it expires within
-    /// <see cref="NetworkingConstants.PingIntervalInSeconds"/> + 1 s, so a logout save slower than that (a slow or
-    /// retrying database) let the player log in again and load the database before this save: a rollback, or a
-    /// dupe once the new session changed gold and this save wrote the old one over it. Kept while the save runs;
-    /// <see cref="EndSessionAsync"/> deletes it after.
-    /// </summary>
-    private async Task HoldSessionDuringSaveAsync()
-    {
-        if (AccountId is not { } accountId || SessionKey == 0)
-        {
-            return;
-        }
-
-        // ponytail: a save longer than this (database down) opens the window again, and a core that dies while
-        // saving locks the account for as long; a renewing lease if either ever matters
-        // compare-and-expire in one step: a key that expired and was issued again for a new login is not ours
-        await _cacheManager.Shared.ExpireIfEqualsAsync($"account:token:{accountId}", SessionKey, ExpiresIn.FiveMinutes);
-        await _cacheManager.Shared.ExpireIfEqualsAsync(SessionManager.OwnerKey(accountId),
-            SessionManager.Owner(Server, SessionKey), ExpiresIn.FiveMinutes);
     }
 
     /// <summary>
@@ -197,6 +177,8 @@ public class GameConnection : Connection, IGameConnection
     {
         // after a Warp this connection only answers pings: the session continues on the connection that reconnects
         if (WarpPending && packet is not Pong) return;
+        // and once a warp began the packets of this player change nothing any more: it is saved for the destination
+        if (Player is PlayerEntity { WarpTo: not null } && packet is not Pong) return;
 
         // S1-60 (ADR-001): movement and combat go to the player's inbox for the tick (TickPacketHandlers). The other
         // packets run on the tick too (step 3), after the tick ran the ones before them, so the order of the
@@ -221,7 +203,10 @@ public class GameConnection : Connection, IGameConnection
                     PlayerInbox.EmptyTimeout);
             }
 
-            await player.RunOnTheTickAsync(() => Server.CallListenerAsync(this, packet));
+            // checked again on the tick, where a warp begins. The warp waits for this handler before it saves
+            await player.RunOnTheTickAsync(() => player.WarpTo is not null && packet is not Pong
+                ? Task.CompletedTask
+                : player.Handling = Server.CallListenerAsync(this, packet));
             return;
         }
 
