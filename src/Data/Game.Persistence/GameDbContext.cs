@@ -37,6 +37,7 @@ public abstract class GameDbContext : DbContext
     public DbSet<PermAuth> Permissions { get; set; } = null!;
     public DbSet<PermGroup> PermissionGroups { get; set; } = null!;
     public DbSet<PermUser> PermissionUsers { get; set; } = null!;
+    public DbSet<GmCommandLogEntry> GmCommandLog { get; set; } = null!;
     public DbSet<Guild> Guilds { get; set; }
     public DbSet<GuildRank> GuildRanks { get; set; }
     public DbSet<GuildMember> GuildMembers { get; set; }
@@ -59,6 +60,8 @@ public abstract class GameDbContext : DbContext
         PermAuth.Configure(modelBuilder.Entity<PermAuth>(), Database);
         PermGroup.Configure(modelBuilder.Entity<PermGroup>(), Database);
         PermUser.Configure(modelBuilder.Entity<PermUser>(), Database);
+
+        GmCommandLogEntry.Configure(modelBuilder.Entity<GmCommandLogEntry>(), Database);
 
         Guild.Configure(modelBuilder.Entity<Guild>(), Database);
         GuildMember.Configure(modelBuilder.Entity<GuildMember>(), Database);

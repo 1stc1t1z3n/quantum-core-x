@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -46,6 +47,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
     private readonly List<IDisposable> _disposables = [];
     private readonly EventSystem _events = new();
     private readonly TokenLoginHandler _handler;
+    private readonly ISanctionService _sanctions = Substitute.For<ISanctionService>();
 
     public TokenSessionTests()
     {
@@ -57,7 +59,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         var playerManager = Substitute.For<IPlayerManager>();
         playerManager.GetPlayersAsync(AccountId).Returns(Task.FromResult(Array.Empty<PlayerData>()));
         _handler = new TokenLoginHandler(_handlerLog, _cache, Substitute.For<IWorld>(), playerManager,
-            Substitute.For<IGuildManager>(), TestGameConnection.DefaultHosting());
+            Substitute.For<IGuildManager>(), TestGameConnection.DefaultHosting(), _sanctions);
     }
 
     public ValueTask InitializeAsync()
@@ -88,6 +90,40 @@ public sealed class TokenSessionTests : IAsyncLifetime
         var second = await NewConnectionAsync();
         (await LoginAsync(second, KEY)).Should().BeFalse();
         second.AccountId.Should().BeNull();
+    }
+
+    /// <summary>
+    /// S2-50: a token issued before a sanction (or the one of a warp between cores, or a login that raced the sanction)
+    /// does not enter: the game asks the auth server's sanctions at the door, and the session keys are freed
+    /// </summary>
+    [Fact]
+    public async Task ATokenIssuedBeforeASanction_DoesNotEnter_AndFreesTheSessionAsync()
+    {
+        await IssueTokenAsync(KEY);
+        _sanctions.GetLoginBlockAsync(AccountId, Arg.Any<CancellationToken>()).Returns(new SanctionData(Guid.NewGuid(),
+            AccountId, SanctionKind.BAN, "motivo", "GM", DateTime.UtcNow, null, null, null, null));
+        var connection = await NewConnectionAsync();
+
+        (await LoginAsync(connection, KEY)).Should().BeFalse();
+
+        connection.AccountId.Should().BeNull();
+        (await _server.ExistsAsync($"token:{KEY}")).Should().Be(0, "the token is spent");
+        (await _shared.ExistsAsync(AccountTokenKey)).Should().Be(0, "a lifted sanction finds the account free to log in");
+    }
+
+    /// <summary>If the auth server does not answer, the entry is refused: a sanction is not skipped because a call failed</summary>
+    [Fact]
+    public async Task IfTheSanctionsCannotBeRead_TheEntryIsRefused_AndTheTokenIsKeptAsync()
+    {
+        await IssueTokenAsync(KEY);
+        _sanctions.GetLoginBlockAsync(AccountId, Arg.Any<CancellationToken>())
+            .Returns<SanctionData?>(_ => throw new HttpRequestException("down"));
+
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeFalse();
+
+        (await _server.ExistsAsync($"token:{KEY}")).Should().Be(1, "a new try with the auth server back is possible");
+        _sanctions.GetLoginBlockAsync(AccountId, Arg.Any<CancellationToken>()).Returns((SanctionData?)null);
+        (await LoginAsync(await NewConnectionAsync(), KEY)).Should().BeTrue();
     }
 
     [Fact]
@@ -283,6 +319,43 @@ public sealed class TokenSessionTests : IAsyncLifetime
         connections[1].Received(1).Close();
         connections[2].DidNotReceiveWithAnyArgs().Close();
 
+        static IGameConnection Connection(Guid accountId)
+        {
+            var connection = Substitute.For<IGameConnection>();
+            connection.AccountId.Returns(accountId);
+            return connection;
+        }
+    }
+
+    /// <summary>
+    /// S2-50: a core that lost the message of a sanction finds it at the check of the open sessions: the accounts with a
+    /// suspension or ban in force are closed; if the auth server does not answer, nobody is closed and the next pass tries again
+    /// </summary>
+    [Fact]
+    public async Task TheCheckOfTheOpenSessions_ClosesTheSanctioned_AndIfTheAuthServerIsDown_NobodyAsync()
+    {
+        var banned = Guid.NewGuid();
+        IGameConnection[] connections = [Connection(AccountId), Connection(banned), Connection(banned)];
+        var server = Substitute.For<IGameServer>();
+        server.Connections.Returns([.. connections]);
+        var sanctions = Substitute.For<ISanctionService>();
+        await using var provider = new ServiceCollection()
+            .AddScoped(_ => sanctions).BuildServiceProvider();
+        using var manager = new SessionManager(new ListLogger<SessionManager>(), _cache, server, Core(13001),
+            provider.GetRequiredService<IServiceScopeFactory>());
+        sanctions.BlockedAmongAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<Guid>>(_ => throw new HttpRequestException("down"));
+
+        await manager.RecheckAsync(TestContext.Current.CancellationToken);
+        foreach (var connection in connections) connection.DidNotReceiveWithAnyArgs().Close();
+
+        sanctions.BlockedAmongAsync(Arg.Any<IReadOnlyCollection<Guid>>(), Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<Guid>>([banned]);
+        await manager.RecheckAsync(TestContext.Current.CancellationToken);
+
+        connections[0].DidNotReceiveWithAnyArgs().Close();
+        connections[1].Received(1).Close();
+        connections[2].Received(1).Close();
         static IGameConnection Connection(Guid accountId)
         {
             var connection = Substitute.For<IGameConnection>();

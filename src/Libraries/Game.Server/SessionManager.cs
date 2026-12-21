@@ -1,6 +1,8 @@
 ﻿using System.Net;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game;
 
@@ -18,10 +20,18 @@ public sealed class SessionManager : ILoadable, IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly string _instance = Guid.NewGuid().ToString("N");
     private Task _alive = Task.CompletedTask;
+    private Task _recheck = Task.CompletedTask;
+    private readonly IServiceScopeFactory? _scopes;
+    private readonly TimeSpan _recheckEvery;
+
+    /// <summary>How often the open sessions are checked against the sanctions, in case this core lost the message</summary>
+    public static readonly TimeSpan RecheckInterval = TimeSpan.FromMinutes(5);
 
     public SessionManager(ILogger<SessionManager> logger, ICacheManager cacheManager, IGameServer server,
-        IServerBase core)
+        IServerBase core, IServiceScopeFactory? scopes = null, TimeSpan? recheckEvery = null)
     {
+        _scopes = scopes;
+        _recheckEvery = recheckEvery ?? RecheckInterval;
         _logger = logger;
         _cacheManager = cacheManager;
         _server = server;
@@ -51,6 +61,18 @@ public sealed class SessionManager : ILoadable, IDisposable
         }
     }
 
+    /// <summary>S2-50: the mute of the account changed; its entity reads it again the next time it speaks</summary>
+    private void OnMuteChanged(Guid accountId)
+    {
+        foreach (var connection in _server.Connections)
+        {
+            if (connection.AccountId == accountId && connection is IGameConnection { Player: PlayerEntity player })
+            {
+                player.Mute.Invalidate();
+            }
+        }
+    }
+
     public async Task LoadAsync(CancellationToken token = default)
     {
         _logger.LogInformation("Initialize session manager");
@@ -61,10 +83,56 @@ public sealed class SessionManager : ILoadable, IDisposable
 
         // Register the session message handlers
         sharedSubscriber.Register<Guid>("account:drop-connection", OnAuthDrop);
+        sharedSubscriber.Register<Guid>("account:mute-changed", OnMuteChanged);
 
         // Listen for session messages
         sharedSubscriber.Listen();
         serverSubscriber.Listen();
+        if (_scopes is not null) _recheck = RecheckLoopAsync(_stop.Token);
+    }
+
+    /// <summary>
+    /// The messages of sanctions go through the shared cache, and a core that was not listening at that moment (a
+    /// restart, a cut connection) never heard it. So, every <see cref="RecheckInterval"/> and outside the tick: one
+    /// call to the auth server with the accounts that are in this core, the ones with a suspension or ban in force are
+    /// closed, and every mute is read again the next time its player speaks. If the auth server does not answer, the
+    /// sessions are left as they are and the next pass tries again.
+    /// </summary>
+    private async Task RecheckLoopAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(_recheckEvery);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token)) await RecheckAsync(token);
+        }
+        catch (OperationCanceledException)
+        {
+            // stopping
+        }
+    }
+
+    internal async Task RecheckAsync(CancellationToken token = default)
+    {
+        if (_scopes is null) return;
+        var ids = new HashSet<Guid>();
+        foreach (var connection in _server.Connections)
+        {
+            if (connection.AccountId is { } id) ids.Add(id);
+            if (connection is IGameConnection { Player: PlayerEntity player }) player.Mute.Invalidate();
+        }
+
+        if (ids.Count == 0) return;
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var blocked = await scope.ServiceProvider.GetRequiredService<ISanctionService>()
+                .BlockedAmongAsync(ids, token);
+            foreach (var id in blocked) OnAuthDrop(id);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning(e, "The sanctions of the open sessions could not be checked: trying again later");
+        }
     }
 
     /// <summary>

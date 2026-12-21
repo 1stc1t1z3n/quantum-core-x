@@ -16,7 +16,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221215546_AddMovementLog";
+    public override string LastMigrationId => "20261221225501_AddMovementLog";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -108,6 +108,58 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("DeletedPlayers");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.GmCommandLogEntry", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("uuid");
+
+                b.Property<string>("Arguments")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("character varying(512)");
+
+                b.Property<string>("Command")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<string>("Detail")
+                    .HasMaxLength(255)
+                    .HasColumnType("character varying(255)");
+
+                b.Property<DateTime>("OccurredAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<long>("PlayerId")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("PlayerName")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<short>("Result")
+                    .HasColumnType("smallint");
+
+                b.Property<string>("Target")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OccurredAt");
+
+                b.HasIndex("PlayerId");
+
+                b.ToTable("gm_command_log");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.Guilds.Guild", b =>

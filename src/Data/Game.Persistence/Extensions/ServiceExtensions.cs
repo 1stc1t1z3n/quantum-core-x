@@ -1,6 +1,8 @@
 ﻿using Core.Persistence;
 using Core.Persistence.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 
@@ -28,6 +30,16 @@ public static class ServiceExtensions
             };
         });
         services.AddScoped<IDbPlayerRepository, DbPlayerRepository>();
+        services.AddOptions<GmCommandLogOptions>().BindConfiguration(GmCommandLogOptions.CONFIG_SECTION)
+            .ValidateDataAnnotations();
+        services.TryAddSingleton(TimeProvider.System);
+        if (!services.Any(x => x.ServiceType == typeof(GmCommandLog)))
+        {
+            services.AddSingleton<GmCommandLog>();
+            services.AddSingleton<IGmCommandLog>(provider => provider.GetRequiredService<GmCommandLog>());
+            services.AddHostedService(provider => provider.GetRequiredService<GmCommandLog>());
+        }
+
         services.AddScoped<IDbPlayerSkillsRepository, DbPlayerSkillsRepository>();
         services.AddScoped<ICommandPermissionRepository, CommandPermissionRepository>();
         services.AddScoped<IItemRepository, ItemRepository>();

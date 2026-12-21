@@ -535,7 +535,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         _connection.DidNotReceive().Close(Arg.Any<bool>());
     }
 
-    private (Shop Shop, IEntity Npc) OpenShopAtNpc()
+    private (Shop Shop, IEntity Npc) OpenShopAtNpc(uint price = 10)
     {
         var npc = Substitute.For<IEntity>();
         npc.PositionX.Returns(100);
@@ -543,7 +543,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         npc.Map.Returns(_player.Map);
         _player.Map.GetEntity(77).Returns(npc);
         var shop = new Shop(_itemManager, NullLogger.Instance);
-        shop.AddItem(VNUM, 1, 10);
+        shop.AddItem(VNUM, 1, price);
         shop.Open(_player, 77);
         _player.Shop.Should().BeSameAs(shop);
         return (shop, npc);
@@ -660,7 +660,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
     {
         _itemManager.GetItem(VNUM).Returns(new ItemData { Id = VNUM, Size = 1, SellPrice = 100 });
         var item = await GiveStackAsync(10);
-        var (shop, _) = OpenShopAtNpc();
+        var (shop, _) = OpenShopAtNpc(price: 20); // not below what the NPC pays for one
         _player.SetPoint(EPoint.GOLD, 100);
         (await DbGoldAsync()).Should().Be(100);
         await FailOnAsync(FAIL_INSERT);

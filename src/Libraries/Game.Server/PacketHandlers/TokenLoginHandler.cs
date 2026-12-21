@@ -24,9 +24,10 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
     private readonly IPlayerManager _playerManager;
     private readonly IGuildManager _guildManager;
     private readonly IOptionsMonitor<HostingOptions> _hosting;
+    private readonly ISanctionService? _sanctions;
 
     public TokenLoginHandler(ILogger<TokenLoginHandler> logger, ICacheManager cacheManager, IWorld world,
-        IPlayerManager playerManager, IGuildManager guildManager, IOptionsMonitor<HostingOptions> hosting)
+        IPlayerManager playerManager, IGuildManager guildManager, IOptionsMonitor<HostingOptions> hosting, ISanctionService? sanctions = null)
     {
         _logger = logger;
         _cacheManager = cacheManager;
@@ -34,6 +35,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         _playerManager = playerManager;
         _guildManager = guildManager;
         _hosting = hosting;
+        _sanctions = sanctions;
     }
 
     /// <summary>
@@ -89,6 +91,34 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
             _logger.LogWarning("Received auth token for {Username} from another IP address", token.Username);
             await RefuseAsync(ctx);
             return;
+        }
+
+        // S2-50: a suspension or a ban given after the auth server issued the token (or while the player warped between
+        // cores) is checked here, at the door of the game, with the auth server's data. If the auth server does not
+        // answer, the entry is refused (the connection closes, the token is kept for a new try): a sanction must not be
+        // skipped because a call failed. The reason is never sent to the client.
+        if (_sanctions is not null)
+        {
+            SanctionData? block;
+            try
+            {
+                block = await _sanctions.GetLoginBlockAsync(token.AccountId, cancellationToken);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                _logger.LogWarning(e, "The sanctions of {Username} could not be read: entry refused", token.Username);
+                ctx.Connection.Close();
+                return;
+            }
+
+            if (block is not null)
+            {
+                _logger.LogWarning("Refused the entry of {Username}: a sanction is in force", token.Username);
+                await _cacheManager.Server.DelAsync(key);
+                await _cacheManager.Shared.DelIfEqualsAsync(accountTokenKey, ctx.Packet.Key); // the account key does not outlive the refusal
+                ctx.Connection.Close();
+                return;
+            }
         }
 
         // The token is single use: whoever deletes it owns the session, so a replay or a second connection

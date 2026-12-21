@@ -49,11 +49,24 @@ public class Shop : IShop
         _logger = logger;
     }
 
-    public void AddItem(uint itemId, byte count, uint price)
+    /// <summary>
+    /// Puts <paramref name="count"/> of an item for sale, all of them for <paramref name="price"/>; 0 takes the price of
+    /// the item data (<see cref="StackPrice"/>). An entry whose price cannot be right is left out, with a warning.
+    /// </summary>
+    public void AddItem(uint itemId, byte count, uint price = 0)
     {
         var proto = _itemManager.GetItem(itemId);
         if (proto is null)
         {
+            return;
+        }
+
+        var total = price == 0 ? StackPrice(proto, count) : price;
+        // per unit, over the biggest stack: the rounding of a small one hides the difference
+        if (total > MaxGold || SellPrice(proto, byte.MaxValue) * count > total * byte.MaxValue)
+        {
+            _logger.LogWarning("Shop {Shop}: {Count} of item {Item} for {Price} left out, check its prices", Name, count,
+                itemId, total);
             return;
         }
 
@@ -66,7 +79,7 @@ public class Shop : IShop
         var position = (byte)(x + y * _grid.Width);
         var item = new ShopItem
         {
-            ItemId = itemId, Count = count, Price = price == 0 ? proto.BuyPrice * count : price, Position = position
+            ItemId = itemId, Count = count, Price = (uint)total, Position = position
         };
         _items.Add(item);
         _grid.SetBlock((uint)x, (uint)y, 1, proto.Size, item);
@@ -206,6 +219,18 @@ public class Shop : IShop
     private const int SELL_TAX_PERCENT = 3;
 
     /// <summary>
+    /// What a stack costs at the NPC: the price per unit (<c>item_proto</c> gold) times the count. Items with
+    /// COUNT_PER_1GOLD cost 1 gold per that many units instead, at least 1.
+    /// </summary>
+    internal static long StackPrice(ItemData proto, byte count)
+    {
+        ArgumentNullException.ThrowIfNull(proto);
+        return (proto.Flags & ITEM_FLAG_COUNT_PER_1GOLD) != 0
+            ? (proto.BuyPrice == 0 ? count : Math.Max(1, count / proto.BuyPrice))
+            : (long)proto.BuyPrice * count;
+    }
+
+    /// <summary>
     /// What the NPC pays, like the original's CShopManager::Sell: the price per unit (<c>item_proto</c>
     /// shop_buy_price) times the count, a fifth of it, less 3% tax. Items with COUNT_PER_1GOLD pay 1 gold per
     /// that many units instead.
@@ -244,7 +269,7 @@ public class Shop : IShop
         var price = SellPrice(proto, sold);
         if (p.GetPoint(EPoint.GOLD) + price >= MaxGold)
         {
-            p.SendChatInfo("You cannot sell: you would have more than 2,000,000,000 gold");
+            p.SendChatInfo("Não podes vender: ficarias com mais de 2.000.000.000 de yang.");
             return;
         }
 

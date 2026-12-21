@@ -23,6 +23,8 @@ internal class CommandManager : ICommandManager, ILoadable
 
     private readonly IServiceProvider _serviceProvider;
     private readonly IOptions<GameCommandOptions> _options;
+    private readonly IGmCommandLog? _gmLog;
+    private readonly TimeProvider _time;
 
     private static readonly Parser ParserInstance = new Parser(settings =>
         {
@@ -32,12 +34,14 @@ internal class CommandManager : ICommandManager, ILoadable
     );
 
     public CommandManager(ILogger<CommandManager> logger, ICacheManager cacheManager,
-        IServiceProvider serviceProvider, IOptions<GameCommandOptions> options)
+        IServiceProvider serviceProvider, IOptions<GameCommandOptions> options, IGmCommandLog? gmLog = null, TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _logger = logger;
         _cacheManager = cacheManager;
         _serviceProvider = serviceProvider;
         _options = options;
+        _gmLog = gmLog;
     }
 
     public void Register(string ns, Assembly? assembly = null)
@@ -199,6 +203,7 @@ internal class CommandManager : ICommandManager, ILoadable
             {
                 if (!CanUseCommand(connection.Player, command))
                 {
+                    Finish(Begin(connection, commandCache, argsWithoutCommand, null), GmCommandResult.REFUSED, "permission");
                     connection.Player.SendChatInfo("You don't have enough permission to use this command");
                     return;
                 }
@@ -225,6 +230,7 @@ internal class CommandManager : ICommandManager, ILoadable
                             (IEnumerable<Error>)resultType.GetProperty(nameof(ParserResult<>.Errors))!.GetValue(
                                 parserResult)!;
 
+                        Finish(Begin(connection, commandCache, argsWithoutCommand, null), GmCommandResult.REFUSED, "arguments");
                         if (_options.Value.StrictMode)
                         {
                             throw new CommandValidationException(command)
@@ -292,30 +298,67 @@ internal class CommandManager : ICommandManager, ILoadable
                         genericMethod.Invoke(null,
                             [parserResult, successExpression.Compile(), errorExpression.Compile()])!;
 
-                    var ctx = Activator.CreateInstance(
-                        typeof(CommandContext<>).MakeGenericType(commandCache.OptionsType),
-                        new[] { connection.Player, options })!;
-                    var cmdExecuteMethodInfo = typeof(ICommandHandler<>).MakeGenericType(commandCache.OptionsType)
-                        .GetMethod(nameof(ICommandHandler<>.ExecuteAsync))!;
-                    await using var scope = _serviceProvider.CreateAsyncScope();
-                    var cmd = ActivatorUtilities.CreateInstance(scope.ServiceProvider, commandCache.Type);
-
+                    // The line is built before anything runs (a command may close the connection or remove the player),
+                    // and written when it ends, whatever way it ends
+                    var entry = Begin(connection, commandCache, argsWithoutCommand, options);
+                    var result = GmCommandResult.FAILED;
+                    string? detail = "unfinished";
                     try
                     {
-                        await (Task)cmdExecuteMethodInfo.Invoke(cmd, [ctx])!;
+                        var ctx = Activator.CreateInstance(
+                            typeof(CommandContext<>).MakeGenericType(commandCache.OptionsType),
+                            new[] { connection.Player, options })!;
+                        var cmdExecuteMethodInfo = typeof(ICommandHandler<>).MakeGenericType(commandCache.OptionsType)
+                            .GetMethod(nameof(ICommandHandler<>.ExecuteAsync))!;
+                        await using var scope = _serviceProvider.CreateAsyncScope();
+                        var cmd = ActivatorUtilities.CreateInstance(scope.ServiceProvider, commandCache.Type);
+
+                        try
+                        {
+                            await (Task)cmdExecuteMethodInfo.Invoke(cmd, [ctx])!;
+                            result = GmCommandResult.EXECUTED;
+                            detail = null;
+                        }
+                        catch (Exception e)
+                        {
+                            detail = (e as TargetInvocationException)?.InnerException?.GetType().Name ?? e.GetType().Name;
+                            _logger.LogError(e, "Failed to execute command {Type}!", commandCache.Type.Name);
+                            connection.Player?.SendChatInfo($"Failed to execute command {command}");
+                        }
                     }
                     catch (Exception e)
                     {
-                        _logger.LogError(e, "Failed to execute command {Type}!", commandCache.Type.Name);
-                        connection.Player.SendChatInfo($"Failed to execute command {command}");
+                        detail = e.GetType().Name;
+                        throw;
+                    }
+                    finally
+                    {
+                        Finish(entry, result, detail);
                     }
                 }
                 else
                 {
-                    await using var scope = _serviceProvider.CreateAsyncScope();
-                    var cmd = (ICommandHandler)ActivatorUtilities.CreateInstance(scope.ServiceProvider,
-                        commandCache.Type);
-                    await cmd.ExecuteAsync(new CommandContext(connection.Player));
+                    var entry = Begin(connection, commandCache, argsWithoutCommand, null);
+                    var result = GmCommandResult.FAILED;
+                    string? detail = "unfinished";
+                    try
+                    {
+                        await using var scope = _serviceProvider.CreateAsyncScope();
+                        var cmd = (ICommandHandler)ActivatorUtilities.CreateInstance(scope.ServiceProvider,
+                            commandCache.Type);
+                        await cmd.ExecuteAsync(new CommandContext(connection.Player));
+                        result = GmCommandResult.EXECUTED;
+                        detail = null;
+                    }
+                    catch (Exception e)
+                    {
+                        detail = e.GetType().Name;
+                        throw;
+                    }
+                    finally
+                    {
+                        Finish(entry, result, detail);
+                    }
                 }
             }
             else if (_options.Value.StrictMode)
@@ -328,6 +371,95 @@ internal class CommandManager : ICommandManager, ILoadable
             }
         }
     }
+
+    /// <summary>
+    /// S2-49: the line of a command that needs a permission (the ones every player may use are left out), with who, what
+    /// and the target, built before the command runs. Null when nothing is to be recorded.
+    /// </summary>
+    private GmCommandRecord? Begin(IGameConnection connection, CommandDescriptor descriptor, string[] args,
+        object? options)
+    {
+        if (_gmLog is null || descriptor.BypassPerm || connection.Player is not { } player) return null;
+        try
+        {
+            string? target = null;
+            if (options is not null &&
+                options.GetType().GetProperty("Target") is { PropertyType: var type } property && type == typeof(string))
+            {
+                target = (string?)property.GetValue(options);
+            }
+
+            return new GmCommandRecord(_time.GetUtcNow().UtcDateTime, connection.AccountId ?? Guid.Empty,
+                player.Player.Id, player.Name, descriptor.Command, MaskArguments(args, descriptor.OptionsType), target,
+                GmCommandResult.NONE, null);
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "A GM command could not be recorded");
+            return null;
+        }
+    }
+
+    /// <summary>Hands the line to the queue of the log with its result; only a channel write, and a failure never stops the command</summary>
+    private void Finish(GmCommandRecord? entry, GmCommandResult result, string? detail)
+    {
+        if (entry is null || _gmLog is null) return;
+        try
+        {
+            _gmLog.Record(entry with { Outcome = result, Detail = detail });
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "A GM command could not be recorded");
+        }
+    }
+
+    private static readonly string[] SecretOptions = ["pass", "pwd", "token", "secret", "key", "code"];
+
+    /// <summary>
+    /// The arguments as one line; the value of an option whose name looks like a secret is replaced by ***, and so is
+    /// a positional argument whose option (<c>[Value(n)]</c>) has such a name (a <c>Password</c> property, say)
+    /// </summary>
+    internal static string MaskArguments(string[] args, Type? optionsType = null)
+    {
+        var secretPositions = optionsType?.GetProperties()
+            .Select(p => (Position: p.GetCustomAttribute<CommandLine.ValueAttribute>()?.Index, p.Name))
+            .Where(x => x.Position is not null && IsSecretName(x.Name)).Select(x => x.Position!.Value).ToHashSet() ?? [];
+        var builder = new StringBuilder();
+        var maskNext = false;
+        var position = 0;
+        foreach (var arg in args)
+        {
+            if (builder.Length > 0) builder.Append(' ');
+            var shown = arg;
+            if (maskNext)
+            {
+                shown = "***";
+                maskNext = false;
+            }
+            else if (arg.StartsWith('-'))
+            {
+                var equals = arg.IndexOf('=', StringComparison.Ordinal);
+                var name = equals < 0 ? arg : arg[..equals];
+                if (IsSecretName(name))
+                {
+                    if (equals >= 0) shown = name + "=***";
+                    else maskNext = true;
+                }
+            }
+            else if (secretPositions.Contains(position++))
+            {
+                shown = "***";
+            }
+
+            builder.Append(shown.Contains(' ', StringComparison.Ordinal) ? $"\"{shown}\"" : shown);
+        }
+
+        return builder.ToString();
+    }
+
+    private static bool IsSecretName(string name) =>
+        SecretOptions.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase));
 
     private static string[] SplitArgs(ReadOnlySpan<char> input)
     {
