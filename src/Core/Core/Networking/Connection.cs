@@ -196,6 +196,9 @@ public abstract class Connection : BackgroundService, IConnection
         _ = RunOnCloseAsync(expected);
     }
 
+    /// <summary><see cref="Close"/> was called: nothing sent from now on reaches the client</summary>
+    public bool IsClosed => Volatile.Read(ref _closed) == 1;
+
     private void CloseIdle()
     {
         if (Volatile.Read(ref _closed) == 1) return;

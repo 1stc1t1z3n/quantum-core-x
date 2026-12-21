@@ -280,6 +280,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>The one logout of this entity, set by the first World.DespawnPlayerAsync and given to the others</summary>
     internal Task? Leaving;
 
+    /// <summary>The map World.SpawnEntity put this player on: <see cref="Entity.Map"/> is only set by that map's next update</summary>
+    internal IMap? SpawnedOn { get; set; }
+
+    /// <summary>Where a warp that began takes this player, else null: what the saves write as its position. On the tick</summary>
+    internal (int X, int Y)? WarpTo { get; private set; }
+
+    /// <summary>The warp, from leaving the world until the Warp is sent or given up. Never fails</summary>
+    internal Task? Warping { get; private set; }
+
+    /// <summary>The last packet handler of this player run on the tick (GameConnection.OnReceiveAsync)</summary>
+    internal Task? Handling { get; set; }
+
+    /// <summary>
+    /// The logout save committed the player. The quick slots are apart: when only they fail, the way out goes on
+    /// </summary>
+    private bool _saved;
+
+    /// <summary>Saved for the destination of a warp: this entity queues no row of it any more</summary>
+    private bool _handedOver;
+
     private readonly SimulationThread? _simulation;
 
     /// <summary>What this player's connection hands to the tick (S1-60)</summary>
@@ -776,89 +796,93 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
-        // Set destination before despawn so Persist() saves the new position to the DB
-        PositionX = x;
-        PositionY = y;
+        if (WarpTo is not null) return; // one warp at a time: this one is on its way out already
 
-        var host = _world.GetMapHost(PositionX, PositionY);
+        var host = _world.GetMapHost(x, y);
 
         _logger.LogInformation("Warp!");
         var packet = new Warp
         {
-            PositionX = PositionX,
-            PositionY = PositionY,
+            PositionX = x,
+            PositionY = y,
             ServerAddress = BitConverter.ToInt32(host.Ip.GetAddressBytes()),
             ServerPort = host.Port
         };
 
-        // Reissue the session key, send the Warp, then persist the new position and remove from world, in that
-        // order: the key must exist before the client sees the Warp (it reconnects with it right away), and the
-        // save should not race with that reconnect (old position). Never waited for here (S1-02): the caller
-        // goes on and the rest runs between the awaits below.
-        _ = WarpOffTheTickAsync(packet);
-    }
+        // The position stays where the player is seen until it leaves (it may still be walking); every save from now
+        // on writes the destination (SyncPosition)
+        WarpTo = (x, y);
 
-    private async Task WarpOffTheTickAsync(Warp packet)
-    {
-        // Lets the tick go on. From a handler or a command (SimulationThread.RunAsync) the rest comes back to the tick
-        // between its awaits; from work posted bare (no synchronization context) it goes on on the thread pool
-        await Task.Yield();
-        try
-        {
-            await WarpAsync(packet).ConfigureAwait(false);
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e, "Warp of {Name} failed", Name);
-            Connection.Close();
-        }
+        // Never waited for here (S1-02): the caller goes on and the rest runs on the tick, between its awaits
+        _ = RunOnTheTickAsync(() => WarpAsync(packet));
     }
 
     private async Task WarpAsync(Warp packet)
     {
-        // S1-135: a close may run between the awaits here, or before this (Warp yields first). As in the original,
-        // where a character without its connection cannot warp: once the player left the world (the close saved it)
-        // no session key for a reconnect and no second snapshot. The close after a Warp the client got is the
-        // normal case and keeps the key (GameConnection.EndSessionAsync)
+        await Task.Yield(); // lets the caller end: it can be the handler waited for below
+        // What a handler of this player began is saved with it. No other starts: GameConnection drops the packets.
+        // A packet handler; a quest it started is not waited for
+#pragma warning disable VSTHRD003 // never throws here; its connection logs it
+        if (Handling is { } handling) await Task.WhenAny(handling);
+#pragma warning restore VSTHRD003
+        Warping = LeaveAndWarpAsync(packet);
+    }
+
+    /// <summary>
+    /// Leaves the world as every other way out does, and only when everything of the player is committed issues the
+    /// session key and sends the Warp: the client reconnects with that key right away and the destination core reads
+    /// the player from the database, while this core writes nothing of it any more. A save that fails ends the session
+    /// without a Warp; the client that is gone meanwhile gets no key. Never throws.
+    /// </summary>
+    private async Task LeaveAndWarpAsync(Warp packet)
+    {
+        await Task.Yield(); // Warping is set before anything else: a close waits for it
         if (LeftTheGame)
         {
+            // another way out began first (S1-135): as in the original, a character without its connection cannot warp
+            WarpTo = null;
             LogWarpDropped();
             return;
         }
 
-        await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
-        // in the snapshot below: the destination core reads it from the database
-        await CalculatePlayedTimeAsync();
-        if (await DroppedAfterTheKeyAsync()) return;
-
-        // The destination core reads this player from the database as soon as the client reconnects: commit
-        // everything queued first (drop, shop, gold), or the old row there is a dupe (ADR-003).
-        // ponytail: flushes the whole queue, not only this player; per-player flush if warps wait too long.
-        SavePlayerSnapshot();
-        SaveAffects(); // with the time left now: the destination puts them on again
-        if (_writeBehind is not null)
+        try
         {
-            await _writeBehind.FlushAsync().ConfigureAwait(false);
-            // the longest await here: a close meanwhile leaves the session ending in 30 s (WarpPending), not gone
-            if (await DroppedAfterTheKeyAsync()) return;
+            await _world.DespawnPlayerAsync(this);
+            if (!_saved && SpawnedOn is null)
+            {
+                await SavePlayerCommittedAsync(); // never placed in the world: only the destination is new
+                _saved = true;
+            }
+
+            _handedOver = true;
+            if (_writeBehind is not null) await _writeBehind.FlushAsync(); // what the tick queued during the save
+            if (!_saved || _deadLettered) throw new InvalidOperationException("The player was not saved");
+
+            if (!ConnectionClosed)
+            {
+                await _cacheManager.ReissueSessionKeyForWarpAsync(Connection);
+                if (!ConnectionClosed)
+                {
+                    Connection.Send(packet);
+                    return;
+                }
+
+                // the client never gets the Warp, so nobody may log in with that key
+                Connection.WarpPending = false;
+                await _cacheManager.Server.DelAsync($"token:{Connection.SessionKey}");
+            }
+
+            LogWarpDropped();
         }
-
-        Connection.Send(packet);
-        await _world.DespawnPlayerAsync(this);
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Warp of {Name} failed", Name);
+            Connection.WarpPending = false; // no Warp was sent: the close frees the account
+            CloseConnection();
+        }
     }
 
-    /// <summary>
-    /// Closed after the key was issued: the client never gets the Warp, so nobody may log in with that key.
-    /// ponytail: no test pauses WarpAsync between its awaits (the E2E covers the check in Warp(x, y) only); add a
-    /// seam in the cache or the write-behind if this regresses.
-    /// </summary>
-    private async Task<bool> DroppedAfterTheKeyAsync()
-    {
-        if (!LeftTheGame) return false;
-        await _cacheManager.Server.DelAsync($"token:{Connection.SessionKey}");
-        LogWarpDropped();
-        return true;
-    }
+    private bool ConnectionClosed => Connection is Core.Networking.Connection { IsClosed: true };
 
     private void LogWarpDropped() =>
         _logger.LogInformation("Warp of {Name} dropped: the player already left the world", Name);
@@ -2298,9 +2322,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 _logger.LogError(e, "Saving the quick slots of {Name} failed", Name);
             }
 
-            Player.PositionX = PositionX;
-            Player.PositionY = PositionY;
-
             // the skill rows queued by item uses (SaveSkill) first: written after this save, they would overwrite it
             if (_writeBehind is not null) await _writeBehind.FlushAsync();
             // the flush can end with a unit of this player refused (a book read): memory may still have it, the
@@ -2311,8 +2332,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // On the tick: only the logout (World.DespawnPlayerAsync) gets here, and it runs there (S1-60, S1-53)
             SaveAffects();
 
+            SyncPosition();
             var playerManager = _scope.ServiceProvider.GetRequiredService<IPlayerManager>();
             await playerManager.SetPlayerAsync(Player);
+            _saved = true;
         }
         finally
         {
@@ -2357,8 +2380,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             throw new DeadLetterException("A change of this player was refused before (write-behind dead letter)");
         }
 
-        Player.PositionX = PositionX;
-        Player.PositionY = PositionY;
+        SyncPosition();
         return _writeBehind.SavePlayerCommittedAsync(Player);
     }
 
@@ -2371,15 +2393,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // snapshot in the middle of a unit can be queued before it.
     private void SavePlayerSnapshot()
     {
-        if (_deadLettered)
+        if (_deadLettered || _handedOver)
         {
             return; // see PersistAsync
         }
 
-        Player.PositionX = PositionX;
-        Player.PositionY = PositionY;
+        SyncPosition();
         _writeBehind?.SavePlayer(Player);
     }
+
+    private void SyncPosition() => (Player.PositionX, Player.PositionY) = WarpTo ?? (PositionX, PositionY);
 
     // The database refused a change of this player (ADR-003): the next login reads it from the database again
     private void OnDeadLettered(uint playerId)
@@ -2757,8 +2780,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             if (totalSessionTime <= TimeSpan.Zero) return;
 
             AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
-            // counted up to now: a second call (the warp counts before its save, the despawn again) adds only what
-            // came after
+            // counted up to now: a second call adds only what came after
             await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
         }
         finally
@@ -3304,7 +3326,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private void QueueAffects(AffectData[] affects)
     {
         // not before RestoreAffects: an empty list would delete what the last session saved
-        if (_deadLettered || _loadedAffects is not null) return;
+        if (_deadLettered || _handedOver || _loadedAffects is not null) return;
         _writeBehind?.SaveAffects(Player.Id, affects);
     }
 

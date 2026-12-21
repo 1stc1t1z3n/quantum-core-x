@@ -19,6 +19,7 @@ using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.Guild;
+using QuantumCore.API.Game.Party;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -34,12 +35,14 @@ using QuantumCore.Game.Commands;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Game.Services;
 using QuantumCore.Game.Skills;
 using QuantumCore.Game.World;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.Networking;
 using QuantumCore.Game;
 using Microsoft.Extensions.Logging.Abstractions;
+using QuantumCore.Game.PacketHandlers;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.PacketHandlers.Loading;
 
@@ -352,8 +355,7 @@ public class CommandTests : IAsyncLifetime
 
         await _commandManager.HandleAsync(_connection, $"/tphere \"{player2.Name}\"");
 
-        Assert.Equal((int)(10 * Map.MAP_UNIT), player2.PositionX);
-        Assert.Equal((int)(26 * Map.MAP_UNIT), player2.PositionY);
+        player2.WarpTo.Should().Be(((int)(10 * Map.MAP_UNIT), (int)(26 * Map.MAP_UNIT)));
     }
 
     [Fact]
@@ -521,7 +523,7 @@ public class CommandTests : IAsyncLifetime
         {
             await _commandManager.HandleAsync(_connection, $"/tphere \"{player2.Name}\"");
 
-            player2.PositionX.Should().Be((int)(11 * Map.MAP_UNIT), "the GM's thread does not move another player");
+            player2.WarpTo.Should().BeNull("the GM's thread does not warp another player");
             var update = new Thread(() =>
             {
                 simulation.Enter(); // the tick's own thread runs it
@@ -529,8 +531,7 @@ public class CommandTests : IAsyncLifetime
             });
             update.Start();
             update.Join();
-            player2.PositionX.Should().Be((int)(10 * Map.MAP_UNIT));
-            player2.PositionY.Should().Be((int)(26 * Map.MAP_UNIT));
+            player2.WarpTo.Should().Be(((int)(10 * Map.MAP_UNIT), (int)(26 * Map.MAP_UNIT)));
         }
         finally
         {
@@ -2500,6 +2501,61 @@ public class CommandTests : IAsyncLifetime
         await _services.GetRequiredService<IItemRepository>().Received(1).DeleteItemAsync(book);
     }
 #pragma warning restore VSTHRD003
+
+    [Fact]
+    public async Task Despawn_AfterThePositionLeftTheMap_TakesThePlayerOutOfTheMapItWasSpawnedOnAsync()
+    {
+        var home = MapAt("home", 0);
+        var elsewhere = MapAt("elsewhere", Map.MAP_UNIT);
+        var atlas = Substitute.For<IAtlasProvider>();
+        var services = Substitute.For<IServiceProvider>();
+        services.GetService(typeof(IAtlasProvider)).Returns(atlas);
+        var world = new World(NullLogger<World>.Instance, _itemManager, _services.GetRequiredService<ICacheManager>(),
+            Substitute.For<ISpawnGroupProvider>(), services, Substitute.For<INpcShopProvider>(),
+            Substitute.For<IPartyManager>());
+        atlas.GetAsync(world).Returns([home, elsewhere]);
+        await world.LoadAsync(TestContext.Current.CancellationToken);
+        var player = (PlayerEntity)_player;
+        (player.PositionX, player.PositionY) = (1, 1);
+        world.SpawnEntity(_player);
+        player.PositionX = (int)Map.MAP_UNIT + 1; // before the map's update sets Map
+
+        await world.DespawnPlayerAsync(_player);
+
+        home.Received(1).DespawnEntity(_player);
+        elsewhere.DidNotReceive().DespawnEntity(_player);
+
+        static IMap MapAt(string name, uint x)
+        {
+            var map = Substitute.For<IMap>();
+            map.Name.Returns(name);
+            map.Position.Returns(new Coordinates(x, 0));
+            map.UnitX.Returns(x / Map.MAP_UNIT);
+            map.Width.Returns(1u);
+            map.Height.Returns(1u);
+            return map;
+        }
+    }
+
+    [Fact]
+    public async Task Pong_WhileThePlayerIsBeingSavedOnItsWayOut_RenewsTheHoldOfTheSessionAsync()
+    {
+        _connection.SessionKey = 7;
+        var shared = _services.GetRequiredService<ICacheManager>().Shared;
+        var leaving = new TaskCompletionSource();
+        ((PlayerEntity)_player).Leaving = leaving.Task;
+        var pong = () => new PongHandler(NullLogger<PongHandler>.Instance, _services.GetRequiredService<ICacheManager>())
+            .ExecuteAsync(new GamePacketContext<Pong>(new Pong(), _connection));
+
+        await pong();
+        await shared.DidNotReceiveWithAnyArgs().ExpireAsync(default!, default);
+        await shared.Received(1).ExpireIfEqualsAsync($"account:token:{_connection.AccountId}", 7u,
+            TimeSpan.FromMinutes(5));
+
+        leaving.SetResult(); // back in the character selection
+        await pong();
+        await shared.Received(1).ExpireAsync($"account:token:{_connection.AccountId}", Arg.Any<TimeSpan>());
+    }
 
     [Fact]
     public async Task EnterGame_SpawnsThePlayerOnTheTickAsync()

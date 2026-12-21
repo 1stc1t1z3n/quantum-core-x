@@ -143,7 +143,7 @@ public sealed class CloseSaveTests
 
     /// <summary>Puts <paramref name="before"/> in front of every call to the registered services of this type: it gets
     /// the method's name, and can throw, or return an open task for a method returning Task to wait for</summary>
-    private static void Decorate<T>(IServiceCollection services, Func<string, Task> before) where T : class
+    internal static void Decorate<T>(IServiceCollection services, Func<string, Task> before) where T : class
     {
         foreach (var d in services.Where(x => x.ServiceType == typeof(T)).ToArray())
         {
@@ -176,7 +176,7 @@ public sealed class CloseSaveTests
         {
             ArgumentNullException.ThrowIfNull(targetMethod);
             var wait = _before(targetMethod.Name);
-            return wait.IsCompleted ? Call() : AfterAsync(wait);
+            return wait.IsCompletedSuccessfully ? Call() : AfterAsync(wait);
 
             object? Call() => targetMethod.Invoke(_target, BindingFlags.DoNotWrapExceptions, null, args, null);
 

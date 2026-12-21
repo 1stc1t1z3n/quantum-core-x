@@ -168,6 +168,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
             .AddSingleton<IInterceptor>(_writeFailures)
             .BuildServiceProvider();
         _world.GenerateVid().Returns(_ => ++_vid);
+        Warps.SaveOnDespawn(_world);
         _clock = new ServerClock(_time);
         _connection.Server.Clock.Returns(_clock); // the warp counts the play time
         _events = _services.GetRequiredService<EventSystem>();
@@ -858,7 +859,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         await _player.DropGoldAsync(40);
         _player.Teleport(500, 500);
-        await Warps.DoneAsync(_world, _player);
+        await Warps.DoneAsync(_player);
 
         (await DbGoldNowAsync()).Should().Be(60);
     }
@@ -873,7 +874,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
         await shop.BuyAsync(_player, 0, 1);
         _player.Teleport(500, 500);
-        await Warps.DoneAsync(_world, _player);
+        await Warps.DoneAsync(_player);
 
         (await DbGoldNowAsync()).Should().Be(990);
         (await _db.Items.AsNoTracking().Where(x => x.ItemId == VNUM).ToArrayAsync(TestContext.Current.CancellationToken)).Should().ContainSingle();

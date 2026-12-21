@@ -25,6 +25,12 @@ diferença.
   chama outra vez recebe a mesma `Task`, que termina com o jogador gravado e fora do mapa. Um jogador que não está
   no mundo (ainda a carregar, por exemplo) não é gravado. Se a gravação falhar, o jogador sai do mapa na mesma, a
   ligação é fechada e a `Task` termina com a exceção.
+- **Warp: grava primeiro, viaja depois.** O `IPlayerEntity.Teleport` (e o `Move` para fora do mapa) já não muda o
+  `PositionX`/`PositionY`: o jogador fica onde é visto até sair do mundo, e o que se grava é o destino. O pacote
+  `Warp` só é enviado depois de tudo estar na base de dados; se a gravação falhar, a sessão fecha sem `Warp`. Um
+  segundo warp enquanto o primeiro decorre é ignorado. O `IGameConnection.WarpPending` só fica `true` nesse envio.
+  O que uma quest ou um plugin der ou tirar ao jogador depois do `Teleport` pode não ficar gravado: faz essas
+  alterações antes de o chamar.
 - **#187: velocidades como no original.** A velocidade de movimento base de um jogador passa de 150 para
   100, como o `POINT_MOV_SPEED` do original: o client anda a 100/100 e não a 150/100. Os bónus de
   `MOV_SPEED`/`ATTACK_SPEED` somam-se em pontos (+10 dá 110) em vez de serem uma percentagem da base.

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Game.World.Entities;
 using QuantumCore.Networking;
 
 namespace QuantumCore.Game.PacketHandlers;
@@ -21,6 +22,15 @@ public class PongHandler : IGamePacketHandler<Pong>
 
     public async Task ExecuteAsync(GamePacketContext<Pong> ctx, CancellationToken token = default)
     {
+        // a player being saved on its way out holds the keys for longer than a pong does
+        if (ctx.Connection.Player is PlayerEntity player &&
+            (player.Leaving is { IsCompleted: false } || player.Warping is { IsCompleted: false }))
+        {
+            await _cacheManager.HoldSessionDuringSaveAsync(ctx.Connection); // renewed, while the key is this session's
+            ctx.Connection.Send(new Ping());
+            return;
+        }
+
         var expiration = TimeSpan.FromSeconds(NetworkingConstants.PingIntervalInSeconds + 1);
 
         _logger.LogDebug("Received pong from {Username}", ctx.Connection.AccountId);

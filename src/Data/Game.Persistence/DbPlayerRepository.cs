@@ -110,11 +110,7 @@ public class DbPlayerRepository : IDbPlayerRepository
     }
 
     /// <summary>Through the write-behind queue; returns when it is committed (used when the player leaves)</summary>
-    public async Task SetPlayerAsync(PlayerData data)
-    {
-        _writeBehind.SavePlayer(data);
-        await _writeBehind.FlushAsync();
-    }
+    public Task SetPlayerAsync(PlayerData data) => _writeBehind.SavePlayerCommittedAsync(data);
 
     public async Task<AffectData[]> GetAffectsAsync(uint playerId)
     {
