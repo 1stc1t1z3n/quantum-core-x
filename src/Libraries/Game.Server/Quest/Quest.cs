@@ -3,7 +3,11 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Quest;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Packets.Quest;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.World;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Quest;
 
@@ -197,6 +201,109 @@ public abstract class Quest : IQuest
 #pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
         return await WaitAsync(_currentChoiceTask.Task);
 #pragma warning restore VSTHRD003
+    }
+
+    /// <summary>
+    /// Moves the quest from the state <paramref name="from"/> to <paramref name="to"/> and gives the reward, all or
+    /// nothing. Everything is decided and changed in one step with no await (the way a trade is completed): the player
+    /// can receive, the quest is in <paramref name="from"/>, the yang fits, and every item fits the bag. Only then the
+    /// state moves, the items go in, the yang and experience are added and one write unit with all of it is queued;
+    /// if anything does not serve, nothing was touched and there is nothing to undo. Two answers to the same dialog
+    /// get one <see cref="QuestRewardResult.Granted"/>, and while a reward waits for the database the player gets no
+    /// other (<see cref="QuestRewardResult.Busy"/>, so a step chained from this one waits its turn).
+    /// Then it waits for the commit with the new items held (not movable, usable or droppable); the client sees the
+    /// items and the points only after it. If the database refuses, the usual dead letter ends the session, the client
+    /// saw nothing, and this throws <see cref="DeadLetterException"/>.
+    /// An open trade does not stop it: the trade checks the bag again when it is accepted.
+    /// </summary>
+    // ponytail: the experience goes through AddPoint, which may show a level up to the client before the commit; the
+    // session ends if the database refuses, so the next login has the old level.
+    protected async Task<QuestRewardResult> CompleteAsync(string from, string to, QuestReward? reward = null)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        reward ??= new QuestReward();
+        if (Player is not PlayerEntity player || !player.CanReceiveReward)
+        {
+            return QuestRewardResult.Unavailable;
+        }
+
+        if (State.Name != from)
+        {
+            return QuestRewardResult.WrongState;
+        }
+
+        if (player.RewardPending)
+        {
+            return QuestRewardResult.Busy;
+        }
+
+        if (reward.Gold > 0 && (long)player.Player.Gold + reward.Gold >= Shop.MaxGold)
+        {
+            return QuestRewardResult.TooMuchGold;
+        }
+
+        var items = new List<ItemInstance>();
+        foreach (var spec in reward.Items ?? [])
+        {
+            var proto = player.ItemManager.GetItem(spec.Vnum) ??
+                        throw new ArgumentException($"The reward has an item that does not exist: {spec.Vnum}");
+            items.Add(player.ItemManager.CreateItem(proto, spec.Count));
+        }
+
+        // The biggest first, each in the first free slot of its real size; the first that does not fit takes the ones
+        // placed back out (memory only, nothing queued yet)
+        var bag = player.Bag;
+        var placed = new List<ItemInstance>();
+        foreach (var item in items.OrderByDescending(x => player.ItemManager.GetItem(x.ItemId)?.Size ?? 1))
+        {
+            if (!bag.TryPlaceFirstFree(item))
+            {
+                foreach (var done in placed) bag.RemoveItem(done);
+
+                return QuestRewardResult.NoSpace;
+            }
+
+            placed.Add(item);
+        }
+
+        Task? commit = null;
+        player.RewardPending = true;
+        foreach (var item in items) bag.Mark(item); // not the player's to drop, sell, give or use until it is decided
+        try
+        {
+            using (var unit = player.BeginWriteUnit())
+            {
+                // first, as it does the most (a level up): if it throws, the state has not moved
+                if (reward.Experience > 0) player.AddPoint(EPoint.EXPERIENCE, (int)Math.Min(reward.Experience, int.MaxValue));
+                State.SetName(to); // queued by the state's own hook: it joins the unit
+                foreach (var item in items) player.QueueItem(item);
+                player.Player.Gold += reward.Gold; // not SetPoint: the row is queued once, below, with the experience
+                player.SavePlayerSnapshot();
+                commit = unit.CommitAsync();
+            }
+
+            await commit;
+        }
+        catch when (commit is null)
+        {
+            foreach (var item in items) bag.RemoveItem(item); // the step did not end: the bag does not keep its items
+            throw;
+        }
+        finally
+        {
+            foreach (var item in items) bag.Unmark(item);
+            player.RewardPending = false;
+        }
+
+        if (!player.CanReceiveReward)
+        {
+            return QuestRewardResult.Granted; // left meanwhile: the database has it, the client is gone
+        }
+
+        foreach (var item in items) player.SendItem(item);
+        player.SendPoints();
+        return QuestRewardResult.Granted;
     }
 
     protected void Done(bool silent = false)

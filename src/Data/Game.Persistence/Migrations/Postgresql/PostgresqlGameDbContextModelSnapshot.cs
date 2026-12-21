@@ -16,7 +16,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220160004_AddGrandMasterReads";
+    public override string LastMigrationId => "20261221203401_AddPlayerQuests";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -589,6 +589,46 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("PlayerAffects");
             });
 
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuest", b =>
+            {
+                b.Property<long>("PlayerId")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("QuestId")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("State")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.HasKey("PlayerId", "QuestId");
+
+                b.ToTable("PlayerQuests");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuestFlag", b =>
+            {
+                b.Property<long>("PlayerId")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("QuestId")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<string>("Name")
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.Property<int>("Value")
+                    .HasColumnType("integer");
+
+                b.HasKey("PlayerId", "QuestId", "Name");
+
+                b.ToTable("PlayerQuestFlags");
+            });
+
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuickSlot", b =>
             {
                 b.Property<long>("PlayerId")
@@ -778,6 +818,28 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Player");
             });
 
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuest", b =>
+            {
+                b.HasOne("QuantumCore.Game.Persistence.Entities.Player", "Player")
+                    .WithMany()
+                    .HasForeignKey("PlayerId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Player");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuestFlag", b =>
+            {
+                b.HasOne("QuantumCore.Game.Persistence.Entities.PlayerQuest", "Quest")
+                    .WithMany("Flags")
+                    .HasForeignKey("PlayerId", "QuestId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Quest");
+            });
+
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuickSlot", b =>
             {
                 b.HasOne("QuantumCore.Game.Persistence.Entities.Player", "Player")
@@ -821,6 +883,11 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("QuickSlots");
 
                 b.Navigation("WrittenGuildNews");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PlayerQuest", b =>
+            {
+                b.Navigation("Flags");
             });
 #pragma warning restore 612, 618
     }
