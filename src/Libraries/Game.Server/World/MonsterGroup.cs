@@ -10,6 +10,9 @@ public class MonsterGroup
 #pragma warning restore CA1002
     public SpawnPoint? SpawnPoint { get; set; }
 
+    /// <summary>A monster of it could not enter the map: its next respawn waits a while, whatever the spawn point says</summary>
+    internal bool EntryFailed { get; set; }
+
     public void TriggerAll(IEntity attacker, MonsterEntity except)
     {
         foreach (var monster in Monsters)

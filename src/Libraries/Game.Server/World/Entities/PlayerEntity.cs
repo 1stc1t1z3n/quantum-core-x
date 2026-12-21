@@ -3203,7 +3203,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
                 RemoveAffect(affect);
                 return TimeSpan.Zero;
-            }, OneSecond);
+            }, OneSecond, retryAfter: OneSecond); // removed, the affect would stay on and cost nothing
         }
         else if (duration > 0)
         {
