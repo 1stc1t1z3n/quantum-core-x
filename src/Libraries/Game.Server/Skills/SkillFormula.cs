@@ -20,6 +20,12 @@ public readonly record struct SkillFormulaVariables
     public double Con { get; init; }
     public double Atk { get; init; }
     public double Mwep { get; init; }
+
+    /// <summary>The weapon's physical value of this hit (<c>wep</c>)</summary>
+    public double Wep { get; init; }
+
+    /// <summary>The ambush bonus in percent / 100 (<c>ek</c>)</summary>
+    public double Ek { get; init; }
     public double Ar { get; init; }
     public double Def { get; init; }
     public double Odef { get; init; }
@@ -232,7 +238,9 @@ public static class SkillFormula
             "dex" => _vars.Dex,
             "con" => _vars.Con,
             "atk" => _vars.Atk,
-            "mwep" => _vars.Mwep,
+            "mwep" or "mtk" => _vars.Mwep,
+            "wep" => _vars.Wep,
+            "ek" => _vars.Ek,
             "ar" => _vars.Ar,
             "def" => _vars.Def,
             "odef" => _vars.Odef,

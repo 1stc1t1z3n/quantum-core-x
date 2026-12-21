@@ -5,6 +5,20 @@ public static class EnumUtils
     public static bool TryParseEnum<TEnum>(string value, out TEnum result) where TEnum : struct, Enum
     {
         ArgumentNullException.ThrowIfNull(value);
+        // the name as written in the enum, or with other underscores (SELFONLY for SELF_ONLY, as the data files have it)
+        if (Enum.TryParse(value, true, out result) && Enum.IsDefined(result)) return true;
+        var bare = value.Replace("_", "", StringComparison.Ordinal);
+        foreach (var name in Enum.GetNames<TEnum>())
+        {
+            if (!string.Equals(name.Replace("_", "", StringComparison.Ordinal), bare, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            result = Enum.Parse<TEnum>(name);
+            return true;
+        }
+
         // Check if the value is a single word
         if (!value.Contains('_'))
         {

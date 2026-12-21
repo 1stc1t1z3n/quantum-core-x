@@ -18,7 +18,7 @@ using QuantumCore.Game.Extensions;
 #pragma warning disable CA5394
 namespace QuantumCore.Game.World.Entities;
 
-public abstract class Entity : IEntity
+public abstract partial class Entity : IEntity
 {
     private readonly IAnimationManager _animationManager;
     public uint Vid { get; }
@@ -353,41 +353,51 @@ public abstract class Entity : IEntity
     /// (CalcAttackRating), the victim's part uses the victim's DX with the attacker's level: the victim's own level
     /// does not count. Kept on purpose, so the balance is the original's (docs/design/game-loop-e-balanceamento.md).
     /// </summary>
-    internal double AttackRating(IEntity victim)
+    internal double AttackRating(IEntity victim, bool ignoreTargetRating = false)
     {
         var level = GetPoint(EPoint.LEVEL);
         var attackerRating = Math.Min(90, (GetPoint(EPoint.DX) * 4 + level * 2) / 6);
+        if (ignoreTargetRating) return (attackerRating + 210.0) / 300.0;
         var victimRating = Math.Min(90, (victim.GetPoint(EPoint.DX) * 4 + level * 2) / 6);
         return (attackerRating + 210.0) / 300.0 - (victimRating * 2 + 5f) / (victimRating + 95) * 3.0 / 10.0;
+    }
+
+    /// <summary>
+    /// The attack a melee skill's formula calls <c>atk</c>: the normal melee hit without the victim's defence (the
+    /// skill's own table says what the defence does), less than 3 turned into 1 to 5 as every hit. The same steps
+    /// as <see cref="MeleeAttack"/>, so the two stay the same hit.
+    /// </summary>
+    internal int MeleeSkillBase(IEntity victim, bool ignoreTargetRating)
+    {
+        var attack = MeleeAttackValue(victim, ignoreTargetRating);
+        return attack < 3 ? Random.Next(1, 6) : attack;
+    }
+
+    private int MeleeAttackValue(IEntity victim, bool ignoreTargetRating = false)
+    {
+        var attackRating = AttackRating(victim, ignoreTargetRating);
+        var damage = Random.Next(GetMinDamage(), GetMaxDamage() + 1) * 2;
+        var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
+        attack = (int)Math.Floor(attack * attackRating);
+        attack += (int)GetPoint(EPoint.LEVEL) * 2 + GetBonusDamage() * 2;
+        attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
+        attack = CalculateAttackBonus(victim, attack);
+        if (this is MonsterEntity monster) attack = (int)Math.Floor(attack * monster.Proto.DamageMultiply);
+        return attack;
     }
 
     private void MeleeAttack(IEntity victim)
     {
         // todo verify victim is in range
 
-        var attackRating = AttackRating(victim);
-
-        var minDamage = GetMinDamage();
-        var maxDamage = GetMaxDamage();
-
-        var damage = Random.Next(minDamage, maxDamage + 1) * 2;
-        if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} Base Attack value: {damage}");
-        var attack = (int)(GetPoint(EPoint.ATTACK_GRADE) + damage - GetPoint(EPoint.LEVEL) * 2);
-        attack = (int)Math.Floor(attack * attackRating);
-        attack += (int)GetPoint(EPoint.LEVEL) * 2 + GetBonusDamage() * 2;
-        attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
-        attack = CalculateAttackBonus(victim, attack);
+        var attack = MeleeAttackValue(victim);
         if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} With bonus and level {attack}");
 
         var defence = (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + victim.GetPoint(EPoint.DEFENCE_BONUS)) /
                             100);
         if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} Base defence: {defence}");
-        if (this is MonsterEntity thisMonster)
-        {
-            attack = (int)Math.Floor(attack * thisMonster.Proto.DamageMultiply);
-        }
 
-        damage = Math.Max(0, attack - defence);
+        var damage = Math.Max(0, attack - defence);
         if (TracesDamage(victim)) SendDebugDamage(victim, $"{this}->{victim} Melee damage: {damage}");
         if (damage < 3)
         {
@@ -452,6 +462,12 @@ public abstract class Entity : IEntity
 
         victim.Damage(this, EDamageType.NORMAL_RANGE, damage);
     }
+
+    /// <summary>
+    /// The original's chance of a skill's critical or piercing hit from the point: from 10 up 5 % plus 1 % for every 4
+    /// more, below it half (so 10 is 5 %, 50 is 15 %)
+    /// </summary>
+    internal static int SoftCap(int percentage) => percentage >= 10 ? 5 + (percentage - 10) / 4 : percentage / 2;
 
     /// <summary>The monster's race flags (<c>mob_proto</c>); null for a player or anything that is not a monster</summary>
     public virtual ERaceFlags? MonsterRace => null;
@@ -637,9 +653,12 @@ public abstract class Entity : IEntity
             return -1;
         }
 
-        if (damageType is not EDamageType.NORMAL and not EDamageType.NORMAL_RANGE)
+        var normal = damageType is EDamageType.NORMAL or EDamageType.NORMAL_RANGE;
+        // a skill's hit (melee, range or magic) rolls the critical and the piercing hit at a lower rate than a normal one
+        var skill = damageType is EDamageType.MELEE or EDamageType.RANGE or EDamageType.MAGIC;
+        if (damageType == EDamageType.MAGIC)
         {
-            throw new NotImplementedException();
+            damage = (int)(damage * (100 + attacker.GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100f + 0.5f);
         }
 
         // todo block
@@ -651,10 +670,11 @@ public abstract class Entity : IEntity
         var isCritical = false;
         var isPenetrate = false;
 
-        var criticalPercentage = (int)attacker.GetPoint(EPoint.CRITICAL_PERCENTAGE);
+        var criticalPercentage = normal || skill ? (int)attacker.GetPoint(EPoint.CRITICAL_PERCENTAGE) : 0;
         if (criticalPercentage > 0)
         {
-            // Normal hits use the raw percentage, like the original; the soft cap (5 + (x - 10) / 4) is for skills
+            // Normal hits use the raw percentage, like the original; a skill's the soft cap
+            if (skill) criticalPercentage = SoftCap(criticalPercentage);
             var resist = (int)GetPoint(EPoint.RESIST_CRITICAL);
             criticalPercentage = Math.Max(0, criticalPercentage - resist);
             if (criticalPercentage > 0 && Random.Next(1, 101) <= (uint)criticalPercentage)
@@ -667,10 +687,11 @@ public abstract class Entity : IEntity
             }
         }
 
-        var penetratePercentage = attacker.GetPoint(EPoint.PENETRATE_PERCENTAGE);
+        var penetratePercentage = normal || skill ? attacker.GetPoint(EPoint.PENETRATE_PERCENTAGE) : 0;
         // todo add penetrate chance from passive
         if (penetratePercentage > 0)
         {
+            if (skill) penetratePercentage = (uint)SoftCap((int)penetratePercentage);
             var resist = GetPoint(EPoint.RESIST_PENETRATE);
             penetratePercentage = resist > penetratePercentage ? 0 : penetratePercentage - resist;
             if (Random.Next(1, 101) <= penetratePercentage)
@@ -684,7 +705,18 @@ public abstract class Entity : IEntity
 
         // todo calculate hp steal, sp steal, hp recovery, sp recovery and mana burn
 
-        var damageFlags = EDamageFlags.NORMAL; // 1 = normal
+        if (skill)
+        {
+            // the bonus of the attacker's skills and the victim's defence against them
+            var bonus = attacker.GetPoint(EPoint.SKILL_DAMAGE_BONUS);
+            if (bonus != 0) damage = (int)(damage * (100 + (long)bonus) / 100);
+            damage = (int)(damage * (100 - Math.Min(99, (long)GetPoint(EPoint.SKILL_DEFEND_BONUS))) / 100);
+        }
+
+        // a hit from a skill can leave less than nothing (the defence of a melee skill): no healing from it
+        damage = Math.Max(0, damage);
+
+        var damageFlags = damageType is EDamageType.POISON ? EDamageFlags.POISON : EDamageFlags.NORMAL; // 1 = normal
         if (isCritical)
         {
             damageFlags |= EDamageFlags.CRITICAL;
@@ -749,6 +781,7 @@ public abstract class Entity : IEntity
     public virtual void Die()
     {
         Dead = true;
+        ClearStatus();
     }
 
     public void AddNearbyEntity(IEntity entity)

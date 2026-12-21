@@ -1364,9 +1364,9 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (target is not null)
         {
             (x, y) = (target.PositionX, target.PositionY);
-            // ponytail: the original keeps AddFlyTargeting's targets for the skills that shoot at several (arrow
-            // shower); skill damage is not computed on the server yet, so they are only shown
-            if (!add) _flyTarget = targetVid;
+            // AddFlyTargeting's targets are the extra ones of a skill that shoots at several (arrow shower)
+            if (add) AddFlyTarget(targetVid);
+            else _flyTarget = targetVid;
         }
 
         var shown = target?.Vid ?? 0;
@@ -1396,8 +1396,12 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         var vid = _flyTarget;
         _flyTarget = 0;
-        // ponytail: type > 0 is a skill's shot (fire arrow, arrow shower...); skill damage is not computed on the
-        // server yet, as for every other skill
+        if (type > 1)
+        {
+            ShootSkill((ESkill)type, vid, pvp);
+            return;
+        }
+
         if (type != 0 || vid == 0 || CannotUseSkills || Job != EPlayerClass.NINJA) return;
 
         var victim = Map?.GetEntity(vid);
@@ -1448,7 +1452,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// the attacker's defence bonus (the melee hit uses the victim's), and nothing is added for a party: no party
     /// attack bonus yet.
     /// </summary>
-    internal int ArrowDamage(IEntity victim, ItemData bow, ItemData arrow, int distance)
+    internal int ArrowDamage(IEntity victim, ItemData bow, ItemData arrow, int distance, bool ignoreDefence = false)
     {
         var gap = distance / 100 - 5 - GetBonus(EApplyType.BOW_DISTANCE);
         var percent = Math.Min(100, 100 - gap * 5);
@@ -1462,7 +1466,9 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         attack = (int)(attack * (100 + GetPoint(EPoint.ATTACK_BONUS) + GetPoint(EPoint.MAGIC_ATTACK_BONUS)) / 100);
         attack = CalculateAttackBonus(victim, attack);
 
-        var defence = (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + GetPoint(EPoint.DEFENCE_BONUS)) / 100);
+        var defence = ignoreDefence
+            ? 0
+            : (int)(victim.GetPoint(EPoint.DEFENCE_GRADE) * (100 + GetPoint(EPoint.DEFENCE_BONUS)) / 100);
         return Math.Max(0, attack - defence) * percent / 100;
     }
 
@@ -1845,6 +1851,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (Map is null) return; // We don't have a map yet so we aren't spawned
 
         base.Update(ctx);
+        UpdateStatus(ctx);
         Trade?.CheckDistance(this); // only the two players of a trade do any work here
 
         _lastSnapshot ??= ctx.Timestamp;
@@ -3597,6 +3604,31 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const uint AFFECT_REVIVE_INVISIBLE = 215, AFFECT_WAR_FLAG = 222; // the original's affect.h
     private const uint AFFECT_PREMIUM_START = 500, AFFECT_PREMIUM_END = 509;
     internal const uint AFFECT_STUN = 210, AFFECT_POLYMORPH = 220, AFFECT_BLOCK_CHAT = 223;
+    private const uint AFFECT_POISON = 209, AFFECT_SLOW = 211, AFFECT_FIRE = 216;
+
+    private protected override bool SlowsTheSpeed => false;
+
+    /// <summary>The client draws poison, fire, stun and slow from the affects, so each also goes on as one</summary>
+    private protected override void OnStatusStarted(EDamageType? dot, int seconds, bool stun = false, bool slow = false,
+        int slowPercent = 0)
+    {
+        if (stun)
+        {
+            AddAffect(AFFECT_STUN, EApplyType.NONE, 0, (uint)EAffectFlags.STUN, seconds, 0, evenIfZero: true);
+        }
+        else if (slow)
+        {
+            AddAffect(AFFECT_SLOW, EApplyType.MOV_SPEED, -slowPercent, (uint)EAffectFlags.SLOW, seconds, 0);
+        }
+        else if (dot == EDamageType.POISON)
+        {
+            AddAffect(AFFECT_POISON, EApplyType.NONE, 0, (uint)EAffectFlags.POISON, seconds, 0, evenIfZero: true);
+        }
+        else if (dot == EDamageType.FIRE)
+        {
+            AddAffect(AFFECT_FIRE, EApplyType.NONE, 0, (uint)EAffectFlags.FIRE, seconds, 0, evenIfZero: true);
+        }
+    }
 
     /// <summary>
     /// The original's ClearAffect at death: every affect goes (skill buffs, potions, poison, stun, polymorph, quest

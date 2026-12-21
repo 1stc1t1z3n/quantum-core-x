@@ -23,6 +23,7 @@ public sealed class MonsterEntity : Entity
     private readonly ILogger _logger;
     private readonly BattleSettings? _battle;
     public override EEntityType Type => EEntityType.MONSTER;
+    internal override uint ImmuneFlags => Proto.ImmuneFlag;
     public override bool IsStone => Proto.Type == EEntityType.STONE;
     public override bool IsBoss => Rank >= EMonsterLevel.BOSS;
     public override ERaceFlags? MonsterRace => (ERaceFlags)Proto.RaceFlag;
@@ -120,6 +121,8 @@ public sealed class MonsterEntity : Entity
 
     public override void Update(TickContext ctx)
     {
+        UpdateStatus(ctx); // poison and fire hurt a monster that is asleep too
+
         // most monsters of a map: standing idle, nobody to fight. All they do is wait for their next random step
         if (ctx.Timestamp < _asleepUntil) return;
         Wake();
@@ -143,7 +146,7 @@ public sealed class MonsterEntity : Entity
             _behaviourInitialized = true;
         }
 
-        if (!Dead)
+        if (!Dead && !IsStunned)
         {
             _behaviour?.Update(ctx);
         }
@@ -245,6 +248,9 @@ public sealed class MonsterEntity : Entity
             case EPoint.DEFENCE_GRADE:
                 return (uint)(Proto.Level + Proto.Ht + Proto.Defence);
             case EPoint.DEFENCE_BONUS:
+            // what a skill asks of its victim: a monster has no SP and no bonus against skills
+            case EPoint.MAX_SP:
+            case EPoint.SKILL_DEFEND_BONUS:
                 return 0;
             case EPoint.EXPERIENCE:
                 return Proto.Experience;
