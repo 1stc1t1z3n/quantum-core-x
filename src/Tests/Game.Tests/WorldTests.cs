@@ -14,10 +14,12 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
 using QuantumCore.Extensions;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
@@ -30,6 +32,8 @@ namespace Game.Tests;
 
 public class WorldTests : IAsyncLifetime
 {
+    private const uint REMOTE_X = 1024 * Map.MAP_UNIT; // a map of another core, which has not registered it
+
     private World _world = null!;
     private PlayerEntity _playerEntity = null!;
     private readonly FakeTimeProvider _timeProvider = new();
@@ -69,7 +73,8 @@ public class WorldTests : IAsyncLifetime
                         provider.GetRequiredService<IMapAttributeProvider>(),
                         provider.GetRequiredService<IDropProvider>(),
                         provider.GetRequiredService<IServerBase>(),
-                        "test_map", new Coordinates(), 1024, 1024, null, provider)
+                        "test_map", new Coordinates(), 1024, 1024, null, provider),
+                    new RemoteMap(info.Arg<IWorld>()!, "remote_map", new Coordinates(REMOTE_X, 0), 1, 1)
                 ]);
                 return mock;
             }, ServiceLifetime.Singleton))
@@ -237,6 +242,20 @@ public class WorldTests : IAsyncLifetime
             .BeSameAs(_playerEntity);
         conn.ReceivedWithAnyArgs(1).Close();
         _playerEntity.Connection.DidNotReceiveWithAnyArgs().Close();
+    }
+
+    [Fact]
+    public async Task ARemoteMapWithNoHostYet_IsRefused_AndThePlayerIsToldAsync()
+    {
+        // S1-144: GetMapHost threw, out of the command or quest that warped, and out of a login that lists a character there
+        await _world.LoadAsync(TestContext.Current.CancellationToken); // places the maps on the grid
+
+        _world.GetMapHost((int)REMOTE_X + 100, 100).Port.Should().Be(0);
+
+        _playerEntity.Teleport((int)REMOTE_X + 100, 100);
+        _playerEntity.WarpTo.Should().BeNull();
+        _playerEntity.Connection.Received(1).Send(Arg.Is<ChatOutcoming>(c => c.MessageType == ChatMessageType.INFO));
+        _playerEntity.Connection.DidNotReceive().Send(Arg.Any<Warp>());
     }
 
     private TickContext Tick(double elapsedMilliseconds)
