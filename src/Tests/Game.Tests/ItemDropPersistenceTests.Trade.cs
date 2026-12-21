@@ -1013,4 +1013,122 @@ public partial class ItemDropPersistenceTests
                 break;
         }
     }
+
+    // ---- items with a write in flight, the ambient unit, the opening rate, the yang limit
+
+    [Fact]
+    public async Task AnItemBeingUsed_IsNotOffered()
+    {
+        await GetReadyToTradeAsync();
+        var item = await HoldAsync(_player);
+        await Queue.FlushAsync();
+        await StartTradeAsync();
+        var hold = HoldWrites("DELETE", "Items");
+        var use = _player.UseOneAsync(item);
+        await ReachedAsync(hold);
+
+        await OfferAsync(_player, item, 0);
+
+        RepliesOf(_connection).Should().NotContain(r => r.Event == ExchangeEvent.ItemAdd);
+        ChatsOf(_connection).Should().Contain("Este item está em uso e não pode ser trocado agora.");
+        hold.Gate.Set();
+        await use;
+    }
+
+    [Fact]
+    public async Task AWriteStartedAfterTheOffer_CancelsTheTrade_AtTheLastStep()
+    {
+        await GetReadyToTradeAsync();
+        var mine = await HoldAsync(_player, WEAPON_A);
+        await StartTradeAsync();
+        await OfferAsync(_player, mine, 0);
+        await SendAsync(_player, ExchangeAction.Accept);
+        _player.Bag.Mark(mine); // a write of this item that nothing in the window can start (a place, a quest) is in flight
+
+        await SendAsync(_other, ExchangeAction.Accept);
+
+        TradeIsOver();
+        mine.PlayerId.Should().Be(PLAYER_ID);
+        _other.Inventory.Items.Should().BeEmpty();
+        _player.Bag.Unmark(mine);
+    }
+
+    // The unit of a trade is its own: a unit open in the flow of the caller does not take it along
+    [Fact]
+    public async Task TheTradeUnit_IsNotJoinedToAnAmbientUnit()
+    {
+        await GetReadyToTradeAsync();
+        var mine = await HoldAsync(_player, WEAPON_A);
+        await Queue.FlushAsync();
+        await StartTradeAsync();
+        await OfferAsync(_player, mine, 0);
+        await SendAsync(_player, ExchangeAction.Accept);
+
+        using (_player.BeginWriteUnit())
+        {
+            await SendAsync(_other, ExchangeAction.Accept);
+            (await RowOfAsync(mine)).Owner.Should().Be(SECOND_PLAYER, "committed although the ambient unit is still open");
+        }
+    }
+
+    [Fact]
+    public async Task OpeningTrades_AtMostOneASecond_ByTheSamePlayer()
+    {
+        await GetReadyToTradeAsync();
+        await StartTradeAsync();
+        await SendAsync(_player, ExchangeAction.Cancel);
+
+        await SendAsync(_player, ExchangeAction.Start, _other.Vid);
+
+        _player.Trade.Should().BeNull();
+        ChatsOf(_connection).Should().Contain("Espera um segundo antes de abrir outra troca.");
+        _time.Advance(TimeSpan.FromSeconds(1.1));
+        await StartTradeAsync();
+    }
+
+    [Fact]
+    public async Task Yang_OnlyWhoEndsWithMoreThanTheyHadIsRefused_AtTheLimit()
+    {
+        await GetReadyToTradeAsync(gold: 2_000_000_000, otherGold: 100);
+        var mine = await HoldAsync(_player, WEAPON_A);
+        await StartTradeAsync();
+        await OfferAsync(_player, mine, 0);
+        await SendAsync(_other, ExchangeAction.GoldAdd, 50); // the one at the limit would end with more
+        RepliesOf(_other.Connection).Should().NotContain(r => r.Event == ExchangeEvent.GoldAdd);
+        await SendAsync(_player, ExchangeAction.GoldAdd, 10); // gives: ends with less than they had
+
+        await BothAcceptAsync();
+
+        TradeIsOver();
+        (_player.Player.Gold, _other.Player.Gold).Should().Be((1_999_999_990u, 110u));
+        mine.PlayerId.Should().Be(SECOND_PLAYER);
+    }
+
+    // What came in is not spent until the database has decided: a refused unit would leave it twice
+    [Fact]
+    public async Task WhatCameIn_IsNotDroppedOrGivenAway_UntilTheWriteIsDecided()
+    {
+        await GetReadyToTradeAsync(gold: 100, otherGold: 5);
+        var mine = await HoldAsync(_player, WEAPON_A);
+        await Queue.FlushAsync();
+        await StartTradeAsync();
+        await OfferAsync(_player, mine, 0);
+        await SendAsync(_player, ExchangeAction.GoldAdd, 100);
+        await SendAsync(_player, ExchangeAction.Accept);
+        var hold = HoldWrites("UPDATE", "Items");
+        await SendAsync(_other, ExchangeAction.Accept);
+        await ReachedAsync(hold);
+
+        _other.IsHeld(mine).Should().BeTrue();
+        await _other.DropItemAsync(mine, 0);
+        await _other.DropGoldAsync(105);
+        _other.Inventory.Items.Should().Contain(mine);
+        _other.Player.Gold.Should().Be(105);
+        ChatsOf(_otherConnection).Should().Contain("A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.");
+
+        hold.Gate.Set();
+        using var limit = new CancellationTokenSource(WaitLimit);
+        while (_other.IsHeld(mine) || _other.PendingTrades > 0) await Task.Delay(5, limit.Token);
+        (await RowOfAsync(mine)).Owner.Should().Be(SECOND_PLAYER);
+    }
 }
