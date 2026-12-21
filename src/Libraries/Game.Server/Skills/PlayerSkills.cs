@@ -564,12 +564,13 @@ public partial class PlayerSkills : IPlayerSkills
             !_player.AcceptSkillTarget(proto, target))
             return false;
 
-        // A buff or a heal that is not for its user alone goes to the party member it was aimed at (anyone else is
-        // refused, the client can ask for any target); aimed at nothing, a monster or oneself it is for its user
+        // A buff or a heal that is not for its user alone goes to the player it was aimed at when that one may get it
+        // (see PlayerEntity.CanSupport; anyone else is refused, the client can ask for any target); aimed at nothing,
+        // a monster or oneself it is for its user
         var recipient = _player;
         if ((proto.Flags & (ESkillFlags.SELF_ONLY | DamageFlags)) == 0 && target is PlayerEntity ally && ally != _player)
         {
-            if (ally.Dead || _player.Party is null || _player.Party != ally.Party) return false;
+            if (!_player.CanSupport(ally, proto)) return false;
             recipient = ally;
         }
 
@@ -632,6 +633,7 @@ public partial class PlayerSkills : IPlayerSkills
         }
 
         // the SP the affect takes each second is the user's: only on itself
+        ArgumentNullException.ThrowIfNull(recipient);
         if (proto.PointOnType != EApplyType.NONE)
             recipient.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration,
                 recipient == _player ? drain : 0);
@@ -668,10 +670,12 @@ public partial class PlayerSkills : IPlayerSkills
     }
 
     /// <summary>
-    /// The affects of the buffs a dispel takes off (the ones that help the one who has them): the skills' own, not
-    /// the system's
+    /// The affects a dispel takes off, the ones that help the one who has them: the speed and stat potions (move and
+    /// attack speed 200 and 201, strength, dexterity, constitution and intelligence 204 to 207) and the buffs of the
+    /// skills. Not confirmed here: the original also lists one affect of a seasonal event item, which is left out.
     /// </summary>
-    internal static bool IsGoodAffect(uint type) => type <= byte.MaxValue && (ESkill)(byte)type is ESkill.BERSERKER_FURY
+    internal static bool IsGoodAffect(uint type) => type is 200 or 201 or >= 204 and <= 207 ||
+        type <= byte.MaxValue && (ESkill)(byte)type is ESkill.BERSERKER_FURY
         or ESkill.AURA_OF_THE_SWORD or ESkill.STRONG_BODY or ESkill.STEALTH or ESkill.FEATHER_WALK
         or ESkill.ENCHANTED_BLADE or ESkill.FEAR or ESkill.ENCHANTED_ARMOR or ESkill.DARK_PROTECTION or ESkill.BLESSING
         or ESkill.REFLECT or ESkill.DRAGON_AID or ESkill.SWIFTNESS or ESkill.ATTACK_UP;

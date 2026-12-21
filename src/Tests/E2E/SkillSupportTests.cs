@@ -52,21 +52,35 @@ public sealed class SkillSupportTests(TestServer server) : IClassFixture<TestSer
     }
 
     [Fact]
-    public async Task Buff_AimedAtAPartyMember_GoesToThem_AndNotToAStrangerAsync()
+    public async Task Buff_AimedAtAPlayerOutsideTheParty_GoesToThemUnlessTheyAreOfAnotherKingdomOrFarAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (healer, healerPlayer) = await ShamanAsync("Benzedor", ct);
+        await using var _ = healer;
+        var (other, otherPlayer) = await ShamanAsync("Fiel", ct);
+        await using var __ = other;
+
+        await server.OnTheTickAsync(() => otherPlayer.Empire = healerPlayer.Empire == EEmpire.JINNO ? EEmpire.SHINSOO : EEmpire.JINNO);
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)otherPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+        otherPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("another kingdom: refused");
+        healerPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("and not paid for");
+
+        await server.OnTheTickAsync(() => otherPlayer.Empire = healerPlayer.Empire);
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)otherPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+        otherPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeTrue("same kingdom, in view and in reach, no party needed");
+    }
+
+    [Fact]
+    public async Task Buff_AimedAtAPartyMember_GoesToThemAsync()
     {
         var ct = TestContext.Current.CancellationToken;
         var (healer, healerPlayer) = await ShamanAsync("Curandeiro", ct);
         await using var _ = healer;
         var (friend, friendPlayer) = await ShamanAsync("Amigo", ct);
         await using var __ = friend;
-        var (stranger, strangerPlayer) = await ShamanAsync("Estranho", ct);
-        await using var ___ = stranger;
         await PartyAsync(healer, healerPlayer, friend, friendPlayer, ct);
-
-        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)strangerPlayer.Vid }, ct);
-        await healer.SyncAsync(ct);
-        strangerPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("not in the party: refused");
-        healerPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("and not given to the user instead");
 
         await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)friendPlayer.Vid }, ct);
         await healer.SyncAsync(ct);
@@ -109,10 +123,12 @@ public sealed class SkillSupportTests(TestServer server) : IClassFixture<TestSer
         await server.OnTheTickAsync(() =>
         {
             player.AddAffect((uint)ESkill.SWIFTNESS, EApplyType.MOV_SPEED, 20, 0, 600, 0);
+            player.AddAffect(200, EApplyType.MOV_SPEED, 20, 0, 600, 0); // a speed potion
             player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 600, 0, evenIfZero: true);
             player.RemoveGoodAffects();
         });
         player.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse();
+        player.HasAffect(200).Should().BeFalse("the speed potion goes too");
         player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
     }
 

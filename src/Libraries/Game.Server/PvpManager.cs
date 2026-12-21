@@ -131,6 +131,17 @@ public sealed class PvpManager
         }
     }
 
+    /// <summary>Whether the two are fighting a duel right now (they are enemies for as long as it lasts)</summary>
+    public bool InDuel(IPlayerEntity a, IPlayerEntity b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        lock (_lock)
+        {
+            return _duels.TryGetValue(Key(a.Player.Id, b.Player.Id), out var duel) && duel.IsFight;
+        }
+    }
+
     /// <summary>
     /// A player died. Killed by the duel partner during a fight: the partner wins, the duel waits for the
     /// loser's revenge (/pvp again). True for a death in a duel, like CPVPManager::Dead (no murder, no alignment).

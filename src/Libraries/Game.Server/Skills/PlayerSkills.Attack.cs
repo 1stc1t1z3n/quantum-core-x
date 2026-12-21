@@ -5,6 +5,8 @@ using QuantumCore.Game.World;
 using QuantumCore.API.Core.Models;
 using QuantumCore.Game.Persistence;
 using QuantumCore.API.Extensions;
+using QuantumCore.API;
+using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -478,28 +480,40 @@ public partial class PlayerSkills
             length = 1;
         }
 
+        // walk outward in the steps the movement check samples a path with, and stop before the first point that is
+        // a wall, off the map or a cell without PvP (a victim is never thrown across a thin wall or into a safe zone)
         var slide = _skillsOptions.CrushSlideLength * (longOne ? _skillsOptions.CrushLongMultiplier : 1);
-        for (var step = 4; step > 0; step--) // the whole slide, or three quarters, half, a quarter
+        var terrain = (IMovementTerrain)map;
+        int x = victim.PositionX, y = victim.PositionY;
+        var steps = (int)(slide / MovementValidator.PathSampleDistance);
+        for (var i = 1; i <= steps; i++)
         {
-            var reach = slide * step / 4;
-            var x = victim.PositionX + (int)(dx / length * reach);
-            var y = victim.PositionY + (int)(dy / length * reach);
-            if (!map.IsPositionInside(x, y) || !((IMovementTerrain)map).IsWalkable(x, y)) continue;
-
-            victim.Sync(x, y);
-            var data = new byte[12];
-            BinaryPrimitives.WriteUInt32LittleEndian(data, victim.Vid);
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), x);
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), y);
-            var packet = new SyncPositionOut { Data = data };
-            foreach (var viewer in _player.NearbyEntities)
+            var reach = i * MovementValidator.PathSampleDistance;
+            var nextX = victim.PositionX + (int)Math.Round(dx / length * reach);
+            var nextY = victim.PositionY + (int)Math.Round(dy / length * reach);
+            if (!terrain.IsWalkable(nextX, nextY) || map.IsAttr(new Coordinates((uint)nextX, (uint)nextY), EMapAttributes.NON_PVP))
             {
-                if (viewer is PlayerEntity player) player.Connection.Send(packet);
+                break;
             }
 
-            _player.Connection.Send(packet);
-            return;
+            (x, y) = (nextX, nextY);
         }
+
+        if (x == victim.PositionX && y == victim.PositionY) return;
+
+        victim.Sync(x, y);
+        var data = new byte[12];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, victim.Vid);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), x);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), y);
+        var packet = new SyncPositionOut { Data = data };
+        foreach (var viewer in victim.NearbyEntities) // the ones who see the victim, not the ones who see the user
+        {
+            if (viewer is PlayerEntity player) player.Connection.Send(packet);
+        }
+
+        if (victim is PlayerEntity thrown) thrown.Connection.Send(packet);
+        if (victim != _player) _player.Connection.Send(packet);
     }
 
     private bool PoisonTakes(Entity victim) =>
