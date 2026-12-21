@@ -332,8 +332,8 @@ public class SimpleBehaviour : IBehaviour
         }
 
         // the end of every update that runs, as a monster that is not asleep (Map.UpdateView does it for the ones
-        // that are): the player that came near, or the monster that walked to it. A target it just gave up on is
-        // farther than the sight and is not taken again at once
+        // that are): the player that came near, or the monster that walked to it. One it just gave up on is not
+        // taken again at once: it is out of the sight, or the monster is going home (_returning)
         if (Target is null && IsAggressive)
         {
             var seen = FindAggroTarget();
@@ -587,7 +587,6 @@ public class SimpleBehaviour : IBehaviour
         {
             return null;
         }
-
 
         foreach (var candidate in _entity.NearbyEntities)
         {
