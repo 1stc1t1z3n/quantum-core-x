@@ -10,7 +10,7 @@ namespace QuantumCore.Game.Persistence;
 
 /// <summary>What the log keeps of one command (S2-49)</summary>
 public sealed record GmCommandRecord(DateTime OccurredAt, Guid AccountId, uint PlayerId, string PlayerName,
-    string Command, string Arguments, string? Target, GmCommandResult Result, string? Detail);
+    string Command, string Arguments, string? Target, GmCommandResult Outcome, string? Detail);
 
 /// <summary>
 /// How long the log keeps its lines. 0, the default, keeps them all: a log that deletes itself is a decision for whoever
@@ -151,7 +151,7 @@ public sealed class GmCommandLog : BackgroundService, IGmCommandLog
                     Command = Trim(x.Command, 64),
                     Arguments = Trim(x.Arguments, 512),
                     Target = x.Target is null ? null : Trim(x.Target, 64),
-                    Result = x.Result,
+                    Result = x.Outcome,
                     Detail = x.Detail is null ? null : Trim(x.Detail, 255),
                 }));
                 await db.SaveChangesAsync(CancellationToken.None);

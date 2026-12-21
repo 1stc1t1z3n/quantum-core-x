@@ -53,7 +53,7 @@ public class GmCommandLogTests
         await _commands.HandleAsync(_connection, "/logok Fulano --password hunter2");
 
         var line = _lines.Should().ContainSingle().Subject;
-        line.Result.Should().Be(GmCommandResult.EXECUTED);
+        line.Outcome.Should().Be(GmCommandResult.EXECUTED);
         line.Command.Should().Be("logok");
         line.PlayerName.Should().Be("Mestre");
         line.PlayerId.Should().Be(7u);
@@ -72,7 +72,7 @@ public class GmCommandLogTests
         await _commands.HandleAsync(_connection, "/logclose Fulano");
 
         var line = _lines.Should().ContainSingle().Subject;
-        (line.PlayerName, line.PlayerId, line.AccountId, line.Target, line.Result)
+        (line.PlayerName, line.PlayerId, line.AccountId, line.Target, line.Outcome)
             .Should().Be(("Mestre", 7u, AccountId, "Fulano", GmCommandResult.EXECUTED));
     }
 
@@ -91,7 +91,7 @@ public class GmCommandLogTests
         var act = () => _commands.HandleAsync(_connection, "/logfail");
         await act.Should().ThrowAsync<InvalidOperationException>(); // as before: only the options commands catch
 
-        _lines.Should().ContainSingle().Which.Result.Should().Be(GmCommandResult.FAILED);
+        _lines.Should().ContainSingle().Which.Outcome.Should().Be(GmCommandResult.FAILED);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public class GmCommandLogTests
         _player.Groups.Returns([PermGroup.OperatorGroup]);
         await _commands.HandleAsync(_connection, "/logok");
 
-        _lines.Select(x => x.Result).Should().Equal(GmCommandResult.REFUSED, GmCommandResult.REFUSED);
+        _lines.Select(x => x.Outcome).Should().Equal(GmCommandResult.REFUSED, GmCommandResult.REFUSED);
         _lines.Select(x => x.Detail).Should().Equal("permission", "arguments");
     }
 
