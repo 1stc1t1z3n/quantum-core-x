@@ -20,7 +20,7 @@ public sealed partial class WriteBehindQueue
 {
     private static readonly Counter<long> UnspecifiedCounter = Meter.CreateCounter<long>("WriteBehindUnspecifiedMovements");
 
-    /// <summary>Off only to measure what the log costs (docs/design/historico-de-itens.md): production always writes it</summary>
+    /// <summary>Off only to measure what the log costs (docs/design/item-history.md): production always writes it</summary>
     internal bool LogMovements { get; set; } = true;
 
     /// <summary>How long totals gather before they are written (a minute; zero: at the batch that has them)</summary>

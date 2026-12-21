@@ -470,14 +470,14 @@ bytes de cada pacote também não.
   - `MemberIds` foi substituído por `Members`, do tipo `IReadOnlyList<PartyMember>`;
   - ganhou `MaxMembers = 8`.
 
-## Registo de movimentos de itens e yang (S2-48)
+## Item and yang movement log (S2-48)
 
-Nada que já existia deixa de compilar: `MoveScope` e `MoveReason` (`QuantumCore.API.Core.Models`) são novos. Um plugin que dê, tire ou
-mude itens ou yang fora dos fluxos do servidor (loja, troca, missão, comando de GM, refinação...) deve abrir
-`using var _ = MoveScope.Begin(MoveReason.X);` onde o fluxo começa; sem ele a alteração escreve-se na mesma, mas com o
-motivo 0 (`Unspecified`) e um aviso no log. Os comandos de GM de um plugin já correm num âmbito `GmCommand`.
-Ver `docs/design/historico-de-itens.md`.
+Nothing that existed stops compiling: `MoveScope` and `MoveReason` (`QuantumCore.API.Core.Models`) are new. A plugin that
+gives, takes or changes items or yang outside the server's own flows (shop, trade, quest, GM command, refine...) should
+open `using var _ = MoveScope.Begin(MoveReason.X);` where the flow starts; without it the change is still written, but
+with reason 0 (`Unspecified`) and a warning in the log. The commands of a plugin already run in a scope: `GmCommand`, or
+`PlayerCommand` for those marked `[CommandNoPermission]`.
 
-Acrescentos do mesmo item, sem quebra: `MoveReason.PlayerCommand` (os comandos `[CommandNoPermission]` deixam de correr em
-`GmCommand`), `MoveScope.BeginWithLines` (um motivo que normalmente é total, mas com uma linha por alteração e o id do
-item) e `ItemInstance.SplitFrom` (só em memória).
+Additions of the same item, not breaking: `MoveReason.PlayerCommand`, `MoveScope.BeginWithLines` (a reason that is usually
+written as a total, but with one line per change and the item id) and `ItemInstance.SplitFrom` (in memory only).
+See `docs/design/item-history.md`.

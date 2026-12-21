@@ -9,7 +9,7 @@ using Xunit;
 
 namespace E2E;
 
-/// <summary>The movement log (docs/design/historico-de-itens.md) read back after a real session with two bots</summary>
+/// <summary>The movement log (docs/design/item-history.md) read back after a real session with two bots</summary>
 public sealed class ItemHistoryTests(TestServer server) : IClassFixture<TestServer>
 {
     private static readonly TimeSpan Timeout = HeadlessClient.DefaultTimeout;

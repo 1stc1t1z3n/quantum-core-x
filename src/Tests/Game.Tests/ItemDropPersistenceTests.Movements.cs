@@ -25,7 +25,7 @@ using Xunit;
 namespace Game.Tests;
 
 /// <summary>
-/// The movement log (docs/design/historico-de-itens.md): one test per flow that moves an item or yang, each checking
+/// The movement log (docs/design/item-history.md): one test per flow that moves an item or yang, each checking
 /// the reason, who gave and who got, the operation that joins the lines, and that no line has no reason.
 /// </summary>
 public partial class ItemDropPersistenceTests
