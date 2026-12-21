@@ -1,7 +1,6 @@
 using QuantumCore.API.Game.Types;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
-using QuantumCore.API.Core.Models;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
 
@@ -12,13 +11,13 @@ public class DeleteCharacterHandler : IGamePacketHandler<DeleteCharacter>
 {
     private readonly ILogger<DeleteCharacterHandler> _logger;
     private readonly IPlayerManager _playerManager;
-    private readonly HttpClient _http;
+    private readonly IDeleteCodeChecker _codes;
 
-    public DeleteCharacterHandler(ILogger<DeleteCharacterHandler> logger, IPlayerManager playerManager, HttpClient http)
+    public DeleteCharacterHandler(ILogger<DeleteCharacterHandler> logger, IPlayerManager playerManager, IDeleteCodeChecker codes)
     {
         _logger = logger;
         _playerManager = playerManager;
-        _http = http;
+        _codes = codes;
     }
 
     public async Task ExecuteAsync(GamePacketContext<DeleteCharacter> ctx, CancellationToken token = default)
@@ -33,15 +32,6 @@ public class DeleteCharacterHandler : IGamePacketHandler<DeleteCharacter>
             return;
         }
 
-        var account = await _http.GetFromJsonAsync<AccountData>($"/account/{accountId.Value}", token);
-
-        if (account is null)
-        {
-            ctx.Connection.Close();
-            _logger.LogWarning("Account was not found");
-            return;
-        }
-
         var player = await _playerManager.GetPlayerAsync(accountId.Value, ctx.Packet.Slot);
         if (player is null)
         {
@@ -50,8 +40,22 @@ public class DeleteCharacterHandler : IGamePacketHandler<DeleteCharacter>
             return;
         }
 
-        var sentDeleteCode = ctx.Packet.Code[..^1];
-        if (account.DeleteCode != sentDeleteCode)
+        // the field is read up to its terminator, so Code is the 7 characters the player typed
+        // without the auth server there is no answer, and nothing is deleted
+        bool match;
+        try
+        {
+            match = await _codes.MatchesAsync(accountId.Value, ctx.Packet.Code, token);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            _logger.LogWarning("The delete code of account {AccountId} could not be checked: {Reason}", accountId,
+                e.GetType().Name);
+            ctx.Connection.Send(new DeleteCharacterFail());
+            return;
+        }
+
+        if (!match)
         {
             _logger.LogInformation(
                 "Account {AccountId} tried to delete player {PlayerId} but provided an invalid delete code", accountId,
