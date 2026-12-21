@@ -273,37 +273,39 @@ public class GuildManager : IGuildManager
     {
         // The guild row is locked first (a no-op update), so two donations at once are added one after the other and
         // each reads what the other left. Level and experience are read from the row, not from what the scope tracked.
-        await using var transaction = await _db.Database.BeginTransactionAsync(token);
-        await _db.Guilds.Where(x => x.Id == guildId)
-            .ExecuteUpdateAsync(x => x.SetProperty(g => g.MaxMemberCount, g => g.MaxMemberCount), token);
-        var guild = await _db.Guilds.AsNoTracking().Where(x => x.Id == guildId)
-            .Select(x => new { x.Level, x.Experience, x.MaxMemberCount }).FirstOrDefaultAsync(token);
-        if (guild is null) return 0;
-
-        var (level, experience, used) = Absorb(_experienceManager, guild.Level, guild.Experience, amount);
-        if (used == 0) return 0;
-
-        var maxMembers = level == guild.Level ? guild.MaxMemberCount : _experienceManager.GetMaxPlayers(level);
-        // the spender may have left this guild: then nothing is added
-        var spent = await _db.GuildMembers.Where(x => x.PlayerId == spenderId && x.GuildId == guildId)
-            .ExecuteUpdateAsync(x => x.SetProperty(m => m.SpentExperience, m => m.SpentExperience + used), token);
-        if (spent == 0) return 0;
-
-        await _db.Guilds.Where(x => x.Id == guildId).ExecuteUpdateAsync(x => x
-            .SetProperty(g => g.Level, level)
-            .SetProperty(g => g.Experience, experience)
-            .SetProperty(g => g.MaxMemberCount, maxMembers), token);
+        var commitStarted = false;
         try
         {
-            await transaction.CommitAsync(token);
+            await using var transaction = await _db.Database.BeginTransactionAsync(token);
+            await _db.Guilds.Where(x => x.Id == guildId)
+                .ExecuteUpdateAsync(x => x.SetProperty(g => g.MaxMemberCount, g => g.MaxMemberCount), token);
+            var guild = await _db.Guilds.AsNoTracking().Where(x => x.Id == guildId)
+                .Select(x => new { x.Level, x.Experience, x.MaxMemberCount }).FirstOrDefaultAsync(token);
+            if (guild is null) return 0;
+
+            var (level, experience, used) = Absorb(_experienceManager, guild.Level, guild.Experience, amount);
+            if (used == 0) return 0;
+
+            var maxMembers = level == guild.Level ? guild.MaxMemberCount : _experienceManager.GetMaxPlayers(level);
+            // the spender may have left this guild: then nothing is added
+            var spent = await _db.GuildMembers.Where(x => x.PlayerId == spenderId && x.GuildId == guildId)
+                .ExecuteUpdateAsync(x => x.SetProperty(m => m.SpentExperience, m => m.SpentExperience + used), token);
+            if (spent == 0) return 0;
+
+            await _db.Guilds.Where(x => x.Id == guildId).ExecuteUpdateAsync(x => x
+                .SetProperty(g => g.Level, level)
+                .SetProperty(g => g.Experience, experience)
+                .SetProperty(g => g.MaxMemberCount, maxMembers), token);
+            commitStarted = true;
+            await transaction.CommitAsync(CancellationToken.None); // once committing, commit
+            return used;
         }
-        catch (Exception e)
+        catch (Exception e) when (commitStarted)
         {
-            // the commit may have landed: the caller must not give back what it charged
+            // the commit (or the end of the transaction after it) failed: it may have landed, so the caller must
+            // not give back what it charged
             throw new WriteOutcomeUnknownException("The guild's experience may or may not have been written", e);
         }
-
-        return used;
     }
 
     /// <summary>

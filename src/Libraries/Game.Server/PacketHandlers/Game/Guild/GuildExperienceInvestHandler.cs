@@ -100,7 +100,7 @@ public class GuildExperienceInvestHandler : IGamePacketHandler<GuildExperienceIn
             {
                 await player.SavePlayerCommittedAsync();
             }
-            catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
+            catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException or WriteOutcomeUnknownException)
             {
                 _logger.LogError(e, "Giving back {Amount} guild experience to player {PlayerId} was not saved",
                     amount - taken, player.Player.Id);
