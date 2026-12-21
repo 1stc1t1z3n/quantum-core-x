@@ -112,46 +112,58 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                     // puts both back where they were
                     var (from, from2) = (item.Position, item2.Position);
                     var entity = player as PlayerEntity;
-                    using var unit = entity?.BeginWriteUnit() ?? default;
-                    player.RemoveItem(item);
-                    player.RemoveItem(item2);
-
-                    // Prefer placing the swapped-out equipment into the source slot.
-                    // If it doesn't fit (size/layout), fall back to any free inventory slot.
-                    var placedItem2 = false;
-                    if (player.IsSpaceAvailable(item2, ctx.Packet.Window, ctx.Packet.Position))
-                    {
-                        await player.SetItemAsync(item2, ctx.Packet.Window, ctx.Packet.Position);
-                        placedItem2 = true;
-                    }
-                    else if (await player.Inventory.PlaceItemAsync(item2))
-                    {
-                        placedItem2 = true;
-                    }
-
-                    if (placedItem2)
-                    {
-                        player.SendRemoveItem(ctx.Packet.Window, (ushort)wearSlot);
-                        player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
-                        await player.SetItemAsync(item, ctx.Packet.Window, (ushort)wearSlot);
-                        player.SendItem(item);
-                        player.SendItem(item2);
-                    }
-                    else
-                    {
-                        await player.SetItemAsync(item, ctx.Packet.Window, ctx.Packet.Position);
-                        await player.SetItemAsync(item2, ctx.Packet.Window, (ushort)wearSlot);
-                        player.SendChatInfo("Cannot swap item if the inventory is full");
-                    }
-
+                    // the swapped items stay held until the unit is decided: inside it SetItemAsync returns at once,
+                    // so their own marks would be gone while the commit is awaited
+                    entity?.Bag.Mark(item);
+                    entity?.Bag.Mark(item2);
                     try
                     {
-                        await unit.CommitAsync();
+                        using var unit = entity?.BeginWriteUnit() ?? default;
+                        player.RemoveItem(item);
+                        player.RemoveItem(item2);
+
+                        // Prefer placing the swapped-out equipment into the source slot.
+                        // If it doesn't fit (size/layout), fall back to any free inventory slot.
+                        var placedItem2 = false;
+                        if (player.IsSpaceAvailable(item2, ctx.Packet.Window, ctx.Packet.Position))
+                        {
+                            await player.SetItemAsync(item2, ctx.Packet.Window, ctx.Packet.Position);
+                            placedItem2 = true;
+                        }
+                        else if (await player.Inventory.PlaceItemAsync(item2))
+                        {
+                            placedItem2 = true;
+                        }
+
+                        if (placedItem2)
+                        {
+                            player.SendRemoveItem(ctx.Packet.Window, (ushort)wearSlot);
+                            player.SendRemoveItem(ctx.Packet.Window, ctx.Packet.Position);
+                            await player.SetItemAsync(item, ctx.Packet.Window, (ushort)wearSlot);
+                            player.SendItem(item);
+                            player.SendItem(item2);
+                        }
+                        else
+                        {
+                            await player.SetItemAsync(item, ctx.Packet.Window, ctx.Packet.Position);
+                            await player.SetItemAsync(item2, ctx.Packet.Window, (ushort)wearSlot);
+                            player.SendChatInfo("Cannot swap item if the inventory is full");
+                        }
+
+                        try
+                        {
+                            await unit.CommitAsync();
+                        }
+                        catch (Exception e) when ((e is DeadLetterException or WriteBehindStoppedException) && entity is not null)
+                        {
+                            entity.UndoMoves((item, from, item.Position), (item2, from2, item2.Position));
+                            throw;
+                        }
                     }
-                    catch (Exception e) when ((e is DeadLetterException or WriteBehindStoppedException) && entity is not null)
+                    finally
                     {
-                        entity.UndoMoves((item, from, item.Position), (item2, from2, item2.Position));
-                        throw;
+                        entity?.Bag.Unmark(item2);
+                        entity?.Bag.Unmark(item);
                     }
                 }
                 else

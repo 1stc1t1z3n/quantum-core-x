@@ -235,6 +235,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const int DEFAULT_ITEM_DURATION = 60 * 60 * 24 * 7; // a limit without a value: 7 days, as the original
     private ServerTimestamp? _lastExpiryCheck;
     private readonly List<ItemInstance> _expiring = []; // tick only: deletes in flight, never started twice
+    private readonly ConcurrentQueue<ItemInstance> _expireFailed = new(); // its delete was refused: released on the tick
     private readonly ConcurrentQueue<ItemInstance> _expired = new(); // deleted in the database, out of memory next tick
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
@@ -527,6 +528,22 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ArgumentNullException.ThrowIfNull(used);
         ArgumentNullException.ThrowIfNull(target);
+        Bag.Mark(used);
+        Bag.Mark(target);
+        try
+        {
+            await UseOneOnMarkedAsync(used, target, sockets, attributes, vnum, gold);
+        }
+        finally
+        {
+            Bag.Unmark(target);
+            Bag.Unmark(used);
+        }
+    }
+
+    private async Task UseOneOnMarkedAsync(ItemInstance used, ItemInstance target, int[] sockets,
+        ItemAttribute[] attributes, uint vnum, uint gold)
+    {
         var (oldSockets, oldAttributes, count) = (target.Sockets, target.Attributes, used.Count);
         var oldVnum = target.ItemId;
         uint charged = 0;
@@ -604,6 +621,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Action? effect = null, Action? undo = null)
     {
         ArgumentNullException.ThrowIfNull(uses);
+        foreach (var (item, _) in uses) Bag.Mark(item);
+        try
+        {
+            await UseMarkedAsync(uses, affects, effect, undo);
+        }
+        finally
+        {
+            foreach (var (item, _) in uses) Bag.Unmark(item);
+        }
+    }
+
+    private async Task UseMarkedAsync(IReadOnlyList<(ItemInstance Item, byte Uses)> uses, AffectData[]? affects,
+        Action? effect, Action? undo)
+    {
         var counts = new byte[uses.Count];
         for (var i = 0; i < uses.Count; i++)
         {
@@ -1861,8 +1892,14 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
     /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
     /// </summary>
-    /// <summary>Expired (<see cref="IsExpired"/>) or in the sash window: it stays where it is</summary>
-    internal bool IsHeld(ItemInstance item) => IsExpired(item) || SashWindow.Holds(item);
+    /// <summary>
+    /// Expired (<see cref="IsExpired"/>), in the sash window or with a write in flight (<see cref="Inventory.Mark"/>):
+    /// it stays where it is
+    /// </summary>
+    internal bool IsHeld(ItemInstance item) =>
+        IsExpired(item) || SashWindow.Holds(item) || (Inventory is Inventory bag && bag.IsBusy(item));
+
+    internal Inventory Bag => (Inventory)Inventory;
 
     internal bool IsExpired(ItemInstance item)
     {
@@ -1929,9 +1966,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 _writeBehind?.SaveItem(item, _session);
                 this.SendItem(item);
             }
-            else if (now > sockets[0] && !_expiring.Contains(item))
+            else if (now > sockets[0] && !_expiring.Contains(item) && !Bag.IsBusy(item)) // a write in flight ends first
             {
                 _expiring.Add(item);
+                Bag.Mark(item); // until its row is gone (RemoveExpired) or the delete failed (_expireFailed)
                 ExpiryInFlight = ExpireAsync(item);
             }
 
@@ -1951,6 +1989,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // refused (dead letter: the player is disconnected and gets it back on login, where it expires again);
             // it stays in _expiring, so this session does not try again
             _logger.LogError(e, "Could not delete the expired item {ItemId}", item.Id);
+            _expireFailed.Enqueue(item);
             return;
         }
 
@@ -1968,8 +2007,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>Tick: the items whose rows are gone leave the inventory or the body (the look is sent again)</summary>
     private void RemoveExpired()
     {
+        while (_expireFailed.TryDequeue(out var failed)) Bag.Unmark(failed);
         while (_expired.TryDequeue(out var item))
         {
+            Bag.Unmark(item);
             _expiring.Remove(item);
             // only where it still is: a slot's new item is not touched
             if (!ReferenceEquals(GetItem(item.Window, (ushort)item.Position), item)) continue;
@@ -2502,6 +2543,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        Bag.Mark(item);
+        try
+        {
+            await DropMarkedAsync(item, count);
+        }
+        finally
+        {
+            Bag.Unmark(item);
+        }
+    }
+
+    private async Task DropMarkedAsync(ItemInstance item, byte count)
+    {
         if (item.Count == count)
         {
             // Like DestroyItemAsync: the database first (if it throws, nothing changed); once the row is gone the
@@ -2577,6 +2631,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     internal async Task TakeFromStackAsync(ItemInstance item, byte count)
     {
         ArgumentNullException.ThrowIfNull(item);
+        Bag.Mark(item);
+        try
+        {
+            await TakeFromMarkedStackAsync(item, count);
+        }
+        finally
+        {
+            Bag.Unmark(item);
+        }
+    }
+
+    private async Task TakeFromMarkedStackAsync(ItemInstance item, byte count)
+    {
         item.Count -= count;
         try
         {
@@ -2941,6 +3008,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> DestroyItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        Bag.Mark(item);
+        try
+        {
+            return await DestroyMarkedAsync(item);
+        }
+        finally
+        {
+            Bag.Unmark(item);
+        }
+    }
+
+    private async Task<bool> DestroyMarkedAsync(ItemInstance item)
+    {
         // The database first (login loads the inventory from it): if it throws, nothing changed. Once the row is
         // gone the item leaves the inventory too, even if the cache cleanup below throws.
         await _itemRepository.DeleteItemAsync(item);
@@ -2963,6 +3043,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return false;
         }
 
+        Bag.Mark(item);
+        try
+        {
+            return await TakeMarkedItemAsync(item, count);
+        }
+        finally
+        {
+            Bag.Unmark(item);
+        }
+    }
+
+    private async Task<bool> TakeMarkedItemAsync(ItemInstance item, byte count)
+    {
         if (count == item.Count)
         {
             // Like ItemDestroyHandler: out of the inventory now, then the database and the cache. Refused (dead
@@ -3024,6 +3117,19 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task SetItemAsync(ItemInstance item, WindowType window, ushort position)
     {
         ArgumentNullException.ThrowIfNull(item);
+        Bag.Mark(item);
+        try
+        {
+            await SetMarkedItemAsync(item, window, position);
+        }
+        finally
+        {
+            Bag.Unmark(item);
+        }
+    }
+
+    private async Task SetMarkedItemAsync(ItemInstance item, WindowType window, ushort position)
+    {
         (window, position) = ToInternalItemPosition(window, position);
         var from = item.Position; // the item still has the slot it is leaving
         try

@@ -239,6 +239,19 @@ public class Inventory : IInventory
     public async Task<bool> PlaceItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        Mark(item); // before the first await: nothing else moves, uses or takes it until the write is decided
+        try
+        {
+            return await PlaceMarkedAsync(item);
+        }
+        finally
+        {
+            Unmark(item);
+        }
+    }
+
+    private async Task<bool> PlaceMarkedAsync(ItemInstance item)
+    {
         for (var i = 0; i < _pages.Length; i++)
         {
             var page = _pages[i];
@@ -264,8 +277,8 @@ public class Inventory : IInventory
                     // decides alone: put back, the item can look stored here (dropped from this very slot).
                     if (!refused && IsStoredAt(item, slot))
                         _items.Add(item);
-                    else
-                        page.RemoveItem(position);
+                    else if (ReferenceEquals(page.GetItem(position), item))
+                        page.RemoveItem(position); // only the reservation of this item
                 }
 
 
@@ -294,6 +307,19 @@ public class Inventory : IInventory
     public async Task<bool> PlaceItemAsync(ItemInstance item, ushort position)
     {
         ArgumentNullException.ThrowIfNull(item);
+        Mark(item);
+        try
+        {
+            return await PlaceMarkedAsync(item, position);
+        }
+        finally
+        {
+            Unmark(item);
+        }
+    }
+
+    private async Task<bool> PlaceMarkedAsync(ItemInstance item, ushort position)
+    {
         var pageSize = _width * _height;
         var page = position / pageSize;
         if (page >= _pages.Length)
@@ -318,7 +344,7 @@ public class Inventory : IInventory
                 // like above: the slot follows the database write
                 if (!refused && IsStoredAt(item, position))
                     _items.Add(item);
-                else
+                else if (ReferenceEquals(_pages[page].GetItem(position - page * pageSize), item))
                     _pages[page].RemoveItem(position - page * pageSize);
             }
 
@@ -355,6 +381,21 @@ public class Inventory : IInventory
         }
 
         return false;
+    }
+
+    // Items with a write in flight (use, take, place, move, drop, destroy): one place that says so, read by
+    // PlayerEntity.IsHeld. Counted, as a flow may hold an item inside another that holds it. Only the tick changes it.
+    private readonly Dictionary<ItemInstance, int> _busy = new(ReferenceEqualityComparer.Instance);
+
+    internal bool IsBusy(ItemInstance item) => _busy.ContainsKey(item);
+
+    internal void Mark(ItemInstance item) => _busy[item] = _busy.GetValueOrDefault(item) + 1;
+
+    internal void Unmark(ItemInstance item)
+    {
+        var left = _busy.GetValueOrDefault(item) - 1;
+        if (left > 0) _busy[item] = left;
+        else _busy.Remove(item);
     }
 
     private bool IsStoredAt(ItemInstance item, uint position) =>

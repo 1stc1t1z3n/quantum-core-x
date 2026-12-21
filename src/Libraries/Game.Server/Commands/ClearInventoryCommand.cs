@@ -1,4 +1,5 @@
 using QuantumCore.API;
+using QuantumCore.Game.World.Entities;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game;
@@ -19,6 +20,7 @@ public class ClearInventoryCommand : ICommandHandler
             .ToArray();
         foreach (var item in items)
         {
+            if (ctx.Player is PlayerEntity { } owner && owner.IsHeld(item)) continue; // expired, in a window or being written
             await ctx.Player.DestroyItemAsync(item); // the row first: a refused one stays, in memory too
         }
 
