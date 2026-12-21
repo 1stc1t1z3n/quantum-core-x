@@ -5,9 +5,9 @@ namespace QuantumCore.Core.Networking;
 
 /// <summary>
 /// ADR-005, section 5: what the key agreement may cost a server. Token buckets per IP address (IPv6: a /64) and for all
-/// of them, a part of the global one kept for addresses that have used little of their own and for the ones that have had a
-/// full login lately (a memory with a ceiling and a validity), and a ceiling of agreements at once (the others wait). A request refused before any key is made counts
-/// too, for less.
+/// of them, a part of the global one kept for addresses that have had a full login lately (a memory with a ceiling and a
+/// validity) and half of it also for the ones that have used little of their own, and a ceiling of agreements at once (the
+/// others wait). A request refused before any key is made counts too, for less.
 /// </summary>
 public sealed class HandshakeLimiter : IDisposable
 {
@@ -91,10 +91,10 @@ public sealed class HandshakeLimiter : IDisposable
                 if (bucket.Removed) continue; // swept between the lookup and the lock: take from a bucket that is in the table
                 Refill(bucket, now, _options.PerIpBurst, _options.PerIpPerSecond);
                 if (bucket.Tokens < cost) return Take.Address;
-                // the reserve of the global bucket is for the addresses that have used little of their own (a restart: nobody
-                // is known yet) and for the ones with a full login lately, however much of their own they have used
-                var heavy = bucket.Tokens < _options.PerIpBurst / 2.0 && !IsKnown(key, now);
-                var floor = heavy ? _options.GlobalBurst * _options.ReservedFraction : 0;
+                // the reserve of the global bucket: all of it for an address with a full login lately, half for one that has
+                // used little of its own (all while nobody is known: a restart), none for the others
+                var reserve = _options.GlobalBurst * _options.ReservedFraction;
+                var floor = IsKnown(key, now) ? 0 : bucket.Tokens < _options.PerIpBurst / 2.0 ? reserve : Known == 0 ? 0 : reserve / 2;
                 lock (_global)
                 {
                     Refill(_global, now, _options.GlobalBurst, _options.GlobalPerSecond);
@@ -130,9 +130,9 @@ public sealed class HandshakeLimiter : IDisposable
         ArgumentNullException.ThrowIfNull(address);
         var now = _time.GetTimestamp();
         var key = ConnectionLimiter.KeyOf(address);
-        if (_known.ContainsKey(key))
+        if (_known.TryGetValue(key, out var until))
         {
-            _known[key] = now + _knownTicks;
+            _known.TryUpdate(key, now + _knownTicks, until); // lost only to another login, or to the sweep of an expired one
             return;
         }
 

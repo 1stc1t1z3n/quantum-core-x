@@ -55,7 +55,7 @@ public sealed class CipherOptions
     /// if none is, refuses the ones it does not know: the table does not grow with a flood of addresses</summary>
     public int MaxTrackedAddresses { get; set; } = 100_000;
 
-    /// <summary>The part of the global bucket that only addresses that have used little of their own, or have had a full login lately, can take</summary>
+    /// <summary>The part of the global bucket kept for addresses with a full login lately; one that has used little of its own can take half of it</summary>
     public double ReservedFraction { get; set; } = 0.25;
 
     /// <summary>Addresses with a full login that the limiter remembers, and for how long: the memory has a ceiling, and at it

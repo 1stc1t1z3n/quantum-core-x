@@ -142,9 +142,9 @@ Cerca de 2,1 ms de CPU no servidor (ver Medições), antes de qualquer login. Re
    bloqueado até cerca de 50 jogadores; acima disso o client espera e repete); **ritmo global**: balde de 2000, reposição de
    500/s (cerca de um núcleo), com **25 % reservado** a endereços com um **login completo recente** (a auth deu o token, ou o
    game aceitou a conta; a memória tem teto de 10 000 endereços e validade de 30 minutos, configuráveis), para que um pico de
-   apertos de endereços novos não deixe de fora quem já jogou aqui. Um endereço novo, mesmo com o balde próprio intacto,
-   só tira do balde global acima da reserva: no pior caso (o global esgotado por um pico) quem chega pela primeira vez
-   espera a reposição, que são 500 por segundo. Quando o limite global recusa há um aviso no log, no máximo um por segundo. Acima do ritmo a ligação fecha e o client repete com espera
+   apertos de endereços novos não deixe de fora quem já jogou aqui. Um endereço que usou menos de metade do seu
+   balde pode tirar metade da reserva (toda enquanto não há logins em memória, como depois de um reinício); os outros só tiram
+   acima dela. No pior caso, com o global esgotado por um pico, quem chega pela primeira vez espera a reposição, que são 500 por segundo. Quando o limite global recusa há um aviso no log, no máximo um por segundo. Acima do ritmo a ligação fecha e o client repete com espera
    **crescente e aleatória**;
 4. **as recusas baratas também contam**, a um décimo do custo de um aperto completo.
 - **Conta da entrada de 1000 jogadores depois de um reinício:** são 2000 apertos (auth e game), 2000 × 2,1 ms ≈ 4,2 s de CPU;

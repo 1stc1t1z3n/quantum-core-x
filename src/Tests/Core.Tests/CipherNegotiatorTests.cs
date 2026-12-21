@@ -217,6 +217,21 @@ public sealed class CipherNegotiatorTests : IDisposable
         limiter.TakeFrom(known, 1).Should().Be(HandshakeLimiter.Take.Taken);
     }
 
+    /// <summary>New addresses take half of the reserve and no more, so many of them do not leave out one that has played here;
+    /// with no login remembered (a restart) there is nobody to keep it for</summary>
+    [Theory]
+    [InlineData(true, 87)] // 100 less 12.5
+    [InlineData(false, 100)]
+    public void NewAddresses_TakeHalfOfTheReserve_OrAllOfItWhenNobodyIsKnown(bool someoneKnown, int expected)
+    {
+        using var limiter = new HandshakeLimiter(Reserve(), new FakeTimeProvider());
+        var known = IPAddress.Parse("203.0.113.5");
+        if (someoneKnown) limiter.NoteLogin(known);
+        var taken = Enumerable.Range(1, 200).Count(i => limiter.TryTake(IPAddress.Parse($"10.20.0.{i}"), 1));
+        taken.Should().Be(expected);
+        limiter.TryTake(known, 1).Should().Be(someoneKnown);
+    }
+
     [Fact]
     public void ALoginIsRemembered_OnlyForTheValidity()
     {
