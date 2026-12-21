@@ -68,7 +68,7 @@ public class CipherAcceptTests
         // refused during the connect (the key agreement fails) or after it (the connection is closed)
         var thrown = (await wait.Should().ThrowAsync<Exception>()).Which;
         (thrown is IOException or CryptographicException).Should().BeTrue(thrown.ToString());
-        thrown.InnerException.Should().NotBeOfType<ArgumentNullException>();
+        (thrown.InnerException is ArgumentNullException).Should().BeFalse(thrown.ToString());
         await server.WaitAsync(Limit, ct);
     }
 
