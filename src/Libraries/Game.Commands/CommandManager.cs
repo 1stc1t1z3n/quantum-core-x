@@ -405,7 +405,7 @@ internal class CommandManager : ICommandManager, ILoadable
         if (entry is null || _gmLog is null) return;
         try
         {
-            _gmLog.Record(entry with { Result = result, Detail = detail });
+            _gmLog.Record(entry with { Outcome = result, Detail = detail });
         }
         catch (Exception e)
         {
