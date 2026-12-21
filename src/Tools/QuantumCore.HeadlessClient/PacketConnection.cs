@@ -301,10 +301,11 @@ public sealed class PacketConnection : IAsyncDisposable
         try
         {
             var options = _cipherOptions ?? throw new CryptographicException();
-            var key = _service == CipherService.Auth ? options.AuthKey : options.GameKey;
             // a second accept (or one nobody asked for) has no ephemeral key left: the connection ends, cleanly
-            if (_helloWire is null || _ephemeral is null || accept.Version != CipherConstants.Version ||
-                !CipherSigning.KeyFingerprint(key).AsSpan().SequenceEqual(accept.Fingerprint))
+            var key = _helloWire is null || _ephemeral is null || accept.Version != CipherConstants.Version
+                ? null
+                : options.FindKey(_service, accept.Fingerprint);
+            if (key is null)
                 throw new CryptographicException("The server's key is not one this client knows");
             var mode = options.Required ? CipherServerMode.Required : CipherServerMode.Optional;
             var transcript = CipherSigning.Transcript(_service, options.Realm, mode, _helloWire,
