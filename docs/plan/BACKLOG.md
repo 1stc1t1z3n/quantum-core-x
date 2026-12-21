@@ -180,7 +180,7 @@ Nota, sem ID (lote 13, PRs de código sem item): #206 (testes do `Game.Tests` ma
 
 Requisito de desenho das trocas entre jogadores (Fase 2, item 1; ainda sem item no backlog): antes de aceitar uma troca, confirmar que as duas sessões continuam a ser as atuais; gravar as duas personagens na mesma unidade de escrita.
 
-Nota, sem ID (lote 14, PRs sem item próprio): #214 (passo 6 da fundação de gravação; fecha também o S1-139), #215 (o job `test` do CI pára aos 15 minutos), #219 (um evento ou uma entidade que falha já não leva o resto do tick) e #221 (monstros agressivos atacam quem se aproxima a andar; aprovado, à espera do CI). Os outros estão fundidos no `main`.
+Nota, sem ID (lote 14, PRs sem item próprio): #214 (passo 6 da fundação de gravação; fecha também o S1-139), #215 (o job `test` do CI pára aos 15 minutos), #219 (um evento ou uma entidade que falha já não leva o resto do tick) e #221 (monstros agressivos atacam quem se aproxima a andar).
 
 Nota, sem ID: a lista das quebras da API de plugins está em `docs/plugins/QUEBRAS-API.md` (PR #106, `35ac0042`, e acertos no PR #111, `a88fd68b`).
 
