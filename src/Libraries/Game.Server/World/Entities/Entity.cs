@@ -158,22 +158,20 @@ public abstract partial class Entity : IEntity
 
     public virtual void Update(TickContext ctx)
     {
-        if (State == EEntityState.MOVING)
+        if (State == EEntityState.MOVING) MoveAlong(ctx.ElapsedSince(MovementStart));
+    }
+
+    private void MoveAlong(TimeSpan elapsed)
+    {
+        // never below 0: a packet of this tick started the move after the tick's own timestamp
+        var rate = MovementDuration == 0 ? 1 : Math.Clamp(elapsed.TotalMilliseconds / MovementDuration, 0, 1);
+
+        PositionX = (int)((TargetPositionX - StartPositionX) * rate + StartPositionX);
+        PositionY = (int)((TargetPositionY - StartPositionY) * rate + StartPositionY);
+
+        if (rate >= 1)
         {
-            var elapsed = ctx.ElapsedSince(MovementStart);
-            var rate = MovementDuration == 0 ? 1 : elapsed.TotalMilliseconds / (float)MovementDuration;
-            if (rate > 1) rate = 1;
-
-            var x = (int)((TargetPositionX - StartPositionX) * rate + StartPositionX);
-            var y = (int)((TargetPositionY - StartPositionY) * rate + StartPositionY);
-
-            PositionX = x;
-            PositionY = y;
-
-            if (rate >= 1)
-            {
-                State = EEntityState.IDLE;
-            }
+            State = EEntityState.IDLE;
         }
     }
 
@@ -197,6 +195,14 @@ public abstract partial class Entity : IEntity
 
         var animation =
             _animationManager.GetAnimation(EntityClass, AnimationType.RUN, AnimationSubType.GENERAL);
+
+        // a new goal on the way to another: from where it is at that moment, not where the last tick left it. Each new
+        // goal cost up to a tick of the walk, so whoever chases (or walks: a goal every 300 ms) fell behind, the more
+        // the slower the tick
+        if (State == EEntityState.MOVING && Map is Map map)
+        {
+            MoveAlong(map.Clock.ElapsedBetween(MovementStart, startAt));
+        }
 
         State = EEntityState.MOVING;
         TargetPositionX = x;

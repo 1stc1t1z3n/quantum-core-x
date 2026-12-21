@@ -191,8 +191,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
-    private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
-    private const int MANA_REGEN_INTERVAL = 3 * 1000;
+    private static readonly TimeSpan HealthRegenInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ManaRegenInterval = TimeSpan.FromSeconds(3);
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
 
@@ -872,6 +872,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // no core has a map there: it does not exist, or the core of that map has not registered yet. Either way
             // there is nowhere to send the player: it stays where it is, and nothing of it changes
             _logger.LogWarning("Warp of {Name} to {X}|{Y} refused: no core has a map there (yet)", Name, x, y);
+            this.SendChatInfo("Não é possível viajar para esse local neste momento.");
             return;
         }
 
@@ -1896,13 +1897,13 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastHealthRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) > TimeSpan.FromMilliseconds(HEALTH_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) >= HealthRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Health = Math.Min((int)maxHp, Health + 15 + (int)(maxHp * factor));
                 hpOrSpChanged = true;
 
-                _lastHealthRegenTime = ctx.Timestamp;
+                _lastHealthRegenTime = RegenDue(ctx, _lastHealthRegenTime.Value, HealthRegenInterval);
             }
         }
 
@@ -1914,13 +1915,13 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastManaRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) > TimeSpan.FromMilliseconds(MANA_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) >= ManaRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Mana = Math.Min((int)maxSp, Mana + 15 + (int)(maxSp * factor));
                 hpOrSpChanged = true;
 
-                _lastManaRegenTime = ctx.Timestamp;
+                _lastManaRegenTime = RegenDue(ctx, _lastManaRegenTime.Value, ManaRegenInterval);
             }
         }
 
@@ -1969,6 +1970,16 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpRecovery -= step;
             changed = true;
         }
+    }
+
+    /// <summary>
+    /// Where the next interval counts from: when this one was due, not the tick that noticed it, or every interval
+    /// would last up to a tick more, whatever the tick rate. After a pause of a whole interval it starts over: no burst
+    /// </summary>
+    private static ServerTimestamp RegenDue(TickContext ctx, ServerTimestamp last, TimeSpan interval)
+    {
+        var due = ctx.Clock.Advance(last, interval);
+        return ctx.ElapsedSince(due) < interval ? due : ctx.Timestamp;
     }
 
     /// <summary>
@@ -3673,6 +3684,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// The original's chat block (AFFECT_BLOCK_CHAT, a GM's punishment): true while it lasts, after telling the
     /// player, as the original's Chat (SendBlockChatInfo, with the time left) and Whisper (only that it is blocked)
     /// </summary>
+    internal AccountMute Mute { get; } = new(); // the mute of the account (S2-50): the chat reads it
+
     internal bool IsChatBlocked(bool withTimeLeft)
     {
         var block = _activeAffects.Find(a => a.Type == AFFECT_BLOCK_CHAT);

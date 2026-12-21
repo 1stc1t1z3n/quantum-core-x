@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221203400_AddPlayerQuests";
+    public override string LastMigrationId => "20261221220629_AddGmCommandLog";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -103,6 +103,56 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("DeletedPlayers");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.GmCommandLogEntry", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Arguments")
+                    .IsRequired()
+                    .HasMaxLength(512)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Command")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Detail")
+                    .HasMaxLength(255)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("OccurredAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<uint>("PlayerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("PlayerName")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<short>("Result")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Target")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OccurredAt");
+
+                b.HasIndex("PlayerId");
+
+                b.ToTable("gm_command_log");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.Guilds.Guild", b =>

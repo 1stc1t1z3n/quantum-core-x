@@ -1,6 +1,7 @@
 ﻿using Core.Persistence;
 using Core.Persistence.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 
@@ -30,7 +31,8 @@ public static class ServiceExtensions
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IAccountRepository, AccountRepository>();
         services.AddScoped<IAccountManager, AccountManager>();
-
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<ISanctionService, SanctionService>();
         return services;
     }
 }
