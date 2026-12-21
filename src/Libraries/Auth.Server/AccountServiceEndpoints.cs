@@ -76,6 +76,10 @@ public static class AccountServiceEndpoints
                 {
                     return Results.BadRequest(); // an end in the past, an empty reason
                 }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(); // an account that does not exist
+                }
             });
         }
 

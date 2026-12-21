@@ -43,6 +43,7 @@ public class SanctionService : ISanctionService
             throw new ArgumentOutOfRangeException(nameof(endsAt), "A sanction must end after it starts");
         }
 
+        if (!await _db.Accounts.AsNoTracking().AnyAsync(a => a.Id == accountId, token)) throw new KeyNotFoundException("The account does not exist");
         var entity = new AccountSanction
         {
             Id = Guid.NewGuid(),

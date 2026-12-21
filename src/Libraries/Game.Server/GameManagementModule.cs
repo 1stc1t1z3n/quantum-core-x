@@ -52,7 +52,7 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
         routes.Post("/commands", ManagementScope.Command, SendCommandAsync, ManagementOptions.MaxBodyBytes);
         routes.Get("/commands/{id:guid}", ManagementScope.Read, async call =>
             await commands.ReceiptAsync(Guid.Parse((string)call.Http.Request.RouteValues["id"]!), call.Token) is { } receipt
-                ? Results.Json(receipt, ManagementJson.Strict) : Results.NotFound());
+                ? Results.Json(receipt, ManagementJson.Strict) : ManagementJson.NotFound("command-not-found"));
     }
 
     private int Online() => tickStats.Online.Count;
@@ -109,12 +109,12 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
 
     private async Task<IResult> CharacterAsync(ManagementCall call)
     {
-        if (!uint.TryParse((string)call.Http.Request.RouteValues["id"]!, out var id)) return Results.NotFound();
+        if (!uint.TryParse((string)call.Http.Request.RouteValues["id"]!, out var id)) return ManagementJson.NotFound("character-not-found");
         var db = call.Services.GetRequiredService<GameDbContext>();
         var p = await db.Players.AsNoTracking().Where(x => x.Id == id)
             .Select(x => new { x.Id, x.AccountId, x.Name, x.Level, x.PlayerClass, x.Gold, Guild = x.Guild == null ? null : x.Guild.Name })
             .FirstOrDefaultAsync(call.Token);
-        if (p is null) return Results.NotFound();
+        if (p is null) return ManagementJson.NotFound("character-not-found");
         var items = await db.Items.AsNoTracking().Where(i => i.PlayerId == id).OrderBy(i => i.Window).ThenBy(i => i.Position).ToListAsync(call.Token);
         var itemManager = call.Services.GetService<IItemManager>();
         var snapshot = tickStats.Online; // from the tick, up to a second old

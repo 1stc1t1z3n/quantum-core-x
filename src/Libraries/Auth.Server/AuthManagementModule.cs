@@ -140,7 +140,7 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         var id = Guid.Parse((string)call.Http.Request.RouteValues["id"]!);
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var a = await db.Accounts.AsNoTracking().Include(x => x.AccountStatus).FirstOrDefaultAsync(x => x.Id == id, call.Token);
-        if (a is null) return Results.NotFound();
+        if (a is null) return ManagementJson.NotFound("account-not-found");
         return Results.Json(new ManagedAccount(a.Id, a.Username, Mask(a.Email), a.AccountStatus.AllowLogin, Utc(a.CreatedAt), Utc(a.LastLogin)),
             ManagementJson.Strict);
     }
@@ -148,6 +148,8 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
     private static async Task<IResult> SanctionsOfAsync(ManagementCall call)
     {
         var id = Guid.Parse((string)call.Http.Request.RouteValues["id"]!);
+        if (!await call.Services.GetRequiredService<AuthDbContext>().Accounts.AsNoTracking().AnyAsync(a => a.Id == id, call.Token))
+            return ManagementJson.NotFound("account-not-found");
         var history = await call.Services.GetRequiredService<ISanctionService>().HistoryAsync(id, call.Token);
         return Results.Json(history.OrderByDescending(s => s.StartsAt).Select(To), ManagementJson.Strict);
     }

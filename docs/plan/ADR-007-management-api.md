@@ -62,6 +62,10 @@ permissions (those of a permission group: the `RankedSanctions` rule). Every sig
   `ISanctionService.ApplyAsync`/`LiftAsync` accept it and are idempotent: the same `id` returns the same sanction. This changes the
   plugin API (see `QUEBRAS-API.md`). The receipt is written **before** the effect ("accepted") and becomes "applied" **after** the
   effect is in the database; it does not go through the tick's write queue because none of the effects belongs to the world.
+- **Refuse only what is certain.** An unexpected failure while running a command does not refuse it, because the effect may already be
+  saved: it stays "accepted" and the recovery resolves it (a sanction by asking the auth server for the `id`, the rest once the command
+  expired with the margin). An unknown account is an explicit refusal (`account-not-found`). A mute needs the permission its
+  duration requires, decided by the server: up to 7 days `account.mute` (or a stronger one), without an end or longer `account.ban`.
 - **Owner.** Each row keeps the `Owner` (realm and channel). Each instance only recovers its own; the others' only after
   `Management:Commands:RecoverOthersAfterMinutes` (10) without finishing.
 - **Restart half way.** At startup (and every 10 seconds, if the auth server does not answer yet), a sanction or lift command left

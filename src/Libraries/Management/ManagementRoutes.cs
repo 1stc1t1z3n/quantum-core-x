@@ -69,6 +69,9 @@ public sealed class ManagementRoutes
 
 public static class ManagementJson
 {
+    /// <summary>A missing entity: 404 with a stable code, so a client can tell it from a missing route (an empty 404)</summary>
+    public static IResult NotFound(string code) => Results.Json(new { error = code }, Strict, statusCode: StatusCodes.Status404NotFound);
+
     /// <summary>The same strict reading as the signed commands: no unknown or repeated members, no depth</summary>
     public static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
     {

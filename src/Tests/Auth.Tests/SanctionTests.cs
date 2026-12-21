@@ -173,7 +173,7 @@ public sealed class SanctionTests : IAsyncLifetime
     {
         var act = () => _sanctions.ApplyAsync(Guid.NewGuid(), SanctionKind.BAN, "x", "GM"); // no such account
 
-        await act.Should().ThrowAsync<DbUpdateException>();
+        await act.Should().ThrowAsync<KeyNotFoundException>();
         await _cache.DidNotReceiveWithAnyArgs().PublishAsync(default!, default!);
     }
 

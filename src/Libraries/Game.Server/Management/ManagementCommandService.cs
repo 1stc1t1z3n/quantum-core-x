@@ -206,7 +206,9 @@ public sealed partial class ManagementCommandService : BackgroundService
         if (s.EndsAtUtc is { } end && end.ToUniversalTime() <= now) return "The sanction must end in the future.";
         return s.Kind switch
         {
-            ManagedSanctionKind.Mute => Permission(request, s, "account.mute"),
+            // the server decides from the duration, and a weaker permission never passes: a mute with no end or over 7 days is a ban's weight
+            ManagedSanctionKind.Mute when s.EndsAtUtc is not { } until || until.ToUniversalTime() > now.AddDays(7) => Permission(request, s, "account.ban"),
+            ManagedSanctionKind.Mute => Permission(request, s, "account.mute", "account.suspend", "account.ban"),
             ManagedSanctionKind.Suspend => Permission(request, s, "account.suspend", "account.ban"),
             _ => Permission(request, s, "account.ban"),
         };
@@ -273,8 +275,11 @@ public sealed partial class ManagementCommandService : BackgroundService
         }
         catch (Exception e)
         {
+            // Not known whether the effect was written: it is not refused. It stays "accepted" and the recovery resolves it (a sanction by
+            // asking the auth server for the id, the rest once the command expired).
             LogFailed(_logger, e.GetType().Name, request.Id);
-            detail = "O comando falhou.";
+            _inFlight.TryRemove(request.Id, out _);
+            return;
         }
 
         await CompleteAsync(request.Id, applied, detail, token);
@@ -317,8 +322,16 @@ public sealed partial class ManagementCommandService : BackgroundService
             {
                 if (await IsStaffAsync(services, sanction.AccountId, token)) return (false, "This is a staff member's game account: it is not sanctioned from here.");
                 var kind = sanction.Kind switch { ManagedSanctionKind.Suspend => SanctionKind.SUSPEND, ManagedSanctionKind.Ban => SanctionKind.BAN, _ => SanctionKind.MUTE };
-                await services.GetRequiredService<ISanctionService>().ApplyAsync(sanction.AccountId, kind, sanction.Reason, request.AuthorName,
-                    sanction.EndsAtUtc?.ToUniversalTime(), request.Id, token);
+                try
+                {
+                    await services.GetRequiredService<ISanctionService>().ApplyAsync(sanction.AccountId, kind, sanction.Reason, request.AuthorName,
+                        sanction.EndsAtUtc?.ToUniversalTime(), request.Id, token);
+                }
+                catch (Exception e) when (e is KeyNotFoundException || e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound })
+                {
+                    return (false, "account-not-found: the account does not exist."); // the auth server answered: nothing was written
+                }
+
                 return (true, null);
             }
             case LiftSanctionCommand lift:
@@ -331,7 +344,7 @@ public sealed partial class ManagementCommandService : BackgroundService
                     ? (true, null) : (false, "The sanction had already been lifted.");
             }
             default:
-                return (false, "Comando desconhecido.");
+                return (false, "Unknown command.");
         }
     }
 
@@ -438,7 +451,8 @@ public sealed partial class ManagementCommandService : BackgroundService
             if (row.Owner != _owner && row.CreatedAt > now - _othersAfter) continue;
             if (row.Type is not ("sanction-account" or "lift-sanction"))
             {
-                await FinishAsync(row.Id, StateRefused, "Interrupted by a restart before it finished.");
+                // a notice or a kick leaves nothing to look for: after it expired (with the margin) it is closed as not known to have happened
+                if (row.ExpiresAt + ExpiryMargin <= now) await FinishAsync(row.Id, StateRefused, "Interrupted before it finished; the outcome is not known.");
             }
             else if (await sanctions.FindByCommandAsync(row.Id, token) is not null)
             {

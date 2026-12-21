@@ -38,27 +38,21 @@ public sealed class ManagementCommandsTests
     private readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     private int _port;
 
-    private static int FreePort()
+    private async Task<TestServer> StartAsync(Dictionary<string, string?>? extra = null, Action<string, HostingOptions>? hosting = null,
+        Action<IServiceCollection>? replace = null)
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
-    }
-
-    private async Task<TestServer> StartAsync(Dictionary<string, string?>? extra = null, Action<string, HostingOptions>? hosting = null)
-    {
-        _port = FreePort();
         var config = new Dictionary<string, string?>
         {
-            ["Management:Address"] = $"http://127.0.0.1:{_port}",
+            ["Management:Address"] = "http://127.0.0.1:0", // the system gives a free port when it binds
             ["Management:Credentials:Site"] = Site,
             ["Management:Credentials:Read"] = Read,
             ["Management:Credentials:Command"] = Command,
             ["Management:Commands:PublicKeys:0"] = Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo()),
         };
         foreach (var (k, v) in extra ?? []) config[k] = v;
-        var server = new TestServer { Configuration = config, Hosting = hosting ?? ((_, _) => { }) };
+        var server = new TestServer { Configuration = config, Hosting = hosting ?? ((_, _) => { }), ReplaceServices = replace ?? (_ => { }) };
         await server.InitializeAsync();
+        _port = server.Services.GetServices<IHostedService>().OfType<ManagementServer>().Single().Port!.Value;
         return server;
     }
 
@@ -218,7 +212,7 @@ public sealed class ManagementCommandsTests
         (await read.GetFromJsonAsync<JsonElement>($"/management/v1/accounts/{account1}/sanctions", ct))[0].GetProperty("revokedBy").GetString().Should().Be("Marta");
 
         // the account of a character with permissions is never sanctioned or kicked from here (the seeded Operator)
-        var staff = await PostAsync(Request(new SanctionAccountCommand(QuantumCore.Auth.Persistence.Entities.Account.SeedAccountId, ManagedSanctionKind.Mute, null, "x"), "account.mute"), ct);
+        var staff = await PostAsync(Request(new SanctionAccountCommand(QuantumCore.Auth.Persistence.Entities.Account.SeedAccountId, ManagedSanctionKind.Mute, null, "x"), "account.ban"), ct);
         State(staff.Receipt).Should().Be("refused");
         staff.Receipt.GetProperty("detail").GetString().Should().Contain("staff member");
         State((await PostAsync(Request(new KickCharacterCommand(1), "character.kick"), ct)).Receipt).Should().Be("refused");
@@ -359,7 +353,7 @@ public sealed class ManagementCommandsTests
             ManagementCommandEntry Row(Guid id, string owner, int ageMinutes) => new()
             {
                 Id = id, Owner = owner, ContentHash = "h", Type = "send-notice", AuthorId = "staff-1", AuthorName = "Marta", Permission = "p", Reason = "r", State = 1,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(1), AuditHash = "", CreatedAt = DateTime.UtcNow.AddMinutes(-ageMinutes), UpdatedAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddMinutes(-5), AuditHash = "", CreatedAt = DateTime.UtcNow.AddMinutes(-ageMinutes), UpdatedAt = DateTime.UtcNow,
             };
             db.ManagementCommands.AddRange(Row(mine, first.Owner, 1), Row(others, second.Owner, 1), Row(oldOthers, second.Owner, 30));
             await db.SaveChangesAsync(ct);
@@ -419,5 +413,69 @@ public sealed class ManagementCommandsTests
         var (_, receipt) = await PostAsync(Request(new SendNoticeCommand("olá"), "notice.send") with { Channel = 9 }, ct);
         State(receipt).Should().Be("applied");
         receipt.GetProperty("detail").GetString().Should().Contain("nobody confirmed");
+    }
+
+    [Fact]
+    public async Task AMute_NeedsThePermissionTheDurationRequires_DecidedByTheServerAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync();
+        await server.CreateAccountAsync("calado");
+        Guid account;
+        await using (var scope = server.Services.CreateAsyncScope())
+            account = (await scope.ServiceProvider.GetRequiredService<IAccountManager>().FindByNameAsync("calado"))!.Id;
+
+        ManagementRequest Mute(DateTime? ends, string permission) => Request(new SanctionAccountCommand(account, ManagedSanctionKind.Mute, ends, "x"), permission);
+        State((await PostAsync(Mute(DateTime.UtcNow.AddDays(1), "account.mute"), ct)).Receipt).Should().Be("applied");
+        // no end, or over 7 days: the weaker permission does not pass
+        var forever = await PostAsync(Mute(null, "account.mute"), ct);
+        State(forever.Receipt).Should().Be("refused");
+        forever.Receipt.GetProperty("detail").GetString().Should().Contain("permission");
+        State((await PostAsync(Mute(DateTime.UtcNow.AddDays(8), "account.suspend"), ct)).Receipt).Should().Be("refused");
+        State((await PostAsync(Mute(DateTime.UtcNow.AddDays(8), "account.ban"), ct)).Receipt).Should().Be("applied");
+    }
+
+    [Fact]
+    public async Task ASanctionOnAnUnknownAccount_IsRefusedWithItsOwnReasonAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync();
+        var (_, receipt) = await PostAsync(Request(new SanctionAccountCommand(Guid.NewGuid(), ManagedSanctionKind.Ban, null, "x"), "account.ban"), ct);
+        State(receipt).Should().Be("refused");
+        receipt.GetProperty("detail").GetString().Should().StartWith("account-not-found");
+    }
+
+    [Fact]
+    public async Task AnUnexpectedFailure_IsNotRefused_BecauseTheEffectMayBeSavedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync(replace: services => CloseSaveTests.Decorate<ISanctionService>(services, method =>
+            method == nameof(ISanctionService.ApplyAsync) ? throw new InvalidOperationException("boom") : Task.CompletedTask));
+        await server.CreateAccountAsync("incerto");
+        Guid account;
+        await using (var scope = server.Services.CreateAsyncScope())
+            account = (await scope.ServiceProvider.GetRequiredService<IAccountManager>().FindByNameAsync("incerto"))!.Id;
+        var (_, receipt) = await PostAsync(Request(new SanctionAccountCommand(account, ManagedSanctionKind.Ban, null, "x"), "account.ban"), ct);
+        State(receipt).Should().Be("accepted"); // not "refused": it is resolved later by asking the auth server for the id
+    }
+
+    [Fact]
+    public async Task AMissingEntity_Answers404WithAStableCode_AndAMissingRouteAnEmptyOneAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync();
+        using var read = Http(Read);
+        async Task<string> CodeAsync(string path)
+        {
+            using var response = await read.GetAsync(path, ct);
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            return await response.Content.ReadAsStringAsync(ct);
+        }
+
+        (await CodeAsync($"/management/v1/accounts/{Guid.NewGuid()}")).Should().Contain("\"error\":\"account-not-found\"");
+        (await CodeAsync($"/management/v1/accounts/{Guid.NewGuid()}/sanctions")).Should().Contain("account-not-found");
+        (await CodeAsync("/management/v1/characters/4000000")).Should().Contain("character-not-found");
+        (await CodeAsync($"/management/v1/commands/{Guid.NewGuid()}")).Should().Contain("command-not-found");
+        (await CodeAsync("/management/v1/does-not-exist")).Should().BeEmpty();
     }
 }
