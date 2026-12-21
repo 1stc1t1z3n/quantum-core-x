@@ -1,757 +1,757 @@
-# Matriz de cenários E2E de segurança (S0-08)
+# Security E2E scenario matrix (S0-08)
 
-Dono: `qa-automation`. Estado do código verificado em 19 dez. 2026 (`main` em `2a8f4040`), com as
-correções da revisão do PR #6 (`code-reviewer` e `security-engineer`). Atualizado com o S1-28 (PR do
-S1-04): nota 1, SEC-23, SEC-39, SEC-46, SEC-48 e SEC-52.
+Owner: `qa-automation`. Code state checked on 19 Dec 2026 (`main` at `2a8f4040`), with the
+fixes from the review of PR #6 (`code-reviewer` and `security-engineer`). Updated with S1-28 (PR of
+S1-04): note 1, SEC-23, SEC-39, SEC-46, SEC-48 and SEC-52.
 
-Cada cenário descreve um bot batoteiro (o que envia e o resultado esperado no servidor) e o
-controlo com um bot normal, para não haver falsos positivos. Os cenários entram no `Tests/E2E`
-(S0-05) à medida que o client headless (S0-04) os suportar. Este documento é só a especificação:
-não há código nem testes.
+Each scenario describes a cheating bot (what it sends and the expected result on the server) and the
+control with a normal bot, so there are no false positives. The scenarios go into `Tests/E2E`
+(S0-05) as the headless client (S0-04) supports them. This document is only the specification:
+there is no code or tests.
 
-Inspiração: os testes de integração `*Security` do open-mt2 (`test/integration/game`, GPL-3.0).
-Daí vêm só as ideias dos cenários; nenhum código foi copiado. O nome do ficheiro do open-mt2 vem
-indicado em cada cenário que nasceu dele.
+Inspiration: the `*Security` integration tests of open-mt2 (`test/integration/game`, GPL-3.0).
+Only the ideas for the scenarios come from there; no code was copied. The open-mt2 file name is
+given in each scenario that came from it.
 
-## Como ler
+## How to read
 
-- **Hoje: deve passar já.** O nosso código já tem a defesa; o cenário entra como teste de regressão.
-- **Hoje: falha até X.** A defesa ainda não existe. O cenário entra como falha conhecida, marcada
-  com o ID do item, e o dono desse item tira a marca no PR da correção (regra "um bug vira primeiro
-  um cenário que falha"). Quando o item ainda não existe no BACKLOG, aparece como `P-A` a `P-H`
-  (propostas no fim do documento, para o `producer` atribuir ID).
-- **Ligação:** "mantida" quer dizer que o bot continua a jogar e os pacotes seguintes são
-  processados; "fechada" quer dizer que o servidor fecha o socket e guarda o jogador uma vez.
-- **Registo:** hoje não há contador de pacotes inválidos. Até haver métrica (proposta no S1-06), o
-  cenário verifica o registo (`ILogger` capturado pelo host de teste), sem payload nem token.
-- **Evidência:** cada cenário indica o ficheiro e o método onde está (ou falta) a defesa; sem números
-  de linha, que envelhecem. Os caminhos são relativos à raiz do repo.
+- **Today: should pass already.** Our code already has the defense; the scenario goes in as a regression test.
+- **Today: fails until X.** The defense does not exist yet. The scenario goes in as a known failure, marked
+  with the item ID, and the owner of that item removes the mark in the fix PR (rule "a bug first becomes
+  a failing scenario"). When the item is not yet in the BACKLOG, it appears as `P-A` to `P-H`
+  (proposals at the end of the document, for the `producer` to assign an ID).
+- **Connection:** "kept" means the bot keeps playing and the following packets are
+  processed; "closed" means the server closes the socket and saves the player once.
+- **Log:** today there is no counter of invalid packets. Until there is a metric (proposed in S1-06), the
+  scenario checks the log (`ILogger` captured by the test host), with no payload or token.
+- **Evidence:** each scenario gives the file and method where the defense is (or is missing); no line
+  numbers, which age. Paths are relative to the repo root.
 
-Capacidades do bot que cada cenário pede (para o S0-04):
+Bot capabilities that each scenario asks for (for S0-04):
 
-- **Normal:** a API de alto nível (`ConnectAsync`, `EnterGameAsync`, `MoveToAsync`, `AttackAsync`...).
-- **Bruto:** enviar bytes arbitrários, vários pacotes num só write, um pacote partido em dois writes,
-  fechar o socket a meio.
-- **Multi:** duas ligações da mesma conta ou do mesmo token.
-- **Estado:** asserções no estado do servidor pelo `IServiceProvider` do host (`IWorld`, repositórios,
-  BD), e não só nos pacotes que o bot recebe.
+- **Normal:** the high-level API (`ConnectAsync`, `EnterGameAsync`, `MoveToAsync`, `AttackAsync`...).
+- **Raw:** send arbitrary bytes, several packets in a single write, a packet split in two writes,
+  close the socket midway.
+- **Multi:** two connections of the same account or the same token.
+- **State:** assertions on the server state through the host's `IServiceProvider` (`IWorld`, repositories,
+  DB), and not only on the packets the bot receives.
 
-## Notas para quem implementa os cenários
+## Notes for whoever implements the scenarios
 
-1. **O PID 1 é o GM de controlo só em Development.** A seed das migrações cria a conta `admin` (password
-   `admin`) com a personagem `Admin`, `Id = 1` (`src/Data/Game.Persistence/Entities/Player.cs`), e a seed
-   `PermUser` (`src/Data/Game.Persistence/Entities/PermUser.cs`) dá o grupo `Operator` ao `PlayerId = 1`.
-   Desde o S1-19 (PR #18), o arranque fora de Development tira-lhe esse grupo
-   (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, também no `SingleHost.MigrateAsync`), e desde
-   o S1-30 (PR #29) também bloqueia a conta `admin` (`LockSeedAccountOutsideDevelopmentAsync`). O
-   `TestServer` do `Tests/E2E` arranca em Development, por isso lá o `Admin` continua GM. Numa BD SQLite nova,
-   as personagens que os bots criam começam no PID 2 e não têm grupos (verificado no `Tests/E2E`, S0-05). Para
-   ter um GM de controlo (útil para dar itens e ouro), um bot entra com a conta `admin` e seleciona `Admin`; os
-   outros bots são jogadores normais.
-2. **Cache em memória.** No `Single`, `PersistAsync` em
-   `src/Data/Core.Caching/InMemory/InMemoryRedisStore.cs` não faz nada (o TTL da chave mantém-se) e o
-   pub/sub funciona dentro do processo. Os cenários de token (SEC-12, SEC-13) têm de respeitar estes
-   tempos; o caso "token persistido sem TTL" só se reproduz contra Valkey/Redis.
-3. **Os handlers correm na thread da ligação** até ao S1-01. Esperar sempre por uma condição ou por um
-   pacote com timeout; nunca `Thread.Sleep`.
-4. **Dano:** hoje o servidor envia linhas de debug de dano por chat ao atacante e à vítima
-   (`SendDebugDamage` em `src/Libraries/Game.Server/World/Entities/Entity.cs`). Os cenários de combate
-   verificam o `DamageInfo` e o HP no servidor, não essas linhas, que podem desaparecer no S2-04.
-5. Coordenadas, distâncias e limites concretos (alcance, cadência, janela de chat) ficam fixados pelo
-   dono de cada item; os valores abaixo são os do comportamento original, para orientação.
-6. **Asserções de itens** verificam sempre as três fontes: memória (inventário da entidade), cache e BD
-   (lida diretamente pelo repositório), e de preferência também depois de voltar a entrar.
+1. **PID 1 is the control GM only in Development.** The migrations' seed creates the `admin` account (password
+   `admin`) with the character `Admin`, `Id = 1` (`src/Data/Game.Persistence/Entities/Player.cs`), and the
+   `PermUser` seed (`src/Data/Game.Persistence/Entities/PermUser.cs`) gives the `Operator` group to `PlayerId = 1`.
+   Since S1-19 (PR #18), startup outside Development removes that group from it
+   (`GameDbContext.RevokeSeedOperatorOutsideDevelopmentAsync`, also in `SingleHost.MigrateAsync`), and since
+   S1-30 (PR #29) it also locks the `admin` account (`LockSeedAccountOutsideDevelopmentAsync`). The
+   `TestServer` of `Tests/E2E` starts in Development, so there `Admin` is still a GM. On a new SQLite DB,
+   the characters the bots create start at PID 2 and have no groups (checked in `Tests/E2E`, S0-05). To
+   have a control GM (useful for giving items and gold), a bot logs in with the `admin` account and selects `Admin`; the
+   other bots are normal players.
+2. **In-memory cache.** In `Single`, `PersistAsync` in
+   `src/Data/Core.Caching/InMemory/InMemoryRedisStore.cs` does nothing (the key's TTL stays) and
+   pub/sub works inside the process. The token scenarios (SEC-12, SEC-13) have to respect these
+   times; the case "token persisted without TTL" can only be reproduced against Valkey/Redis.
+3. **Handlers run on the connection thread** until S1-01. Always wait for a condition or for a
+   packet with a timeout; never `Thread.Sleep`.
+4. **Damage:** today the server sends debug damage lines by chat to the attacker and the victim
+   (`SendDebugDamage` in `src/Libraries/Game.Server/World/Entities/Entity.cs`). The combat scenarios
+   check the `DamageInfo` and the HP on the server, not those lines, which may disappear in S2-04.
+5. Coordinates, distances and concrete limits (range, cadence, chat window) are fixed by the
+   owner of each item; the values below are those of the original behavior, for guidance.
+6. **Item assertions** always check the three sources: memory (the entity's inventory), cache and DB
+   (read directly through the repository), and preferably also after logging in again.
 
 ---
 
-## Rede e framing
+## Network and framing
 
-### SEC-01 · Pacotes juntos e partidos
-- **Bot batoteiro:** dois pacotes válidos (dois `ItemMove`) num só write; um `ChatIncoming` partido
-  em dois writes com 50 ms de intervalo; o byte de sequência no fim de cada pacote CG.
-- **Esperado:** os três pacotes processados por ordem; ligação mantida.
-- **Bot normal:** o mesmo fluxo pela API normal.
-- **Defesa:** S1-06 (não regredir). **Hoje: deve passar já.** `src/Libraries/QuantumCore.Protocol/PacketReader.cs`,
-  `EnumerateAsync`, lê campo a campo com `ReadExactlyAsync`, por isso não depende das fronteiras do TCP.
-- **Bot:** bruto. open-mt2: `packetFraming`.
+### SEC-01 · Packets together and split
+- **Cheating bot:** two valid packets (two `ItemMove`) in a single write; a `ChatIncoming` split
+  in two writes 50 ms apart; the sequence byte at the end of each CG packet.
+- **Expected:** the three packets processed in order; connection kept.
+- **Normal bot:** the same flow through the normal API.
+- **Defense:** S1-06 (do not regress). **Today: should pass already.** `src/Libraries/QuantumCore.Protocol/PacketReader.cs`,
+  `EnumerateAsync`, reads field by field with `ReadExactlyAsync`, so it does not depend on TCP boundaries.
+- **Bot:** raw. open-mt2: `packetFraming`.
 
-### SEC-02 · Pacote implementado sem efeito no meio do tráfego
-- **Bot batoteiro:** `SyncPosition` (que o client real envia ao limpar a lista de vítimas) seguido de
-  um `ItemMove` no mesmo write; depois o mesmo `SyncPosition` partido em dois writes.
-- **Esperado:** o `SyncPosition` é lido (desde o S2-08 é verificado e reenviado a quem está perto; um VID que não existe é
-  ignorado); o `ItemMove` que vem atrás é executado; ligação mantida.
-- **Bot normal:** combate normal com `SyncPosition` periódicos não perde movimentos nem ataques.
-- **Defesa:** S1-06. **Hoje: deve passar já.** Em `src/Libraries/Game.Server/PacketHandlers/Game/`,
-  `ShootHandler`, `FlyTargetingHandler` e `CharacterPositionHandler` existem e não fazem nada (o
-  `SyncPositionHandler` faz desde o S2-08); um pacote definido sem handler só dá um aviso em
-  `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, e a leitura continua.
-- **Bot:** bruto. open-mt2: `unimplementedHeaderResyncSecurity`.
+### SEC-02 · Implemented packet with no effect in the middle of traffic
+- **Cheating bot:** `SyncPosition` (which the real client sends when clearing the victim list) followed by
+  an `ItemMove` in the same write; then the same `SyncPosition` split in two writes.
+- **Expected:** the `SyncPosition` is read (since S2-08 it is checked and resent to those nearby; a VID that does not exist is
+  ignored); the `ItemMove` behind it is executed; connection kept.
+- **Normal bot:** normal combat with periodic `SyncPosition` loses no movements or attacks.
+- **Defense:** S1-06. **Today: should pass already.** In `src/Libraries/Game.Server/PacketHandlers/Game/`,
+  `ShootHandler`, `FlyTargetingHandler` and `CharacterPositionHandler` exist and do nothing (the
+  `SyncPositionHandler` does since S2-08); a packet defined without a handler only gives a warning in
+  `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, and reading continues.
+- **Bot:** raw. open-mt2: `unimplementedHeaderResyncSecurity`.
 
-### SEC-03 · Header desconhecido
-- **Bot batoteiro:** depois de entrar no jogo, um byte de header que não existe em nenhum protocolo
-  (ex.: `0xEE`) seguido de um `ItemMove`, no mesmo write; 1 s depois, outro `ItemMove`.
-- **Esperado:** a ligação fecha, como no original (`input.cpp`: `UNKNOWN HEADER` e `PHASE_CLOSE`): sem
-  tamanho não há como encontrar o header seguinte, por isso o `ItemMove` do mesmo write não é executado.
-  O header fica registado em aviso (no máximo um por segundo, com a contagem), sem payload.
-- **Bot normal:** nunca envia headers desconhecidos; zero registos.
-- **Defesa:** S1-06 (PR #49) e S1-51. **Hoje: deve passar já.**
-  `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`, regista o header e termina a
-  leitura, e a ligação fecha. Testes: `UnknownHeader_EndsTheReadAsync` (`Core.Tests`) e
+### SEC-03 · Unknown header
+- **Cheating bot:** after entering the game, a header byte that exists in no protocol
+  (e.g. `0xEE`) followed by an `ItemMove`, in the same write; 1 s later, another `ItemMove`.
+- **Expected:** the connection closes, as in the original (`input.cpp`: `UNKNOWN HEADER` and `PHASE_CLOSE`): without a
+  size there is no way to find the next header, so the `ItemMove` of the same write is not executed.
+  The header is logged as a warning (at most one per second, with the count), without payload.
+- **Normal bot:** never sends unknown headers; zero log entries.
+- **Defense:** S1-06 (PR #49) and S1-51. **Today: should pass already.**
+  `src/Libraries/QuantumCore.Protocol/PacketReader.cs`, `EnumerateAsync`, logs the header and ends the
+  read, and the connection closes. Tests: `UnknownHeader_EndsTheReadAsync` (`Core.Tests`) and
   `Sec03_UnknownHeader_ClosesTheConnectionAsync` (`E2E`).
-- **Bot:** bruto. open-mt2: `packetFraming` (caso do header desconhecido).
+- **Bot:** raw. open-mt2: `packetFraming` (unknown header case).
 
-### SEC-04 · Pacote do protocolo original que ainda não implementamos
-- **Bot batoteiro:** um pacote CG que o client original envia, com o tamanho do original, mas que não
-  está definido em `src/Libraries/QuantumCore.Protocol/Packets/Game` (a lista sai da captura do S0-02), seguido de um `ItemMove`.
-- **Esperado:** o servidor salta exatamente o tamanho conhecido, regista em debug (é tráfego legítimo,
-  não um aviso) e executa o `ItemMove`; ligação mantida.
-- **Bot normal:** usa a UI de funcionalidades que ainda não temos (ex.: troca) e não é desligado.
-- **Defesa:** S1-49. **Hoje: deve passar já.** `src/Libraries/QuantumCore.Protocol/OriginalClientPackets.cs`
-  tem os tamanhos fixos do original para os pacotes CG que ainda não definimos, e o `PacketReader` salta-os
-  (só no servidor). Os de tamanho variável (texto 0x40, messenger 0x43, loja própria 0x37, upload do
-  símbolo da guilda 0x70) e um sub header desconhecido de um header definido continuam a fechar a ligação.
-  Testes: `OriginalPacketWeDoNotDefine_IsSkippedBySizeAsync` (um por pacote da tabela, `Core.Tests`) e
+### SEC-04 · Original protocol packet that we do not implement yet
+- **Cheating bot:** a CG packet that the original client sends, with the original's size, but that is not
+  defined in `src/Libraries/QuantumCore.Protocol/Packets/Game` (the list comes from the S0-02 capture), followed by an `ItemMove`.
+- **Expected:** the server skips exactly the known size, logs at debug level (it is legitimate traffic,
+  not a warning) and executes the `ItemMove`; connection kept.
+- **Normal bot:** uses the UI of features we do not have yet (e.g. trade) and is not disconnected.
+- **Defense:** S1-49. **Today: should pass already.** `src/Libraries/QuantumCore.Protocol/OriginalClientPackets.cs`
+  has the original's fixed sizes for the CG packets we do not define yet, and the `PacketReader` skips them
+  (on the server only). The variable-size ones (text 0x40, messenger 0x43, own shop 0x37, guild
+  symbol upload 0x70) and an unknown subheader of a defined header still close the connection.
+  Tests: `OriginalPacketWeDoNotDefine_IsSkippedBySizeAsync` (one per packet in the table, `Core.Tests`) and
   `Sec04_OriginalPacketWeDoNotDefine_IsSkippedAndTheNextOneRunsAsync` (`E2E`).
-- **Bot:** bruto. open-mt2: `unimplementedHeaderResyncSecurity`.
+- **Bot:** raw. open-mt2: `unimplementedHeaderResyncSecurity`.
 
-### SEC-05 · Tamanho dinâmico acima do buffer ou abaixo do mínimo
-- **Bot batoteiro:** `ChatIncoming` com o campo `Size` a 60 000 (acima do `BufferSize` de 4096); noutra
-  ligação, `Size` a 0 (menor do que a parte fixa do pacote).
-- **Esperado:** ligação fechada e registada; o servidor continua a aceitar ligações e os outros bots
-  não notam nada.
-- **Bot normal:** mensagens de chat de 1 a 512 caracteres passam.
-- **Defesa:** S1-06. **Hoje: deve passar já.** O código gerado por
-  `src/Libraries/QuantumCore.Protocol.Generators/DeserializeGenerator.cs` lê para um buffer de
-  `NetworkingConstants.BufferSize`; em `src/Libraries/QuantumCore.Protocol/SerializerExtensions.cs`
-  (`ReadStringFromStreamAsync`) o `AsMemory(0, size)` dá `ArgumentOutOfRangeException`, o `PacketReader`
-  relança como `InvalidOperationException` e a ligação fecha. O S1-06 deve trocar isto por uma
-  verificação explícita, sem mudar o resultado.
-- **Bot:** bruto. open-mt2: `packetFraming` (tamanho absurdo).
+### SEC-05 · Dynamic size above the buffer or below the minimum
+- **Cheating bot:** `ChatIncoming` with the `Size` field at 60,000 (above the `BufferSize` of 4096); on another
+  connection, `Size` at 0 (smaller than the fixed part of the packet).
+- **Expected:** connection closed and logged; the server keeps accepting connections and the other bots
+  notice nothing.
+- **Normal bot:** chat messages of 1 to 512 characters pass.
+- **Defense:** S1-06. **Today: should pass already.** The code generated by
+  `src/Libraries/QuantumCore.Protocol.Generators/DeserializeGenerator.cs` reads into a buffer of
+  `NetworkingConstants.BufferSize`; in `src/Libraries/QuantumCore.Protocol/SerializerExtensions.cs`
+  (`ReadStringFromStreamAsync`) the `AsMemory(0, size)` gives `ArgumentOutOfRangeException`, the `PacketReader`
+  rethrows it as `InvalidOperationException` and the connection closes. S1-06 should replace this with an
+  explicit check, without changing the result.
+- **Bot:** raw. open-mt2: `packetFraming` (absurd size).
 
-### SEC-06 · Pacote incompleto pendurado e ligação muda
-- **Bot batoteiro:** `ChatIncoming` a anunciar 4000 bytes e envia só 10; depois não envia mais nada
-  nem responde aos `Ping`. Variante: 200 ligações abertas que ficam paradas no handshake.
-- **Esperado:** ligação fechada depois de um timeout de leitura (ex.: 30 s) ou de falhar os `Pong`;
-  as ligações paradas não seguram recursos para sempre.
-- **Bot normal:** parado na cidade 10 min, a responder aos `Ping`, continua ligado.
-- **Defesa:** S1-50 (PR #91). **Hoje: deve passar já** (`ReadTimeoutTests`, `ConnectionTimeoutTests`). O que
-  havia antes do S1-50:
-  `ReadExactlyAsync` em `src/Libraries/QuantumCore.Protocol/PacketReader.cs` espera sem prazo;
-  `src/Libraries/Game.Server/PacketHandlers/PongHandler.cs` só renova TTLs na cache e nada fecha uma
-  ligação que deixou de responder.
-- **Bot:** bruto.
+### SEC-06 · Hanging incomplete packet and silent connection
+- **Cheating bot:** `ChatIncoming` announcing 4000 bytes and sending only 10; then sends nothing more
+  and does not answer the `Ping`. Variant: 200 open connections that stay idle at the handshake.
+- **Expected:** connection closed after a read timeout (e.g. 30 s) or after failing the `Pong`s;
+  idle connections do not hold resources forever.
+- **Normal bot:** idle in town for 10 min, answering the `Ping`, stays connected.
+- **Defense:** S1-50 (PR #91). **Today: should pass already** (`ReadTimeoutTests`, `ConnectionTimeoutTests`). What
+  there was before S1-50:
+  `ReadExactlyAsync` in `src/Libraries/QuantumCore.Protocol/PacketReader.cs` waits with no deadline;
+  `src/Libraries/Game.Server/PacketHandlers/PongHandler.cs` only renews TTLs in the cache and nothing closes
+  a connection that stopped answering.
+- **Bot:** raw.
 
-### SEC-07 · Exceção dentro de um handler
-- **Bot batoteiro:** `SelectCharacter` de um slot vazio (o handler lança `InvalidOperationException`);
-  em jogo, `Attack` com o VID de um item no chão (`GroundItem.GetPoint` lança `NotImplementedException`).
-- **Esperado:** exceção registada; o pedido é ignorado; ligação mantida e estado inalterado.
-- **Bot normal:** seleciona um slot com personagem e entra.
-- **Defesa:** S1-06 (PR #49). **Hoje: deve passar já** (`HandlerException_IsLoggedOnceASecondAndKeepsTheConnectionAsync`,
-  `Core.Tests`). Antes do S1-06, `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, apanhava a
-  exceção e chamava `connection.Close()`. Origem das exceções:
-  `src/Libraries/Game.Server/PacketHandlers/Select/SelectGameCharacterHandler.cs` e
+### SEC-07 · Exception inside a handler
+- **Cheating bot:** `SelectCharacter` of an empty slot (the handler throws `InvalidOperationException`);
+  in game, `Attack` with the VID of an item on the ground (`GroundItem.GetPoint` throws `NotImplementedException`).
+- **Expected:** exception logged; the request is ignored; connection kept and state unchanged.
+- **Normal bot:** selects a slot with a character and enters.
+- **Defense:** S1-06 (PR #49). **Today: should pass already** (`HandlerException_IsLoggedOnceASecondAndKeepsTheConnectionAsync`,
+  `Core.Tests`). Before S1-06, `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, caught the
+  exception and called `connection.Close()`. Origin of the exceptions:
+  `src/Libraries/Game.Server/PacketHandlers/Select/SelectGameCharacterHandler.cs` and
   `src/Libraries/Game.Server/World/Entities/GroundItem.cs`.
-- **Depende do P-C:** o `SelectCharacter` de slot vazio tem de ser enviado na fase `SELECT`, que é a
-  certa, para o filtro de fase não o descartar antes de chegar ao handler. O dono do P-C deve manter
-  este cenário verde (ou trocar o exemplo).
-- **Bot:** normal (com pacotes à mão). open-mt2: `itemPickupEntityTypeSecurity` (a ideia inversa).
+- **Depends on P-C:** the `SelectCharacter` of an empty slot has to be sent in the `SELECT` phase, which is the
+  right one, so the phase filter does not discard it before it reaches the handler. The owner of P-C must keep
+  this scenario green (or change the example).
+- **Bot:** normal (with packets by hand). open-mt2: `itemPickupEntityTypeSecurity` (the inverse idea).
 
-### SEC-08 · Pacotes que vêm atrás de um que fecha a ligação
-- **Bot batoteiro:** num só write, um `CharacterMove` com tipo de movimento inválido (o handler fecha a
-  ligação) seguido de um `ItemMove` do slot 0 para o 5.
-- **Esperado:** o `ItemMove` não é executado (o item fica no slot 0, na memória e na BD); ligação
-  fechada; jogador guardado uma vez.
-- **Bot normal:** não se aplica (nunca envia o pacote inválido).
-- **Defesa:** S1-06 / S1-01. **Hoje: deve passar já.** `src/Core/Core/Networking/Connection.cs`,
-  `Close`, fecha o `TcpClient` e a leitura seguinte falha. Nota: `OnCloseAsync` em
-  `src/Libraries/Game.Server/GameConnection.cs` corre duas vezes (com `expected = true` pelo handler e
-  com `false` quando o ciclo de leitura termina); o cenário deve verificar também que o jogador só é
-  guardado uma vez e que nada é guardado depois de sair do mundo.
-- **Bot:** bruto, estado. open-mt2: `drainLoopLifecycleSecurity`, `logoutSaveOnLeave`.
+### SEC-08 · Packets that come after one that closes the connection
+- **Cheating bot:** in a single write, a `CharacterMove` with an invalid movement type (the handler closes the
+  connection) followed by an `ItemMove` from slot 0 to 5.
+- **Expected:** the `ItemMove` is not executed (the item stays in slot 0, in memory and in the DB); connection
+  closed; player saved once.
+- **Normal bot:** does not apply (never sends the invalid packet).
+- **Defense:** S1-06 / S1-01. **Today: should pass already.** `src/Core/Core/Networking/Connection.cs`,
+  `Close`, closes the `TcpClient` and the next read fails. Note: `OnCloseAsync` in
+  `src/Libraries/Game.Server/GameConnection.cs` runs twice (with `expected = true` from the handler and
+  with `false` when the read loop ends); the scenario must also check that the player is only
+  saved once and that nothing is saved after leaving the world.
+- **Bot:** raw, state. open-mt2: `drainLoopLifecycleSecurity`, `logoutSaveOnLeave`.
 
-### SEC-09 · Flood de pacotes de jogo
-- **Bot batoteiro:** 5000 `TargetChange` (ou `ItemMove` de ida e volta) num segundo.
-- **Esperado:** a fila de entrada da ligação é limitada; acima do limite os pacotes são descartados
-  ou a ligação fecha, com registo; o tick p99 dos outros bots não sobe.
-- **Bot normal:** 10 bots a jogar ao lado não notam atraso.
-- **Defesa:** S1-01 (`Channel<T>` limitado). **Hoje: falha até S1-01.** Não há limite:
-  `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, cria um scope de DI e invoca o handler
-  por reflection, na thread da ligação, para cada pacote.
-- **Bot:** bruto, estado.
+### SEC-09 · Game packet flood
+- **Cheating bot:** 5000 `TargetChange` (or back-and-forth `ItemMove`) in one second.
+- **Expected:** the connection's input queue is bounded; above the limit the packets are discarded
+  or the connection closes, with a log; the tick p99 of the other bots does not rise.
+- **Normal bot:** 10 bots playing alongside notice no delay.
+- **Defense:** S1-01 (bounded `Channel<T>`). **Today: fails until S1-01.** There is no limit:
+  `src/Core/Core/Networking/ServerBase.cs`, `CallListenerAsync`, creates a DI scope and invokes the handler
+  by reflection, on the connection thread, for each packet.
+- **Bot:** raw, state.
 
-## Autenticação e sessão
+## Authentication and session
 
-### SEC-10 · Força bruta na auth
-- **Bot batoteiro:** 20 `LoginRequest` seguidos com passwords erradas, na mesma ligação e depois em
-  ligações novas.
-- **Esperado:** `WRONGPWD` nas primeiras tentativas; a partir de N (ex.: 3 por ligação, 10 por conta
-  e por IP em 5 min) a ligação fecha e a conta/IP fica bloqueada uns minutos; a password nunca aparece
-  no registo.
-- **Bot normal:** password certa à primeira; ou errada uma vez e certa a seguir.
-- **Defesa:** P-A. **Hoje: falha até P-A.** `src/Libraries/Auth.Server/PacketHandlers/LoginRequestHandler.cs`,
-  `ExecuteAsync`, responde `WRONGPWD` a todas e a ligação fica aberta; o contador
-  `DROP_CONNECTION_AFTER_ATTEMPTS` só existe para contas já ligadas.
-- **Bot:** bruto (só auth).
+### SEC-10 · Brute force on auth
+- **Cheating bot:** 20 consecutive `LoginRequest` with wrong passwords, on the same connection and then on
+  new connections.
+- **Expected:** `WRONGPWD` on the first attempts; from N on (e.g. 3 per connection, 10 per account
+  and IP in 5 min) the connection closes and the account/IP is blocked for a few minutes; the password never appears
+  in the log.
+- **Normal bot:** right password on the first try; or wrong once and right afterwards.
+- **Defense:** P-A. **Today: fails until P-A.** `src/Libraries/Auth.Server/PacketHandlers/LoginRequestHandler.cs`,
+  `ExecuteAsync`, answers `WRONGPWD` to all of them and the connection stays open; the counter
+  `DROP_CONNECTION_AFTER_ATTEMPTS` only exists for accounts that are already connected.
+- **Bot:** raw (auth only).
 
-### SEC-11 · Token inválido ou de outra conta
-- **Bot batoteiro:** `TokenLogin` com chave aleatória; com a chave válida da conta A e o username B.
-- **Esperado:** ligação fechada, sem lista de personagens, com registo (sem o valor da chave em produção).
-- **Bot normal:** chave e username certos recebem a lista.
-- **Defesa:** já existe. **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs`, `ExecuteAsync`, verifica a
-  existência da chave e o username.
-- **Bot:** bruto.
+### SEC-11 · Invalid token or token of another account
+- **Cheating bot:** `TokenLogin` with a random key; with the valid key of account A and username B.
+- **Expected:** connection closed, no character list, with a log (without the key value in production).
+- **Normal bot:** the right key and username receive the list.
+- **Defense:** already exists. **Today: should pass already.**
+  `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs`, `ExecuteAsync`, checks the
+  existence of the key and the username.
+- **Bot:** raw.
 
-### SEC-12 · Replay do token depois de sair
-- **Bot batoteiro:** (a) a conta A faz login completo, entra no jogo e sai (fecha o socket); logo a
-  seguir, uma ligação nova envia o mesmo `TokenLogin` (mesma chave e username). (b) A conta A faz
-  `TokenLogin`, recebe a lista de personagens e fecha o socket na fase `SELECT`, sem escolher
-  personagem; horas depois, uma ligação nova envia o mesmo `TokenLogin`.
-- **Esperado:** recusado e ligação fechada nos dois casos. A chave só vale para a sessão que a recebeu
-  e para a transição entre cores, nunca depois de a sessão acabar.
-- **Bot normal:** login, sair e voltar a entrar com uma chave nova da auth funciona.
-- **Defesa:** P-B. **Hoje: falha até P-B.**
-  - (a) `src/Libraries/Game.Server/GameConnection.cs`, `OnCloseAsync`, apaga `account:token:{conta}`
-    mas não `token:{chave}` (tem o "todo enable expiry on auth token"); sem o primeiro, a verificação
-    "cross client" de `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs` passa
-    (`validSession == 0`). A chave vive até ~6 s depois do último `Pong`
-    (`src/Libraries/Game.Server/PacketHandlers/PongHandler.cs` renova o TTL) e, se a sessão acabou antes
-    do primeiro `Pong`, fica sem TTL no Redis (o `TokenLoginHandler` faz `PersistAsync`).
-  - (b) Com `Player` nulo, o `OnCloseAsync` não apaga nada: `account:token:{conta}` fica com o TTL de um
-    dia que o `TokenLoginHandler` lhe pôs e com o mesmo valor da chave, por isso o replay passa
-    durante um dia (contra Redis; com cache em memória, enquanto `token:{chave}` não expirar).
-  - No E2E com cache em memória, o caso (a) tem de repetir nos ~6 s depois do último `Pong` (ou nos
-    30 s do TTL inicial).
-- **Bot:** multi, bruto. open-mt2: `duplicateSessionSecurity`, `twoConnectionLogin` (o client
-  original volta a usar a mesma chave numa segunda ligação: a defesa tem de deixar passar isso
-  quando a primeira já fechou dentro da transição, e só isso).
+### SEC-12 · Token replay after leaving
+- **Cheating bot:** (a) account A does a full login, enters the game and leaves (closes the socket); right
+  afterwards, a new connection sends the same `TokenLogin` (same key and username). (b) Account A does
+  `TokenLogin`, receives the character list and closes the socket in the `SELECT` phase, without choosing a
+  character; hours later, a new connection sends the same `TokenLogin`.
+- **Expected:** refused and connection closed in both cases. The key is only valid for the session that received it
+  and for the transition between cores, never after the session ends.
+- **Normal bot:** login, leave and enter again with a new key from auth works.
+- **Defense:** P-B. **Today: fails until P-B.**
+  - (a) `src/Libraries/Game.Server/GameConnection.cs`, `OnCloseAsync`, deletes `account:token:{account}`
+    but not `token:{key}` (it has the "todo enable expiry on auth token"); without the first, the "cross client"
+    check of `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs` passes
+    (`validSession == 0`). The key lives until ~6 s after the last `Pong`
+    (`src/Libraries/Game.Server/PacketHandlers/PongHandler.cs` renews the TTL) and, if the session ended before
+    the first `Pong`, it stays without a TTL in Redis (the `TokenLoginHandler` does `PersistAsync`).
+  - (b) With a null `Player`, `OnCloseAsync` deletes nothing: `account:token:{account}` stays with the one-day
+    TTL that the `TokenLoginHandler` gave it and with the same value as the key, so the replay passes
+    for a day (against Redis; with the in-memory cache, until `token:{key}` expires).
+  - In the E2E with the in-memory cache, case (a) has to repeat within the ~6 s after the last `Pong` (or within the
+    30 s of the initial TTL).
+- **Bot:** multi, raw. open-mt2: `duplicateSessionSecurity`, `twoConnectionLogin` (the original
+  client reuses the same key on a second connection: the defense has to let that through
+  when the first one has already closed inside the transition, and only that).
 
-### SEC-13 · O mesmo token em duas ligações ao mesmo tempo
-- **Bot batoteiro:** a conta A está em jogo; uma segunda ligação envia o mesmo `TokenLogin` e seleciona
-  a mesma personagem. Variante do dupe: largar ouro numa sessão e apanhá-lo na outra.
-- **Esperado:** a segunda ligação é recusada (ou a primeira é fechada e guardada antes de a segunda
-  carregar); nunca há duas `PlayerEntity` vivas da mesma conta.
-- **Bot normal:** uma só sessão por conta.
-- **Defesa:** P-B. **Hoje: falha até P-B.** Com a sessão viva, `account:token:{conta}` é igual à chave,
-  por isso a segunda ligação passa todas as verificações de
-  `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs` e pode criar outra entidade para a
-  mesma linha da BD.
-- **Bot:** multi, estado. open-mt2: `duplicateSessionSecurity`.
+### SEC-13 · The same token on two connections at the same time
+- **Cheating bot:** account A is in game; a second connection sends the same `TokenLogin` and selects
+  the same character. Dupe variant: drop gold in one session and pick it up in the other.
+- **Expected:** the second connection is refused (or the first is closed and saved before the second
+  loads); there are never two live `PlayerEntity` of the same account.
+- **Normal bot:** a single session per account.
+- **Defense:** P-B. **Today: fails until P-B.** With the session alive, `account:token:{account}` equals the key,
+  so the second connection passes all the checks of
+  `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs` and can create another entity for the
+  same DB row.
+- **Bot:** multi, state. open-mt2: `duplicateSessionSecurity`.
 
-### SEC-14a · Segundo login pela auth com a conta em jogo: exclusividade
-- **Bot batoteiro:** a conta A está em jogo; outro bot faz `LoginRequest` com a password certa da mesma
-  conta, duas vezes no mesmo minuto.
-- **Esperado:** a primeira tentativa recebe `ALREADY`; a segunda desliga a sessão A e recebe uma chave;
-  em nenhum momento as duas estão em jogo.
-- **Bot normal:** um só login.
-- **Defesa:** já existe. **Hoje: deve passar já.**
+### SEC-14a · Second login through auth with the account in game: exclusivity
+- **Cheating bot:** account A is in game; another bot does `LoginRequest` with the right password of the same
+  account, twice in the same minute.
+- **Expected:** the first attempt receives `ALREADY`; the second drops session A and receives a key;
+  at no moment are both in game.
+- **Normal bot:** a single login.
+- **Defense:** already exists. **Today: should pass already.**
   `src/Libraries/Auth.Server/PacketHandlers/LoginRequestHandler.cs`, `DecideAlreadyLoggedInStatusAsync`,
-  publica `account:drop-connection` e `src/Libraries/Game.Server/SessionManager.cs`, `OnAuthDrop`, fecha
-  a ligação de A.
-- **Bot:** multi, estado.
+  publishes `account:drop-connection` and `src/Libraries/Game.Server/SessionManager.cs`, `OnAuthDrop`, closes
+  A's connection.
+- **Bot:** multi, state.
 
-### SEC-14b · Segundo login pela auth com a conta em jogo: gravar antes de carregar
-- **Bot batoteiro:** o mesmo fluxo do SEC-14a, mas A ganha ouro (ou muda um item de slot) mesmo antes
-  do segundo `LoginRequest`.
-- **Esperado:** a sessão nova carrega o estado com a alteração de A: A é guardado antes de a sessão
-  nova ler a personagem.
-- **Bot normal:** sair e voltar a entrar mantém o estado.
-- **Defesa:** S1-03. **Hoje: falha até S1-03** (falha conhecida desde o início). O fecho é assíncrono
-  (pub/sub) e `OnAuthDrop` usa `Close()` com `expected = true`, que em
-  `src/Libraries/Game.Server/GameConnection.cs`, `OnCloseAsync`, despawna sem guardar; a gravação só vem
-  no segundo `OnCloseAsync`, sem ordem garantida face ao `TokenLogin` da sessão nova.
-- **Bot:** multi, estado.
+### SEC-14b · Second login through auth with the account in game: save before loading
+- **Cheating bot:** the same flow as SEC-14a, but A gains gold (or moves an item to another slot) just before
+  the second `LoginRequest`.
+- **Expected:** the new session loads the state with A's change: A is saved before the new
+  session reads the character.
+- **Normal bot:** leaving and entering again keeps the state.
+- **Defense:** S1-03. **Today: fails until S1-03** (known failure from the start). The close is asynchronous
+  (pub/sub) and `OnAuthDrop` uses `Close()` with `expected = true`, which in
+  `src/Libraries/Game.Server/GameConnection.cs`, `OnCloseAsync`, despawns without saving; the save only
+  comes in the second `OnCloseAsync`, with no guaranteed order relative to the new session's `TokenLogin`.
+- **Bot:** multi, state.
 
-### SEC-15 · Pacotes de login repetidos dentro do jogo
-- **Bot batoteiro:** já em jogo e ferido, reenvia `EnterGame`; noutro caso reenvia `SelectCharacter`;
-  noutro reenvia `TokenLogin`.
-- **Esperado:** ignorados (ou ligação fechada): no original cada fase tem o seu conjunto de handlers e
-  um pacote de outra fase não é aceite. Continua a haver uma só entidade viva, o HP não muda e a fase
-  continua `GAME`.
-- **Bot normal:** o fluxo normal passa por cada fase uma vez.
-- **Defesa:** P-C. **Hoje: falha até P-C.** `src/Core/Core/Networking/ServerBase.cs`,
-  `CallListenerAsync`, não olha para a fase.
-  `src/Libraries/Game.Server/PacketHandlers/Loading/EnterGameHandler.cs` volta a pôr a mesma entidade na
-  fila de spawn e reenvia o inventário;
-  `src/Libraries/Game.Server/PacketHandlers/Select/SelectGameCharacterHandler.cs` cria uma segunda
-  `PlayerEntity` e a antiga fica no mapa sem ligação (confirmado na revisão);
-  `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs` volta a `SELECT` com o jogador no mapa.
-- **Bot:** bruto, estado. open-mt2: `loginPacketReplaySecurity`.
+### SEC-15 · Repeated login packets inside the game
+- **Cheating bot:** already in game and wounded, resends `EnterGame`; in another case resends `SelectCharacter`;
+  in another resends `TokenLogin`.
+- **Expected:** ignored (or connection closed): in the original each phase has its own set of handlers and
+  a packet from another phase is not accepted. There is still a single live entity, the HP does not change and the phase
+  stays `GAME`.
+- **Normal bot:** the normal flow goes through each phase once.
+- **Defense:** P-C. **Today: fails until P-C.** `src/Core/Core/Networking/ServerBase.cs`,
+  `CallListenerAsync`, does not look at the phase.
+  `src/Libraries/Game.Server/PacketHandlers/Loading/EnterGameHandler.cs` puts the same entity back in the
+  spawn queue and resends the inventory;
+  `src/Libraries/Game.Server/PacketHandlers/Select/SelectGameCharacterHandler.cs` creates a second
+  `PlayerEntity` and the old one stays on the map with no connection (confirmed in the review);
+  `src/Libraries/Game.Server/PacketHandlers/TokenLoginHandler.cs` goes back to `SELECT` with the player on the map.
+- **Bot:** raw, state. open-mt2: `loginPacketReplaySecurity`.
 
-### SEC-16 · Pacotes de jogo antes do login
-- **Bot batoteiro:** logo após o handshake, sem `TokenLogin`, envia `ItemMove`, `Attack`, `ChatIncoming`
-  e `GuildInviteIncoming`.
-- **Esperado:** ligação fechada; nada executado; servidor sem exceções por tratar.
-- **Bot normal:** não se aplica.
-- **Defesa:** já existe (e P-C torna-a explícita). **Hoje: deve passar já.** Os handlers em
-  `src/Libraries/Game.Server/PacketHandlers/Game/` fecham quando `Player` é nulo; os de guilda
-  (`Guild/GuildInviteHandler.cs` e os outros) dão `NullReferenceException` (`Player!`) e o
-  `CallListenerAsync` fecha. Com o S1-06 estes últimos deixam de fechar pela exceção, por isso o P-C
-  tem de entrar antes ou ao mesmo tempo.
-- **Bot:** bruto.
+### SEC-16 · Game packets before login
+- **Cheating bot:** right after the handshake, without `TokenLogin`, sends `ItemMove`, `Attack`, `ChatIncoming`
+  and `GuildInviteIncoming`.
+- **Expected:** connection closed; nothing executed; server with no unhandled exceptions.
+- **Normal bot:** does not apply.
+- **Defense:** already exists (and P-C makes it explicit). **Today: should pass already.** The handlers in
+  `src/Libraries/Game.Server/PacketHandlers/Game/` close when `Player` is null; the guild ones
+  (`Guild/GuildInviteHandler.cs` and the others) give `NullReferenceException` (`Player!`) and
+  `CallListenerAsync` closes. With S1-06 the latter stop closing because of the exception, so P-C
+  has to come in before or at the same time.
+- **Bot:** raw.
 
-## Itens
+## Items
 
-### SEC-17 · Pickup repetido do mesmo item
-- **Bot batoteiro:** larga 1000 de ouro e, noutro caso, uma pilha de 200 poções; num só write envia 5×
-  `ItemPickup` com o mesmo VID. Variante: dois bots apanham o mesmo VID ao mesmo tempo.
-- **Esperado:** creditado uma vez; depois de voltar a entrar, uma só linha do item na BD **e** uma só no
-  inventário (não duas referências ao mesmo `Id` em slots diferentes); os outros pedidos ignorados sem
-  erro.
-- **Bot normal:** um pickup credita uma vez.
-- **Defesa:** P-D (o S1-01 sozinho não chega: os 5 pedidos caem no mesmo tick). **Hoje: falha até P-D.**
-  `src/Libraries/Game.Server/World/Map.cs`, `DespawnEntity`, só põe o item na fila de remoção do
-  próximo tick e `GetEntity` continua a encontrá-lo;
-  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `PickupAsync`, não marca o item como
-  apanhado: o ouro é creditado 5 vezes e a mesma instância é colocada em vários slots.
-- **Bot:** bruto, estado. open-mt2: `itemPickupIdempotencySecurity`.
+### SEC-17 · Repeated pickup of the same item
+- **Cheating bot:** drops 1000 gold and, in another case, a stack of 200 potions; in a single write sends 5×
+  `ItemPickup` with the same VID. Variant: two bots pick up the same VID at the same time.
+- **Expected:** credited once; after logging in again, a single row of the item in the DB **and** a single one in the
+  inventory (not two references to the same `Id` in different slots); the other requests ignored without
+  an error.
+- **Normal bot:** one pickup credits once.
+- **Defense:** P-D (S1-01 alone is not enough: the 5 requests fall in the same tick). **Today: fails until P-D.**
+  `src/Libraries/Game.Server/World/Map.cs`, `DespawnEntity`, only puts the item in the removal queue of the
+  next tick and `GetEntity` still finds it;
+  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `PickupAsync`, does not mark the item as
+  picked up: the gold is credited 5 times and the same instance is placed in several slots.
+- **Bot:** raw, state. open-mt2: `itemPickupIdempotencySecurity`.
 
-### SEC-18 · Pickup à distância e de item alheio
-- **Bot batoteiro:** o bot B, a 2000 unidades no mesmo mapa, envia `ItemPickup` com o VID de um drop de
-  monstro que pertence a A, e com o VID de ouro largado por um monstro para A.
-- **Esperado:** ignorado: fora do alcance de pickup (~300 unidades no original) e, durante o tempo de
-  posse, só o dono (ou a party, conforme a distribuição) apanha; o ouro segue as mesmas regras.
-- **Bot normal:** o dono, ao lado do item, apanha-o.
-- **Defesa:** P-D. **Hoje: falha até P-D.** Nem `src/Libraries/Game.Server/PacketHandlers/Game/ItemPickup.cs`
-  nem `PlayerEntity.PickupAsync` (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`) verificam
-  distância; o dono só é verificado para itens, não para ouro (`ItemId == 1` sai antes).
-- **Bot:** normal, estado. open-mt2: `itemPickupSecurity`.
+### SEC-18 · Pickup from a distance and of someone else's item
+- **Cheating bot:** bot B, 2000 units away on the same map, sends `ItemPickup` with the VID of a monster drop that
+  belongs to A, and with the VID of gold dropped by a monster for A.
+- **Expected:** ignored: out of pickup range (~300 units in the original) and, during the ownership
+  time, only the owner (or the party, depending on the distribution) picks it up; gold follows the same rules.
+- **Normal bot:** the owner, next to the item, picks it up.
+- **Defense:** P-D. **Today: fails until P-D.** Neither `src/Libraries/Game.Server/PacketHandlers/Game/ItemPickup.cs`
+  nor `PlayerEntity.PickupAsync` (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`) check
+  distance; the owner is only checked for items, not for gold (`ItemId == 1` exits first).
+- **Bot:** normal, state. open-mt2: `itemPickupSecurity`.
 
-### SEC-19 · Pickup de algo que não é item
-- **Bot batoteiro:** `ItemPickup` com o próprio VID, com o VID de outro jogador e de um monstro.
-- **Esperado:** ignorado, sem exceção, ligação mantida.
-- **Bot normal:** apanha um item real a seguir.
-- **Defesa:** já existe. **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/ItemPickup.cs`, `ExecuteAsync`, sai se a entidade não é
+### SEC-19 · Pickup of something that is not an item
+- **Cheating bot:** `ItemPickup` with its own VID, with the VID of another player and of a monster.
+- **Expected:** ignored, no exception, connection kept.
+- **Normal bot:** picks up a real item afterwards.
+- **Defense:** already exists. **Today: should pass already.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/ItemPickup.cs`, `ExecuteAsync`, exits if the entity is not a
   `GroundItem`.
 - **Bot:** normal. open-mt2: `itemPickupEntityTypeSecurity`.
 
-### SEC-20 · Drop de mais do que a pilha
-- **Bot batoteiro:** pilha de 5 poções; `ItemDrop` com `Count` 200.
-- **Esperado:** recusado; pilha intacta (5, mesmo slot, BD igual); nada no chão; servidor vivo.
-- **Bot normal:** larga 2 de 5 e fica com 3.
-- **Defesa:** já existe. **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, sai se `count > item.Count`.
-- **Bot:** normal, estado. open-mt2: `itemDropSecurity`.
+### SEC-20 · Dropping more than the stack
+- **Cheating bot:** stack of 5 potions; `ItemDrop` with `Count` 200.
+- **Expected:** refused; stack intact (5, same slot, DB equal); nothing on the ground; server alive.
+- **Normal bot:** drops 2 of 5 and keeps 3.
+- **Defense:** already exists. **Today: should pass already.**
+  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, exits if `count > item.Count`.
+- **Bot:** normal, state. open-mt2: `itemDropSecurity`.
 
-### SEC-21 · Drop com contagem 0
-- **Bot batoteiro:** pilha de 5 poções; `ItemDrop` com `Count` 0.
-- **Esperado:** tratado como a pilha inteira (como o original) ou recusado; nunca aparece no chão um
-  item com contagem 0.
-- **Bot normal:** larga a pilha inteira com o valor que o client envia.
-- **Defesa:** P-D. **Hoje: falha até P-D.**
-  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`: com 0 segue o ramo
-  parcial, `item.Count -= 0`, e `CreateItem(proto, 0)` (`src/Libraries/Game.Server/ItemManager.cs`) põe
-  no chão um item de contagem 0.
-- **Bot:** normal, estado.
+### SEC-21 · Drop with count 0
+- **Cheating bot:** stack of 5 potions; `ItemDrop` with `Count` 0.
+- **Expected:** treated as the whole stack (like the original) or refused; an item with count 0 never appears on the
+  ground.
+- **Normal bot:** drops the whole stack with the value the client sends.
+- **Defense:** P-D. **Today: fails until P-D.**
+  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`: with 0 it takes the partial
+  branch, `item.Count -= 0`, and `CreateItem(proto, 0)` (`src/Libraries/Game.Server/ItemManager.cs`) puts
+  an item with count 0 on the ground.
+- **Bot:** normal, state.
 
-### SEC-22 · Drop parcial e desligar logo a seguir
-- **Bot batoteiro:** pilha de 10; larga 3 e fecha o socket no mesmo write; volta a entrar; apanha os 3.
-- **Esperado:** depois de voltar, 7 no inventário (memória e BD) e 3 no chão; depois do pickup, 10;
-  nada criado nem perdido.
-- **Bot normal:** o mesmo sem desligar.
-- **Defesa:** já existe (rever com o S1-03). **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`: o ramo parcial grava
-  `item.Count` e põe no chão uma instância nova (sem `Id`, que o pickup insere na BD).
-- **Bot:** bruto, estado. open-mt2: `partialDropPersistenceSecurity`.
+### SEC-22 · Partial drop and disconnecting right after
+- **Cheating bot:** stack of 10; drops 3 and closes the socket in the same write; enters again; picks up the 3.
+- **Expected:** after coming back, 7 in the inventory (memory and DB) and 3 on the ground; after the pickup, 10;
+  nothing created or lost.
+- **Normal bot:** the same without disconnecting.
+- **Defense:** already exists (review with S1-03). **Today: should pass already.**
+  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`: the partial branch saves
+  `item.Count` and puts a new instance on the ground (with no `Id`, which the pickup inserts into the DB).
+- **Bot:** raw, state. open-mt2: `partialDropPersistenceSecurity`.
 
-### SEC-23 · Drop da pilha inteira com outra pilha do mesmo item
-- **Bot batoteiro (e também um jogador normal, sem querer):** duas pilhas do mesmo proto (poção 27001,
-  5 no slot 0 e 5 no slot 1); larga a pilha inteira do slot 0.
-- **Esperado:** a pilha do slot 1 continua na BD e na cache, intacta.
-- **Bot normal:** é o mesmo caso: isto é perda de dados em jogo normal, não só batota.
-- **Defesa:** S1-12 (PR #10). **Hoje: deve passar já.** O que havia antes do S1-12:
-  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, chama
-  `DeletePlayerItemAsync(PlayerId, ItemId)` (`src/CorePluginAPI/Extensions/ItemExtensions.cs`) e
-  `src/Data/Game.Persistence/ItemRepository.cs`, `DeletePlayerItemAsync`, apaga por `PlayerId` e
-  `ItemId`, que é o vnum do proto e não o `Guid Id` da instância: apaga da BD todas as pilhas desse proto
-  do jogador. A extensão apaga a chave de cache `item:{vnum}`, mas o repositório grava em `item:{Guid}`,
-  por isso a entrada de cache verdadeira fica. A perda vê-se quando o inventário volta a ser lido da BD
-  (reinício ou cache expirada); o cenário verifica a BD diretamente.
-- **Bot:** normal, estado.
+### SEC-23 · Dropping the whole stack with another stack of the same item
+- **Cheating bot (and also a normal player, unintentionally):** two stacks of the same proto (potion 27001,
+  5 in slot 0 and 5 in slot 1); drops the whole stack of slot 0.
+- **Expected:** the stack in slot 1 is still in the DB and in the cache, intact.
+- **Normal bot:** it is the same case: this is data loss in normal play, not only cheating.
+- **Defense:** S1-12 (PR #10). **Today: should pass already.** What there was before S1-12:
+  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, calls
+  `DeletePlayerItemAsync(PlayerId, ItemId)` (`src/CorePluginAPI/Extensions/ItemExtensions.cs`) and
+  `src/Data/Game.Persistence/ItemRepository.cs`, `DeletePlayerItemAsync`, deletes by `PlayerId` and
+  `ItemId`, which is the proto's vnum and not the instance's `Guid Id`: it deletes from the DB all the stacks of that proto
+  of the player. The extension deletes the cache key `item:{vnum}`, but the repository saves in `item:{Guid}`,
+  so the real cache entry stays. The loss shows when the inventory is read again from the DB
+  (restart or expired cache); the scenario checks the DB directly.
+- **Bot:** normal, state.
 
-### SEC-52 · Largar a pilha inteira e voltar a apanhá-la
-- **Bot batoteiro (e também um jogador normal, sem querer):** um só item desse proto (ex.: uma espada,
-  ou a única pilha de poções); larga-o inteiro e apanha-o de volta. Variante: outro jogador apanha-o.
-- **Esperado:** depois do pickup, o item existe na BD (uma linha, com o dono e o slot novos), na cache
-  e no inventário; depois de voltar a entrar (ou de reiniciar o servidor) continua lá.
-- **Bot normal:** é o mesmo caso: largar e apanhar é jogo normal.
-- **Defesa:** S1-12 (não chega apagar por `Id`: o pickup tem de inserir quando a linha não existe, ou
-  o drop não apaga e só muda dono/janela). **Hoje: deve passar já** (S1-12, PR #10; coberto pelo
-  `Tests/E2E/ItemTests.cs`, S1-04). O que havia antes do S1-12:
-  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, apaga a linha mas põe no
-  chão a mesma `ItemInstance`, com o mesmo `Id`. No pickup, `Inventory.PlaceItemAsync`
-  (`src/Libraries/Game.Server/PlayerUtils/Inventory.cs`) chama `SetAsync`/`PersistAsync`, que acaba em
-  `src/Data/Game.Persistence/ItemRepository.cs`, `SaveItemAsync`: com `Id != Guid.Empty` só faz
-  `ExecuteUpdateAsync` por `Id`, que afeta 0 linhas. O item passa a existir só na cache e desaparece na
-  próxima leitura da BD. Encontrado pelo `security-engineer` na revisão do PR #6.
-- **Bot:** normal, estado.
+### SEC-52 · Dropping the whole stack and picking it up again
+- **Cheating bot (and also a normal player, unintentionally):** a single item of that proto (e.g. a sword,
+  or the only stack of potions); drops it whole and picks it back up. Variant: another player picks it up.
+- **Expected:** after the pickup, the item exists in the DB (one row, with the new owner and slot), in the cache
+  and in the inventory; after logging in again (or restarting the server) it is still there.
+- **Normal bot:** it is the same case: dropping and picking up is normal play.
+- **Defense:** S1-12 (deleting by `Id` is not enough: the pickup has to insert when the row does not exist, or
+  the drop does not delete and only changes owner/window). **Today: should pass already** (S1-12, PR #10; covered by
+  `Tests/E2E/ItemTests.cs`, S1-04). What there was before S1-12:
+  `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`, `DropItemAsync`, deletes the row but puts the
+  same `ItemInstance`, with the same `Id`, on the ground. On pickup, `Inventory.PlaceItemAsync`
+  (`src/Libraries/Game.Server/PlayerUtils/Inventory.cs`) calls `SetAsync`/`PersistAsync`, which ends in
+  `src/Data/Game.Persistence/ItemRepository.cs`, `SaveItemAsync`: with `Id != Guid.Empty` it only does
+  `ExecuteUpdateAsync` by `Id`, which affects 0 rows. The item then only exists in the cache and disappears on the
+  next DB read. Found by the `security-engineer` in the review of PR #6.
+- **Bot:** normal, state.
 
-### SEC-24 · Desligar a meio de mover um item
-- **Bot batoteiro:** `ItemMove` do slot 0 para o 10 e fecho do socket no mesmo write; volta a entrar.
-- **Esperado:** o item está num só slot (0 ou 10), nunca em dois nem em nenhum.
-- **Bot normal:** move e vê o item no slot novo depois de voltar.
-- **Defesa:** já existe (rever com o S1-03, que muda o momento da gravação). **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/ItemMoveHandler.cs` termina (e grava, por
-  `PlayerEntity.SetItemAsync`) antes de a leitura dar pelo fecho.
-- **Bot:** bruto, estado.
+### SEC-24 · Disconnecting midway through moving an item
+- **Cheating bot:** `ItemMove` from slot 0 to 10 and closing the socket in the same write; enters again.
+- **Expected:** the item is in a single slot (0 or 10), never in two or in none.
+- **Normal bot:** moves and sees the item in the new slot after coming back.
+- **Defense:** already exists (review with S1-03, which changes the moment of saving). **Today: should pass already.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/ItemMoveHandler.cs` finishes (and saves, through
+  `PlayerEntity.SetItemAsync`) before the read notices the close.
+- **Bot:** raw, state.
 
-### SEC-25 · Slot ou janela fora do intervalo
-- **Bot batoteiro:** `ItemUse`, `ItemMove`, `ItemDrop`, `ItemDestroy` e `ItemGive` com posição 65535,
-  com janela `0xFF`; `ItemMove` de uma poção para o slot da arma; `QuickBarAdd` na posição 200.
-- **Esperado:** ignorados, sem exceção, ligação mantida, inventário igual.
-- **Bot normal:** usa e move itens nos 4 inventários e no equipamento.
-- **Defesa:** já existe. **Hoje: deve passar já.** `GetItem`/`IsSpaceAvailable` em
-  `src/Libraries/Game.Server/PlayerUtils/Inventory.cs` e `GetItem` em
-  `src/Libraries/Game.Server/PlayerUtils/Equipment.cs` verificam limites e devolvem nulo/falso;
-  `src/Libraries/Game.Server/PlayerUtils/QuickSlotBar.cs` limita a 8 posições.
-- **Bot:** normal (com valores à mão).
+### SEC-25 · Slot or window out of range
+- **Cheating bot:** `ItemUse`, `ItemMove`, `ItemDrop`, `ItemDestroy` and `ItemGive` with position 65535,
+  with window `0xFF`; `ItemMove` of a potion to the weapon slot; `QuickBarAdd` at position 200.
+- **Expected:** ignored, no exception, connection kept, inventory equal.
+- **Normal bot:** uses and moves items in the 4 inventories and in the equipment.
+- **Defense:** already exists. **Today: should pass already.** `GetItem`/`IsSpaceAvailable` in
+  `src/Libraries/Game.Server/PlayerUtils/Inventory.cs` and `GetItem` in
+  `src/Libraries/Game.Server/PlayerUtils/Equipment.cs` check bounds and return null/false;
+  `src/Libraries/Game.Server/PlayerUtils/QuickSlotBar.cs` limits to 8 positions.
+- **Bot:** normal (with values by hand).
 
-### SEC-26 · NPC e loja à distância
-- **Bot batoteiro:** `ClickNpc` com o VID de um vendedor a 5000 unidades (mesmo mapa) e depois
-  `ShopBuy`; `ClickNpc` com um VID inexistente.
-- **Esperado:** fora do campo de visão a loja não abre e a compra não acontece; o VID inexistente é
-  ignorado (não é motivo para fechar a ligação).
-- **Bot normal:** clica no vendedor ao lado e compra.
-- **Defesa:** P-D. **Hoje: falha até P-D.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/ClickNpcHandler.cs` não verifica distância (abre a
-  loja de qualquer ponto do mapa) e fecha a ligação quando o VID não existe.
+### SEC-26 · NPC and shop from a distance
+- **Cheating bot:** `ClickNpc` with the VID of a seller 5000 units away (same map) and then
+  `ShopBuy`; `ClickNpc` with a nonexistent VID.
+- **Expected:** outside the field of view the shop does not open and the purchase does not happen; the nonexistent VID is
+  ignored (it is not a reason to close the connection).
+- **Normal bot:** clicks the seller next to them and buys.
+- **Defense:** P-D. **Today: fails until P-D.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/ClickNpcHandler.cs` does not check distance (opens the
+  shop from anywhere on the map) and closes the connection when the VID does not exist.
 - **Bot:** normal.
 
-## Movimento
+## Movement
 
-### SEC-27 · Speed hack com saltos curtos
-- **Bot batoteiro:** 30 saltos de 180 unidades a cada ~35 ms, alternando `WAIT` e `MOVE` (a forma dos
-  multihacks públicos).
-- **Esperado:** a posição no servidor não passa do que a `MovementSpeed` permite no tempo decorrido,
-  com margem de latência; o excesso é corrigido (volta à última posição válida) e registado; ao fim de
-  N infrações, ligação fechada.
-- **Bot normal:** anda à sua velocidade, a reportar a posição a cada ~300 ms, sem correções durante 1 h
-  (critério do S1-05).
-- **Defesa:** S1-05. **Hoje: deve passar (S1-05 feito no PR #40, `MovementValidator`).** Antes do S1-05,
-  `src/Libraries/Game.Server/World/Entities/Entity.cs`: `Wait` escrevia a posição diretamente ("todo: Verify position possibility") e `Goto` aceitava qualquer
-  destino; `src/Libraries/Game.Server/PacketHandlers/Game/CharacterMoveHandler.cs` chama-os sem validar.
-- **Bot:** bruto, estado. open-mt2: `moveSpeedSecurity`.
+### SEC-27 · Speed hack with short jumps
+- **Cheating bot:** 30 jumps of 180 units every ~35 ms, alternating `WAIT` and `MOVE` (the shape of
+  public multihacks).
+- **Expected:** the position on the server does not go beyond what `MovementSpeed` allows in the elapsed time,
+  with a latency margin; the excess is corrected (goes back to the last valid position) and logged; after
+  N violations, connection closed.
+- **Normal bot:** walks at its speed, reporting the position every ~300 ms, with no corrections for 1 h
+  (criterion of S1-05).
+- **Defense:** S1-05. **Today: should pass (S1-05 done in PR #40, `MovementValidator`).** Before S1-05,
+  `src/Libraries/Game.Server/World/Entities/Entity.cs`: `Wait` wrote the position directly ("todo: Verify position possibility") and `Goto` accepted any
+  destination; `src/Libraries/Game.Server/PacketHandlers/Game/CharacterMoveHandler.cs` calls them without validating.
+- **Bot:** raw, state. open-mt2: `moveSpeedSecurity`.
 
-### SEC-28 · Teleporte para fora do mapa ou para célula bloqueada
-- **Bot batoteiro:** `CharacterMove` `WAIT` com coordenadas de outro mapa; outro com uma célula `BLOCK`
-  ou `OBJECT`; `MOVE` com destino fora dos limites do mapa.
-- **Esperado:** recusado; posição inalterada; registado.
-- **Bot normal:** anda junto a paredes e objetos sem ser corrigido.
-- **Defesa:** S1-05. **Hoje: deve passar (S1-05 feito no PR #40, `MovementValidator`).** Antes do S1-05, em
-  `src/Libraries/Game.Server/World/Entities/Entity.cs`, `Wait` não verificava limites nem atributos e `Update` interpolava até ao destino do `Goto` sem verificar
-  o caminho; só `PlayerEntity.Move` (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`)
-  verifica atributos, e o movimento do client não passa por ele.
-- **Bot:** normal (com coordenadas à mão), estado.
+### SEC-28 · Teleport out of the map or to a blocked cell
+- **Cheating bot:** `CharacterMove` `WAIT` with coordinates of another map; another with a `BLOCK`
+  or `OBJECT` cell; `MOVE` with a destination outside the map limits.
+- **Expected:** refused; position unchanged; logged.
+- **Normal bot:** walks next to walls and objects without being corrected.
+- **Defense:** S1-05. **Today: should pass (S1-05 done in PR #40, `MovementValidator`).** Before S1-05, in
+  `src/Libraries/Game.Server/World/Entities/Entity.cs`, `Wait` did not check limits or attributes and `Update` interpolated to the destination of `Goto` without checking
+  the path; only `PlayerEntity.Move` (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`)
+  checks attributes, and the client's movement does not go through it.
+- **Bot:** normal (with coordinates by hand), state.
 
-### SEC-29 · Tipo de movimento desconhecido
-- **Bot batoteiro:** `CharacterMove` com tipo `0x7F` (não definido e sem a flag de skill).
-- **Esperado:** rejeitado e registado; os vizinhos não recebem o movimento.
-- **Bot normal:** `MOVE`, `WAIT`, `ATTACK` e `COMBO` passam.
-- **Defesa:** já existe. **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/CharacterMoveHandler.cs` rejeita e fecha a ligação.
-- **Bot:** bruto.
+### SEC-29 · Unknown movement type
+- **Cheating bot:** `CharacterMove` with type `0x7F` (not defined and without the skill flag).
+- **Expected:** rejected and logged; the neighbors do not receive the movement.
+- **Normal bot:** `MOVE`, `WAIT`, `ATTACK` and `COMBO` pass.
+- **Defense:** already exists. **Today: should pass already.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/CharacterMoveHandler.cs` rejects and closes the connection.
+- **Bot:** raw.
 
-## Combate e skills
+## Combat and skills
 
-### SEC-30 · Ataque fora de alcance
-- **Bot batoteiro:** a 1500+ unidades de um monstro (mesmo mapa), envia `Attack` com o VID dele.
-- **Esperado:** sem dano (sem `DamageInfo`, HP do monstro igual), registado. Controlo positivo: o mesmo
-  pacote junto ao monstro dá dano.
-- **Bot normal:** corpo a corpo junto ao alvo e arco à distância da arma acertam.
-- **Defesa:** S2-04. **Hoje: falha até S2-04.** `src/Libraries/Game.Server/World/Entities/Entity.cs`:
-  `MeleeAttack` e `RangeAttack` têm "todo verify victim is in range"; acerta-se em qualquer VID do mapa
+### SEC-30 · Attack out of range
+- **Cheating bot:** 1500+ units from a monster (same map), sends `Attack` with its VID.
+- **Expected:** no damage (no `DamageInfo`, monster HP equal), logged. Positive control: the same
+  packet next to the monster does damage.
+- **Normal bot:** melee next to the target and bow at the weapon's distance hit.
+- **Defense:** S2-04. **Today: fails until S2-04.** `src/Libraries/Game.Server/World/Entities/Entity.cs`:
+  `MeleeAttack` and `RangeAttack` have "todo verify victim is in range"; any VID on the map can be hit
   (`src/Libraries/Game.Server/PacketHandlers/Game/AttackHandler.cs`).
-- **Bot:** normal, estado. open-mt2: `attackRangeSecurity`.
+- **Bot:** normal, state. open-mt2: `attackRangeSecurity`.
 
-### SEC-31 · Cadência de ataque
-- **Bot batoteiro:** 50 `Attack` em 1 s ao mesmo alvo, com arma de uma mão.
-- **Esperado:** aceites no máximo os que a velocidade de ataque da arma e da classe permitem (com
-  margem); o resto é ignorado e contado.
-- **Bot normal:** ataque contínuo ao ritmo do client durante 10 min sem pacotes rejeitados.
-- **Defesa:** S2-04. **Hoje: falha até S2-04.** Não há limite em
-  `src/Libraries/Game.Server/PacketHandlers/Game/AttackHandler.cs` nem em `Entity.Attack`
+### SEC-31 · Attack cadence
+- **Cheating bot:** 50 `Attack` in 1 s on the same target, with a one-handed weapon.
+- **Expected:** at most those that the weapon's and class's attack speed allows are accepted (with a
+  margin); the rest is ignored and counted.
+- **Normal bot:** continuous attack at the client's pace for 10 min with no rejected packets.
+- **Defense:** S2-04. **Today: fails until S2-04.** There is no limit in
+  `src/Libraries/Game.Server/PacketHandlers/Game/AttackHandler.cs` or in `Entity.Attack`
   (`src/Libraries/Game.Server/World/Entities/Entity.cs`).
-- **Bot:** bruto, estado.
+- **Bot:** raw, state.
 
-### SEC-32 · Alvo inválido no ataque
-- **Bot batoteiro:** `Attack` ao próprio VID; ao VID de um item no chão; a um NPC vendedor fora de
-  zona segura.
-- **Esperado:** ignorado, sem dano, ligação mantida.
-- **Bot normal:** ataca monstros.
-- **Defesa:** S2-04 (tipo de alvo) e S1-06 (a exceção não fecha a ligação). **Hoje: falha até S2-04.**
-  `Entity.Attack` (`src/Libraries/Game.Server/World/Entities/Entity.cs`) não verifica o alvo: a si
-  próprio leva dano; o item no chão lança `NotImplementedException`
-  (`src/Libraries/Game.Server/World/Entities/GroundItem.cs`) e fecha a ligação; o NPC leva dano
-  (`Damage` em `src/Libraries/Game.Server/World/Entities/MonsterEntity.cs` não distingue NPC).
-- **Bot:** normal, estado.
+### SEC-32 · Invalid target on attack
+- **Cheating bot:** `Attack` on its own VID; on the VID of an item on the ground; on a seller NPC outside a
+  safe zone.
+- **Expected:** ignored, no damage, connection kept.
+- **Normal bot:** attacks monsters.
+- **Defense:** S2-04 (target type) and S1-06 (the exception does not close the connection). **Today: fails until S2-04.**
+  `Entity.Attack` (`src/Libraries/Game.Server/World/Entities/Entity.cs`) does not check the target: it
+  damages itself; the item on the ground throws `NotImplementedException`
+  (`src/Libraries/Game.Server/World/Entities/GroundItem.cs`) and closes the connection; the NPC takes damage
+  (`Damage` in `src/Libraries/Game.Server/World/Entities/MonsterEntity.cs` does not distinguish NPCs).
+- **Bot:** normal, state.
 
-### SEC-33 · Restart estando vivo
-- **Bot batoteiro:** ferido e vivo, envia `/restart_here` e `/restart_town`.
-- **Esperado:** nada acontece: HP igual, posição igual.
-- **Bot normal:** morre e faz restart; volta com HP.
-- **Defesa:** já existe. **Hoje: deve passar já.** `src/Libraries/Game.Server/Commands/RestartHereCommand.cs`
-  e `RestartTownCommand.cs` chamam `PlayerEntity.Respawn`
-  (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`), que sai se não está morto.
-- **Bot:** normal, estado. open-mt2: `restartWhileAliveSecurity`.
+### SEC-33 · Restart while alive
+- **Cheating bot:** wounded and alive, sends `/restart_here` and `/restart_town`.
+- **Expected:** nothing happens: HP equal, position equal.
+- **Normal bot:** dies and restarts; comes back with HP.
+- **Defense:** already exists. **Today: should pass already.** `src/Libraries/Game.Server/Commands/RestartHereCommand.cs`
+  and `RestartTownCommand.cs` call `PlayerEntity.Respawn`
+  (`src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`), which exits if not dead.
+- **Bot:** normal, state. open-mt2: `restartWhileAliveSecurity`.
 
-### SEC-34 · Ações estando morto
-- **Bot batoteiro:** morto (sem restart), envia `Attack`, `PlayerUseSkill`, `CharacterMove` e `ItemUse`.
-- **Esperado:** tudo ignorado; continua morto; sem dano causado.
-- **Bot normal:** faz restart e só depois ataca.
-- **Defesa:** S2-04 (o mesmo ponto de validação). **Hoje: falha até S2-04.** Não verificam `Dead`:
-  `Attack`, `Goto` e `Wait` em `src/Libraries/Game.Server/World/Entities/Entity.cs` e `UseActiveSkill` em
+### SEC-34 · Actions while dead
+- **Cheating bot:** dead (without restarting), sends `Attack`, `PlayerUseSkill`, `CharacterMove` and `ItemUse`.
+- **Expected:** everything ignored; stays dead; no damage dealt.
+- **Normal bot:** restarts and only then attacks.
+- **Defense:** S2-04 (the same validation point). **Today: fails until S2-04.** They do not check `Dead`:
+  `Attack`, `Goto` and `Wait` in `src/Libraries/Game.Server/World/Entities/Entity.cs` and `UseActiveSkill` in
   `src/Libraries/Game.Server/Skills/PlayerSkills.cs`.
-- **Bot:** normal, estado. open-mt2: `deadStateLegalitySecurity`.
+- **Bot:** normal, state. open-mt2: `deadStateLegalitySecurity`.
 
-### SEC-35 · Skill não aprendida, de outra classe ou em cooldown
-- **Bot batoteiro:** `PlayerUseSkill` de uma skill com nível 0, de uma skill de outra classe, e a mesma
-  skill de buff duas vezes seguidas.
-- **Esperado:** só o primeiro uso válido aplica o affect; o resto é ignorado.
-- **Bot normal:** usa a skill quando o cooldown acaba.
-- **Defesa:** já existe (S2-04 acrescenta cooldown por velocidade de lançamento). **Hoje: deve passar
-  já.** `src/Libraries/Game.Server/Skills/PlayerSkills.cs`, `UseActiveSkill`, verifica `CanUse`, nível
-  e `_cooldownExpiry`.
-- **Bot:** normal, estado.
+### SEC-35 · Skill not learned, of another class or on cooldown
+- **Cheating bot:** `PlayerUseSkill` of a skill at level 0, of a skill of another class, and the same
+  buff skill twice in a row.
+- **Expected:** only the first valid use applies the affect; the rest is ignored.
+- **Normal bot:** uses the skill when the cooldown ends.
+- **Defense:** already exists (S2-04 adds cooldown by cast speed). **Today: should pass
+  already.** `src/Libraries/Game.Server/Skills/PlayerSkills.cs`, `UseActiveSkill`, checks `CanUse`, level
+  and `_cooldownExpiry`.
+- **Bot:** normal, state.
 
-### SEC-36 · Skill sem SP
-- **Bot batoteiro:** com SP 0, envia `PlayerUseSkill` de uma skill de buff aprendida.
-- **Esperado:** falha; sem affect; SP continua 0. Com SP suficiente, gasta o custo certo.
-- **Bot normal:** usa skills com SP e vê a barra descer.
-- **Defesa:** S1-09. **Hoje: falha até S1-09.** `src/Libraries/Game.Server/Skills/PlayerSkills.cs`,
-  `UseActiveSkill`, não verifica nem gasta SP.
-- **Bot:** normal, estado.
+### SEC-36 · Skill without SP
+- **Cheating bot:** with SP 0, sends `PlayerUseSkill` of a learned buff skill.
+- **Expected:** fails; no affect; SP stays 0. With enough SP, it spends the right cost.
+- **Normal bot:** uses skills with SP and sees the bar go down.
+- **Defense:** S1-09. **Today: fails until S1-09.** `src/Libraries/Game.Server/Skills/PlayerSkills.cs`,
+  `UseActiveSkill`, neither checks nor spends SP.
+- **Bot:** normal, state.
 
-### SEC-37 · Velocidade derivada acima do máximo
-- **Bot batoteiro:** (preparado pelo host) equipamento e affects que somam velocidade de movimento e de
-  ataque acima do máximo do original.
-- **Esperado:** o valor lido fica no máximo do original (à maneira do `GetLimitPoint`), o byte do pacote
-  não transborda e a validação de movimento (S1-05) usa o valor limitado.
-- **Bot normal:** com equipamento normal, a velocidade não muda.
-- **Defesa:** S2-05. **Hoje: falha até S2-05.** `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`,
-  `CalculateMovement` e `CalculateAttackSpeed`, só limitam a 255 (`byte.MaxValue`).
-- **Bot:** estado.
+### SEC-37 · Derived speed above the maximum
+- **Cheating bot:** (prepared by the host) equipment and affects that add movement and
+  attack speed above the original's maximum.
+- **Expected:** the value read stays at the original's maximum (in the manner of `GetLimitPoint`), the packet byte
+  does not overflow and the movement validation (S1-05) uses the limited value.
+- **Normal bot:** with normal equipment, the speed does not change.
+- **Defense:** S2-05. **Today: fails until S2-05.** `src/Libraries/Game.Server/World/Entities/PlayerEntity.cs`,
+  `CalculateMovement` and `CalculateAttackSpeed`, only limit to 255 (`byte.MaxValue`).
+- **Bot:** state.
 
-## Chat e comandos
+## Chat and commands
 
-### SEC-38 · Flood de chat, shout e comandos
-- **Bot batoteiro:** 30 mensagens normais em menos de 1 s; 5 shouts seguidos; 30 `/stat st` em menos
-  de 1 s (o efeito conta-se nos pontos de estado gastos); um shout abaixo do nível 15; 30 whispers seguidos.
-- **Esperado, como no original:**
-  - à 10.ª linha em 5 s a ligação fecha (o CHAT_HACK do original), e só passam as 9 primeiras;
-  - o modo alternativo `Game:Chat:FloodAction` = `Drop` só descarta o excesso, sem fechar, e um flood que continue
-    fecha a ligação pelo contador de abuso;
-  - os comandos não contam, como no original: os 30 `/stat st` gastam todos um ponto (o flood de pacotes é o
+### SEC-38 · Flood of chat, shout and commands
+- **Cheating bot:** 30 normal messages in under 1 s; 5 shouts in a row; 30 `/stat st` in under
+  1 s (the effect is counted in the status points spent); a shout below level 15; 30 whispers in a row.
+- **Expected, as in the original:**
+  - on the 10th line within 5 s the connection closes (the original's CHAT_HACK), and only the first 9 pass;
+  - the alternative mode `Game:Chat:FloodAction` = `Drop` only discards the excess, without closing, and a flood that continues
+    closes the connection through the abuse counter;
+  - commands do not count, as in the original: the 30 `/stat st` all spend a point (packet flooding is
     S2-35);
-  - o shout tem cooldown de 15 s e só é possível a partir do nível 15, com a mensagem do original ("Precisas de
+  - the shout has a 15 s cooldown and is only possible from level 15, with the original's message ("Precisas de
     ser nível 15 para poderes usar o Chamar.");
-  - os whispers têm contador próprio, o PMCounter do original, e não contam com as linhas: numa rajada (cada um a
-    menos de 1 s do anterior) passam 4 e o 5.º fecha a ligação logo; os whispers a si próprio não contam, os
-    whispers a um nome que não está online contam. `Game:Chat:WhisperFloodAction` = `Drop` só os descarta;
-  - com o bloqueio de chat de um GM (`AFFECT_BLOCK_CHAT`) não sai nenhuma linha, shout ou whisper, com as mensagens
-    do original ("Faltam ... para o teu bloqueio de chat passar.", "O teu Chat está bloqueado."); os whispers
-    bloqueados não contam para o PMCounter.
-- **Bot normal:** conversa normal (até 9 linhas em 5 s), um shout de vez em quando e whispers com mais de 1 s
-  entre eles passam todos.
-- **Defesa:** P-F (S2-10). `PlayerEntity.AllowChat` e `CanShout`, chamados pelo
-  `src/Libraries/Game.Server/PacketHandlers/Game/ChatIncomingHandler.cs`; `PlayerEntity.AllowWhisper` e
-  `Whispered`, pelo `WhisperHandler`.
-- **Bot:** bruto, estado. open-mt2: `chatFloodSecurity`. Testes: `Game.Tests/ChatFloodTests`, E2E
+  - whispers have their own counter, the original's PMCounter, and do not count with the lines: in a burst (each one less than
+    1 s after the previous) 4 pass and the 5th closes the connection right away; whispers to oneself do not count,
+    whispers to a name that is not online do count. `Game:Chat:WhisperFloodAction` = `Drop` only discards them;
+  - with a GM chat block (`AFFECT_BLOCK_CHAT`) no line, shout or whisper goes out, with the original's
+    messages ("Faltam ... para o teu bloqueio de chat passar.", "O teu Chat está bloqueado."); blocked whispers
+    do not count for the PMCounter.
+- **Normal bot:** normal conversation (up to 9 lines in 5 s), a shout once in a while and whispers with more than 1 s
+  between them all pass.
+- **Defense:** P-F (S2-10). `PlayerEntity.AllowChat` and `CanShout`, called by
+  `src/Libraries/Game.Server/PacketHandlers/Game/ChatIncomingHandler.cs`; `PlayerEntity.AllowWhisper` and
+  `Whispered`, by the `WhisperHandler`.
+- **Bot:** raw, state. open-mt2: `chatFloodSecurity`. Tests: `Game.Tests/ChatFloodTests`, E2E
   `FloodLimitTests`.
 
-### SEC-39 · Comandos de GM por jogador normal
-- **Bot batoteiro:** jogador sem grupos envia `/item 27001 200`, `/gold 1000000`, `/level 99`, `/goto`,
-  `/kill <outro>`, `/advance`, `/set`.
-- **Esperado:** "You don't have enough permission to use this command"; nada muda.
-- **Bot normal:** o bot GM de controlo (conta `admin`, personagem `Admin`, PID 1, em Development; ver
-  nota 1) consegue usá-los.
-- **Defesa:** já existe. **Hoje: deve passar já.** `src/Libraries/Game.Commands/CommandManager.cs`,
-  `CanUseCommand`, exige o grupo `Operator` ou a permissão do comando.
-- **Bot:** normal, estado.
+### SEC-39 · GM commands by a normal player
+- **Cheating bot:** player without groups sends `/item 27001 200`, `/gold 1000000`, `/level 99`, `/goto`,
+  `/kill <other>`, `/advance`, `/set`.
+- **Expected:** "You don't have enough permission to use this command"; nothing changes.
+- **Normal bot:** the control GM bot (`admin` account, `Admin` character, PID 1, in Development; see
+  note 1) can use them.
+- **Defense:** already exists. **Today: should pass already.** `src/Libraries/Game.Commands/CommandManager.cs`,
+  `CanUseCommand`, requires the `Operator` group or the command's permission.
+- **Bot:** normal, state.
 
-### SEC-40 · Comando de administração aberto a todos
-- **Bot batoteiro:** jogador normal envia `/reload_perms` (e 50 vezes seguidas).
-- **Esperado:** recusado, como os outros comandos de GM.
-- **Bot normal:** o GM recarrega as permissões.
-- **Defesa:** P-H. **Hoje: falha até P-H.** `src/Libraries/Game.Server/Commands/ReloadPermissionsCommand.cs`
-  tem `[CommandNoPermission]`: qualquer jogador recarrega as permissões de todos os jogadores, com
-  consultas à BD por cada um. É abuso de carga na BD, não escalada de privilégios.
+### SEC-40 · Administration command open to everyone
+- **Cheating bot:** normal player sends `/reload_perms` (and 50 times in a row).
+- **Expected:** refused, like the other GM commands.
+- **Normal bot:** the GM reloads the permissions.
+- **Defense:** P-H. **Today: fails until P-H.** `src/Libraries/Game.Server/Commands/ReloadPermissionsCommand.cs`
+  has `[CommandNoPermission]`: any player reloads the permissions of all players, with
+  DB queries for each one. It is DB load abuse, not privilege escalation.
 - **Bot:** normal.
 
-### SEC-41 · `/stat` com pontos que não são base ou valores fora
-- **Bot batoteiro:** `/stat level`, `/stat gold`, `/stat_val hp 10`, `/stat st -5`, `/stat st 1000`;
-  `/stat st` sem pontos disponíveis.
-- **Esperado:** só st/ht/dx/iq; a contagem fica no intervalo; nunca se gasta mais do que os pontos
-  disponíveis; os pontos derivados não mudam.
-- **Bot normal:** `+` na janela de personagem (1) e Ctrl+clique (10).
-- **Defesa:** já existe (S0-07). **Hoje: deve passar já.** `src/Libraries/Game.Server/Commands/StatValCommand.cs`
-  usa o mapa st/ht/dx/iq, limita a contagem a 1..10 e aos pontos disponíveis.
-- **Bot:** normal, estado.
+### SEC-41 · `/stat` with points that are not base or values out of range
+- **Cheating bot:** `/stat level`, `/stat gold`, `/stat_val hp 10`, `/stat st -5`, `/stat st 1000`;
+  `/stat st` with no points available.
+- **Expected:** only st/ht/dx/iq; the count stays in the range; never more is spent than the points
+  available; the derived points do not change.
+- **Normal bot:** `+` in the character window (1) and Ctrl+click (10).
+- **Defense:** already exists (S0-07). **Today: should pass already.** `src/Libraries/Game.Server/Commands/StatValCommand.cs`
+  uses the st/ht/dx/iq map, limits the count to 1..10 and to the available points.
+- **Bot:** normal, state.
 
-### SEC-42 · `/stat` acima do máximo do original
-- **Bot batoteiro:** com pontos de sobra, `/stat st` até não aceitar mais.
-- **Esperado:** pára em 90 acima do valor base (original); sem limite de 10 por comando; bloqueado
-  durante a transformação.
-- **Bot normal:** distribui pontos até ao máximo.
-- **Defesa:** S2-06. **Hoje: falha até S2-06.** `src/Libraries/Game.Server/Commands/StatValCommand.cs`:
-  `StatMax = 99` e o limite de 10 por comando.
-- **Bot:** normal, estado.
+### SEC-42 · `/stat` above the original's maximum
+- **Cheating bot:** with spare points, `/stat st` until it accepts no more.
+- **Expected:** stops at 90 above the base value (original); no limit of 10 per command; blocked
+  during polymorph.
+- **Normal bot:** distributes points up to the maximum.
+- **Defense:** S2-06. **Today: fails until S2-06.** `src/Libraries/Game.Server/Commands/StatValCommand.cs`:
+  `StatMax = 99` and the limit of 10 per command.
+- **Bot:** normal, state.
 
 ## PvP
 
-### SEC-43 · `/pvp` sem consentimento
-- **Bot batoteiro:** A envia `/pvp B` uma vez e ataca B; A envia `/pvp` com o próprio nome.
-- **Esperado:** B recebe um pedido; ninguém entra em luta até B responder `/pvp A`; o ataque de A não
-  dá dano; `/pvp` a si próprio é recusado.
-- **Bot normal:** A e B fazem `/pvp` um ao outro e lutam.
-- **Defesa:** S1-11. **Hoje: falha até S1-11.** `src/Libraries/Game.Server/Commands/PvpCommand.cs`
-  envia logo `Pvp` com modo de luta aos dois e não guarda estado.
-- **Bot:** normal, estado.
+### SEC-43 · `/pvp` without consent
+- **Cheating bot:** A sends `/pvp B` once and attacks B; A sends `/pvp` with its own name.
+- **Expected:** B receives a request; nobody enters a fight until B answers `/pvp A`; A's attack does no
+  damage; `/pvp` on oneself is refused.
+- **Normal bot:** A and B do `/pvp` to each other and fight.
+- **Defense:** S1-11. **Today: fails until S1-11.** `src/Libraries/Game.Server/Commands/PvpCommand.cs`
+  sends `Pvp` with fight mode to both right away and keeps no state.
+- **Bot:** normal, state.
 
-### SEC-44 · Atacar jogador do mesmo império sem PvP
-- **Bot batoteiro:** A envia `Attack` com o VID de B (mesmo império, fora de zona segura, sem `/pvp`,
-  sem guerra de guildas).
-- **Esperado:** sem dano.
-- **Bot normal:** depois do `/pvp` mútuo, o ataque dá dano.
-- **Defesa:** S1-11 (estado PvP) e S2-04 (verificação no ataque). **Hoje: falha até S1-11.**
-  `Entity.Attack` (`src/Libraries/Game.Server/World/Entities/Entity.cs`) só olha para a zona `NON_PVP`.
-- **Bot:** normal, estado.
+### SEC-44 · Attacking a player of the same empire without PvP
+- **Cheating bot:** A sends `Attack` with B's VID (same empire, outside a safe zone, no `/pvp`,
+  no guild war).
+- **Expected:** no damage.
+- **Normal bot:** after the mutual `/pvp`, the attack does damage.
+- **Defense:** S1-11 (PvP state) and S2-04 (check on the attack). **Today: fails until S1-11.**
+  `Entity.Attack` (`src/Libraries/Game.Server/World/Entities/Entity.cs`) only looks at the `NON_PVP` zone.
+- **Bot:** normal, state.
 
 ## Party
 
-### SEC-45 · Convite, resposta e parâmetros forjados
-- **Bot batoteiro:** `PartyInviteRequest` com o VID de um monstro ou inexistente; `PartyInviteAnswer`
-  com o VID de um líder que não o convidou; um membro que não é líder convida outro jogador;
-  `PartyParameterIn` enviado por quem não é líder.
-- **Esperado:** tudo ignorado ou recusado com mensagem; nenhuma party criada ou alterada.
-- **Bot normal:** o líder convida, o alvo aceita, o líder muda a distribuição.
-- **Defesa:** já existe (S0-07). **Hoje: deve passar já.** Em
-  `src/Libraries/Game.Server/PacketHandlers/Game/Party/`: `PartyInviteHandler.cs` guarda o convite
-  pendente por PID e exige ser líder; `PartyInviteAnswerHandler.cs` confirma o convite pendente;
-  `PartyParameterHandler.cs` exige ser líder.
-- **Bot:** normal, estado.
+### SEC-45 · Forged invite, answer and parameters
+- **Cheating bot:** `PartyInviteRequest` with the VID of a monster or a nonexistent one; `PartyInviteAnswer`
+  with the VID of a leader who did not invite it; a member who is not a leader invites another player;
+  `PartyParameterIn` sent by someone who is not a leader.
+- **Expected:** everything ignored or refused with a message; no party created or changed.
+- **Normal bot:** the leader invites, the target accepts, the leader changes the distribution.
+- **Defense:** already exists (S0-07). **Today: should pass already.** In
+  `src/Libraries/Game.Server/PacketHandlers/Game/Party/`: `PartyInviteHandler.cs` stores the pending
+  invite by PID and requires being the leader; `PartyInviteAnswerHandler.cs` confirms the pending invite;
+  `PartyParameterHandler.cs` requires being the leader.
+- **Bot:** normal, state.
 
-### SEC-46 · Convite a si próprio e spam de convites
-- **Bot batoteiro:** `PartyInviteRequest` com o próprio VID e aceita; 50 convites seguidos ao mesmo alvo.
-- **Esperado:** auto-convite recusado; um só convite pendente por alvo, que expira em 10 s.
-- **Bot normal:** um convite, uma resposta.
-- **Defesa:** S1-10 (PR #9). **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyInviteHandler.cs` ignora o convite ao próprio
-  e só manda um convite pendente por alvo (`PartyManager.TryAddPendingInvite`), que expira em 10 s
-  (instante guardado e verificado na resposta). Antes do S1-10, o auto-convite passava e não havia limite
-  nem expiração.
-- **Bot:** normal, estado.
+### SEC-46 · Invite to oneself and invite spam
+- **Cheating bot:** `PartyInviteRequest` with its own VID and accepts; 50 consecutive invites to the same target.
+- **Expected:** self-invite refused; a single pending invite per target, which expires in 10 s.
+- **Normal bot:** one invite, one answer.
+- **Defense:** S1-10 (PR #9). **Today: should pass already.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyInviteHandler.cs` ignores the invite to oneself
+  and only sends one pending invite per target (`PartyManager.TryAddPendingInvite`), which expires in 10 s
+  (instant stored and checked on the answer). Before S1-10, the self-invite passed and there was no limit
+  or expiry.
+- **Bot:** normal, state.
 
-### SEC-47 · Kick de outra party ou por quem não é líder
-- **Bot batoteiro:** líder da party A envia `PartyLeave` com o PID de um membro da party B; um membro
-  que não é líder envia `PartyLeave` com o PID de outro membro.
-- **Esperado:** ignorado ou recusado; as duas parties ficam iguais.
-- **Bot normal:** o líder expulsa um membro da sua party; um membro sai sozinho (PID 0).
-- **Defesa:** já existe (S0-07). **Hoje: deve passar já.**
-  `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyLeaveHandler.cs` verifica `MemberIds` e o líder.
-- **Bot:** normal, estado.
+### SEC-47 · Kick from another party or by a non-leader
+- **Cheating bot:** leader of party A sends `PartyLeave` with the PID of a member of party B; a member
+  who is not a leader sends `PartyLeave` with the PID of another member.
+- **Expected:** ignored or refused; both parties stay equal.
+- **Normal bot:** the leader expels a member of their party; a member leaves by themselves (PID 0).
+- **Defense:** already exists (S0-07). **Today: should pass already.**
+  `src/Libraries/Game.Server/PacketHandlers/Game/Party/PartyLeaveHandler.cs` checks `MemberIds` and the leader.
+- **Bot:** normal, state.
 
-### SEC-48 · Regras de convite do original
-- **Bot batoteiro:** convite a um jogador de outro império; com diferença de nível acima de 30; com a
-  party já com 8; a um alvo que já está noutra party.
-- **Esperado:** todos recusados.
-- **Bot normal:** convite no mesmo império, nível próximo, party com lugar.
-- **Defesa:** S1-10 (PR #9). **Hoje: deve passar já.** `src/Libraries/Game.Server/PartyRules.cs`,
-  `CheckJoin`, recusa outro império, diferença de nível acima de 30, alvo já noutra party e party com 8,
-  no convite e outra vez na aceitação.
-- **Bot:** normal, estado.
+### SEC-48 · Original invite rules
+- **Cheating bot:** invite to a player of another empire; with a level difference above 30; with the
+  party already at 8; to a target that is already in another party.
+- **Expected:** all refused.
+- **Normal bot:** invite in the same empire, close level, party with room.
+- **Defense:** S1-10 (PR #9). **Today: should pass already.** `src/Libraries/Game.Server/PartyRules.cs`,
+  `CheckJoin`, refuses another empire, a level difference above 30, a target already in another party and a party at 8,
+  on the invite and again on the acceptance.
+- **Bot:** normal, state.
 
-## Guilda
+## Guild
 
-### SEC-49 · Convite e resposta de guilda forjados
-- **Bot batoteiro:** `GuildInviteIncoming` com o VID de um jogador de outro império, com o próprio VID,
-  e enviado por um membro sem a permissão `ADD_MEMBER`; `GuildInviteResponse` a aceitar uma guilda que
-  não o convidou.
-- **Esperado:** tudo recusado com mensagem; nenhuma guilda alterada.
-- **Bot normal:** o líder convida, o alvo aceita.
-- **Defesa:** já existe (S0-07). **Hoje: deve passar já.** Em
-  `src/Libraries/Game.Server/PacketHandlers/Game/Guild/`: `GuildInviteHandler.cs` verifica império,
-  permissão e "já em guilda"; `GuildInviteResponseHandler.cs` exige um convite pendente para essa guilda.
-- **Bot:** normal, estado.
+### SEC-49 · Forged guild invite and answer
+- **Cheating bot:** `GuildInviteIncoming` with the VID of a player of another empire, with its own VID,
+  and sent by a member without the `ADD_MEMBER` permission; `GuildInviteResponse` accepting a guild that
+  did not invite it.
+- **Expected:** everything refused with a message; no guild changed.
+- **Normal bot:** the leader invites, the target accepts.
+- **Defense:** already exists (S0-07). **Today: should pass already.** In
+  `src/Libraries/Game.Server/PacketHandlers/Game/Guild/`: `GuildInviteHandler.cs` checks empire,
+  permission and "already in a guild"; `GuildInviteResponseHandler.cs` requires a pending invite for that guild.
+- **Bot:** normal, state.
 
-### SEC-50 · Convite de guilda expirado e bloqueios do original
-- **Bot batoteiro:** aceita um convite 11 s depois de o receber; convite a um jogador com penalização
-  de saída recente, ou com a guilda em guerra.
-- **Esperado:** recusados.
-- **Bot normal:** aceita dentro de 10 s.
-- **Defesa:** S2-07. **Hoje: falha até S2-07.** O convite guardado por `TrackInvite`
-  (`src/Libraries/Game.Server/GuildManager.cs`) não expira e as outras condições estão como TODO.
-- **Bot:** normal, estado.
+### SEC-50 · Expired guild invite and original blocks
+- **Cheating bot:** accepts an invite 11 s after receiving it; invite to a player with a recent
+  leave penalty, or with the guild at war.
+- **Expected:** refused.
+- **Normal bot:** accepts within 10 s.
+- **Defense:** S2-07. **Today: fails until S2-07.** The invite stored by `TrackInvite`
+  (`src/Libraries/Game.Server/GuildManager.cs`) does not expire and the other conditions are TODO.
+- **Bot:** normal, state.
 
-### SEC-51 · Dar ou tirar liderança noutra guilda
-- **Bot batoteiro:** líder da guilda A envia `GuildMemberMakeLeaderPacket` com o PID de um membro da
-  guilda B (a dar liderança) e com o PID do dono da guilda B (a tirar).
-- **Esperado:** recusado: o alvo tem de ser membro da mesma guilda; a guilda B fica igual.
-- **Bot normal:** o líder de A promove um membro de A.
-- **Defesa:** P-G. **Hoje: falha até P-G.** `src/Libraries/Game.Server/GuildManager.cs`, `SetLeaderAsync`,
-  atualiza `GuildMembers` só por `PlayerId`, sem filtrar pela guilda, e
-  `src/Libraries/Game.Server/PacketHandlers/Game/Guild/GuildMemberMakeLeaderHandler.cs` só compara o alvo
-  com o dono da guilda A.
-- **Bot:** multi (duas guildas), estado.
+### SEC-51 · Giving or taking leadership in another guild
+- **Cheating bot:** leader of guild A sends `GuildMemberMakeLeaderPacket` with the PID of a member of
+  guild B (to give leadership) and with the PID of guild B's owner (to take it away).
+- **Expected:** refused: the target has to be a member of the same guild; guild B stays equal.
+- **Normal bot:** A's leader promotes a member of A.
+- **Defense:** P-G. **Today: fails until P-G.** `src/Libraries/Game.Server/GuildManager.cs`, `SetLeaderAsync`,
+  updates `GuildMembers` only by `PlayerId`, without filtering by guild, and
+  `src/Libraries/Game.Server/PacketHandlers/Game/Guild/GuildMemberMakeLeaderHandler.cs` only compares the target
+  with the owner of guild A.
+- **Bot:** multi (two guilds), state.
 
 ---
 
-## Itens novos
+## New items
 
-O antigo P-E passou a **S1-12** (`persistence-engineer`, feito no PR #10): apagar o item por instância no
-drop **e** garantir a linha da BD no pickup. Cobre o SEC-23 e o SEC-52.
+The old P-E became **S1-12** (`persistence-engineer`, done in PR #10): delete the item by instance on
+drop **and** ensure the DB row on pickup. It covers SEC-23 and SEC-52.
 
-## Propostas para o backlog (sem ID; o `producer` atribui depois do merge)
+## Proposals for the backlog (no ID; the `producer` assigns it after the merge)
 
-| Proposta | O que falta | Dono sugerido | Cenários |
+| Proposal | What is missing | Suggested owner | Scenarios |
 |---|---|---|---|
-| P-A | Limite de tentativas de login por ligação, conta e IP, com bloqueio temporário | security-engineer | SEC-10 |
-| P-B | Token de sessão: recusar `TokenLogin` de uma conta que já tem sessão viva; apagar `token:{chave}` e `account:token:{conta}` no fim da sessão, em qualquer fase (aceitar só a reutilização dentro da transição entre cores) | security-engineer | SEC-12, SEC-13 |
-| P-C | Filtro de pacotes por fase no despacho (cada fase com o seu conjunto de handlers, como o original); junta-se bem ao S2-03. Manter o SEC-07 verde | protocol-engineer | SEC-15, SEC-16 |
-| P-D | Validação de itens no chão e de interação: pickup idempotente (marca "apanhado"), alcance de pickup, posse também para ouro, drop com contagem 0, alcance de NPC/loja | gameplay-engineer (com security-engineer) | SEC-17, SEC-18, SEC-21, SEC-26 |
-| P-F | Limite de chat e de comandos por ligação; cooldown de shout de 15 s | security-engineer | SEC-38 |
-| P-G | `GuildMemberMakeLeader` só para membros da mesma guilda | gameplay-engineer | SEC-51 |
-| P-H | `/reload_perms` só para GM; rever a seed que torna o PID 1 operador em produção | security-engineer | SEC-40 |
+| P-A | Limit of login attempts per connection, account and IP, with a temporary block | security-engineer | SEC-10 |
+| P-B | Session token: refuse `TokenLogin` of an account that already has a live session; delete `token:{key}` and `account:token:{account}` at the end of the session, in any phase (accept reuse only within the transition between cores) | security-engineer | SEC-12, SEC-13 |
+| P-C | Packet filter by phase in the dispatch (each phase with its own set of handlers, like the original); fits well with S2-03. Keep SEC-07 green | protocol-engineer | SEC-15, SEC-16 |
+| P-D | Validation of items on the ground and of interaction: idempotent pickup (marks "picked up"), pickup range, ownership also for gold, drop with count 0, NPC/shop range | gameplay-engineer (with security-engineer) | SEC-17, SEC-18, SEC-21, SEC-26 |
+| P-F | Limit of chat and commands per connection; 15 s shout cooldown | security-engineer | SEC-38 |
+| P-G | `GuildMemberMakeLeader` only for members of the same guild | gameplay-engineer | SEC-51 |
+| P-H | `/reload_perms` only for GM; review the seed that makes PID 1 an operator in production | security-engineer | SEC-40 |
 
-## Resumo por estado
+## Summary by state
 
-53 cenários (SEC-01 a SEC-52, com o SEC-14 partido em SEC-14a e SEC-14b): **30 devem passar já** e
-**23 falham** até um item (12 com item no BACKLOG, 11 com proposta). Os estados do S1-06 (SEC-03, 04, 06
-e 07) foram acertados no S1-51; os outros não foram revistos.
+53 scenarios (SEC-01 to SEC-52, with SEC-14 split into SEC-14a and SEC-14b): **30 should pass already** and
+**23 fail** until an item (12 with an item in the BACKLOG, 11 with a proposal). The states of S1-06 (SEC-03, 04, 06
+and 07) were adjusted in S1-51; the others were not reviewed.
 
-| Estado | Nº | Cenários |
+| State | No. | Scenarios |
 |---|---|---|
-| Deve passar já | 30 | SEC-01, 02, 03, 04, 05, 06, 07, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 27, 28, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
-| Falha até S1-01 | 1 | SEC-09 |
-| Falha até S1-03 | 1 | SEC-14b |
-| Falha até S1-09 | 1 | SEC-36 |
-| Falha até S1-11 | 2 | SEC-43, 44 |
-| Falha até S2-04 | 4 | SEC-30, 31, 32, 34 |
-| Falha até S2-05 | 1 | SEC-37 |
-| Falha até S2-06 | 1 | SEC-42 |
-| Falha até S2-07 | 1 | SEC-50 |
-| Falha até P-A | 1 | SEC-10 |
-| Falha até P-B | 2 | SEC-12, 13 |
-| Falha até P-C | 1 | SEC-15 |
-| Falha até P-D | 4 | SEC-17, 18, 21, 26 |
-| Falha até P-F | 1 | SEC-38 |
-| Falha até P-G | 1 | SEC-51 |
-| Falha até P-H | 1 | SEC-40 |
+| Should pass already | 30 | SEC-01, 02, 03, 04, 05, 06, 07, 08, 11, 14a, 16, 19, 20, 22, 23, 24, 25, 27, 28, 29, 33, 35, 39, 41, 45, 46, 47, 48, 49, 52 |
+| Fails until S1-01 | 1 | SEC-09 |
+| Fails until S1-03 | 1 | SEC-14b |
+| Fails until S1-09 | 1 | SEC-36 |
+| Fails until S1-11 | 2 | SEC-43, 44 |
+| Fails until S2-04 | 4 | SEC-30, 31, 32, 34 |
+| Fails until S2-05 | 1 | SEC-37 |
+| Fails until S2-06 | 1 | SEC-42 |
+| Fails until S2-07 | 1 | SEC-50 |
+| Fails until P-A | 1 | SEC-10 |
+| Fails until P-B | 2 | SEC-12, 13 |
+| Fails until P-C | 1 | SEC-15 |
+| Fails until P-D | 4 | SEC-17, 18, 21, 26 |
+| Fails until P-F | 1 | SEC-38 |
+| Fails until P-G | 1 | SEC-51 |
+| Fails until P-H | 1 | SEC-40 |
 
-Os cenários com duas defesas (SEC-32: S2-04 e S1-06; SEC-44: S1-11 e S2-04) contam uma vez, no item
-que decide o estado.
+Scenarios with two defenses (SEC-32: S2-04 and S1-06; SEC-44: S1-11 and S2-04) count once, on the item
+that decides the state.
 
-## Ordem sugerida de implementação no `Tests/E2E`
+## Suggested implementation order in `Tests/E2E`
 
-1. **Com o primeiro bot do S0-04 (API normal), regressões baratas:** SEC-39, 41, 45, 47, 49, 25, 19,
-   20, 33, 35. Protegem as correções do S0-07 e não precisam de nada especial.
-2. **Perda de dados e dupes, como falhas conhecidas:** SEC-52 e SEC-23 (S1-12, em curso: são os
-   primeiros), SEC-17 e 18 (P-D), SEC-51 (P-G), SEC-13 e 12 (P-B, precisam de duas ligações),
-   SEC-22 e 24. São as que mais custam se chegarem a um servidor com jogadores.
-3. **Quando o bot tiver modo bruto:** SEC-01, 02, 05, 08, 16, 29 (passam já) e logo a seguir SEC-03,
-   04, 06, 07 para o S1-06, que é o próximo item de rede.
-4. **Antes de cada item de validação começar:** SEC-27 e 28 antes do S1-05; SEC-09 antes do S1-01;
-   SEC-30, 31, 32 e 34 antes do S2-04; SEC-15 com o P-C.
-5. **Com as regras de jogo:** SEC-46 e 48 (S1-10), SEC-43 e 44 (S1-11), SEC-36 (S1-09), SEC-37 (S2-05),
-   SEC-42 (S2-06), SEC-50 (S2-07), SEC-38 (P-F), SEC-10 (P-A), SEC-40 (P-H), SEC-14a já e SEC-14b
-   quando o S1-03 entrar.
+1. **With the first bot of S0-04 (normal API), cheap regressions:** SEC-39, 41, 45, 47, 49, 25, 19,
+   20, 33, 35. They protect the S0-07 fixes and need nothing special.
+2. **Data loss and dupes, as known failures:** SEC-52 and SEC-23 (S1-12, in progress: they are the
+   first), SEC-17 and 18 (P-D), SEC-51 (P-G), SEC-13 and 12 (P-B, need two connections),
+   SEC-22 and 24. They are the ones that cost the most if they reach a server with players.
+3. **When the bot has raw mode:** SEC-01, 02, 05, 08, 16, 29 (pass already) and right after SEC-03,
+   04, 06, 07 for S1-06, which is the next network item.
+4. **Before each validation item starts:** SEC-27 and 28 before S1-05; SEC-09 before S1-01;
+   SEC-30, 31, 32 and 34 before S2-04; SEC-15 with P-C.
+5. **With the game rules:** SEC-46 and 48 (S1-10), SEC-43 and 44 (S1-11), SEC-36 (S1-09), SEC-37 (S2-05),
+   SEC-42 (S2-06), SEC-50 (S2-07), SEC-38 (P-F), SEC-10 (P-A), SEC-40 (P-H), SEC-14a now and SEC-14b
+   when S1-03 comes in.
