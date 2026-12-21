@@ -214,6 +214,31 @@ public class WorldTests : IAsyncLifetime
         foreach (var player in all) player.Dispose();
     }
 
+    [Fact]
+    public async Task SpawnEntity_SameCharacterTwice_RefusesTheSecondAsync()
+    {
+        // S1-64: the second entity replaced the first in World._players and left it on the map as a ghost
+        await _world.LoadAsync(TestContext.Current.CancellationToken); // places test_map on the grid
+        _world.SpawnEntity(_playerEntity);
+        _world.Update(Tick(0.2));
+        var conn = Substitute.For<IGameConnection>();
+        conn.BoundIpAddress.Returns(IPAddress.Loopback);
+        conn.Server.Returns(_gameServer);
+        using var second = ActivatorUtilities.CreateInstance<PlayerEntity>(_services, _world, new PlayerData
+        {
+            Name = "TestPlayer", PlayerClass = EPlayerClassGendered.NINJA_FEMALE, PositionX = 1, PositionY = 1
+        }, conn);
+
+        _world.SpawnEntity(second);
+        _world.Update(Tick(0.2));
+
+        _world.GetPlayer("TestPlayer").Should().BeSameAs(_playerEntity);
+        _playerEntity.Map!.Entities.OfType<IPlayerEntity>().Should().ContainSingle().Which.Should()
+            .BeSameAs(_playerEntity);
+        conn.ReceivedWithAnyArgs(1).Close();
+        _playerEntity.Connection.DidNotReceiveWithAnyArgs().Close();
+    }
+
     private TickContext Tick(double elapsedMilliseconds)
     {
         var delta = TimeSpan.FromMilliseconds(elapsedMilliseconds);

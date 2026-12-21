@@ -94,16 +94,16 @@ public class WorldPartyTests
     }
 
     [Fact]
-    public async Task OldSession_DoesNotRemoveNewSessionOfSameCharacterAsync()
+    public async Task RefusedSession_DoesNotRemoveTheSessionInTheGameAsync()
     {
         var world = await WorldAsync(new PartyManager(new FakeTimeProvider()));
-        var oldSession = Player(pid: 1);
-        var newSession = Player(pid: 1);
+        var inTheGame = Player(pid: 1);
+        var refused = Player(pid: 1);
 
-        world.SpawnEntity(oldSession);
-        world.SpawnEntity(newSession);
-        world.DespawnEntity(oldSession);
+        world.SpawnEntity(inTheGame);
+        world.SpawnEntity(refused); // S1-64: one entity per character
+        world.DespawnEntity(refused);
 
-        world.GetPlayer("hero").Should().BeSameAs(newSession);
+        world.GetPlayer("hero").Should().BeSameAs(inTheGame);
     }
 }

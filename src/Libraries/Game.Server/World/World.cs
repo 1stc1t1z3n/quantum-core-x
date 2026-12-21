@@ -382,7 +382,17 @@ public class World : IWorld
 
         if (player is not null)
         {
-            AddPlayer(player);
+            if (!TryAddPlayer(player))
+            {
+                // S1-64: never two entities of one character. The one in the world has the live state: this one loaded
+                // the database before that session saved, so it goes, unsaved (GameConnection.NeedsLogoutSave). A
+                // second login kicks the old session in auth, which saves it before the new one can load
+                _logger.LogWarning("Player {PlayerName} is already in the game: second entry refused", player.Name);
+                if (player is PlayerEntity refused) refused.LeftTheGame = true; // EnterGame stops here
+                player.Disconnect();
+                return;
+            }
+
             _logger.LogInformation("Player {PlayerName} ({PlayerId}) joined the map {MapName}", player.Name,
                 player.Vid, map.Name);
         }
@@ -444,13 +454,14 @@ public class World : IWorld
         return Interlocked.Increment(ref _vid);
     }
 
-    private void AddPlayer(IPlayerEntity e)
+    /// <summary>False when another entity of the same character is in the world</summary>
+    private bool TryAddPlayer(IPlayerEntity e)
     {
-        lock (_playersLock) _players[e.Name] = e;
+        lock (_playersLock) return _players.TryAdd(e.Name, e) || _players[e.Name] == e;
     }
 
     /// <summary>
-    /// Removes this exact instance: after a quick reconnect the old session must not remove the new one.
+    /// Removes this exact instance: a refused second session (S1-64) must not remove the one in the game.
     /// False when it was already removed (despawn paths call this more than once).
     /// </summary>
     private bool TryRemovePlayer(IPlayerEntity e)
