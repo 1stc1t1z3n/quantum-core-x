@@ -22,6 +22,8 @@ public sealed class CipherNegotiator : IDisposable
     private readonly TimeSpan _wait;
     private long _refusedCount;
     private long _refusedLastLog;
+    private long _globalRefusedCount;
+    private long _globalRefusedLastLog;
 
     private CipherNegotiator(CipherOptions options, ECDsa key, CipherService service, TimeSpan wait, ILogger logger,
         TimeProvider time)
@@ -124,21 +126,19 @@ public sealed class CipherNegotiator : IDisposable
     {
         ArgumentNullException.ThrowIfNull(hello);
         ArgumentNullException.ThrowIfNull(address);
-        // before any key is made: version, reserved flags and the point on the curve
+        // the token is taken whole before the point is imported (that costs too), and a request that turns out invalid gives
+        // back all but the cheap part: a refusal before any key is made stays cheap. Taken in two parts, many requests of
+        // one address at once would each take their cheap part and none the rest
+        if (!Charge(address, 1)) return null;
         if (hello.Version != CipherConstants.Version || (hello.Flags & ~CipherHello.RequireCipher) != 0 ||
             !CipherKeyAgreement.TryImportPoint(hello.Point, out var peer))
         {
-            _limiter.TryTake(address, _options.CheapCost);
+            _limiter.Refund(address, 1 - _options.CheapCost);
             Refused("invalid request");
             return null;
         }
 
         peer!.Dispose();
-        if (!_limiter.TryTake(address, 1))
-        {
-            Refused("over the limit of handshakes");
-            return null;
-        }
 
         if (!await _limiter.EnterAsync(_wait, cancellationToken).ConfigureAwait(false))
         {
@@ -180,6 +180,28 @@ public sealed class CipherNegotiator : IDisposable
             _limiter.Leave();
         }
     }
+
+    private bool Charge(IPAddress address, double cost)
+    {
+        switch (_limiter.TakeFrom(address, cost))
+        {
+            case HandshakeLimiter.Take.Taken:
+                return true;
+            case HandshakeLimiter.Take.Global:
+                var count = Interlocked.Increment(ref _globalRefusedCount);
+                var now = Environment.TickCount64;
+                var last = Interlocked.Read(ref _globalRefusedLastLog);
+                if (now - last >= 1000 && Interlocked.CompareExchange(ref _globalRefusedLastLog, now, last) == last)
+                    _logger.LogWarning("Cipher negotiation: the global limit of handshakes refused a request ({Count} since start)", count);
+                return false;
+            default:
+                Refused("over the limit of handshakes");
+                return false;
+        }
+    }
+
+    /// <summary>A full login came from <paramref name="address"/>: it may use the reserve of the global limit for a while</summary>
+    public void NoteLogin(IPAddress address) => _limiter.NoteLogin(address);
 
     /// <summary>At most one warning a second for all connections; a fixed text, never a key, a point or a payload</summary>
     internal void Refused(string reason)

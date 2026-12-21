@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -233,6 +235,67 @@ public class ConnectionSendTests
         }
     }
 
+    [Fact]
+    public async Task WithTheCipherOn_TheSendBuffersGoBackClearedAsync()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, key.ExportPkcs8PrivateKeyPem(), TestContext.Current.CancellationToken);
+            using var negotiator = CipherNegotiator.Create(
+                new HostingOptions { Cipher = new CipherOptions { Mode = CipherPolicy.Optional, Realm = "r", KeyFile = file } },
+                HostingOptions.MODE_GAME, NullLogger.Instance)!;
+            var pool = new RecordingPool();
+            await using var test = await Pair.StartAsync(negotiator: negotiator, pool: pool);
+            var ct = TestContext.Current.CancellationToken;
+            await test.Connection.StartAsync(ct);
+            await test.ReadAsync(new GcPhase().GetSize() + new GcHandshake(0, 0, 0).GetSize());
+            test.Connection.FinishHandshake();
+            using var local = CipherKeyAgreement.CreateEphemeral();
+            (await test.Connection.HandleCipherHelloAsync(new CipherHello { Point = CipherKeyAgreement.ExportPoint(local) }, ct))
+                .Should().BeTrue();
+            test.Connection.Send(new CharacterMoveOut { Vid = 2 });
+            test.Connection.Close();
+            await test.ReadToEndAsync();
+            await test.Connection.StopAsync(ct).WaitAsync(Limit, ct);
+            await test.Connection.ExecuteTask!.WaitAsync(Limit, ct);
+
+            var returned = pool.Returned.ToArray();
+            returned.Should().Contain(false, "what was sent in the clear before the cipher is not cleared: only the cipher pays");
+            returned.Should().Contain(true, "after the accept, what leaves is the text of a player");
+            returned.Last().Should().BeTrue();
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public async Task WithTheCipherOff_TheSendBuffersGoBackAsTheyAreAsync()
+    {
+        var pool = new RecordingPool();
+        await using var test = await Pair.StartAsync(pool: pool);
+        var ct = TestContext.Current.CancellationToken;
+        await test.Connection.StartAsync(ct);
+        await test.ReadAsync(new GcPhase().GetSize() + new GcHandshake(0, 0, 0).GetSize());
+        test.Connection.Send(new CharacterMoveOut { Vid = 2 });
+        test.Connection.Close();
+        (await test.ReadToEndAsync()).Should().NotBeEmpty();
+        await test.Connection.StopAsync(ct).WaitAsync(Limit, ct);
+        await test.Connection.ExecuteTask!.WaitAsync(Limit, ct);
+
+        pool.Returned.Should().NotBeEmpty().And.OnlyContain(clear => !clear);
+    }
+
+    private sealed class RecordingPool : ArrayPool<byte>
+    {
+        public ConcurrentQueue<bool> Returned { get; } = new();
+        public override byte[] Rent(int minimumLength) => new byte[minimumLength];
+        public override void Return(byte[] array, bool clearArray = false) => Returned.Enqueue(clearArray);
+    }
+
     private static async Task TurnOnWithASlowPacketBehindAsync(CipherNegotiator negotiator, bool writerRunning)
     {
         var ct = TestContext.Current.CancellationToken;
@@ -348,7 +411,7 @@ public class ConnectionSendTests
         public required TestConnection Connection { get; init; }
 
         public static async Task<Pair> StartAsync(int? maxQueued = null, TimeSpan? lastSend = null,
-            CipherNegotiator? negotiator = null)
+            CipherNegotiator? negotiator = null, ArrayPool<byte>? pool = null)
         {
             var ct = TestContext.Current.CancellationToken;
             var options = new HostingOptions();
@@ -356,7 +419,7 @@ public class ConnectionSendTests
             var pair = new Pair
             {
                 Connection = new TestConnection(options) 
-                    { LastSendTimeout = lastSend ?? TimeSpan.FromSeconds(5), Negotiator = negotiator }
+                    { LastSendTimeout = lastSend ?? TimeSpan.FromSeconds(5), Negotiator = negotiator, SendPool = pool ?? ArrayPool<byte>.Shared }
             };
             pair._listener.Start();
             await pair._client.ConnectAsync((IPEndPoint)pair._listener.LocalEndpoint, ct);
