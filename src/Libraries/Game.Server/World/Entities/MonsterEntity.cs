@@ -17,7 +17,7 @@ using QuantumCore.Game.World.AI;
 
 namespace QuantumCore.Game.World.Entities;
 
-public class MonsterEntity : Entity
+public sealed class MonsterEntity : Entity
 {
     private readonly IDropProvider _dropProvider;
     private readonly ILogger _logger;
@@ -346,6 +346,9 @@ public class MonsterEntity : Entity
             _map.AddGroundItem(pile.Item, PositionX + pile.OffsetX, PositionY + pile.OffsetY, pile.Amount);
         }
     }
+
+    /// <summary>A player moved or came back to life in its view: a monster standing still would not notice</summary>
+    internal void LookAt(IEntity player) => (_behaviour as SimpleBehaviour)?.LookAt(player);
 
     protected override void OnNewNearbyEntity(IEntity entity)
     {
