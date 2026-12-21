@@ -15,8 +15,9 @@ internal abstract class PacketDispatcher
     public abstract Task DispatchAsync(IServiceProvider services, IConnection connection, IPacketSerializable packet);
 
     /// <summary>
-    /// <paramref name="mode"/> is game or auth. Never throws: what does not fit (a handler of the other mode, a constructor nothing can satisfy) is thrown
-    /// when a packet arrives, where it was always logged as a handler error and the connection kept
+    /// <paramref name="mode"/> is game or auth. Never throws: what does not fit (a handler of the other mode, a
+    /// constructor nothing can satisfy) is thrown when a packet arrives, where it was always logged as a handler error
+    /// and the connection kept
     /// </summary>
     public static PacketDispatcher Create(string mode, Type packetType, Type handlerType)
     {
@@ -28,14 +29,16 @@ internal abstract class PacketDispatcher
         }
         catch (Exception e)
         {
-            return new Failing(e);
+            return new Failing(handlerType, e);
         }
     }
 
-    private sealed class Failing(Exception error) : PacketDispatcher
+    private sealed class Failing(Type handlerType, Exception error) : PacketDispatcher
     {
+        // a new one per packet: the same instance thrown again and again adds to its stack trace every time
         public override Task DispatchAsync(IServiceProvider services, IConnection connection,
-            IPacketSerializable packet) => Task.FromException(error);
+            IPacketSerializable packet) =>
+            Task.FromException(new InvalidOperationException($"{handlerType} cannot be created", error));
     }
 
     private sealed class GameDispatcher<TPacket>(ObjectFactory factory) : PacketDispatcher

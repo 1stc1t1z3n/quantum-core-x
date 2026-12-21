@@ -119,6 +119,27 @@ public class PacketDispatchTests
     }
 
     [Fact]
+    public async Task HandlerThatCannotBeCreated_FailsWithANewExceptionPerPacketAsync()
+    {
+        var dispatcher = PacketDispatcher.Create(HostingOptions.MODE_GAME, typeof(ChatIncoming), typeof(NotCreatable));
+        var connection = Substitute.For<IGameConnection>();
+        var packet = new ChatIncoming { Message = "x" };
+        Func<Task> dispatch = () => dispatcher.DispatchAsync(Substitute.For<IServiceProvider>(), connection, packet);
+
+        var first = (await dispatch.Should().ThrowAsync<InvalidOperationException>()).Which;
+        var cause = first.InnerException!.StackTrace;
+        var second = (await dispatch.Should().ThrowAsync<InvalidOperationException>()).Which;
+
+        second.Should().NotBeSameAs(first, "one shared instance grows its stack trace with every packet");
+        second.InnerException!.StackTrace.Should().Be(cause);
+    }
+
+    private abstract class NotCreatable : IGamePacketHandler<ChatIncoming>
+    {
+        public abstract Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default);
+    }
+
+    [Fact]
     public async Task AwaitInTheHandler_ResumesOnTheCallersContextAsync()
     {
         // The tick runs a handler under its SynchronizationContext; what comes after an await must stay there
