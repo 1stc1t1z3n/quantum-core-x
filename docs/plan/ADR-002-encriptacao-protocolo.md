@@ -190,7 +190,9 @@ mesmo patch, com a versão do client incrementada.
      (feito no S1-13) e ligado ao IP da ligação (feito no S1-21);
    - limite de tentativas por IP e por conta, contando também os `TokenLogin` inválidos (hoje cada
      um só fecha a ligação).
-3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. É a
+3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. *(O
+   [ADR-005](ADR-005-cifra-negociada.md), proposto, substitui esta exigência se o client distribuído conhecer a
+   cifra nova; a opção B volta a valer se se quiser aceitar um client que não a conhece.)* É a
    única que protege a password sem mexer no client nem aumentar o risco legal. A dependência nova
    (BouncyCastle ou equivalente) fica aprovada por esta ADR se o spike confirmar os 14 algoritmos.
 4. **Opção C só nas ligações internas** (auth/game/BD/Valkey), quando houver deploy fora de uma
@@ -211,7 +213,7 @@ Itens de backlog a criar (o `producer` põe-nos no BACKLOG com IDs):
 
 ## Consequências
 
-- Até ao item da opção B, nenhum servidor nosso deve aceitar jogadores fora de uma rede de confiança.
+- Até ao item da opção B, nenhum servidor nosso deve aceitar jogadores fora de uma rede de confiança (ou, se o ADR-005 for aceite, até haver cifra obrigatória por essa via).
 - Em servidores de desenvolvimento, só contas de teste: nenhum tester usa uma password que use
   noutro sítio.
 - O client headless passa a ter de falar os dois modos (em claro e cifrado).
