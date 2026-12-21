@@ -185,10 +185,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning disable CA2213 // see above: never disposed on purpose
     private readonly SemaphoreSlim _dbLock = new(1, 1);
 
-    // Held while the session's play time is counted: a warp and the close of the connection can count at once
-    // (the warp runs on the thread pool since S1-60), and both read the same start before either moved it, so the
-    // session was counted twice. Never disposed, like _dbLock.
-    private readonly SemaphoreSlim _playTimeLock = new(1, 1);
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
@@ -2805,27 +2801,22 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         return false;
     }
 
-    public async Task CalculatePlayedTimeAsync()
-    {
-        await _playTimeLock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            var key = $"player:{Player.Id}:loggedInTime";
-            var startSessionElapsed = TimeSpan.FromMilliseconds(
-                await _cacheManager.Server.GetAsync<long>(key)
-            );
-            var currentElapsed = Connection.Server.Clock.Elapsed;
-            var totalSessionTime = currentElapsed - startSessionElapsed;
-            if (totalSessionTime <= TimeSpan.Zero) return;
+    // The server clock up to which the session's play time is counted; null until the entry is accepted. It is
+    // entity state, set and read on the tick only (the entry, and the one way out), so it needs no lock.
+    internal TimeSpan? PlayTimeCountedTo { get; set; }
 
-            AddPoint(EPoint.PLAY_TIME, (int)totalSessionTime.TotalMilliseconds);
-            // counted up to now: a second call adds only what came after
-            await _cacheManager.Server.SetAsync(key, (long)currentElapsed.TotalMilliseconds);
-        }
-        finally
-        {
-            _playTimeLock.Release();
-        }
+    public Task CalculatePlayedTimeAsync()
+    {
+        // an entry that was never accepted has no session to count
+        if (PlayTimeCountedTo is not { } countedTo) return Task.CompletedTask;
+
+        var now = Connection.Server.Clock.Elapsed;
+        if (now <= countedTo) return Task.CompletedTask;
+
+        AddPoint(EPoint.PLAY_TIME, (int)(now - countedTo).TotalMilliseconds);
+        // counted up to now: a second call adds only what came after
+        PlayTimeCountedTo = now;
+        return Task.CompletedTask;
     }
 
     public ItemInstance? GetItem(WindowType window, ushort position)

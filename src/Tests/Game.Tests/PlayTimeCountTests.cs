@@ -18,36 +18,16 @@ using Xunit;
 
 namespace Game.Tests;
 
-/// <summary>
-/// A warp and the close of the connection can count the play time at once (the warp runs on the thread pool since
-/// S1-60): the session is counted once
-/// </summary>
+/// <summary>The play time is counted from the accepted entry, on the entity, and each count moves the start</summary>
 public sealed class PlayTimeCountTests : IAsyncDisposable
 {
-    private const string Key = "player:1:loggedInTime";
-
     private readonly FakeTimeProvider _time = new();
-    private readonly IRedisStore _store = Substitute.For<IRedisStore>();
     private readonly ServiceProvider _services;
     private readonly PlayerEntity _player;
-
-    // the session start, as the cache keeps it; read n answers once _gates[n] opens
-    private long _started;
-    private readonly TaskCompletionSource[] _gates = [new(), new()];
-    private int _reads;
 
     public PlayTimeCountTests()
     {
         var cache = Substitute.For<ICacheManager>();
-        cache.Server.Returns(_store);
-#pragma warning disable CA2012 // NSubstitute configuration: the call only names what to return
-        _store.GetAsync<long>(Key).Returns(_ => new ValueTask<long>(ReadAsync()));
-        _store.SetAsync(Key, Arg.Any<object>()).Returns(ci =>
-        {
-            _started = (long)ci[1];
-            return new ValueTask<string>("OK");
-        });
-#pragma warning restore CA2012
 
         _services = new ServiceCollection()
             .AddCoreServices(new ConfigurationBuilder().Build())
@@ -75,38 +55,32 @@ public sealed class PlayTimeCountTests : IAsyncDisposable
         connection.Player.Returns(_player);
     }
 
-    /// <summary>The value at the time of the read, which answers once its gate opens</summary>
-    private async Task<long> ReadAsync()
+    [Fact]
+    public async Task AnEntryThatWasNotAccepted_CountsNothingAsync()
     {
-        var started = _started;
-        var gate = _gates[Interlocked.Increment(ref _reads) - 1];
-#pragma warning disable VSTHRD003 // the test completes it
-        await gate.Task;
-#pragma warning restore VSTHRD003
-        return started;
+        _time.Advance(TimeSpan.FromHours(1)); // the server has been up for an hour
+
+        await _player.CalculatePlayedTimeAsync();
+
+        _player.Player.PlayTime.Should().Be(0);
     }
 
     [Fact]
-    public async Task WarpAndCloseAtOnce_CountTheSessionOnce()
+    public async Task AnAcceptedEntry_CountsOnlyWhatCameAfterItAsync()
     {
         _time.Advance(TimeSpan.FromHours(1));
+        _player.PlayTimeCountedTo = _player.Connection.Server.Clock.Elapsed; // what the EnterGame sets
+        _time.Advance(TimeSpan.FromSeconds(3));
 
-        // the close reads the start before the warp has moved it (two threads); the answers come one after the
-        // other, so the result does not depend on the thread pool
-        var warp = _player.CalculatePlayedTimeAsync();
-        var close = _player.CalculatePlayedTimeAsync();
-        _gates[0].SetResult();
-        await warp;
-        _gates[1].SetResult();
-        await close;
+        await _player.CalculatePlayedTimeAsync();
 
-        TimeSpan.FromMilliseconds(_player.Player.PlayTime).Should().Be(TimeSpan.FromHours(1));
+        TimeSpan.FromMilliseconds(_player.Player.PlayTime).Should().Be(TimeSpan.FromSeconds(3));
     }
 
     [Fact]
-    public async Task SecondCount_AddsOnlyTheTimeSinceTheFirst()
+    public async Task SecondCount_AddsOnlyTheTimeSinceTheFirstAsync()
     {
-        foreach (var gate in _gates) gate.SetResult();
+        _player.PlayTimeCountedTo = TimeSpan.Zero;
         _time.Advance(TimeSpan.FromHours(1));
         await _player.CalculatePlayedTimeAsync();
         _time.Advance(TimeSpan.FromMinutes(5));

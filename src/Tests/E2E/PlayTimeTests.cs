@@ -6,6 +6,7 @@ using QuantumCore.Core.Networking;
 using QuantumCore.Game;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using Xunit;
 
@@ -33,9 +34,7 @@ public sealed class PlayTimeTests(TestServer server) : IClassFixture<TestServer>
 
         // an hour in the game without waiting for it: the session started an hour before now (rounded down, the
         // uptime may be under an hour)
-        var started = player.Connection.Server.Clock.Elapsed - Session;
-        await server.Services.GetRequiredService<ICacheManager>().Server
-            .SetAsync($"player:{character.Id}:loggedInTime", (long)Math.Floor(started.TotalMilliseconds));
+        ((PlayerEntity)player).PlayTimeCountedTo = player.Connection.Server.Clock.Elapsed - Session;
 
         switch (way)
         {
