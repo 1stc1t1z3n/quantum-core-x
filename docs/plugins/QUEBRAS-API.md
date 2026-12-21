@@ -16,6 +16,13 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Trocas entre jogadores
+
+Sem quebra de binário. `EAntiFlags.GIVE` (`1 << 13`) passa a existir no `CorePluginAPI`: um item com esta flag não
+vai para a janela de troca. O pacote CG 0x1B (`ExchangeRequest`) e o GC 0x2A (`ExchangeReply`) passam a estar
+definidos. `PlayerEntity.IsHeld` passa a incluir os itens com uma escrita em curso (usar, largar, vender, colocar):
+um plugin que mova ou apague itens por fora desses fluxos deve perguntar `IsHeld` primeiro.
+
 ## Headers 0xF6 e 0xF7 reservados à cifra (ADR-005)
 
 Os headers `0xF6` (`CipherHello`, client para servidor) e `0xF7` (`CipherAccept`, servidor para client) pertencem à

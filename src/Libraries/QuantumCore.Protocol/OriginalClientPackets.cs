@@ -15,7 +15,6 @@ public static class OriginalClientPackets
     {
         [0x01] = 50, // login
         [0x0C] = 13, // item drop
-        [0x1B] = 11, // exchange
         [0x1F] = 7, // quest confirm
         [0x41] = 2, // warp
         [0x45] = 6, // mall checkout

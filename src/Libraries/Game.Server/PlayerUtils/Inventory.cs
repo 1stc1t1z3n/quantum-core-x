@@ -370,12 +370,23 @@ public class Inventory : IInventory
             return true;
         }
 
+        return TryPlaceFirstFree(item);
+    }
+
+    /// <summary>
+    /// Puts an item in the first free slot, in memory only: no I/O, so it can run in the tick between a check and a
+    /// change (a trade). The item takes this inventory's owner, window and the slot; the caller writes the row.
+    /// False, and nothing changed, when no slot of its real size is free.
+    /// </summary>
+    internal bool TryPlaceFirstFree(ItemInstance item)
+    {
+        var pageSize = _width * _height;
         for (var i = 0; i < _pages.Length; i++)
         {
             var position = _pages[i].Place(item);
             if (position == -1) continue;
 
-            item.Position = (uint)(position + i * pageSize);
+            (item.PlayerId, item.Window, item.Position) = (Owner, Window, (uint)(position + i * pageSize));
             _items.Add(item);
             return true;
         }
