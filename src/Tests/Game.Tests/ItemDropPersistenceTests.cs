@@ -54,7 +54,7 @@ namespace Game.Tests;
 public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncLifetime
 {
     private const uint PLAYER_ID = 1;
-    private const uint OTHER_PLAYER = 999; // only in a delete: no row needed
+    private const uint OTHER_PLAYER = 999; // needs a row: the queue refuses what is written for a character without one
     private const uint VNUM = 27001;
     private const uint WEAPON_A = 19;
     private const uint WEAPON_B = 29;
@@ -920,6 +920,21 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         map.Update(ctx);
     }
 
+    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
+
+    /// <summary>Waits for the task, and says what it was waiting for when it does not come</summary>
+    private static async Task WithinAsync(Task task, string what)
+    {
+        try
+        {
+            await task.WaitAsync(WaitLimit, TestContext.Current.CancellationToken);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException($"Not done within {WaitLimit.TotalSeconds} s: {what}");
+        }
+    }
+
     private static GroundItem[] GroundItems(Map map) => [.. map.Entities.OfType<GroundItem>()];
 
     /// <summary>The character's row: the queue refuses what is written for a character that has none (deleted)</summary>
@@ -1333,6 +1348,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
     {
         var map = NewMap();
         _player.Map = map;
+        await AddPlayerRowAsync(OTHER_PLAYER, "Other999");
         var item = await GiveStackAsync(5);
         await Queue.FlushAsync();
         Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
@@ -1348,7 +1364,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
             {
                 case 1: // the first batch holds the loop, so the drop and the poison are read in one batch
                     loopHeld.SetResult();
-                    gate.Wait(TestContext.Current.CancellationToken);
+                    gate.Wait(WaitLimit, TestContext.Current.CancellationToken);
                     return false;
                 case 7: // 5 batch attempts, then the drop alone (committed), then the poison alone: wait for a kill
                     Queue.RetryBaseDelay = TimeSpan.FromHours(1);
@@ -1359,19 +1375,21 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
             }
         });
         var holder = Queue.DeleteItemCommittedAsync(Guid.NewGuid(), OTHER_PLAYER);
-        await loopHeld.Task;
+        await WithinAsync(loopHeld.Task, "the first batch of deletes holds the loop");
         var drop = _player.DropItemAsync(item, 2); // queued before its first await
         var poison = Queue.DeleteItemCommittedAsync(Guid.NewGuid(), OTHER_PLAYER);
         gate.Set();
-        await holder;
-        await retrying.Task;
+        await WithinAsync(holder, "the holder's delete is committed");
+        await WithinAsync(retrying.Task, "the drop is committed and the poison waits to be retried");
 
         await Queue.StopAsync(new CancellationToken(canceled: true)); // the shutdown timeout: the queue is killed
 
 #pragma warning disable VSTHRD003 // started above on purpose: they must be waiting when the queue stops
-        await drop;
-        var refused = () => poison;
+#pragma warning disable CA2025 // the drop is waited for, with a limit: the test fails when it does not come
+        await WithinAsync(drop, "the drop is told it was committed");
+        var refused = () => WithinAsync(poison, "the poison is refused when the queue stops");
 #pragma warning restore VSTHRD003
+#pragma warning restore CA2025
         await refused.Should().ThrowAsync<WriteBehindStoppedException>();
         Tick(map, TimeSpan.Zero);
         item.Count.Should().Be(3);
