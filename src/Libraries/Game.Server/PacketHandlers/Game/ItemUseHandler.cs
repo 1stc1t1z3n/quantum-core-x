@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
+using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -10,6 +11,7 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Quest;
 using QuantumCore.Game.Skills;
 using QuantumCore.Game.World.Entities;
@@ -221,6 +223,11 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                 });
             foreach (var type in usedUp) entity.RemoveAffects(type); // already saved without them, with the book
         }
+        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype is Potions.USE_POTION or Potions.USE_POTION_NODELAY &&
+                 player is PlayerEntity potion)
+        {
+            await DrinkAsync(potion, item, itemProto);
+        }
         else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_AFFECT && player is PlayerEntity user &&
                  (uint)itemProto.Values[0] is PlayerSkills.AFFECT_SKILL_BOOK_BONUS or PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)
         {
@@ -275,5 +282,49 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             // Not awaited: the dialog waits for answers this packet loop has to read (GameEventManager)
             GameEventManager.RunWithoutWaiting(training.UseSoulStoneAsync(item), _logger);
         }
+    }
+
+    /// <summary>
+    /// The original's USE_POTION_NODELAY (values: HP, SP, -, HP %, SP %) heals at once; USE_POTION (HP, SP) adds to a
+    /// pool the tick pays out, 7 % of the maximum a second (<see cref="PlayerEntity"/>). A potion that would heal
+    /// nothing is not used up; the potion bonus counts, and a dead player drinks nothing.
+    /// </summary>
+    private static async Task DrinkAsync(PlayerEntity player, ItemInstance item, ItemData proto)
+    {
+        if (player.Dead) return;
+
+        var v = proto.Values;
+        var bonus = player.GetBonus(EApplyType.POTION_BONUS);
+        var (maxHp, maxSp) = ((long)player.GetPoint(EPoint.MAX_HP), (long)player.GetPoint(EPoint.MAX_SP));
+        var (hp, sp) = (0L, 0L);
+        if (proto.Subtype == Potions.USE_POTION_NODELAY)
+        {
+            if (player.Health < maxHp) hp = (v[0] != 0 ? Potions.Instant(v[0], bonus) : 0) + v[3] * maxHp / 100;
+            if (player.Mana < maxSp) sp = (v[1] != 0 ? Potions.Instant(v[1], bonus) : 0) + v[4] * maxSp / 100;
+            if (hp <= 0 && sp <= 0) return;
+
+            var (oldHp, oldSp) = (player.Health, player.Mana);
+            await player.UseOneAsync(item,
+                effect: () =>
+                {
+                    player.Health = Math.Min(maxHp, oldHp + hp);
+                    player.Mana = Math.Min(maxSp, oldSp + sp);
+                },
+                undo: () => (player.Health, player.Mana) = (oldHp, oldSp));
+        }
+        else
+        {
+            // refused when what is still to heal already fills it
+            if ((v[0] != 0 && player.HpRecovery + player.Health >= maxHp) ||
+                (v[1] != 0 && player.SpRecovery + player.Mana >= maxSp) || (v[0] == 0 && v[1] == 0))
+            {
+                return;
+            }
+
+            (hp, sp) = (Potions.Pool(v[0], bonus), Potions.Pool(v[1], bonus));
+            await player.UseOneAsync(item, effect: () => player.AddRecovery(hp, sp), undo: () => player.AddRecovery(-hp, -sp));
+        }
+
+        player.SendPoints();
     }
 }
