@@ -118,6 +118,7 @@ public sealed class ReadTimeoutTests
         }
 
         server.Logs.Should().Contain(m => m.Contains("no Pong for"));
+        game!.PongTimeout = TimeSpan.Zero; // 3 s is less than the 5 s between Pings
         var (again, _) = await server.EnterGameAsync("semresposta", "SemResposta", ct);
         await using var _ = again;
         server.World.GetPlayer("SemResposta").Should().NotBeNull();
