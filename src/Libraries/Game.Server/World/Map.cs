@@ -381,18 +381,8 @@ public class Map : IMap, IMovementTerrain
                     var group = _world.GetGroup(collectionGroup.Id);
                     if (group is not null)
                     {
-                        if (collectionGroup.Probability < 1)
-                        {
-                            var rand = _random.Next(1, 100_000_001) / 100_000_000f;
-                            if (rand > collectionGroup.Probability)
-                            {
-                                SpawnGroup(groupInstance, spawnPoint, group);
-                            }
-                        }
-                        else
-                        {
-                            SpawnGroup(groupInstance, spawnPoint, group);
-                        }
+                        // like the original: a uniform pick; the weight column of group_group.txt is read and ignored there
+                        SpawnGroup(groupInstance, spawnPoint, group);
                     }
                 }
 
