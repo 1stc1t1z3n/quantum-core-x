@@ -243,7 +243,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
     private volatile bool _exiting; // the logout save began: see PersistAsync
-    private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered)
+    private volatile bool _deadLettered; // set by the write-behind consumer (OnDeadLettered, OnSuperseded)
+    [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Owned by _scope, which disposes it")]
+    private readonly PlayerSession? _session; // the number of this selection: every change of this entity carries it
+
+    /// <summary>The number of the selection that made this entity (0: not from character select, as in tests)</summary>
+    internal long SessionNumber => _session?.Number ?? 0;
     // read at login, put on at EnterGame (RestoreAffects); until then nothing saves the affects over them
     private AffectData[]? _loadedAffects;
     private long _lastDamagedTick; // Environment.TickCount64 snapshot, 0 = never damaged
@@ -313,7 +318,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IJobManager jobManager,
         IExperienceManager experienceManager, IAnimationManager animationManager,
         IQuestManager questManager, ICacheManager cacheManager, IWorld world, ILogger<PlayerEntity> logger,
-        IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp)
+        IServiceProvider serviceProvider, EventSystem events, TimeProvider time, PvpManager pvp,
+        long sessionNumber = 0)
 #pragma warning disable CA1062 // validate parameter before use - impossible here
         : base(animationManager, world.GenerateVid())
 #pragma warning restore CA1062
@@ -336,6 +342,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _time = time;
         _pvp = pvp;
         _scope = serviceProvider.CreateScope();
+        _session = _scope.ServiceProvider.GetService<PlayerSession>();
+        _session?.Bind(player.Id, sessionNumber); // before anything of this scope can write
         _itemRepository = _scope.ServiceProvider.GetRequiredService<IItemRepository>();
         _writeBehind = _scope.ServiceProvider.GetService<WriteBehindQueue>();
         _snapshotInterval = TimeSpan.FromSeconds(Math.Max(1,
@@ -357,6 +365,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (_writeBehind is not null)
         {
             _writeBehind.PlayerDeadLettered += OnDeadLettered;
+            _writeBehind.SessionSuperseded += OnSuperseded;
         }
         Empire = player.Empire;
         PositionX = player.PositionX;
@@ -675,7 +684,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // Loaded from the database again, so saved again; first what an old dead-lettered session still had
             // queued is discarded (it would be written on top of this load otherwise)
             await _writeBehind.FlushAsync();
-            _writeBehind.ForgetDeadLetter(Player.Id);
+            _writeBehind.ForgetDeadLetter(Player.Id, SessionNumber);
         }
 
         await Inventory.LoadAsync();
@@ -820,6 +829,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpAsync(Warp packet)
     {
+        // A warp called inside a write unit (BeginWriteUnit) must not take that unit along: it is closed when the
+        // logout save runs, and what the save queued into it would never reach the queue
+        _writeBehind?.DetachUnit();
         await Task.Yield(); // lets the caller end: it can be the handler waited for below
         // What a handler of this player began is saved with it. No other starts: GameConnection drops the packets.
         // A packet handler; a quest it started is not waited for
@@ -1397,12 +1409,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         if (--arrows.Count > 0)
         {
-            _writeBehind?.SaveItem(arrows);
+            _writeBehind?.SaveItem(arrows, _session);
             this.SendItem(arrows);
             return;
         }
 
-        _writeBehind?.DeleteItem(arrows.Id, Player.Id);
+        _writeBehind?.DeleteItem(arrows.Id, Player.Id, _session);
         RemoveItem(arrows);
         this.SendRemoveItem(arrows.Window, (ushort)arrows.Position);
     }
@@ -1910,7 +1922,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                     limit.Value != 0 ? (long)limit.Value : DEFAULT_ITEM_DURATION;
                 sockets[0] = (int)Math.Min(int.MaxValue, now + duration);
                 if (type == ELimitType.REAL_TIME_START_FIRST_USE) sockets[1] = 1;
-                _writeBehind?.SaveItem(item);
+                _writeBehind?.SaveItem(item, _session);
                 this.SendItem(item);
             }
             else if (now > sockets[0] && !_expiring.Contains(item))
@@ -2302,6 +2314,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task PersistAsync()
     {
+        // The logout save is a unit of its own, whatever flow began it (a kick or a close inside a write unit)
+        _writeBehind?.DetachUnit();
         if (_deadLettered)
         {
             return; // memory has a change the database refused; the next login reads the database
@@ -2390,7 +2404,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         SyncPosition();
-        return _writeBehind.SavePlayerCommittedAsync(Player);
+        return _writeBehind.SavePlayerCommittedAsync(Player, _session);
     }
 
     /// <summary>
@@ -2408,15 +2422,15 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
 
         SyncPosition();
-        _writeBehind?.SavePlayer(Player);
+        _writeBehind?.SavePlayer(Player, _session);
     }
 
     private void SyncPosition() => (Player.PositionX, Player.PositionY) = WarpTo ?? (PositionX, PositionY);
 
     // The database refused a change of this player (ADR-003): the next login reads it from the database again
-    private void OnDeadLettered(uint playerId)
+    private void OnDeadLettered(uint playerId, long session)
     {
-        if (playerId == Player.Id && !_exiting)
+        if (playerId == Player.Id && session == SessionNumber && !_exiting)
         {
             _deadLettered = true;
             _logger.LogError("Disconnecting player {PlayerId}: a change of it could not be saved", playerId);
@@ -2424,10 +2438,26 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
+    /// <summary>
+    /// A later selection of this character holds the database: this session writes nothing more and ends. Unlike a
+    /// refused bar (<see cref="_exiting"/>) this also counts after the character was committed: the warp that follows
+    /// would send the client to a core that reads what the later session left, and this one is not the session of the
+    /// character any more.
+    /// </summary>
+    private void OnSuperseded(uint playerId, long session)
+    {
+        if (playerId == Player.Id && session == SessionNumber)
+        {
+            _deadLettered = true;
+            _logger.LogWarning("Closing player {PlayerId}: the character was selected again", playerId);
+            Connection.Close();
+        }
+    }
+
     /// <summary>Queues the skill's row (no I/O): inside <see cref="BeginWriteUnit"/> it goes with the unit</summary>
     internal void SaveSkill(Skill skill)
     {
-        if (!_deadLettered) _writeBehind?.SaveSkill(skill);
+        if (!_deadLettered) _writeBehind?.SaveSkill(skill, _session);
     }
 
     /// <summary>Changes until the scope is disposed reach the database together (see <see cref="Shop"/>)</summary>
@@ -3336,7 +3366,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         // not before RestoreAffects: an empty list would delete what the last session saved
         if (_deadLettered || _handedOver || _loadedAffects is not null) return;
-        _writeBehind?.SaveAffects(Player.Id, affects);
+        _writeBehind?.SaveAffects(Player.Id, affects, _session);
     }
 
     /// <summary>
@@ -3492,6 +3522,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             if (_writeBehind is not null)
             {
                 _writeBehind.PlayerDeadLettered -= OnDeadLettered;
+                _writeBehind.SessionSuperseded -= OnSuperseded;
             }
 
             _disposeRequested = true; // before the try, so a save releasing the lock now sees it

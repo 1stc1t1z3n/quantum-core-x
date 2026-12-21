@@ -23,6 +23,10 @@ namespace QuantumCore.Game.Persistence;
 /// A player's affects are written whole (<see cref="SaveAffects"/>), coalesced like the player row; a skill row
 /// (<see cref="SaveSkill"/>) is coalesced per player and skill, a player's quick slots
 /// (<see cref="SaveQuickSlotsCommittedAsync"/>) whole, like the affects.
+/// Every change carries the character and the session number of whoever wrote it (<see cref="PlayerSession"/>):
+/// the batch's transaction first locks the rows of those characters and reads their number, and a change of a
+/// session older than the database's is refused, so a core that holds a character that was selected again since
+/// (here or in another core) writes nothing of it. A unit with a refused change is refused whole.
 /// Stopping the host drains the queue (<see cref="StopAsync"/>); disposing without stopping does not.
 /// </summary>
 public sealed class WriteBehindQueue : IHostedService, IDisposable
@@ -35,6 +39,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private static readonly Meter Meter = new("QuantumCore:Persistence");
     private static readonly Counter<long> DeadLetterCounter = Meter.CreateCounter<long>("WriteBehindDeadLetters");
+    private static readonly Counter<long> StaleSessionCounter = Meter.CreateCounter<long>("WriteBehindStaleSessionWrites");
 
     private readonly Channel<Op> _channel = Channel.CreateUnbounded<Op>(new UnboundedChannelOptions { SingleReader = true });
 
@@ -43,10 +48,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private readonly CancellationTokenSource _kill = new();
     private readonly Task _loop;
     private readonly AsyncLocal<List<Op>?> _unit = new();
-    private readonly ConcurrentDictionary<uint, byte> _deadPlayers = new();
+    // (player, session number): the refusal of an old session never blocks the one that replaced it
+    private readonly ConcurrentDictionary<(uint, long), byte> _deadPlayers = new();
+    private readonly ConcurrentDictionary<uint, PlayerSession> _current = new(); // the latest session of each player in this core
     private long _pending;
     private long _committed;
     private long _deadLettered;
+    private long _staleRefused;
     private int _disposed;
 
     // Reused by the single consumer
@@ -59,6 +67,14 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private readonly List<uint> _playerIds = new();
     private readonly List<uint> _affectPlayerIds = new();
     private readonly List<uint> _quickPlayerIds = new();
+    private readonly List<(uint Id, long Number)> _keys = new();
+    private readonly List<(uint Id, long Number)> _refusedKeys = new();
+    private readonly List<uint> _checkIds = new();
+    private readonly Dictionary<uint, long> _dbNumbers = new();
+    private readonly List<Op> _valid = new();
+    private readonly List<Op> _refused = new();
+    private bool _commitStarted; // the commit of the attempt began: it may have landed even if it threw
+    private bool _maybeLanded; // an attempt of this batch began its commit and failed: whether it wrote is unknown
 
     public WriteBehindQueue(IServiceScopeFactory scopeFactory, ILogger<WriteBehindQueue> logger)
     {
@@ -76,7 +92,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// disconnects these players, so the next login reads them from the database again (the source of truth).
     /// Raised on the consumer thread.
     /// </summary>
-    public event Action<uint>? PlayerDeadLettered;
+    public event Action<uint, long>? PlayerDeadLettered;
+
+    /// <summary>
+    /// A change of this session (player, number) was refused because the database is at a later session of the
+    /// player: this one writes nothing more and must leave the world. Raised on the consumer thread.
+    /// </summary>
+    public event Action<uint, long>? SessionSuperseded;
 
     /// <summary>Changes enqueued and not yet committed</summary>
     public long Pending => Interlocked.Read(ref _pending);
@@ -85,6 +107,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     internal long Committed => Interlocked.Read(ref _committed);
 
     internal long DeadLettered => Interlocked.Read(ref _deadLettered);
+
+    /// <summary>Units refused because they came from a session older than the database's (not dead letters)</summary>
+    internal long StaleRefused => Interlocked.Read(ref _staleRefused);
 
     /// <summary>First wait between two attempts of a batch; doubles each time, up to 30 s</summary>
     internal TimeSpan RetryBaseDelay { get; set; } = TimeSpan.FromSeconds(1);
@@ -95,7 +120,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// <summary>
     /// Until the returned scope is disposed, the changes of this flow (also across awaits) are held and then
     /// queued as one unit, which a batch never splits: both or neither reach the database. Nested calls join
-    /// the outer unit.
+    /// the outer unit. A unit carries a write of every character it changes: the number checked is the writer's.
     /// </summary>
     public UnitScope BeginUnit()
     {
@@ -129,7 +154,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     }
 
     /// <summary>Inserts or updates the item row (by <see cref="ItemInstance.Id"/>, given one if empty)</summary>
-    public void SaveItem(ItemInstance item)
+    public void SaveItem(ItemInstance item, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (item.Id == Guid.Empty)
@@ -137,18 +162,19 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             item.Id = Guid.NewGuid();
         }
 
-        if (_deadPlayers.ContainsKey(item.PlayerId))
+        var writer = WriterOf(item.PlayerId, session);
+        if (_deadPlayers.ContainsKey(KeyOf(writer, item.PlayerId)))
         {
             return; // see SavePlayer
         }
 
-        Enqueue(new Op(ItemSave(item), null, null, null, null));
+        Enqueue(new Op(ItemSave(item), null, null, null, null, writer));
     }
 
     /// <summary>Deletes the item row; <paramref name="playerId"/> is the owner (whose dead letter discards it)</summary>
-    public void DeleteItem(Guid id, uint playerId)
+    public void DeleteItem(Guid id, uint playerId, PlayerSession? session = null)
     {
-        Enqueue(new Op(ItemDelete(id, playerId), null, null, null, null));
+        Enqueue(new Op(ItemDelete(id, playerId), null, null, null, null, WriterOf(playerId, session)));
     }
 
     /// <summary>
@@ -156,7 +182,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// For changes others can see right away (an item on the ground). Inside <see cref="BeginUnit"/> it only
     /// joins the unit.
     /// </summary>
-    public Task SaveItemCommittedAsync(ItemInstance item)
+    public Task SaveItemCommittedAsync(ItemInstance item, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(item);
         if (item.Id == Guid.Empty)
@@ -164,20 +190,21 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             item.Id = Guid.NewGuid();
         }
 
-        return EnqueueCommittedAsync(new Op(ItemSave(item), null, null, null, null));
+        return EnqueueCommittedAsync(new Op(ItemSave(item), null, null, null, null, WriterOf(item.PlayerId, session)));
     }
 
     /// <summary>Like <see cref="DeleteItem"/>, but as <see cref="SaveItemCommittedAsync"/></summary>
-    public Task DeleteItemCommittedAsync(Guid id, uint playerId) => EnqueueCommittedAsync(new Op(ItemDelete(id, playerId), null, null, null, null));
+    public Task DeleteItemCommittedAsync(Guid id, uint playerId, PlayerSession? session = null) =>
+        EnqueueCommittedAsync(new Op(ItemDelete(id, playerId), null, null, null, null, WriterOf(playerId, session)));
 
     /// <summary>
     /// Like <see cref="SavePlayer"/>, but completes when the row is committed and throws if it was dead-lettered
     /// or discarded (the player was dead-lettered before). For gold others can see right away (on the ground).
     /// </summary>
-    public Task SavePlayerCommittedAsync(PlayerData player)
+    public Task SavePlayerCommittedAsync(PlayerData player, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(player);
-        return EnqueueCommittedAsync(new Op(default, player.Clone(), null, null, null));
+        return EnqueueCommittedAsync(new Op(default, player.Clone(), null, null, null, WriterOf(player.Id, session)));
     }
 
     private static ItemOp ItemSave(ItemInstance item)
@@ -226,17 +253,18 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     }
 
     /// <summary>Updates the player row with a copy of <paramref name="player"/> as it is now</summary>
-    public void SavePlayer(PlayerData player)
+    public void SavePlayer(PlayerData player, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(player);
-        if (_deadPlayers.ContainsKey(player.Id))
+        var writer = WriterOf(player.Id, session);
+        if (_deadPlayers.ContainsKey(KeyOf(writer, player.Id)))
         {
             // Dead-lettered: what is in memory includes a change the database refused; the next login reads
             // the database again (ForgetDeadLetter), so nothing of this session is written any more.
             return;
         }
 
-        Enqueue(new Op(default, player.Clone(), null, null, null));
+        Enqueue(new Op(default, player.Clone(), null, null, null, writer));
     }
 
     /// <summary>
@@ -244,30 +272,32 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// is kept, so pass a new one). No I/O: safe in the tick. Discarded once the player is dead-lettered, as
     /// <see cref="SavePlayer"/>.
     /// </summary>
-    public void SaveAffects(uint playerId, AffectData[] affects)
+    public void SaveAffects(uint playerId, AffectData[] affects, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(affects);
-        if (_deadPlayers.ContainsKey(playerId))
+        var writer = WriterOf(playerId, session);
+        if (_deadPlayers.ContainsKey(KeyOf(writer, playerId)))
         {
             return;
         }
 
-        Enqueue(new Op(default, null, null, null, null, new AffectsOp(playerId, affects)));
+        Enqueue(new Op(default, null, null, null, null, new AffectsOp(playerId, affects, writer)));
     }
 
     /// <summary>
     /// Inserts or updates the skill's row (by player and skill) with a copy of it as it is now. No I/O: safe in the
     /// tick. Discarded once the player is dead-lettered, as <see cref="SavePlayer"/>.
     /// </summary>
-    public void SaveSkill(Skill skill)
+    public void SaveSkill(Skill skill, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(skill);
-        if (_deadPlayers.ContainsKey(skill.PlayerId))
+        var writer = WriterOf(skill.PlayerId, session);
+        if (_deadPlayers.ContainsKey(KeyOf(writer, skill.PlayerId)))
         {
             return;
         }
 
-        Enqueue(new Op(default, null, null, null, null, skill.Clone()));
+        Enqueue(new Op(default, null, null, null, null, new SkillOp(skill.Clone(), writer)));
     }
 
     /// <summary>
@@ -275,7 +305,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// when it is committed; throws if it was refused. Call it outside a <see cref="BeginUnit"/>, once the character
     /// is committed: inside one it joins the unit, and a bar the database refuses would take the character with it.
     /// </summary>
-    public Task SaveQuickSlotsCommittedAsync(uint playerId, IReadOnlyList<QuickSlotData?> slots)
+    public Task SaveQuickSlotsCommittedAsync(uint playerId, IReadOnlyList<QuickSlotData?> slots,
+        PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(slots);
         var rows = new List<QuickSlotRow>(slots.Count);
@@ -284,11 +315,46 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             if (slots[i] is { } slot) rows.Add(new QuickSlotRow((byte)i, slot.Type, slot.Position));
         }
 
-        return EnqueueCommittedAsync(new Op(default, null, null, null, null, new QuickSlotsOp(playerId, [.. rows])));
+        return EnqueueCommittedAsync(new Op(default, null, null, null, null,
+            new QuickSlotsOp(playerId, [.. rows], WriterOf(playerId, session))));
     }
 
-    /// <summary>A new session of the player loaded it from the database: its changes are written again</summary>
-    public void ForgetDeadLetter(uint playerId) => _deadPlayers.TryRemove(playerId, out _);
+    /// <summary>
+    /// A session of the player loaded it from the database: its changes are written again, and the dead letters
+    /// of its older sessions are forgotten (call it after <see cref="FlushAsync"/>, which discarded what they had queued)
+    /// </summary>
+    public void ForgetDeadLetter(uint playerId, long session = 0)
+    {
+        foreach (var key in _deadPlayers.Keys)
+        {
+            if (key.Item1 == playerId && key.Item2 <= session) _deadPlayers.TryRemove(key, out _);
+        }
+    }
+
+    /// <summary>The latest session of each player of this core: who writes a change that has no session of its own</summary>
+    internal void Register(PlayerSession session) =>
+        _current.AddOrUpdate(session.PlayerId, session, (_, old) => old.Number > session.Number ? old : session);
+
+    internal void Unregister(PlayerSession session) =>
+        _current.TryRemove(new KeyValuePair<uint, PlayerSession>(session.PlayerId, session));
+
+    /// <summary>
+    /// The session that writes: the one given, else the player's latest in this core (a GM command that gives an item
+    /// to a player online here), else none, which is session 0: it only passes for a character never selected.
+    /// </summary>
+    private PlayerSession? WriterOf(uint playerId, PlayerSession? session) =>
+        session is { PlayerId: not 0 } ? session
+        : playerId != 0 && _current.TryGetValue(playerId, out var current) ? current
+        : null;
+
+    private static (uint Id, long Number) KeyOf(PlayerSession? session, uint playerId) =>
+        session is null ? (playerId, 0) : (session.PlayerId, session.Number);
+
+    /// <summary>
+    /// Forgets the unit of the flow that calls: for work that outlives it (a logout started inside a unit would
+    /// otherwise join a unit that is closed by then, and be lost)
+    /// </summary>
+    public void DetachUnit() => _unit.Value = null;
 
     /// <summary>Completes when everything enqueued before the call is committed (or the queue was killed)</summary>
     public Task FlushAsync()
@@ -345,6 +411,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         {
             while (await reader.WaitToReadAsync(token))
             {
+                _maybeLanded = false;
                 var count = 0;
                 while (count < MAX_BATCH && reader.TryRead(out var op))
                 {
@@ -419,10 +486,12 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             try
             {
                 await WriteBatchAsync(_batch, token);
+                FinishRefused();
                 return;
             }
             catch (Exception e) when (!token.IsCancellationRequested)
             {
+                _maybeLanded |= _commitStarted;
                 _logger.LogError(e, "Write-behind batch of {Items} items and {Players} players failed (attempt {Attempt})",
                     _changes.Items.Count, _changes.Players.Count, attempt);
                 if (attempt >= MAX_ATTEMPTS && await DatabaseAnswersAsync(token))
@@ -459,11 +528,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 try
                 {
                     await WriteBatchAsync(_single, token);
+                    FinishRefused();
                     unit.Done?.TrySetResult(); // committed: a kill before the rest of the batch must not fail it
                     break;
                 }
                 catch (Exception e) when (!token.IsCancellationRequested)
                 {
+                    _maybeLanded |= _commitStarted;
                     if (e is not DbUpdateException && attempt <= AloneDelays.Length)
                     {
                         await Task.Delay(RetryBaseDelay * AloneDelays[attempt - 1], token);
@@ -498,13 +569,29 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             return false;
         }
 
-        return _deadPlayers.ContainsKey(op.Row switch
+        return _deadPlayers.ContainsKey(KeyOf(op));
+    }
+
+    /// <summary>The character and session number that wrote this change (not a unit)</summary>
+    private static (uint Id, long Number) KeyOf(in Op op) => op.Row switch
+    {
+        PlayerSession session => KeyOf(session, 0),
+        AffectsOp affects => KeyOf(affects.Session, affects.PlayerId),
+        SkillOp skill => KeyOf(skill.Session, skill.Skill.PlayerId),
+        QuickSlotsOp quickSlots => KeyOf(quickSlots.Session, quickSlots.PlayerId),
+        _ => KeyOf(null, op.Player?.Id ?? op.Item.PlayerId),
+    };
+
+    private static void CollectKeys(in Op op, List<(uint Id, long Number)> keys)
+    {
+        if (op.Unit is not null)
         {
-            AffectsOp affects => affects.PlayerId,
-            Skill skill => skill.PlayerId,
-            QuickSlotsOp quickSlots => quickSlots.PlayerId,
-            _ => op.Player?.Id ?? op.Item.PlayerId,
-        });
+            foreach (var inner in op.Unit) CollectKeys(inner, keys);
+            return;
+        }
+
+        var key = KeyOf(op);
+        if (key.Id != 0 && !keys.Contains(key)) keys.Add(key);
     }
 
     /// <summary>
@@ -529,8 +616,12 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         }
 
         Report();
-        op.Done?.TrySetException(new DeadLetterException(
-            "Discarded: a change of this player was refused before (write-behind dead letter)"));
+        // After a lost commit of this batch the earlier change may be in the database: not known, so not "refused"
+        op.Done?.TrySetException(_maybeLanded
+            ? new WriteOutcomeUnknownException(
+                "Discarded after a commit that may have landed: not known whether this change was written")
+            : new DeadLetterException(
+                "Discarded: a change of this player was refused before (write-behind dead letter)"));
     }
 
     private async Task<bool> DatabaseAnswersAsync(CancellationToken token)
@@ -573,33 +664,162 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// <summary>Marks the players of these changes dead-lettered and has them disconnected (once each)</summary>
     private void Report()
     {
-        var (items, players, affects, skills, quickSlots) = _changes;
-        var affected = new HashSet<uint>(players.Keys);
-        affected.UnionWith(items.Values.Select(x => x.PlayerId));
-        affected.UnionWith(affects.Keys);
-        affected.UnionWith(skills.Keys.Select(x => x.Item1));
-        affected.UnionWith(quickSlots.Keys);
-        affected.Remove(0);
-        foreach (var pid in affected)
+        foreach (var (pid, session) in _changes.Sessions.ToArray())
         {
-            if (!_deadPlayers.TryAdd(pid, 0))
+            if (pid == 0 || !_deadPlayers.TryAdd((pid, session), 0))
             {
                 continue;
             }
 
-            try
+            RaiseSafely(PlayerDeadLettered, pid, session);
+        }
+    }
+
+    private void RaiseSafely(Action<uint, long>? handlers, uint playerId, long session)
+    {
+        try
+        {
+            handlers?.Invoke(playerId, session);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Write-behind: disconnecting player {PlayerId} failed", playerId);
+        }
+    }
+
+    /// <summary>
+    /// The only session check, at the start of the transaction: the rows of the batch's characters are locked by an
+    /// update that changes nothing (a core that selects the character waits for this commit, and one that
+    /// selected it before is seen), then their session numbers are read. A unit with a change of an older session is
+    /// refused whole and taken out of <see cref="_changes"/>, before anything is coalesced; the rest goes on.
+    /// </summary>
+    private async Task<bool> RefuseStaleAsync(GameDbContext db, IReadOnlyList<Op> ops, CancellationToken token)
+    {
+        _checkIds.Clear();
+        foreach (var (id, _) in _changes.Sessions)
+        {
+            if (id != 0) _checkIds.Add(id);
+        }
+
+        if (_checkIds.Count == 0) return false;
+
+        _checkIds.Sort(); // the same lock order in every core
+        var last = 0;
+        for (var i = 1; i < _checkIds.Count; i++)
+        {
+            if (_checkIds[i] != _checkIds[last]) _checkIds[++last] = _checkIds[i];
+        }
+
+        _checkIds.RemoveRange(last + 1, _checkIds.Count - last - 1);
+        await db.Players.Where(x => _checkIds.Contains(x.Id))
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.SessionNumber, p => p.SessionNumber), token);
+        _dbNumbers.Clear();
+        foreach (var row in await db.Players.AsNoTracking().Where(x => _checkIds.Contains(x.Id))
+                     .Select(x => new { x.Id, x.SessionNumber }).ToListAsync(token))
+        {
+            _dbNumbers[row.Id] = row.SessionNumber;
+        }
+
+        _valid.Clear();
+        _refusedKeys.Clear();
+        foreach (var op in ops)
+        {
+            // A later change of a character of a refused unit is refused too: its memory already has what the
+            // unit changed, so writing it would put a state that was never reached in the database.
+            if (IsStale(op) || HasKeyIn(op, _refusedKeys))
             {
-                PlayerDeadLettered?.Invoke(pid);
+                _refused.Add(op);
+                CollectKeys(op, _refusedKeys);
             }
-            catch (Exception e)
+            else
             {
-                _logger.LogError(e, "Write-behind: disconnecting player {PlayerId} failed", pid);
+                _valid.Add(op);
             }
         }
+
+        if (_refused.Count == 0) return false;
+
+        _changes.Clear();
+        foreach (var op in _valid) _changes.Add(op);
+        return true;
+    }
+
+    private static bool HasKeyIn(in Op op, List<(uint Id, long Number)> keys)
+    {
+        if (keys.Count == 0) return false;
+        if (op.Unit is not null)
+        {
+            foreach (var inner in op.Unit)
+            {
+                if (HasKeyIn(inner, keys)) return true;
+            }
+
+            return false;
+        }
+
+        return keys.Contains(KeyOf(op));
+    }
+
+    /// <summary>Nothing of a character that has no row (deleted) is stale: its changes are as they were</summary>
+    private bool IsStale(in Op op)
+    {
+        if (op.Unit is not null)
+        {
+            foreach (var inner in op.Unit)
+            {
+                if (IsStale(inner)) return true;
+            }
+
+            return false;
+        }
+
+        var (id, number) = KeyOf(op);
+        return id != 0 && _dbNumbers.TryGetValue(id, out var current) && current != number;
+    }
+
+    /// <summary>
+    /// Ends the units <see cref="RefuseStaleAsync"/> refused: a warning with the player and both numbers, the
+    /// counter, the session that is behind told to leave (the others of the unit as dead letters: memory has a
+    /// change that is not written), and the callers that wait told. If an earlier attempt of the batch may have
+    /// committed, it is not known whether the change was written: <see cref="WriteOutcomeUnknownException"/>.
+    /// </summary>
+    private void FinishRefused()
+    {
+        foreach (var op in _refused)
+        {
+            Interlocked.Increment(ref _staleRefused);
+            StaleSessionCounter.Add(1);
+            _keys.Clear();
+            CollectKeys(op, _keys);
+            foreach (var (id, number) in _keys)
+            {
+                var stale = _dbNumbers.TryGetValue(id, out var current) && current != number;
+                if (stale)
+                {
+                    _logger.LogWarning(
+                        "Write-behind refused a write of player {PlayerId}: session {Session}, the database is at session {Current}",
+                        id, number, current);
+                }
+
+                if (_deadPlayers.TryAdd((id, number), 0))
+                {
+                    RaiseSafely(stale ? SessionSuperseded : PlayerDeadLettered, id, number);
+                }
+            }
+
+            op.Done?.TrySetException(_maybeLanded
+                ? new WriteOutcomeUnknownException(
+                    "The connection was lost while committing and the player's session changed: not known whether this was written")
+                : new DeadLetterException("Refused: a later session of this player selected the character"));
+        }
+
+        _refused.Clear();
     }
 
     private async Task WriteBatchAsync(IReadOnlyList<Op> ops, CancellationToken token)
     {
+        _commitStarted = false;
+        _refused.Clear();
         _changes.Clear();
         foreach (var op in ops)
         {
@@ -616,18 +836,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
         var cache = scope.ServiceProvider.GetService<ICacheManager>()?.Server;
 
-        _deleteIds.Clear();
-        _saveIds.Clear();
-        foreach (var (id, op) in items)
-        {
-            (op.Delete ? _deleteIds : _saveIds).Add(id);
-        }
-
-        _playerIds.Clear();
-        _playerIds.AddRange(players.Keys);
-
         // Before the transaction, so a crash between the commit and the cache update leaves a miss (read from
-        // the database), never a cached value older or newer than the database
+        // the database), never a cached value older or newer than the database. Also what is refused below.
         if (cache is not null)
         {
             await EvictAsync(cache, items.Keys, players.Values);
@@ -635,6 +845,21 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
         await using (var tx = await db.Database.BeginTransactionAsync(token))
         {
+            if (await RefuseStaleAsync(db, ops, token) && _changes.IsEmpty)
+            {
+                return; // all refused: nothing to write, the transaction ends with its lock
+            }
+
+            _deleteIds.Clear();
+            _saveIds.Clear();
+            foreach (var (id, op) in items)
+            {
+                (op.Delete ? _deleteIds : _saveIds).Add(id);
+            }
+
+            _playerIds.Clear();
+            _playerIds.AddRange(players.Keys);
+
             if (_deleteIds.Count > 0)
             {
                 await db.Items.Where(x => _deleteIds.Contains(x.Id)).ExecuteDeleteAsync(token);
@@ -776,6 +1001,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
             // A new context per batch: a failed batch leaves no Added entity behind for the next one
             await db.SaveChangesAsync(token);
+            _commitStarted = true;
             await tx.CommitAsync(CancellationToken.None); // once committing, commit: the counters follow it
         }
 
@@ -898,12 +1124,14 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         ItemAttribute[] Attributes);
 
     /// <summary>All the affects of a player, replacing the saved ones</summary>
-    private sealed record AffectsOp(uint PlayerId, AffectData[] Rows);
+    private sealed record AffectsOp(uint PlayerId, AffectData[] Rows, PlayerSession? Session);
+
+    private sealed record SkillOp(Skill Skill, PlayerSession? Session);
 
     private readonly record struct QuickSlotRow(byte Slot, byte Type, byte Value);
 
     /// <summary>The whole quick bar of a player, replacing the saved one</summary>
-    private sealed record QuickSlotsOp(uint PlayerId, QuickSlotRow[] Rows);
+    private sealed record QuickSlotsOp(uint PlayerId, QuickSlotRow[] Rows, PlayerSession? Session);
 
     /// <summary>What a batch writes: its ops joined, the last change of each item, player, skill... winning</summary>
     private sealed class Changes
@@ -913,6 +1141,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         public readonly Dictionary<uint, AffectData[]> Affects = new();
         public readonly Dictionary<(uint, ESkill), Skill> Skills = new();
         public readonly Dictionary<uint, QuickSlotsOp> QuickSlots = new();
+        public readonly HashSet<(uint, long)> Sessions = new(); // who wrote the changes
 
         public bool IsEmpty => Items.Count == 0 && Players.Count == 0 && Affects.Count == 0 && Skills.Count == 0 &&
                                QuickSlots.Count == 0;
@@ -929,6 +1158,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             Affects.Clear();
             Skills.Clear();
             QuickSlots.Clear();
+            Sessions.Clear();
         }
 
         public void Add(in Op op)
@@ -942,22 +1172,27 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             }
             else if (op.Row is AffectsOp affects)
             {
+                Sessions.Add(KeyOf(affects.Session, affects.PlayerId));
                 Affects[affects.PlayerId] = affects.Rows;
             }
-            else if (op.Row is Skill skill)
+            else if (op.Row is SkillOp { Skill: var skill } skillOp)
             {
+                Sessions.Add(KeyOf(skillOp.Session, skill.PlayerId));
                 Skills[(skill.PlayerId, skill.SkillId)] = skill;
             }
             else if (op.Row is QuickSlotsOp quickSlots)
             {
+                Sessions.Add(KeyOf(quickSlots.Session, quickSlots.PlayerId));
                 QuickSlots[quickSlots.PlayerId] = quickSlots;
             }
             else if (op.Player is not null)
             {
+                Sessions.Add(KeyOf(op.Row as PlayerSession, op.Player.Id));
                 Players[op.Player.Id] = op.Player;
             }
             else
             {
+                Sessions.Add(KeyOf(op.Row as PlayerSession, op.Item.PlayerId));
                 Items[op.Item.Id] = op.Item;
             }
         }
@@ -965,8 +1200,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     /// <summary>
     /// One change, a flush marker, or a unit of changes; <c>Done</c> completes when it is committed. <c>Row</c> is
-    /// an <see cref="AffectsOp"/>, a <see cref="Skill"/> or a <see cref="QuickSlotsOp"/>: one field for the three
-    /// keeps the op, which every change of the tick copies into the queue, as small as it was
+    /// an <see cref="AffectsOp"/>, a <see cref="SkillOp"/> or a <see cref="QuickSlotsOp"/>, and for an item or a player
+    /// the <see cref="PlayerSession"/> that wrote it (null: session 0): one field for them keeps the op, which every
+    /// change of the tick copies into the queue, as small as it was
     /// </summary>
     private readonly record struct Op(
         ItemOp Item,

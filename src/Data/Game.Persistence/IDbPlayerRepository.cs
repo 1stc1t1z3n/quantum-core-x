@@ -15,6 +15,12 @@ public interface IDbPlayerRepository : IPlayerRepository
     /// <summary>Completes when the row, and every change queued before it, is committed; throws if it was refused</summary>
     Task SetPlayerAsync(PlayerData data);
 
+    /// <summary>
+    /// Raises the character's session number (flushing the queue first) and returns the new one: the number the
+    /// session that selects it writes with. Only character select calls it.
+    /// </summary>
+    Task<long> BeginSessionAsync(uint playerId);
+
     /// <summary>The player's saved affects, as the database has them (flush the queue first)</summary>
     Task<AffectData[]> GetAffectsAsync(uint playerId);
 }

@@ -37,4 +37,10 @@ public interface IPlayerManager
     Task DeletePlayerAsync(PlayerData player);
     Task SetPlayerEmpireAsync(Guid accountId, uint playerId, EEmpire empire);
     Task SetPlayerAsync(PlayerData data);
+
+    /// <summary>
+    /// Character select: raises the character's session number in the database and returns it. Only the session
+    /// that holds the last number can write the character (ADR-003); read the character after this.
+    /// </summary>
+    Task<long> BeginSessionAsync(uint playerId);
 }

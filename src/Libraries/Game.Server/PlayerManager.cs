@@ -67,6 +67,8 @@ public class PlayerManager : IPlayerManager
         return cachedPlayer;
     }
 
+    public Task<long> BeginSessionAsync(uint playerId) => _dbPlayerRepository.BeginSessionAsync(playerId);
+
     public async Task SetPlayerAsync(PlayerData data)
     {
         // The write-behind queue updates the cache after the commit (ADR-003), so the cache is never ahead of

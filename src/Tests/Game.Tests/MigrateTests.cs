@@ -72,6 +72,44 @@ public class MigrateTests(TestDatabases databases)
         Assert.Equal(10u, await db.Items.Where(x => x.Id == id).Select(x => x.ItemId).SingleAsync(ct));
     }
 
+    /// <summary>
+    /// The session number column joins a database with characters: they keep their data and start at 0 (a character
+    /// never selected, whose writes carry 0), and the migration goes down and up again. Rollback plan: the Down of
+    /// the migration drops the column; no application code of an older version reads it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task SessionNumber_JoinsExistingCharacters_UpAndDown_KeepsThemAsync(DatabaseProvider provider)
+    {
+        var before = provider switch
+        {
+            DatabaseProvider.SQLITE => "20261220160000_AddGrandMasterReads",
+            DatabaseProvider.MYSQL => "20261220160002_AddGrandMasterReads",
+            _ => "20261220160004_AddGrandMasterReads",
+        };
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = BuildServices(provider, await databases.CreateAsync(provider));
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(before, ct);
+        // the seeded character, with data of a played one (the column does not exist yet: only Gold is touched)
+        await db.Players.Where(x => x.Id == 1).ExecuteUpdateAsync(x => x.SetProperty(p => p.Gold, 12345u), ct);
+
+        await migrator.MigrateAsync(null, ct);
+        var row = await db.Players.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Gold, x.SessionNumber })
+            .SingleAsync(ct);
+        Assert.Equal((12345u, 0L), (row.Gold, row.SessionNumber));
+        await db.Players.Where(x => x.Id == 1).ExecuteUpdateAsync(x => x.SetProperty(p => p.SessionNumber, 7L), ct);
+
+        await migrator.MigrateAsync(before, ct);
+        Assert.Equal(12345u, await db.Players.Where(x => x.Id == 1).Select(x => x.Gold).SingleAsync(ct));
+        await migrator.MigrateAsync(null, ct);
+        row = await db.Players.AsNoTracking().Where(x => x.Id == 1).Select(x => new { x.Gold, x.SessionNumber })
+            .SingleAsync(ct);
+        Assert.Equal((12345u, 0L), (row.Gold, row.SessionNumber));
+    }
+
     [Theory]
     [InlineData("Production", 1)]
     [InlineData("Development", 0)]

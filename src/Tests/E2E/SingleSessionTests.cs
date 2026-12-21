@@ -1,8 +1,12 @@
 using AwesomeAssertions;
+using Core.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Skills;
 using QuantumCore.Core.Networking;
 using QuantumCore.Game;
 using QuantumCore.Game.Persistence;
@@ -122,6 +126,88 @@ public sealed class SingleSessionTests
 
         player.LeftTheGame.Should().BeTrue();
         (await GoldAsync(server, character.Id)).Should().Be(saved, "it never entered the game: nothing to save");
+    }
+
+    // Two selection packets one after the other on one connection: the second arrives in LOADING and is dropped, so
+    // the number goes up once and the session that enters the world is the one that saves
+    [Fact]
+    public async Task TwoSelectionsInARow_OnOneConnection_TakeOneNumber_AndTheSessionSavesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("dupla");
+        var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "dupla", TestServer.Password,
+            cancellationToken: ct);
+        await using (bot)
+        {
+            var character = await bot.CreateOrSelectCharacterAsync("Dupla", EPlayerClassGendered.SURA_MALE, ct);
+            await bot.SendAsync(new SelectCharacter { Slot = 0 }, ct);
+            await bot.SendAsync(new SelectCharacter { Slot = 0 }, ct);
+            await bot.EnterGameAsync(ct);
+            await bot.WaitForAsync<SkillLevels>(null, HeadlessClient.DefaultTimeout, ct);
+
+            var initial = server.Player("Dupla").Player.Gold;
+            await server.OnTheTickAsync(() => server.Player("Dupla").Player.Gold += Earned);
+            var connection = (Connection)server.Player("Dupla").Connection;
+            await bot.DisposeAsync();
+            await connection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);
+            await server.Services.GetRequiredService<WriteBehindQueue>().FlushAsync();
+
+            using var scope = server.Services.CreateScope();
+            var number = await scope.ServiceProvider.GetRequiredService<GameDbContext>().Players.AsNoTracking()
+                .Where(x => x.Id == character.Id).Select(x => x.SessionNumber).SingleAsync(ct);
+            number.Should().Be(1, "the second packet was dropped by the phase, no second number was taken");
+            (await GoldAsync(server, character.Id)).Should().Be(initial + Earned);
+        }
+    }
+
+    // The connection is closed (a login of the account closed it) while its selection waits for the character: the
+    // selection takes no number and creates no entity
+    [Fact]
+    public async Task ASelectionOfAClosedConnection_TakesNoNumberAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var armed = 0;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var server = new TestServer
+        {
+            ReplaceServices = services => CloseSaveTests.Decorate<IPlayerManager>(services, method =>
+            {
+                if (method != nameof(IPlayerManager.GetPlayerAsync) || Volatile.Read(ref armed) == 0)
+                {
+                    return Task.CompletedTask;
+                }
+
+                waiting.TrySetResult();
+#pragma warning disable VSTHRD003 // the test completes it below
+                return release.Task;
+#pragma warning restore VSTHRD003
+            }),
+        };
+        await server.InitializeAsync();
+        var (first, character) = await server.EnterGameAsync("fechada", "Fechada", ct);
+        var firstConnection = (Connection)server.Player("Fechada").Connection;
+        await first.DisposeAsync();
+        await firstConnection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);
+
+        var accountId = (await SavedAsync(server, character.Id)).AccountId; // before the call is held
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "fechada",
+            TestServer.Password, cancellationToken: ct);
+        Volatile.Write(ref armed, 1);
+        await bot.SendAsync(new SelectCharacter { Slot = 0 }, ct);
+        await waiting.Task.WaitAsync(TestServer.ConditionTimeout, ct);
+        var connection = ConnectionOf(server, accountId);
+        connection.Close();
+        release.SetResult();
+        await connection.ExecuteTask!.WaitAsync(TestServer.ConditionTimeout, ct); // the handler ran to its end
+
+        connection.Player.Should().BeNull();
+        using var scope = server.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<GameDbContext>().Players.AsNoTracking()
+            .Where(x => x.Id == character.Id).Select(x => x.SessionNumber).SingleAsync(ct))
+            .Should().Be(1, "only the selection that created the character took a number");
     }
 
     private static GameConnection ConnectionOf(TestServer server, Guid accountId) =>

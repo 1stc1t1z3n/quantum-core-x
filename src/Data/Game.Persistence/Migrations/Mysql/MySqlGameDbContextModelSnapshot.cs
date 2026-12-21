@@ -493,6 +493,9 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<uint>("SashPart")
                     .HasColumnType("int unsigned");
 
+                b.Property<long>("SessionNumber")
+                    .HasColumnType("bigint");
+
                 b.Property<byte>("SkillGroup")
                     .HasColumnType("tinyint unsigned");
 
@@ -546,6 +549,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                         RandomHp = 3920u,
                         RandomSp = 1960u,
                         SashPart = 0u,
+                        SessionNumber = 0L,
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,

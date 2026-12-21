@@ -16,6 +16,34 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Número de sessão do personagem (ADR-003)
+
+A base de dados só aceita as gravações de um personagem que venham da última sessão que o selecionou, com um core
+ou vários. A coluna `Players.SessionNumber` (migração `AddPlayerSessionNumber`) sobe um em cada seleção de
+personagem e mais nada a altera. **Atualiza todos os cores ao mesmo tempo, com o servidor parado:** não
+arranques um core novo ao lado de um antigo.
+
+- `IPlayerManager.BeginSessionAsync(uint)` e `IDbPlayerRepository.BeginSessionAsync(uint)` são novos: quem
+  implementa estas interfaces tem de os acrescentar. Só o `SelectGameCharacterHandler` os chama, antes de ler o
+  personagem.
+- `IPlayerFactory.CreatePlayerAsync` ganha o parâmetro opcional `sessionNumber`: o binário antigo deixa de encontrar
+  o método. O `PlayerEntity` ganha o mesmo parâmetro opcional no fim do construtor.
+- `WriteBehindQueue`: todos os `Save*`/`Delete*` ganham o parâmetro opcional `PlayerSession? session` (mesmo
+  aviso: binário antigo). `PlayerSession` é novo, um serviço `scoped`: o `PlayerEntity` liga-o ao seu scope, e o
+  `ItemRepository`, o `DbPlayerRepository` e a `QuickSlotBar` usam o do scope onde foram criados. Quem grava
+  sem sessão (um comando de GM, um plugin) é tratado como a última sessão desse jogador neste core, ou como a
+  sessão 0 se o jogador não está aqui, e a sessão 0 só passa num personagem que nunca foi selecionado. Os
+  comandos `/item`, `/give` e `/fullset` só atuam sobre jogadores deste core, por isso não mudam.
+- O evento `WriteBehindQueue.PlayerDeadLettered` passa de `Action<uint>` a `Action<uint, long>` (jogador e número
+  da sessão), e `ForgetDeadLetter(uint)` a `ForgetDeadLetter(uint, long = 0)`. Há um evento novo,
+  `SessionSuperseded`, para a sessão cuja gravação foi recusada por haver uma seleção mais recente.
+- Uma gravação de uma sessão antiga lança `DeadLetterException` a quem espera pelo commit (nada foi gravado, é
+  seguro desfazer em memória), e a sessão é desligada sem gravar. Se a ligação à BD cair durante um commit e a
+  repetição for recusada, lança a `WriteOutcomeUnknownException` (nova): não se sabe se a primeira tentativa
+  gravou, por isso quem desfaz em memória quando apanha `DeadLetterException` (a apanha de itens, por exemplo)
+  não a apanha e o item fica preso.
+- Um `Teleport` chamado dentro de `PlayerEntity.BeginWriteUnit` já não leva a unidade para a gravação da saída.
+
 ## Sem quebra, mas muda comportamento
 
 Estes PRs não obrigam a mudar código nem a recompilar, mas um plugin que dependa do comportamento antigo vê a
