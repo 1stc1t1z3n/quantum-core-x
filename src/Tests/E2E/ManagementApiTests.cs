@@ -2,7 +2,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Text.Json;
 using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
@@ -29,12 +28,9 @@ public sealed class ManagementApiTests
         ["Management:Credentials:Command"] = Command,
     };
 
-    private static int FreePort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
-    }
+    // Config(0): the system gives a free port when it binds, so no other test class can take it first
+    private static int Port(TestServer server) =>
+        server.Services.GetServices<IHostedService>().OfType<ManagementServer>().Single().Port!.Value;
 
     private static HttpClient Client(int port, string? credential)
     {
@@ -45,10 +41,9 @@ public sealed class ManagementApiTests
 
     private static async Task<(TestServer Server, int Port)> StartAsync(Action<string, HostingOptions>? hosting = null)
     {
-        var port = FreePort();
-        var server = new TestServer { Configuration = Config(port), Hosting = hosting ?? ((_, _) => { }) };
+        var server = new TestServer { Configuration = Config(0), Hosting = hosting ?? ((_, _) => { }) };
         await server.InitializeAsync();
-        return (server, port);
+        return (server, Port(server));
     }
 
     [Fact]
@@ -248,11 +243,11 @@ public sealed class ManagementApiTests
     public async Task TheRateLimit_IsPerScope_AndTheSiteHasMoreByDefaultAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        var port = FreePort();
-        var config = Config(port);
+        var config = Config(0);
         config["Management:RequestsPerMinute:Read"] = "3";
         await using var server = new TestServer { Configuration = config };
         await server.InitializeAsync();
+        var port = Port(server);
         using var read = Client(port, Read);
         using var site = Client(port, Site);
         for (var i = 0; i < 3; i++) (await read.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
