@@ -128,17 +128,18 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         {
             await foreach (var packet in _packetReader.EnumerateAsync(_stream, stoppingToken))
             {
-                // read past while the last packets leave: unread bytes at the close would reset the connection
-                if (IsClosed) continue;
-
                 idle.Change(_idleTimeout, Timeout.InfiniteTimeSpan);
                 if (IsPong(packet)) Volatile.Write(ref _lastPong, time.GetTimestamp());
                 if (limiter is not null)
                 {
                     var verdict = Limit(limiter, packet);
-                    if (verdict == PacketVerdict.Close) break; // closes after the loop
+                    // closes after the loop; when it was closing already, the writer still ends on its own
+                    if (verdict == PacketVerdict.Close) break;
                     if (verdict == PacketVerdict.Drop) continue;
                 }
+
+                // read past while the last packets leave: unread bytes at the close would reset the connection
+                if (IsClosed) continue;
 
                 if (packet is SkippedPacket) continue; // SEC-04: read past, counted above, nothing to handle
 

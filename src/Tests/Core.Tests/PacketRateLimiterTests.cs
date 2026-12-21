@@ -199,6 +199,31 @@ public class PacketRateLimiterTests
     }
 
     [Fact]
+    public async Task Connection_Closing_IsNotReadOverTheLimit_AndItsLastPacketsArriveAsync()
+    {
+        // S2-01: what comes while the last packets leave is read past, but the limit still ends the reading
+        var ct = TestContext.Current.CancellationToken;
+        var options = new HostingOptions
+        {
+            PacketLimits = Options(perSecond: 10, closeAt: 40, perHeader: 10), MaxQueuedSendBytes = 64 * 1024 * 1024
+        };
+        await using var test = await LimitedConnection.StartAsync(options);
+        // more than the TCP buffers take: the writer waits for the client, which does not read yet
+        var last = new Attack();
+        const int count = 1_000_000;
+        for (var i = 0; i < count; i++) test.Connection.Send(last);
+        test.Connection.Close();
+
+        for (var i = 0; i < 100; i++) await test.SendAsync(new Pong());
+
+        await test.Connection.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        test.Unread.Should().Be(100 - 41, "the 41st of the second ends the reading");
+        test.Connection.Handled.Should().Be(0, "the connection is closed");
+        // the phase (2 bytes) and the handshake (13 bytes) came first
+        (await test.ReadToEndAsync()).Should().Be(15 + (long)count * last.GetSize(), "the writer ends on its own");
+    }
+
+    [Fact]
     public async Task Connection_Disabled_LimitsNothingAsync()
     {
         var options = new HostingOptions { PacketLimits = Options(perSecond: 1, closeAt: 2, perHeader: 1) };
@@ -247,6 +272,19 @@ public class PacketRateLimiterTests
             test.Connection.Init(await test._listener.AcceptTcpClientAsync(ct));
             await test.Connection.StartAsync(ct);
             return test;
+        }
+
+        public int Unread => _packets.Reader.Count;
+
+        /// <summary>The bytes the client gets until the end</summary>
+        public async Task<long> ReadToEndAsync()
+        {
+            var ct = TestContext.Current.CancellationToken;
+            var buffer = new byte[64 * 1024];
+            var total = 0L;
+            while (await _client.GetStream().ReadAsync(buffer, ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct) is
+                   var read and > 0) total += read;
+            return total;
         }
 
         public ValueTask SendAsync(object packet) =>
