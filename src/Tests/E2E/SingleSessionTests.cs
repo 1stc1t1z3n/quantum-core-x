@@ -31,9 +31,9 @@ public sealed class SingleSessionTests
 
         var (first, character) = await server.EnterGameAsync("unica", "Unica", ct);
         var initial = server.Player("Unica").Player.Gold;
+        var firstConnection = (Connection)server.Player("Unica").Connection;
         await first.DisposeAsync();
-        await TestServer.WaitUntilAsync(() => Task.FromResult(server.World.GetPlayer("Unica") is null),
-            "the first session left the game", ct);
+        await firstConnection.Closing.WaitAsync(TestServer.ConditionTimeout, ct); // its account key is free after it
 
         // the old session: selected the character, not in the game yet
         await using var stale = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "unica",
@@ -41,6 +41,8 @@ public sealed class SingleSessionTests
         await stale.CreateOrSelectCharacterAsync("Unica", EPlayerClassGendered.SURA_MALE, ct);
         var accountId = (await SavedAsync(server, character.Id)).AccountId;
         var old = ConnectionOf(server, accountId);
+        // the client gets the LOADING phase before the server has loaded the player
+        await TestServer.WaitUntilAsync(() => Task.FromResult(old.Player is not null), "the player was loaded", ct);
         await server.Services.GetRequiredService<ICacheManager>().Shared.DelAsync($"account:token:{accountId}");
 
         // the new session earns gold and leaves
@@ -100,13 +102,15 @@ public sealed class SingleSessionTests
         await using var server = new TestServer();
         await server.InitializeAsync();
         var (first, character) = await server.EnterGameAsync("carrega", "Carrega", ct);
+        var firstConnection = (Connection)server.Player("Carrega").Connection;
         await first.DisposeAsync();
-        await TestServer.WaitUntilAsync(() => Task.FromResult(server.World.GetPlayer("Carrega") is null),
-            "the first session left the game", ct);
+        await firstConnection.Closing.WaitAsync(TestServer.ConditionTimeout, ct); // its account key is free after it
         await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "carrega",
             TestServer.Password, cancellationToken: ct);
         await bot.CreateOrSelectCharacterAsync("Carrega", EPlayerClassGendered.SURA_MALE, ct);
         var old = ConnectionOf(server, (await SavedAsync(server, character.Id)).AccountId);
+        // the client gets the LOADING phase before the server has loaded the player
+        await TestServer.WaitUntilAsync(() => Task.FromResult(old.Player is not null), "the player was loaded", ct);
         var player = (PlayerEntity)old.Player!;
 
         var saved = (await SavedAsync(server, character.Id)).Gold;
