@@ -403,15 +403,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
     [Fact]
     public async Task TwoPlayersPickupSameStackInParallel_OnlyOneGetsIt()
     {
-        _db.Players.Add(new Player
-        {
-            Id = 2, AccountId = Guid.NewGuid(), Name = "Other", Empire = EEmpire.CHUNJO, CreatedAt = default,
-            UpdatedAt = default, PlayerClass = 0, SkillGroup = 0, PlayTime = 0, Level = 1, Experience = 0,
-            Gold = 0, St = 0, Ht = 0, Dx = 0, Iq = 0, PositionX = 0, PositionY = 0, Health = 1, Mana = 1,
-            Stamina = 0, BodyPart = 0, HairPart = 0, GivenStatusPoints = 0, AvailableStatusPoints = 0,
-            AvailableSkillPoints = 0
-        });
-        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await AddPlayerRowAsync(2, "Other");
         using var other = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
             new PlayerData { Id = 2, Name = "Other", Empire = EEmpire.CHUNJO }, Substitute.For<IGameConnection>());
         _player.Map = other.Map = Substitute.For<IMap>();
@@ -930,6 +922,20 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
 
     private static GroundItem[] GroundItems(Map map) => [.. map.Entities.OfType<GroundItem>()];
 
+    /// <summary>The character's row: the queue refuses what is written for a character that has none (deleted)</summary>
+    private async Task AddPlayerRowAsync(uint id, string name)
+    {
+        _db.Players.Add(new Player
+        {
+            Id = id, AccountId = Guid.NewGuid(), Name = name, Empire = EEmpire.CHUNJO, CreatedAt = default,
+            UpdatedAt = default, PlayerClass = 0, SkillGroup = 0, PlayTime = 0, Level = 1, Experience = 0,
+            Gold = 0, St = 0, Ht = 0, Dx = 0, Iq = 0, PositionX = 0, PositionY = 0, Health = 1, Mana = 1,
+            Stamina = 0, BodyPart = 0, HairPart = 0, GivenStatusPoints = 0, AvailableStatusPoints = 0,
+            AvailableSkillPoints = 0
+        });
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+    }
+
     private PlayerEntity OtherPlayer(uint id, string name, Map map)
     {
         var other = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
@@ -1015,12 +1021,13 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
     public async Task PartyMemberOfTheOwner_PicksUpOnlyAfterTheOwnershipEnds()
     {
         var map = NewMap();
+        await AddPlayerRowAsync(2, "Friend");
         using var friend = OtherPlayer(2, "Friend", map);
         var party = _services.GetRequiredService<IPartyManager>().Join(PLAYER_ID, "Dropper", 2, "Friend", out _)!;
         _player.SetParty(party);
         friend.SetParty(party);
         _world.GetPlayer("Dropper").Returns(_player);
-        map.AddGroundItem(new ItemInstance { ItemId = 1 }, 0, 0, 500, "Dropper"); // gold: no row needed for Friend
+        map.AddGroundItem(new ItemInstance { ItemId = 1 }, 0, 0, 500, "Dropper");
         Tick(map, TimeSpan.Zero);
         var ground = GroundItems(map).Single();
         friend.SetPoint(EPoint.GOLD, 0);
