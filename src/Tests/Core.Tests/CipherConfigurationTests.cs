@@ -65,6 +65,8 @@ public class CipherConfigurationTests
     [InlineData("Hosting:Cipher:Mode", "7")]
     [InlineData("Hosting:Cipher:Mode", "-1")]
     [InlineData("Hosting:Cipher:Mode", "")]
+    [InlineData("Hosting:Cipher:Mode", "Optional,Required")] // two names parse as one flags value
+    [InlineData("Hosting:game:Cipher:Mode", "Off, Required")]
     [InlineData("Hosting:game:Cipher:Mode", "2")]
     [InlineData("Hosting:game:Cipher:KeyFil", "x")] // a name that is not an option
     [InlineData("Hosting:Cipher:Moed", "Required")]

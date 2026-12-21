@@ -55,8 +55,14 @@ public sealed class CipherOptions
     /// if none is, refuses the ones it does not know: the table does not grow with a flood of addresses</summary>
     public int MaxTrackedAddresses { get; set; } = 100_000;
 
-    /// <summary>The part of the global bucket that only addresses that have used little of their own can take</summary>
+    /// <summary>The part of the global bucket that only addresses that have used little of their own, or have had a full login lately, can take</summary>
     public double ReservedFraction { get; set; } = 0.25;
+
+    /// <summary>Addresses with a full login that the limiter remembers, and for how long: the memory has a ceiling, and at it
+    /// an address that is not there already is not kept</summary>
+    public int MaxKnownAddresses { get; set; } = 10_000;
+
+    public TimeSpan KnownValidity { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>What a request refused before any key is made costs, against 1 for a whole handshake</summary>
     public double CheapCost { get; set; } = 0.1;
@@ -64,7 +70,7 @@ public sealed class CipherOptions
     public bool IsValid => Mode == CipherPolicy.Off ||
                            (!string.IsNullOrWhiteSpace(KeyFile) && Realm.Length is > 0 and <= 255 &&
                             MaxConcurrentHandshakes >= 0 && PerIpBurst > 0 && PerIpPerSecond > 0 && GlobalBurst > 0 &&
-                            GlobalPerSecond > 0 && MaxTrackedAddresses > 0 && ReservedFraction is >= 0 and < 1 && CheapCost is > 0 and <= 1);
+                            GlobalPerSecond > 0 && MaxTrackedAddresses > 0 && MaxKnownAddresses > 0 && KnownValidity > TimeSpan.Zero && ReservedFraction is >= 0 and < 1 && CheapCost is > 0 and <= 1);
 
     public const string Error =
         "Hosting:Cipher (or Hosting:auth:Cipher, Hosting:game:Cipher): with Mode Optional or Required, KeyFile and Realm (up to 255 characters) are needed and " +
@@ -106,7 +112,7 @@ public sealed class CipherOptions
 
             var value = section["Mode"];
             if (value is not null && (value.Length == 0 || char.IsDigit(value[0]) || value[0] is '-' or '+' ||
-                                      !Enum.TryParse<CipherPolicy>(value, true, out _)))
+                                      value.Contains(',') || !Enum.TryParse<CipherPolicy>(value, true, out _))) // "A,B" parses as a flags value
             {
                 throw new InvalidOperationException($"{section.Path}:Mode must be Off, Optional or Required");
             }
