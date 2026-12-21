@@ -25,7 +25,7 @@ public readonly record struct ManagementCall(HttpContext Http, IServiceProvider 
 
 public sealed class ManagementRoutes
 {
-    public const string Prefix = "/gestao/v1";
+    public const string Prefix = "/management/v1";
     private const int DefaultMaxBody = 1024;
 
     private readonly IEndpointRouteBuilder _app;

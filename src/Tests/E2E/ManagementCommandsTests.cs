@@ -70,7 +70,7 @@ public sealed class ManagementCommandsTests
     }
 
     private static ManagementRequest Request(ManagedCommand command, string permission, Guid? id = null, Action<Dictionary<string, object?>>? _ = null) =>
-        new(id ?? Guid.NewGuid(), command, "staff-1", "Marta", permission, "motivo interno", "reino", null, DateTime.UtcNow.AddMinutes(1), 1, "hash");
+        new(id ?? Guid.NewGuid(), command, "staff-1", "Marta", permission, "motivo interno", "realm", null, DateTime.UtcNow.AddMinutes(1), 1, "hash");
 
     private static (byte[] Body, string Signature) Sign(ManagementRequest request, ECDsa key)
     {
@@ -82,7 +82,7 @@ public sealed class ManagementCommandsTests
     {
         using var content = new ByteArrayContent(body);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        using var message = new HttpRequestMessage(HttpMethod.Post, "/gestao/v1/comandos") { Content = content };
+        using var message = new HttpRequestMessage(HttpMethod.Post, "/management/v1/commands") { Content = content };
         if (signature is not null) message.Headers.Add("X-Qcx-Signature", signature);
         return await http.SendAsync(message, ct);
     }
@@ -103,7 +103,7 @@ public sealed class ManagementCommandsTests
     {
         var ct = TestContext.Current.CancellationToken;
         await using var server = await StartAsync();
-        var request = Request(new SendNoticeCommand("Manutenção às 22h"), "aviso.enviar");
+        var request = Request(new SendNoticeCommand("Manutenção às 22h"), "notice.send");
 
         var (status, receipt) = await PostAsync(request, ct);
         status.Should().Be(HttpStatusCode.OK);
@@ -120,8 +120,8 @@ public sealed class ManagementCommandsTests
         var other = await PostAsync(request with { Command = new SendNoticeCommand("Outro texto") }, ct);
         State(other.Receipt).Should().Be("refused");
         using var read = Http(Read);
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{request.Id}", ct)).Should().Be("applied");
-        (await read.GetAsync($"/gestao/v1/comandos/{Guid.NewGuid()}", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{request.Id}", ct)).Should().Be("applied");
+        (await read.GetAsync($"/management/v1/commands/{Guid.NewGuid()}", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public sealed class ManagementCommandsTests
         var notice = new SendNoticeCommand("olá");
 
         // no valid signature: 403 and nothing stored
-        var good = Request(notice, "aviso.enviar");
+        var good = Request(notice, "notice.send");
         var (body, signature) = Sign(good, _key);
         (await SendAsync(http, body, null, ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await SendAsync(http, body, "not base64!", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -164,21 +164,21 @@ public sealed class ManagementCommandsTests
             receipt.GetProperty("detail").GetString().Should().Contain(because);
         }
 
-        await RefusedAsync(good with { Id = Guid.NewGuid(), ExpiresAtUtc = DateTime.UtcNow.AddSeconds(-1) }, "expirou");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), ExpiresAtUtc = DateTime.UtcNow.AddMinutes(30) }, "longa");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Realm = "producao" }, "outro reino");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Reason = " " }, "motivo");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Reason = new string('x', 501) }, "motivo");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Permission = "personagem.expulsar" }, "permissão");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Command = new SendNoticeCommand(new string('a', 201)) }, "texto");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Command = new SanctionAccountCommand(Guid.NewGuid(), ManagedSanctionKind.Ban, null, "x") }, "permissão");
-        await RefusedAsync(good with { Id = Guid.NewGuid(), Permission = "conta.banir", Command = new SanctionAccountCommand(Guid.NewGuid(), ManagedSanctionKind.Ban,
-            DateTime.UtcNow.AddDays(-1), "x") }, "futuro");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), ExpiresAtUtc = DateTime.UtcNow.AddSeconds(-1) }, "expired");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), ExpiresAtUtc = DateTime.UtcNow.AddMinutes(30) }, "too long");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Realm = "producao" }, "another realm");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Reason = " " }, "reason");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Reason = new string('x', 501) }, "reason");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Permission = "character.kick" }, "permission");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Command = new SendNoticeCommand(new string('a', 201)) }, "text");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Command = new SanctionAccountCommand(Guid.NewGuid(), ManagedSanctionKind.Ban, null, "x") }, "permission");
+        await RefusedAsync(good with { Id = Guid.NewGuid(), Permission = "account.ban", Command = new SanctionAccountCommand(Guid.NewGuid(), ManagedSanctionKind.Ban,
+            DateTime.UtcNow.AddDays(-1), "x") }, "future");
 
         // the limit per author and per type: two this hour, the third is refused (the refused ones above do not count)
         State((await PostAsync(good with { Id = Guid.NewGuid() }, ct)).Receipt).Should().Be("applied");
         State((await PostAsync(good with { Id = Guid.NewGuid() }, ct)).Receipt).Should().Be("applied");
-        await RefusedAsync(good with { Id = Guid.NewGuid() }, "limite");
+        await RefusedAsync(good with { Id = Guid.NewGuid() }, "limit");
         State((await PostAsync(good with { Id = Guid.NewGuid(), AuthorId = "staff-2" }, ct)).Receipt).Should().Be("applied"); // another author
     }
 
@@ -197,12 +197,12 @@ public sealed class ManagementCommandsTests
             account2 = (await accounts.FindByNameAsync("alvo2"))!.Id;
         }
 
-        var apply = Request(new SanctionAccountCommand(account1, ManagedSanctionKind.Suspend, DateTime.UtcNow.AddHours(1), "Uso de programa proibido"), "conta.suspender");
+        var apply = Request(new SanctionAccountCommand(account1, ManagedSanctionKind.Suspend, DateTime.UtcNow.AddHours(1), "Uso de programa proibido"), "account.suspend");
         State((await PostAsync(apply, ct)).Receipt).Should().Be("applied");
         State((await PostAsync(apply with { AuditSeq = 2 }, ct)).Receipt).Should().Be("applied"); // a repeat: no second sanction
 
         using var read = Http(Read);
-        var list = await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/contas/{account1}/sancoes", ct);
+        var list = await read.GetFromJsonAsync<JsonElement>($"/management/v1/accounts/{account1}/sanctions", ct);
         list.GetArrayLength().Should().Be(1);
         list[0].GetProperty("kind").GetString().Should().Be("suspend");
         list[0].GetProperty("reason").GetString().Should().Be("Uso de programa proibido"); // what the player reads, not the request's reason
@@ -210,18 +210,18 @@ public sealed class ManagementCommandsTests
         var sanctionId = list[0].GetProperty("id").GetGuid();
 
         // another account's sanction is not lifted by naming this account
-        var wrong = await PostAsync(Request(new LiftSanctionCommand(account2, sanctionId), "recurso.rever"), ct);
+        var wrong = await PostAsync(Request(new LiftSanctionCommand(account2, sanctionId), "appeal.review"), ct);
         State(wrong.Receipt).Should().Be("refused");
-        var lift = Request(new LiftSanctionCommand(account1, sanctionId), "recurso.rever");
+        var lift = Request(new LiftSanctionCommand(account1, sanctionId), "appeal.review");
         State((await PostAsync(lift, ct)).Receipt).Should().Be("applied");
         State((await PostAsync(lift, ct)).Receipt).Should().Be("applied");
-        (await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/contas/{account1}/sancoes", ct))[0].GetProperty("revokedBy").GetString().Should().Be("Marta");
+        (await read.GetFromJsonAsync<JsonElement>($"/management/v1/accounts/{account1}/sanctions", ct))[0].GetProperty("revokedBy").GetString().Should().Be("Marta");
 
         // the account of a character with permissions is never sanctioned or kicked from here (the seeded Operator)
-        var staff = await PostAsync(Request(new SanctionAccountCommand(QuantumCore.Auth.Persistence.Entities.Account.SeedAccountId, ManagedSanctionKind.Mute, null, "x"), "conta.silenciar"), ct);
+        var staff = await PostAsync(Request(new SanctionAccountCommand(QuantumCore.Auth.Persistence.Entities.Account.SeedAccountId, ManagedSanctionKind.Mute, null, "x"), "account.mute"), ct);
         State(staff.Receipt).Should().Be("refused");
-        staff.Receipt.GetProperty("detail").GetString().Should().Contain("equipa");
-        State((await PostAsync(Request(new KickCharacterCommand(1), "personagem.expulsar"), ct)).Receipt).Should().Be("refused");
+        staff.Receipt.GetProperty("detail").GetString().Should().Contain("staff member");
+        State((await PostAsync(Request(new KickCharacterCommand(1), "character.kick"), ct)).Receipt).Should().Be("refused");
     }
 
     [Fact]
@@ -236,19 +236,19 @@ public sealed class ManagementCommandsTests
         var characterId = player.Player.Id;
         var accountId = player.Player.AccountId;
 
-        var (status, receipt) = await PostAsync(Request(new KickCharacterCommand(characterId), "personagem.expulsar"), ct);
+        var (status, receipt) = await PostAsync(Request(new KickCharacterCommand(characterId), "character.kick"), ct);
         status.Should().Be(HttpStatusCode.OK);
         State(receipt).Should().Be("applied");
         await connection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);
 
         // not in the game: refused
-        State((await PostAsync(Request(new KickCharacterCommand(characterId), "personagem.expulsar"), ct)).Receipt).Should().Be("refused");
-        State((await PostAsync(Request(new KickCharacterCommand(4_000_000), "personagem.expulsar"), ct)).Receipt).Should().Be("refused");
+        State((await PostAsync(Request(new KickCharacterCommand(characterId), "character.kick"), ct)).Receipt).Should().Be("refused");
+        State((await PostAsync(Request(new KickCharacterCommand(4_000_000), "character.kick"), ct)).Receipt).Should().Be("refused");
 
         // the player is on another core: this one has no session, the key says so, and the command ends when that core lets go of it
         var shared = server.Services.GetRequiredService<ICacheManager>().Shared;
         await shared.SetAsync($"account:token:{accountId}", 1, TimeSpan.FromMinutes(1));
-        var pending = Request(new KickCharacterCommand(characterId), "personagem.expulsar");
+        var pending = Request(new KickCharacterCommand(characterId), "character.kick");
         var sending = PostAsync(pending, ct);
         await Task.Delay(700, ct);
         await shared.DelAsync($"account:token:{accountId}");
@@ -261,14 +261,14 @@ public sealed class ManagementCommandsTests
     {
         var ct = TestContext.Current.CancellationToken;
         await using var server = await StartAsync(new() { ["Management:Commands:QueueSize"] = "1", ["Management:Commands:MaxPerHour"] = "1000" });
-        var results = await Task.WhenAll(Enumerable.Range(0, 60).Select(i => PostAsync(Request(new SendNoticeCommand("n" + i), "aviso.enviar") with { AuthorId = "a" + i }, ct)));
+        var results = await Task.WhenAll(Enumerable.Range(0, 60).Select(i => PostAsync(Request(new SendNoticeCommand("n" + i), "notice.send") with { AuthorId = "a" + i }, ct)));
         var full = results.Where(r => r.Status == HttpStatusCode.ServiceUnavailable).ToList();
         full.Should().NotBeEmpty();
         full.Should().OnlyContain(r => State(r.Receipt) == "refused");
         results.Where(r => r.Status == HttpStatusCode.OK).Should().OnlyContain(r => State(r.Receipt) == "applied");
         using var read = Http(Read);
         var id = full[0].Receipt.GetProperty("id").GetGuid();
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{id}", ct)).Should().Be("refused");
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{id}", ct)).Should().Be("refused");
     }
 
     [Fact]
@@ -301,11 +301,11 @@ public sealed class ManagementCommandsTests
         await service.RecoverAsync(ct);
 
         using var read = Http(Read);
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{done}", ct)).Should().Be("applied");
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{lost}", ct)).Should().Be("refused"); // it never got to the auth database
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{notice}", ct)).Should().Be("refused");
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{done}", ct)).Should().Be("applied");
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{lost}", ct)).Should().Be("refused"); // it never got to the auth database
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{notice}", ct)).Should().Be("refused");
         // a call to the auth server may still be on its way: until the command expires (and a margin) "not there" is not an answer
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{young}", ct)).Should().Be("accepted");
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{young}", ct)).Should().Be("accepted");
         // and asking again for the one that was done does not give a second sanction
         await using var again = server.Services.CreateAsyncScope();
         var sanctions = again.ServiceProvider.GetRequiredService<ISanctionService>();
@@ -368,9 +368,9 @@ public sealed class ManagementCommandsTests
         await first.RecoverAsync(ct);
 
         using var read = Http(Read);
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{mine}", ct)).Should().Be("refused");
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{others}", ct)).Should().Be("accepted"); // the other one may be doing it
-        State(await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/comandos/{oldOthers}", ct)).Should().Be("refused"); // silent for too long
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{mine}", ct)).Should().Be("refused");
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{others}", ct)).Should().Be("accepted"); // the other one may be doing it
+        State(await read.GetFromJsonAsync<JsonElement>($"/management/v1/commands/{oldOthers}", ct)).Should().Be("refused"); // silent for too long
     }
 
     [Fact]
@@ -378,7 +378,7 @@ public sealed class ManagementCommandsTests
     {
         var ct = TestContext.Current.CancellationToken;
         await using var server = await StartAsync(new() { ["Management:Commands:MaxPerHour"] = "2", ["Management:Commands:MaxPerHourPerType"] = "5" });
-        var good = Request(new SendNoticeCommand("olá"), "aviso.enviar");
+        var good = Request(new SendNoticeCommand("olá"), "notice.send");
         // many at once from the same author: never more than the limit gets through
         var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => PostAsync(good with { Id = Guid.NewGuid() }, ct)));
         results.Count(r => State(r.Receipt) == "applied").Should().BeLessThanOrEqualTo(2);
@@ -401,8 +401,8 @@ public sealed class ManagementCommandsTests
             return Convert.ToBase64String(body) + "." + Convert.ToBase64String(CommandSignature.Sign(body, _key));
         }
 
-        var good = Request(new SendNoticeCommand("olá"), "aviso.enviar");
-        service.OnSignedNotice(Wire(good with { Id = Guid.NewGuid(), Permission = "personagem.expulsar" })).Should().BeFalse();
+        var good = Request(new SendNoticeCommand("olá"), "notice.send");
+        service.OnSignedNotice(Wire(good with { Id = Guid.NewGuid(), Permission = "character.kick" })).Should().BeFalse();
         service.OnSignedNotice(Wire(good with { Id = Guid.NewGuid(), Command = new SendNoticeCommand(new string('a', 201)) })).Should().BeFalse();
         service.OnSignedNotice(Wire(good with { Id = Guid.NewGuid(), ExpiresAtUtc = DateTime.UtcNow.AddMinutes(30) })).Should().BeFalse(); // longer than allowed
         service.OnSignedNotice(Wire(good with { Id = Guid.NewGuid(), Reason = " " })).Should().BeFalse();
@@ -416,8 +416,8 @@ public sealed class ManagementCommandsTests
     {
         var ct = TestContext.Current.CancellationToken;
         await using var server = await StartAsync();
-        var (_, receipt) = await PostAsync(Request(new SendNoticeCommand("olá"), "aviso.enviar") with { Channel = 9 }, ct);
+        var (_, receipt) = await PostAsync(Request(new SendNoticeCommand("olá"), "notice.send") with { Channel = 9 }, ct);
         State(receipt).Should().Be("applied");
-        receipt.GetProperty("detail").GetString().Should().Contain("ninguém confirmou");
+        receipt.GetProperty("detail").GetString().Should().Contain("nobody confirmed");
     }
 }

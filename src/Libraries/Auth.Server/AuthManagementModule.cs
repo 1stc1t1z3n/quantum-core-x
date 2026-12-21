@@ -40,12 +40,12 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
     public void Map(ManagementRoutes routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        routes.Post("/contas/verificar", ManagementScope.Site, VerifyAsync, 4096);
-        routes.Post("/contas/procurar-email", ManagementScope.Read, FindByEmailAsync, 1024);
-        routes.Get("/contas/{id:guid}", ManagementScope.Read, AccountAsync);
-        routes.Get("/contas/{id:guid}/sancoes", ManagementScope.Read, SanctionsOfAsync);
-        routes.Get("/sancoes", ManagementScope.Read, RecentSanctionsAsync);
-        routes.Get("/jogadores", ManagementScope.Read, SearchAsync);
+        routes.Post("/accounts/verify", ManagementScope.Site, VerifyAsync, 4096);
+        routes.Post("/accounts/find-by-email", ManagementScope.Read, FindByEmailAsync, 1024);
+        routes.Get("/accounts/{id:guid}", ManagementScope.Read, AccountAsync);
+        routes.Get("/accounts/{id:guid}/sanctions", ManagementScope.Read, SanctionsOfAsync);
+        routes.Get("/sanctions", ManagementScope.Read, RecentSanctionsAsync);
+        routes.Get("/players", ManagementScope.Read, SearchAsync);
     }
 
     /// <summary>The same counters as the login in the game (shared cache, per account and per address), so the site is no shortcut to guess passwords</summary>
@@ -62,14 +62,14 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         var ipKey = address is null ? null : LoginFailures.IpKey(address);
         if (ipKey is not null && limits.MaxLoginFailuresPerIp > 0 &&
             await LoginFailures.FailuresAsync(shared, ipKey, limits.MaxLoginFailuresPerIp) >= limits.MaxLoginFailuresPerIp)
-            return Reply("tentativas-a-mais");
+            return Reply("too-many-attempts");
 
         var account = await accounts.FindByNameAsync(body.UserName);
         var hash = account?.Password ?? DummyHash;
         var accountKey = account is null ? LoginFailures.NameKey(body.UserName) : LoginFailures.AccountKey(account.Id);
         if (limits.MaxLoginFailuresPerAccount > 0 &&
             await LoginFailures.FailuresAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount) >= limits.MaxLoginFailuresPerAccount)
-            return Reply("tentativas-a-mais");
+            return Reply("too-many-attempts");
 
         bool valid;
         if (!await Hashing.WaitAsync(HashWait, call.Token)) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
@@ -90,11 +90,11 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         {
             if (ipKey is not null) await LoginFailures.CountAsync(shared, ipKey, limits.MaxLoginFailuresPerIp, limits.LoginLockout);
             await LoginFailures.CountAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount, limits.LoginLockout);
-            return Reply("errada");
+            return Reply("wrong");
         }
 
         if (limits.MaxLoginFailuresPerAccount > 0) await shared.DelAsync(accountKey);
-        return Reply("certa", account!.Id, account.Username, false);
+        return Reply("ok", account!.Id, account.Username, false);
 
         static IResult Reply(string outcome, Guid? id = null, string? name = null, bool? confirmed = null) =>
             Results.Json(new VerifyPasswordResponse(outcome, id, name, confirmed), ManagementJson.Strict);
@@ -154,7 +154,7 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
 
     private static async Task<IResult> RecentSanctionsAsync(ManagementCall call)
     {
-        var max = Math.Clamp(int.TryParse(call.Http.Request.Query["ultimas"], out var n) ? n : 20, 1, MaxPage);
+        var max = Math.Clamp(int.TryParse(call.Http.Request.Query["latest"], out var n) ? n : 20, 1, MaxPage);
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var rows = await db.AccountSanctions.AsNoTracking().OrderByDescending(s => s.StartsAt).Take(max)
             .Select(s => new { s, s.Account.Username }).ToListAsync(call.Token);
@@ -167,12 +167,12 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
     private async Task<IResult> SearchAsync(ManagementCall call)
     {
         var q = call.Http.Request.Query;
-        var text = q["texto"].ToString().Trim();
+        var text = q["text"].ToString().Trim();
         if (text.Contains('@') || text.Length > 64) return Results.BadRequest();
-        var state = q["estado"].ToString();
+        var state = q["state"].ToString();
         if (state is not ("" or "active" or "suspended" or "banned")) return Results.BadRequest();
-        var page = Math.Max(1, int.TryParse(q["pagina"], out var p) ? p : 1);
-        var size = Math.Clamp(int.TryParse(q["tamanho"], out var s) ? s : 50, 1, MaxPage);
+        var page = Math.Max(1, int.TryParse(q["page"], out var p) ? p : 1);
+        var size = Math.Clamp(int.TryParse(q["size"], out var s) ? s : 50, 1, MaxPage);
         var now = _time.GetUtcNow().UtcDateTime;
         var db = call.Services.GetRequiredService<AuthDbContext>();
 
@@ -195,8 +195,8 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
             _ => accounts
         };
 
-        var asc = q["ordem"].ToString() is "name" or "last-login-asc";
-        var ordered = q["ordem"].ToString() is "name"
+        var asc = q["order"].ToString() is "name" or "last-login-asc";
+        var ordered = q["order"].ToString() is "name"
             ? accounts.OrderBy(a => a.Username)
             : asc ? accounts.OrderBy(a => a.LastLogin).ThenBy(a => a.Username) : accounts.OrderByDescending(a => a.LastLogin).ThenBy(a => a.Username);
         var total = await accounts.CountAsync(call.Token);

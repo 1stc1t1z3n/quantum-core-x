@@ -66,7 +66,7 @@ public sealed partial class ManagementCommandService : BackgroundService
             if (ecdsa.KeySize != 256) throw new InvalidOperationException("Management:Commands:PublicKeys: only P-256 keys");
         }
 
-        _realm = configuration["Management:Realm"] is { Length: > 0 } r ? r : "reino";
+        _realm = configuration["Management:Realm"] is { Length: > 0 } r ? r : "realm";
         _channel = int.TryParse(configuration["Management:Commands:ChannelId"], out var c) && c > 0 ? c : 1;
         _owner = $"{_realm}:{_channel}"; // stable across restarts: after one, the instance finds its own commands
         _othersAfter = TimeSpan.FromMinutes(int.TryParse(configuration["Management:Commands:RecoverOthersAfterMinutes"], out var after) && after > 0 ? after : 10);
@@ -137,7 +137,7 @@ public sealed partial class ManagementCommandService : BackgroundService
         if (!_queue.Writer.TryWrite(new Work(request, body, signature)))
         {
             _inFlight.TryRemove(request.Id, out _);
-            await FinishAsync(request.Id, StateRefused, "O servidor está ocupado: a fila de comandos está cheia.");
+            await FinishAsync(request.Id, StateRefused, "The server is busy: the command queue is full.");
             return new SubmitResult(503, await ReadAsync(request.Id, token));
         }
 
@@ -155,7 +155,7 @@ public sealed partial class ManagementCommandService : BackgroundService
     {
         // another content under the same id: refused, and what is stored stays as it was
         if (known.ContentHash != hash)
-            return new SubmitResult(200, new ManagementCommandReceipt(known.Id, CommandState.Refused, "O identificador já foi usado noutro pedido.", _time.GetUtcNow().UtcDateTime));
+            return new SubmitResult(200, new ManagementCommandReceipt(known.Id, CommandState.Refused, "The id was already used for another request.", _time.GetUtcNow().UtcDateTime));
         if (known.State != StateAccepted) return new SubmitResult(200, ToReceipt(known));
         if (!_inFlight.TryGetValue(known.Id, out var tcs)) return new SubmitResult(200, ToReceipt(known));
 #pragma warning disable VSTHRD003 // our own in-flight table
@@ -176,39 +176,39 @@ public sealed partial class ManagementCommandService : BackgroundService
 
     private string? Check(ManagementRequest request, DateTime now)
     {
-        if (!string.Equals(request.Realm, _realm, StringComparison.Ordinal)) return "O pedido é para outro reino.";
+        if (!string.Equals(request.Realm, _realm, StringComparison.Ordinal)) return "The request is for another realm.";
         var expires = request.ExpiresAtUtc.ToUniversalTime();
-        if (expires <= now) return "O pedido expirou.";
-        if (expires > now.AddMinutes(5)) return "A validade é longa demais.";
-        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > ManagementRequest.MaxReasonLength) return "O motivo não serve.";
+        if (expires <= now) return "The request expired.";
+        if (expires > now.AddMinutes(5)) return "The validity is too long.";
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > ManagementRequest.MaxReasonLength) return "The reason is not acceptable.";
         if (string.IsNullOrWhiteSpace(request.AuthorId) || request.AuthorId.Length > 64 || string.IsNullOrWhiteSpace(request.AuthorName) ||
             request.AuthorName.Length > 64 || request.AuditHash is null || request.AuditHash.Length > 128 || request.Permission.Length > 64)
-            return "O autor ou a auditoria não servem.";
-        if (request.Channel is < 1) return "O canal não existe.";
+            return "The author or the audit data are not acceptable.";
+        if (request.Channel is < 1) return "The channel does not exist.";
         return request.Command switch
         {
-            KickCharacterCommand k => Permission(request, k, "personagem.expulsar"),
+            KickCharacterCommand k => Permission(request, k, "character.kick"),
             SendNoticeCommand n => string.IsNullOrWhiteSpace(n.Text) || n.Text.Length > SendNoticeCommand.MaxTextLength || n.Text.Any(char.IsControl)
-                ? "O texto do aviso não serve." : Permission(request, n, "aviso.enviar"),
+                ? "The notice text is not acceptable." : Permission(request, n, "notice.send"),
             SanctionAccountCommand s => CheckSanction(request, s, now),
-            LiftSanctionCommand l => Permission(request, l, "recurso.rever", "conta.banir"),
+            LiftSanctionCommand l => Permission(request, l, "appeal.review", "account.ban"),
             _ => "Comando desconhecido.",
         };
     }
 
     private static string? Permission(ManagementRequest request, ManagedCommand _, params string[] allowed) =>
-        allowed.Contains(request.Permission, StringComparer.Ordinal) ? null : "A permissão não serve para este comando.";
+        allowed.Contains(request.Permission, StringComparer.Ordinal) ? null : "The permission does not fit this command.";
 
     private static string? CheckSanction(ManagementRequest request, SanctionAccountCommand s, DateTime now)
     {
-        if (s.AccountId == Guid.Empty || !Enum.IsDefined(s.Kind) || s.Kind == ManagedSanctionKind.None) return "A sanção não serve.";
-        if (string.IsNullOrWhiteSpace(s.Reason) || s.Reason.Length > 255) return "O motivo da sanção não serve.";
-        if (s.EndsAtUtc is { } end && end.ToUniversalTime() <= now) return "A sanção tem de acabar no futuro.";
+        if (s.AccountId == Guid.Empty || !Enum.IsDefined(s.Kind) || s.Kind == ManagedSanctionKind.None) return "The sanction is not acceptable.";
+        if (string.IsNullOrWhiteSpace(s.Reason) || s.Reason.Length > 255) return "The sanction reason is not acceptable.";
+        if (s.EndsAtUtc is { } end && end.ToUniversalTime() <= now) return "The sanction must end in the future.";
         return s.Kind switch
         {
-            ManagedSanctionKind.Mute => Permission(request, s, "conta.silenciar"),
-            ManagedSanctionKind.Suspend => Permission(request, s, "conta.suspender", "conta.banir"),
-            _ => Permission(request, s, "conta.banir"),
+            ManagedSanctionKind.Mute => Permission(request, s, "account.mute"),
+            ManagedSanctionKind.Suspend => Permission(request, s, "account.suspend", "account.ban"),
+            _ => Permission(request, s, "account.ban"),
         };
     }
 
@@ -221,9 +221,9 @@ public sealed partial class ManagementCommandService : BackgroundService
     {
         var since = now.AddHours(-1);
         var live = db.ManagementCommands.Where(x => x.Type == mine.Type && x.CreatedAt > since && (x.State == StateAccepted || x.State == StateApplied));
-        if (await live.CountAsync(token) > _maxPerHourPerType) return "Este tipo de comando chegou ao limite por hora.";
+        if (await live.CountAsync(token) > _maxPerHourPerType) return "This type of command reached the hourly limit.";
         return await live.CountAsync(x => x.AuthorId == mine.AuthorId, token) > _maxPerHour
-            ? "Esta pessoa chegou ao limite por hora para este tipo de comando." : null;
+            ? "This author reached the hourly limit for this type of command." : null;
     }
 
     // ---- the worker ----
@@ -256,7 +256,7 @@ public sealed partial class ManagementCommandService : BackgroundService
         try
         {
             // the expiry is checked on the first try only: a retry of a call that may have gone through must not refuse what already happened
-            if (work.Attempt == 0 && request.ExpiresAtUtc.ToUniversalTime() <= _time.GetUtcNow().UtcDateTime) detail = "O pedido expirou na fila.";
+            if (work.Attempt == 0 && request.ExpiresAtUtc.ToUniversalTime() <= _time.GetUtcNow().UtcDateTime) detail = "The request expired in the queue.";
             else (applied, detail) = await ExecuteAsync(work, token);
         }
         catch (HttpRequestException)
@@ -310,12 +310,12 @@ public sealed partial class ManagementCommandService : BackgroundService
                 var here = await ShowNoticeAsync(notice, request, token);
                 await _cache.Shared.PublishAsync(NoticeChannel, Convert.ToBase64String(work.Body) + "." + Convert.ToBase64String(work.Signature));
                 // nobody confirms the other channels: the receipt says what is known
-                return (true, here ? "Mostrado neste canal; publicado para os outros, sem confirmação." : $"Publicado para o canal {request.Channel}; ninguém confirmou.");
+                return (true, here ? "Shown on this channel; published to the others, unconfirmed." : $"Published to channel {request.Channel}; nobody confirmed.");
             case KickCharacterCommand kick:
                 return await KickAsync(services, kick, token);
             case SanctionAccountCommand sanction:
             {
-                if (await IsStaffAsync(services, sanction.AccountId, token)) return (false, "É a conta de jogo de alguém da equipa: não se sanciona por aqui.");
+                if (await IsStaffAsync(services, sanction.AccountId, token)) return (false, "This is a staff member's game account: it is not sanctioned from here.");
                 var kind = sanction.Kind switch { ManagedSanctionKind.Suspend => SanctionKind.SUSPEND, ManagedSanctionKind.Ban => SanctionKind.BAN, _ => SanctionKind.MUTE };
                 await services.GetRequiredService<ISanctionService>().ApplyAsync(sanction.AccountId, kind, sanction.Reason, request.AuthorName,
                     sanction.EndsAtUtc?.ToUniversalTime(), request.Id, token);
@@ -325,10 +325,10 @@ public sealed partial class ManagementCommandService : BackgroundService
             {
                 var sanctions = services.GetRequiredService<ISanctionService>();
                 var history = await sanctions.HistoryAsync(lift.AccountId, token);
-                if (!history.Any(s => s.Id == lift.SanctionId)) return (false, "A sanção não é desta conta.");
+                if (!history.Any(s => s.Id == lift.SanctionId)) return (false, "The sanction does not belong to this account.");
                 var reason = request.Reason.Length > 255 ? request.Reason[..255] : request.Reason;
                 return await sanctions.LiftAsync(lift.SanctionId, request.AuthorName, reason, request.Id, token)
-                    ? (true, null) : (false, "A sanção já tinha sido levantada.");
+                    ? (true, null) : (false, "The sanction had already been lifted.");
             }
             default:
                 return (false, "Comando desconhecido.");
@@ -382,10 +382,10 @@ public sealed partial class ManagementCommandService : BackgroundService
     {
         var db = services.GetRequiredService<GameDbContext>();
         var account = await db.Players.AsNoTracking().Where(p => p.Id == kick.CharacterId).Select(p => (Guid?)p.AccountId).FirstOrDefaultAsync(token);
-        if (account is not { } id) return (false, "O personagem não existe.");
-        if (await IsStaffAsync(services, id, token)) return (false, "É a conta de jogo de alguém da equipa: não se expulsa por aqui.");
+        if (account is not { } id) return (false, "The character does not exist.");
+        if (await IsStaffAsync(services, id, token)) return (false, "This is a staff member's game account: it is not kicked from here.");
         var tokenKey = $"account:token:{id}";
-        if (await _cache.Shared.ExistsAsync(tokenKey) == 0) return (false, "O personagem não está no jogo.");
+        if (await _cache.Shared.ExistsAsync(tokenKey) == 0) return (false, "The character is not in the game.");
 
         // every core hears it; the one that has the session closes it, which saves the character and then frees the key
         await _cache.Shared.PublishAsync("account:drop-connection", id);
@@ -395,7 +395,7 @@ public sealed partial class ManagementCommandService : BackgroundService
             if (await _cache.Shared.ExistsAsync(tokenKey) == 0) return (true, null);
         }
 
-        return (false, "O personagem não saiu do jogo.");
+        return (false, "The character did not leave the game.");
     }
 
     private static async Task<bool> IsStaffAsync(IServiceProvider services, Guid accountId, CancellationToken token) =>
@@ -438,7 +438,7 @@ public sealed partial class ManagementCommandService : BackgroundService
             if (row.Owner != _owner && row.CreatedAt > now - _othersAfter) continue;
             if (row.Type is not ("sanction-account" or "lift-sanction"))
             {
-                await FinishAsync(row.Id, StateRefused, "Interrompido por um reinício antes de acabar.");
+                await FinishAsync(row.Id, StateRefused, "Interrupted by a restart before it finished.");
             }
             else if (await sanctions.FindByCommandAsync(row.Id, token) is not null)
             {
@@ -447,7 +447,7 @@ public sealed partial class ManagementCommandService : BackgroundService
             // a call to the auth server may still be on its way and write: only after the command expired, with a margin, is "not there" an answer
             else if (row.ExpiresAt + ExpiryMargin <= now)
             {
-                await FinishAsync(row.Id, StateRefused, "Não chegou a ser aplicado.");
+                await FinishAsync(row.Id, StateRefused, "It was never applied.");
             }
         }
     }

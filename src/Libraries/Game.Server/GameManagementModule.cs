@@ -39,18 +39,18 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
     private readonly double _tickLimitMs = 1000.0 / (game?.Value ?? new GameOptions()).TickRate;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly string _channel = configuration["Management:ChannelName"] is { Length: > 0 and <= 32 } name ? name : "game";
-    private readonly string _realm = configuration["Management:Realm"] is { Length: > 0 and <= 32 } realm ? realm : "reino";
+    private readonly string _realm = configuration["Management:Realm"] is { Length: > 0 and <= 32 } realm ? realm : "realm";
 
     public void Map(ManagementRoutes routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        routes.Get("/estado", ManagementScope.Site, call => Task.FromResult(Status(call)));
-        routes.Get("/saude", ManagementScope.Read, call => Task.FromResult(Health(call)));
-        routes.Get("/personagens/{id:long}", ManagementScope.Read, CharacterAsync);
-        routes.Get("/comandos-gm", ManagementScope.Read, GmCommandsAsync);
+        routes.Get("/status", ManagementScope.Site, call => Task.FromResult(Status(call)));
+        routes.Get("/health", ManagementScope.Read, call => Task.FromResult(Health(call)));
+        routes.Get("/characters/{id:long}", ManagementScope.Read, CharacterAsync);
+        routes.Get("/gm-commands", ManagementScope.Read, GmCommandsAsync);
         if (!commands.Enabled) return; // without a public key there is no command route
-        routes.Post("/comandos", ManagementScope.Command, SendCommandAsync, ManagementOptions.MaxBodyBytes);
-        routes.Get("/comandos/{id:guid}", ManagementScope.Read, async call =>
+        routes.Post("/commands", ManagementScope.Command, SendCommandAsync, ManagementOptions.MaxBodyBytes);
+        routes.Get("/commands/{id:guid}", ManagementScope.Read, async call =>
             await commands.ReceiptAsync(Guid.Parse((string)call.Http.Request.RouteValues["id"]!), call.Token) is { } receipt
                 ? Results.Json(receipt, ManagementJson.Strict) : Results.NotFound());
     }
@@ -140,9 +140,9 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
     {
         var q = call.Http.Request.Query;
         DateTime? before = null;
-        if (q.ContainsKey("antes-de"))
+        if (q.ContainsKey("before"))
         {
-            if (!DateTime.TryParse(q["antes-de"], System.Globalization.CultureInfo.InvariantCulture,
+            if (!DateTime.TryParse(q["before"], System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
                 return Results.BadRequest();
             before = parsed;
@@ -151,7 +151,7 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
         var max = Math.Clamp(int.TryParse(q["max"], out var n) ? n : 100, 1, 200);
         var db = call.Services.GetRequiredService<GameDbContext>();
         // the page after (OccurredAt, Id): entries of the same instant are not lost between two pages
-        long? beforeId = long.TryParse(q["antes-de-id"], out var bid) ? bid : null;
+        long? beforeId = long.TryParse(q["before-id"], out var bid) ? bid : null;
         var rows = await db.GmCommandLog.AsNoTracking()
             .Where(e => before == null || e.OccurredAt < before || (beforeId != null && e.OccurredAt == before && e.Id < beforeId))
             .OrderByDescending(e => e.OccurredAt).ThenByDescending(e => e.Id).Take(max)

@@ -66,14 +66,14 @@ public sealed class ManagementApiTests
         using var read = Client(port, Read);
         using var command = Client(port, Command);
 
-        (await none.GetAsync("/gestao/v1/estado", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await wrong.GetAsync("/gestao/v1/estado", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
-        (await site.GetAsync("/gestao/v1/estado", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await site.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await read.GetAsync("/gestao/v1/estado", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await read.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await command.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await read.GetAsync("/gestao/v1/nao-existe", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await none.GetAsync("/management/v1/status", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await wrong.GetAsync("/management/v1/status", ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await site.GetAsync("/management/v1/status", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await site.GetAsync("/management/v1/health", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await read.GetAsync("/management/v1/status", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await read.GetAsync("/management/v1/health", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await command.GetAsync("/management/v1/health", ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await read.GetAsync("/management/v1/nao-existe", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -89,15 +89,15 @@ public sealed class ManagementApiTests
 
         // the tick publishes the players about once a second
         await TestServer.WaitUntilAsync(async () =>
-            (await site.GetFromJsonAsync<JsonElement>("/gestao/v1/estado", ct)).GetProperty("playersOnline").GetInt32() == 1,
+            (await site.GetFromJsonAsync<JsonElement>("/management/v1/status", ct)).GetProperty("playersOnline").GetInt32() == 1,
             "the tick published the player", ct);
-        var status = await site.GetFromJsonAsync<JsonElement>("/gestao/v1/estado", ct);
+        var status = await site.GetFromJsonAsync<JsonElement>("/management/v1/status", ct);
         status.GetProperty("channels")[0].GetProperty("players").GetInt32().Should().Be(1);
 
         await TestServer.WaitUntilAsync(async () =>
-            (await read.GetFromJsonAsync<JsonElement>("/gestao/v1/saude", ct)).GetProperty("tickP99Ms").ValueKind == JsonValueKind.Number,
+            (await read.GetFromJsonAsync<JsonElement>("/management/v1/health", ct)).GetProperty("tickP99Ms").ValueKind == JsonValueKind.Number,
             "the first ticks were measured", ct);
-        var health = await read.GetFromJsonAsync<JsonElement>("/gestao/v1/saude", ct);
+        var health = await read.GetFromJsonAsync<JsonElement>("/management/v1/health", ct);
         health.GetProperty("tickLimitMs").GetDouble().Should().Be(1000.0 / new QuantumCore.Game.Extensions.GameOptions().TickRate);
         health.GetProperty("writeQueueLength").GetInt64().Should().BeGreaterThanOrEqualTo(0);
     }
@@ -115,9 +115,9 @@ public sealed class ManagementApiTests
         using var read = Client(port, Read);
 
         await TestServer.WaitUntilAsync(async () =>
-            (await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/personagens/{player.Player.Id}", ct)).GetProperty("online").GetBoolean(),
+            (await read.GetFromJsonAsync<JsonElement>($"/management/v1/characters/{player.Player.Id}", ct)).GetProperty("online").GetBoolean(),
             "the tick published the player", ct);
-        var text = await read.GetStringAsync($"/gestao/v1/personagens/{player.Player.Id}", ct);
+        var text = await read.GetStringAsync($"/management/v1/characters/{player.Player.Id}", ct);
         var sheet = JsonDocument.Parse(text).RootElement;
         sheet.GetProperty("name").GetString().Should().Be("Gestao2");
         sheet.GetProperty("online").GetBoolean().Should().BeTrue();
@@ -125,7 +125,7 @@ public sealed class ManagementApiTests
         sheet.GetProperty("readAtUtc").GetDateTime().Should().BeAfter(DateTime.UtcNow.AddMinutes(-1));
         sheet.GetProperty("items").EnumerateArray().Should().Contain(i => i.GetProperty("vnum").GetUInt32() == TestServer.Sword);
         text.Should().NotContainEquivalentOf("password").And.NotContainEquivalentOf("deleteCode").And.NotContain("$2");
-        (await read.GetAsync("/gestao/v1/personagens/4000000", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await read.GetAsync("/management/v1/characters/4000000", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public sealed class ManagementApiTests
         await using var _ = server;
         using var site = Client(port, Site);
         var huge = new StringContent(new string('a', 200_000), System.Text.Encoding.UTF8, "application/json");
-        var response = await site.PostAsync("/gestao/v1/contas/verificar", huge, ct);
+        var response = await site.PostAsync("/management/v1/accounts/verify", huge, ct);
         ((int)response.StatusCode).Should().BeOneOf(400, 413);
     }
 
@@ -155,33 +155,33 @@ public sealed class ManagementApiTests
 
         async Task<string> VerifyAsync(string name, string password, string address = "203.0.113.5")
         {
-            var response = await site.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = name, password, playerAddress = address }, ct);
+            var response = await site.PostAsJsonAsync("/management/v1/accounts/verify", new { userName = name, password, playerAddress = address }, ct);
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             return (await response.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("outcome").GetString()!;
         }
 
-        (await VerifyAsync("gestao3", TestServer.Password)).Should().Be("certa");
-        (await VerifyAsync("nobody-here", "whatever")).Should().Be("errada");
-        for (var i = 0; i < 3; i++) (await VerifyAsync("gestao3", "wrong-" + i, "203.0.113." + (10 + i))).Should().Be("errada");
+        (await VerifyAsync("gestao3", TestServer.Password)).Should().Be("ok");
+        (await VerifyAsync("nobody-here", "whatever")).Should().Be("wrong");
+        for (var i = 0; i < 3; i++) (await VerifyAsync("gestao3", "wrong-" + i, "203.0.113." + (10 + i))).Should().Be("wrong");
         // locked for the account now, even with the right password and from a new address
-        (await VerifyAsync("gestao3", TestServer.Password, "198.51.100.77")).Should().Be("tentativas-a-mais");
+        (await VerifyAsync("gestao3", TestServer.Password, "198.51.100.77")).Should().Be("too-many-attempts");
 
         // a name without an account gets the same answers, in the same order
-        for (var i = 0; i < 2; i++) (await VerifyAsync("nobody-here", "wrong-" + i, "203.0.113." + (30 + i))).Should().Be("errada");
-        (await VerifyAsync("nobody-here", "whatever", "198.51.100.78")).Should().Be("tentativas-a-mais");
+        for (var i = 0; i < 2; i++) (await VerifyAsync("nobody-here", "wrong-" + i, "203.0.113." + (30 + i))).Should().Be("wrong");
+        (await VerifyAsync("nobody-here", "whatever", "198.51.100.78")).Should().Be("too-many-attempts");
         foreach (var bad in new[] { "127.0.0.1", "::1", "::ffff:127.0.0.1", "0.0.0.0", "1", "010.0.0.1" })
         {
-            (await site.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = "x", password = "y", playerAddress = bad }, ct))
+            (await site.PostAsJsonAsync("/management/v1/accounts/verify", new { userName = "x", password = "y", playerAddress = bad }, ct))
                 .StatusCode.Should().Be(HttpStatusCode.BadRequest, bad);
         }
 
         // the read credential cannot ask the site's question
-        (await read.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = "x", password = "y" }, ct)).StatusCode
+        (await read.PostAsJsonAsync("/management/v1/accounts/verify", new { userName = "x", password = "y" }, ct)).StatusCode
             .Should().Be(HttpStatusCode.Forbidden);
         // an invalid address and an unknown member are refused
-        (await site.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = "x", password = "y", playerAddress = "not-an-ip" }, ct)).StatusCode
+        (await site.PostAsJsonAsync("/management/v1/accounts/verify", new { userName = "x", password = "y", playerAddress = "not-an-ip" }, ct)).StatusCode
             .Should().Be(HttpStatusCode.BadRequest);
-        (await site.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = "x", password = "y", extra = 1 }, ct)).StatusCode
+        (await site.PostAsJsonAsync("/management/v1/accounts/verify", new { userName = "x", password = "y", extra = 1 }, ct)).StatusCode
             .Should().Be(HttpStatusCode.BadRequest);
     }
 
@@ -194,19 +194,19 @@ public sealed class ManagementApiTests
         await server.CreateAccountAsync("gestao4");
         using var read = Client(port, Read);
 
-        (await read.GetAsync("/gestao/v1/jogadores?texto=gestao4%40e2e.test", ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        var page = await read.GetFromJsonAsync<JsonElement>("/gestao/v1/jogadores?texto=gestao4", ct);
+        (await read.GetAsync("/management/v1/players?text=gestao4%40e2e.test", ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var page = await read.GetFromJsonAsync<JsonElement>("/management/v1/players?text=gestao4", ct);
         page.GetProperty("total").GetInt32().Should().Be(1);
         var id = page.GetProperty("hits")[0].GetProperty("accountId").GetGuid();
 
-        var found = await (await read.PostAsJsonAsync("/gestao/v1/contas/procurar-email", new { email = "GESTAO4@e2e.test" }, ct))
+        var found = await (await read.PostAsJsonAsync("/management/v1/accounts/find-by-email", new { email = "GESTAO4@e2e.test" }, ct))
             .Content.ReadFromJsonAsync<JsonElement>(ct);
         found.GetProperty("accountId").GetGuid().Should().Be(id);
 
-        var text = await read.GetStringAsync($"/gestao/v1/contas/{id}", ct);
+        var text = await read.GetStringAsync($"/management/v1/accounts/{id}", ct);
         text.Should().Contain("ge***@e2e.test").And.NotContain("gestao4@e2e.test").And.NotContainEquivalentOf("password");
-        (await read.GetAsync($"/gestao/v1/contas/{Guid.NewGuid()}", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/contas/{id}/sancoes", ct)).GetArrayLength().Should().Be(0);
+        (await read.GetAsync($"/management/v1/accounts/{Guid.NewGuid()}", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await read.GetFromJsonAsync<JsonElement>($"/management/v1/accounts/{id}/sanctions", ct)).GetArrayLength().Should().Be(0);
     }
 
     [Fact]
@@ -229,11 +229,11 @@ public sealed class ManagementApiTests
         string query = "?max=2";
         for (var page = 0; page < 5; page++)
         {
-            var rows = await read.GetFromJsonAsync<JsonElement>("/gestao/v1/comandos-gm" + query, ct);
+            var rows = await read.GetFromJsonAsync<JsonElement>("/management/v1/gm-commands" + query, ct);
             if (rows.GetArrayLength() == 0) break;
             seen.AddRange(rows.EnumerateArray().Select(r => r.GetProperty("command").GetString()!));
             var last = rows[rows.GetArrayLength() - 1];
-            query = $"?max=2&antes-de={Uri.EscapeDataString(last.GetProperty("atUtc").GetDateTime().ToString("O"))}&antes-de-id={last.GetProperty("id").GetInt64()}";
+            query = $"?max=2&before={Uri.EscapeDataString(last.GetProperty("atUtc").GetDateTime().ToString("O"))}&before-id={last.GetProperty("id").GetInt64()}";
         }
 
         seen.Should().BeEquivalentTo(["c0", "c1", "c2", "c3", "c4"]).And.OnlyHaveUniqueItems();
@@ -250,9 +250,9 @@ public sealed class ManagementApiTests
         var port = Port(server);
         using var read = Client(port, Read);
         using var site = Client(port, Site);
-        for (var i = 0; i < 3; i++) (await read.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await read.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
-        (await site.GetAsync("/gestao/v1/estado", ct)).StatusCode.Should().Be(HttpStatusCode.OK); // another scope, its own count
+        for (var i = 0; i < 3; i++) (await read.GetAsync("/management/v1/health", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await read.GetAsync("/management/v1/health", ct)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        (await site.GetAsync("/management/v1/status", ct)).StatusCode.Should().Be(HttpStatusCode.OK); // another scope, its own count
         var limits = ManagementOptions.Read(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Management:Address"] = "http://127.0.0.1:1" }).Build())!
             .RequestsPerMinute;
         limits[ManagementScope.Site].Should().BeGreaterThan(limits[ManagementScope.Read]);
