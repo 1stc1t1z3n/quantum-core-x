@@ -21,11 +21,15 @@ chaves públicas de cada reino e do modo exigido, e de uma lista de ficheiros pa
 | `version` | inteiro >= 1 que **só sobe** |
 | `issuedAt`, `expiresAt` | UTC. `expiresAt - issuedAt <= 14 dias` (validade curta) |
 | `files[]` | `path` (relativo, `/`), `sha256` (hex minúsculo, 64), `size` (bytes) |
-| `realms[]` | `id` (o mesmo `Realm` do servidor, 1..255), `cipherRequired`, `auth` e `game`, cada um com `address` (`host:porta`), `fingerprint` (hex dos 8 bytes do ADR-005) e `publicKey` (SPKI P-256, base64) |
+| `realms[]` | `id` (o mesmo `Realm` do servidor, 1..255), `cipherRequired`, `auth` e `game`, cada um com `address` (`host:porta`) e `keys`: 1 ou 2 entradas, sem repetidas (a atual e a seguinte, para a rotação do ADR-005), cada uma com `fingerprint` (hex dos 8 bytes do ADR-005) e `publicKey` (SPKI P-256, base64). O client escolhe a chave pelo `fingerprint` do `CipherAccept` |
 | `nextSigningKey` | opcional: a chave pública (SPKI, base64) que assinará a seguir |
 
-Todos os campos são obrigatórios (menos o último): um `cipherRequired` em falta **não** vale `false`. Campos desconhecidos
-recusam o manifesto. O `fingerprint` tem de ser o da `publicKey`; a chave tem de ser P-256.
+Todos os campos são obrigatórios (menos o último): um `cipherRequired` em falta **não** vale `false`. Campos desconhecidos,
+propriedades repetidas e nomes com outras maiúsculas recusam o manifesto. O `fingerprint` tem de ser o da `publicKey`; a chave
+tem de ser P-256.
+
+Só entram no manifesto reinos com a cifra em `Optional` (`cipherRequired: false`) ou `Required` (`true`); um reino em `Off` não
+entra. A auth e o game do mesmo reino usam o mesmo modo.
 
 ### 3. Assinatura e contexto
 
@@ -43,8 +47,9 @@ Por esta ordem, e qualquer falha deixa o client com o **último manifesto bom** 
    interpretar o conteúdo**.
 3. Só então lê o JSON e valida: `format`, validade máxima, `fingerprint`/chaves, `realms` sem ids repetidos, caminhos e hashes.
 4. **Expirado** (`now >= expiresAt`): recusa. Um `issuedAt` mais de 10 minutos no futuro: recusa.
-5. **Mais antigo** do que o maior `version` já visto: recusa. A mesma versão é aceite. O client guarda a versão ao passar a
-   usar o manifesto.
+5. **Mais antigo** do que o maior `version` já visto: recusa. A mesma versão só é aceite **com o mesmo conteúdo**: o client guarda
+   a versão e o SHA-256 do ficheiro ao passar a usar o manifesto, e a mesma versão com outro hash é recusada (a versão não
+   serve para trocar o conteúdo). Um manifesto novo leva sempre uma versão mais alta.
 6. Um ficheiro descarregado só é guardado se o tamanho e o SHA-256 forem os do manifesto.
 
 **Um client sem manifesto válido não toma chaves nem modo de lado nenhum.** Em particular, não recua para `Optional` nem para
@@ -54,10 +59,20 @@ tem versão mais alta e o antigo expira em no máximo 14 dias.
 
 ### 5. Caminhos
 
-Recusados: vazios, absolutos (`/x`, `\x`, `//servidor/x`), com `\`, com `..` ou `.`, segmentos vazios, letra de unidade ou fluxo
+Recusados: um caminho que é ficheiro e também pasta de outro (`a` e `a/b`, sem distinguir maiúsculas), vazios, absolutos (`/x`, `\x`, `//servidor/x`), com `\`, com `..` ou `.`, segmentos vazios, letra de unidade ou fluxo
 (`:`), carateres `* ? " < > |` e de controlo, nomes terminados em ponto ou espaço, nomes reservados do Windows (`CON`, `PRN`,
 `AUX`, `NUL`, `COM0-9`, `LPT0-9`, também com extensão), mais de 240 carateres (100 por segmento) e **entradas repetidas, também
 só por diferença de maiúsculas**. A resolução para disco confirma ainda que o caminho não sai da pasta.
+
+### 5b. Notas de implementação para o client
+
+- Descarregar sem seguir ligações simbólicas nem redirecionamentos para fora do servidor, e gravar primeiro num ficheiro temporário
+  na mesma pasta, só renomeando depois de o tamanho e o hash conferirem.
+- Um **relógio recuado** faz um manifesto expirado parecer válido: o client guarda também a data mais recente que viu e recusa um
+  relógio anterior a ela, ou confirma a hora por outra via, antes de confiar na validade.
+- Os caminhos são comparados byte a byte, sem normalização Unicode: o sistema de ficheiros pode normalizar (macOS), por isso o
+  leitor recusa caminhos que não estejam em NFC.
+- A chave de assinatura **seguinte** (`nextSigningKey` e a de reserva) também está offline, como a atual; nunca num servidor.
 
 ### 6. Rotação da chave de assinatura
 

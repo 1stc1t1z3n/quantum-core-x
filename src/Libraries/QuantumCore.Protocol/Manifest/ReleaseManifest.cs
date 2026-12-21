@@ -46,15 +46,21 @@ public sealed record ManifestFile(
     }
 }
 
-/// <summary>A server of a realm: where it is and the public key (SPKI, base64) it signs the cipher with; <c>Fingerprint</c> is
-/// the first 8 bytes of the SHA-256 of that key in hex (the same one the server sends in the <c>CipherAccept</c>)</summary>
-public sealed record ManifestEndpoint(
-    [property: JsonRequired] string Address,
+/// <summary>A public signing key of a server (SPKI, base64); <c>Fingerprint</c> is the first 8 bytes of the SHA-256 of that key in
+/// hex (the same one the server sends in the <c>CipherAccept</c>)</summary>
+public sealed record ManifestKey(
     [property: JsonRequired] string Fingerprint,
     [property: JsonRequired] string PublicKey)
 {
+    public static ManifestKey For(ECDsa publicKey)
+    {
+        ArgumentNullException.ThrowIfNull(publicKey);
+        return new ManifestKey(Convert.ToHexStringLower(CipherSigning.KeyFingerprint(publicKey)),
+            Convert.ToBase64String(publicKey.ExportSubjectPublicKeyInfo()));
+    }
+
     /// <summary>The key; the caller disposes it</summary>
-    public ECDsa ImportKey()
+    public ECDsa Import()
     {
         var key = ECDsa.Create();
         try
@@ -68,12 +74,17 @@ public sealed record ManifestEndpoint(
             throw;
         }
     }
+}
 
-    public static ManifestEndpoint For(string address, ECDsa publicKey)
+/// <summary>A server of a realm: where it is and its keys, 1 or 2 (the current one and the next, for the rotation, ADR-005)</summary>
+public sealed record ManifestEndpoint(
+    [property: JsonRequired] string Address,
+    [property: JsonRequired] IReadOnlyList<ManifestKey> Keys)
+{
+    public static ManifestEndpoint For(string address, ECDsa current, ECDsa? next = null)
     {
-        ArgumentNullException.ThrowIfNull(publicKey);
-        return new ManifestEndpoint(address, Convert.ToHexStringLower(CipherSigning.KeyFingerprint(publicKey)),
-            Convert.ToBase64String(publicKey.ExportSubjectPublicKeyInfo()));
+        ArgumentNullException.ThrowIfNull(current);
+        return new ManifestEndpoint(address, next is null ? [ManifestKey.For(current)] : [ManifestKey.For(current), ManifestKey.For(next)]);
     }
 }
 

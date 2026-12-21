@@ -22,6 +22,7 @@ dotnet run --project Tools/QuantumCore.Manifest -- <command>
 |---|---|
 | `keygen <private-file> <public-file>` | Makes a P-256 key pair. Refuses to overwrite. Prints only the fingerprint |
 | `create <folder> --version N --valid-days D --out manifest.json [--realms realms.json] [--next-key public-file]` | Lists the files of `<folder>` (SHA-256, size) |
+| `pubkey <private-key-file>` | Prints the `keys` entry (`fingerprint` and `publicKey`) of a server's signing key (the PKCS#8 PEM of `KeyFile`, see `common.md`), ready to paste into `realms.json` |
 | `sign <manifest> --key <private-file> [--out file]` | Writes the signature (default `<manifest>.sig`) |
 | `verify <manifest> --key <public-file> [--key ...] [--sig file] [--folder dir] [--last-seen N]` | Checks signature, content and, with `--folder`, every file |
 
@@ -29,12 +30,14 @@ dotnet run --project Tools/QuantumCore.Manifest -- <command>
 
 ```json
 [{ "id": "pt-main", "cipherRequired": true,
-   "auth": { "address": "auth.example.org:11002", "fingerprint": "<16 hex>", "publicKey": "<SPKI base64>" },
-   "game": { "address": "game.example.org:13001", "fingerprint": "<16 hex>", "publicKey": "<SPKI base64>" } }]
+   "auth": { "address": "auth.example.org:11002", "keys": [{ "fingerprint": "<16 hex>", "publicKey": "<SPKI base64>" }] },
+   "game": { "address": "game.example.org:13001", "keys": [{ "fingerprint": "<16 hex>", "publicKey": "<SPKI base64>" }] } }]
 ```
 
 The private key never goes in the repository or in a log. Keep it offline, with access for the people who publish only. Choose
-`--valid-days` of 14 or less and publish a new manifest (same or higher `--version`) before the old one expires.
+`--valid-days` of 14 or less and publish a new manifest (with a higher `--version`) before the old one expires. Each `keys` list has
+one key, or two while a rotation is under way (the current and the next); get each entry with `pubkey`. Run `verify --folder` on
+the folder before publishing it.
 
 ## Serving
 
@@ -47,9 +50,8 @@ server {
     listen 443 ssl;
     server_name updates.example.org;
     root /srv/release;
-    location = /manifest.json     { add_header Cache-Control "no-cache"; }
-    location = /manifest.json.sig { add_header Cache-Control "no-cache"; }
-    location /                    { add_header Cache-Control "public, max-age=3600"; autoindex off; }
+    add_header Cache-Control "no-cache";
+    autoindex off;
 }
 ```
 
@@ -59,24 +61,23 @@ Caddy:
 updates.example.org {
     root * /srv/release
     file_server
-    @manifest path /manifest.json /manifest.json.sig
-    header @manifest Cache-Control "no-cache"
+    header Cache-Control "no-cache"
 }
 ```
 
-A CDN works the same way: do not cache the two manifest files for long (the validity is short), and upload the signature with the
-manifest. Publish the data files first and the manifest last, so a manifest never lists a file that is not there yet.
+A CDN works the same way: make it revalidate every file (the names do not change between releases), and upload the signature with the manifest. Publish the data files first and the manifest last, so a manifest never lists a file that is not there yet.
 
 ## Reading it in code
 
 ```csharp
-var error = ManifestSigning.TryOpen(manifestBytes, signatureBytes, trustedKeys, DateTimeOffset.UtcNow, lastSeenVersion, out var manifest);
+var error = ManifestSigning.TryOpen(manifestBytes, signatureBytes, trustedKeys, DateTimeOffset.UtcNow, lastSeenVersion, lastSeenHash, out var verified);
 if (error != ManifestError.None) { /* keep the last good manifest */ }
-var cipher = CipherClientOptions.FromManifest(manifest!, "pt-main"); // headless client
+// keep verified.Manifest.Version and verified.ContentHash when it is taken into use
+var cipher = CipherClientOptions.FromManifest(verified!, "pt-main"); // headless client
 ```
 
 `TryOpen` verifies the signature before reading the content and refuses: a signature that does not verify, an expired manifest,
-a version older than `lastSeenVersion`, a validity above 14 days, repeated entries, and unsafe paths (absolute, `..`, drive
+a version older than `lastSeenVersion` (or the same one with a different `lastSeenHash`), a path that is a file and also the folder of another, a validity above 14 days, repeated entries, and unsafe paths (absolute, `..`, drive
 letters, reserved Windows names). After downloading a file, check it with `ManifestFile.Matches` before keeping it.
 
 ## Changing a realm from Optional to Required

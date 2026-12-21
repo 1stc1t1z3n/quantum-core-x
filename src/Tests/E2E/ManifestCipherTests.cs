@@ -64,7 +64,7 @@ public sealed class ManifestCipherTests(ManifestCipherServer fixture) : IClassFi
         var ct = TestContext.Current.CancellationToken;
         var (manifest, signature, root) = Signed(Realm(fixture.AuthKey));
         using var _ = root;
-        ManifestSigning.TryOpen(manifest, signature, [root], DateTimeOffset.UtcNow, 0, out var opened).Should().Be(ManifestError.None);
+        ManifestSigning.TryOpen(manifest, signature, [root], DateTimeOffset.UtcNow, 0, null, out var opened).Should().Be(ManifestError.None);
         var cipher = CipherClientOptions.FromManifest(opened!, ManifestCipherServer.Realm);
         cipher.Required.Should().BeTrue();
 
@@ -85,7 +85,7 @@ public sealed class ManifestCipherTests(ManifestCipherServer fixture) : IClassFi
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var (manifest, signature, root) = Signed(Realm(other));
         using var _ = root;
-        ManifestSigning.TryOpen(manifest, signature, [root], DateTimeOffset.UtcNow, 0, out var opened).Should().Be(ManifestError.None);
+        ManifestSigning.TryOpen(manifest, signature, [root], DateTimeOffset.UtcNow, 0, null, out var opened).Should().Be(ManifestError.None);
         var cipher = CipherClientOptions.FromManifest(opened!, ManifestCipherServer.Realm);
         var connect = () => HeadlessClient.ConnectAsync(fixture.Server.Auth, fixture.Server.Game, "admin",
             TestServer.Password, cipher, cancellationToken: ct);

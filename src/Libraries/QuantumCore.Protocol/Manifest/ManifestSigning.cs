@@ -21,6 +21,25 @@ public enum ManifestError
     DuplicatePath,
     BadRealm,
     BadKey,
+    /// <summary>The same version as the last one seen, with other content</summary>
+    SameVersionOtherContent,
+    /// <summary>A path that is a file and also the folder of another</summary>
+    FileAndFolder,
+}
+
+/// <summary>A manifest whose signature verified and whose content passed the reader; only <see cref="ManifestSigning.TryOpen"/> makes one</summary>
+public sealed class VerifiedManifest
+{
+    internal VerifiedManifest(ReleaseManifest manifest, string contentHash)
+    {
+        Manifest = manifest;
+        ContentHash = contentHash;
+    }
+
+    public ReleaseManifest Manifest { get; }
+
+    /// <summary>SHA-256 of the bytes of the file, in lower-case hex: the client keeps it with the version</summary>
+    public string ContentHash { get; }
 }
 
 /// <summary>
@@ -40,6 +59,8 @@ public static class ManifestSigning
     private static readonly byte[] Label = "QCX-MANIFEST-1\0"u8.ToArray();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
+        PropertyNameCaseInsensitive = false,
+        AllowDuplicateProperties = false,
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
         MaxDepth = 8,
         AllowTrailingCommas = false,
@@ -86,10 +107,12 @@ public static class ManifestSigning
     /// Verifies the signature (against any of <paramref name="trustedKeys"/>: the current and the next signing key) and only
     /// then reads the content and checks it: format, validity, version, paths, realms and keys.
     /// </summary>
-    /// <param name="lastSeenVersion">The highest version this client has accepted so far (0 if none); an older one is refused,
-    /// the same one is fine. The caller stores <c>result.Version</c> when it takes the manifest into use</param>
+    /// <param name="lastSeenVersion">The highest version this client has accepted so far (0 if none); an older one is refused.
+    /// The same one is accepted only with the same content (<paramref name="lastSeenHash"/>, the <c>ContentHash</c> kept with it).
+    /// The caller stores the version and the hash of the result when it takes the manifest into use</param>
     public static ManifestError TryOpen(ReadOnlySpan<byte> manifest, ReadOnlySpan<byte> signature,
-        IReadOnlyList<ECDsa> trustedKeys, DateTimeOffset now, long lastSeenVersion, out ReleaseManifest? result)
+        IReadOnlyList<ECDsa> trustedKeys, DateTimeOffset now, long lastSeenVersion, string? lastSeenHash,
+        out VerifiedManifest? result)
     {
         ArgumentNullException.ThrowIfNull(trustedKeys);
         result = null;
@@ -110,7 +133,10 @@ public static class ManifestSigning
 
         var error = Validate(m, now, lastSeenVersion);
         if (error != ManifestError.None) return error;
-        result = m;
+        var hash = Convert.ToHexStringLower(SHA256.HashData(manifest));
+        if (m!.Version == lastSeenVersion && lastSeenHash is not null && lastSeenHash != hash)
+            return ManifestError.SameVersionOtherContent;
+        result = new VerifiedManifest(m, hash);
         return ManifestError.None;
     }
 
@@ -134,6 +160,15 @@ public static class ManifestSigning
             if (!paths.Add(f.Path)) return ManifestError.DuplicatePath;
         }
 
+        // a path that is a file cannot also be the folder of another (a and a/b), whatever the case
+        foreach (var path in paths)
+        {
+            for (var i = path.IndexOf('/'); i > 0; i = path.IndexOf('/', i + 1))
+            {
+                if (paths.Contains(path[..i])) return ManifestError.FileAndFolder;
+            }
+        }
+
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var r in m.Realms)
         {
@@ -142,7 +177,12 @@ public static class ManifestSigning
             foreach (var e in new[] { r.Auth, r.Game })
             {
                 if (!ValidAddress(e.Address)) return ManifestError.BadRealm;
-                if (!ValidKey(e)) return ManifestError.BadKey;
+                if (e.Keys is null || e.Keys.Count is < 1 or > 2) return ManifestError.BadKey;
+                var seen = new HashSet<string>();
+                foreach (var k in e.Keys)
+                {
+                    if (k is null || !ValidKey(k) || !seen.Add(k.Fingerprint)) return ManifestError.BadKey;
+                }
             }
         }
 
@@ -157,7 +197,7 @@ public static class ManifestSigning
         return colon > 0 && ushort.TryParse(address.AsSpan(colon + 1), out var port) && port > 0;
     }
 
-    private static bool ValidKey(ManifestEndpoint e)
+    private static bool ValidKey(ManifestKey e)
     {
         if (e.Fingerprint is null || e.PublicKey is null || e.Fingerprint.Any(char.IsUpper)) return false;
         return TryKey(e.PublicKey, out var fingerprint) && Convert.ToHexStringLower(fingerprint) == e.Fingerprint;
@@ -173,7 +213,7 @@ public static class ManifestSigning
         {
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(spki), out _);
-            if (key.KeySize != 256 || key.ExportParameters(false).Curve.Oid.Value != "1.2.840.10045.3.1.7") return false;
+            if (!IsP256(key)) return false;
             fingerprint = CipherSigning.KeyFingerprint(key);
             return true;
         }
@@ -181,6 +221,13 @@ public static class ManifestSigning
         {
             return false;
         }
+    }
+
+    /// <summary>Whether the key is on P-256 (the only curve of ours)</summary>
+    public static bool IsP256(ECDsa key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return key.KeySize == 256 && key.ExportParameters(false).Curve.Oid.Value == "1.2.840.10045.3.1.7";
     }
 
     /// <summary>The public key of a signing key written as base64 SPKI, for <see cref="TryOpen"/>; the caller disposes it</summary>
@@ -208,7 +255,7 @@ public static class ManifestPath
 
     public static bool IsSafe(string path)
     {
-        if (string.IsNullOrEmpty(path) || path.Length > MaxPath) return false;
+        if (string.IsNullOrEmpty(path) || path.Length > MaxPath || !path.IsNormalized(NormalizationForm.FormC)) return false;
         foreach (var segment in path.Split('/'))
         {
             // empty: a leading, trailing or doubled slash (absolute or UNC); "..": leaves the folder; ".": pointless

@@ -33,15 +33,16 @@ public sealed class ManifestTests : IDisposable
                 ManifestEndpoint.For("127.0.0.1:13002", _server))]).ToList());
     }
 
-    private ManifestError Open(byte[] bytes, byte[]? signature = null, ECDsa? key = null, long last = 0, DateTimeOffset? now = null) =>
-        ManifestSigning.TryOpen(bytes, signature ?? ManifestSigning.Sign(_root, bytes), [key ?? _root], now ?? Now, last, out _);
+    private ManifestError Open(byte[] bytes, byte[]? signature = null, ECDsa? key = null, long last = 0, DateTimeOffset? now = null, string? hash = null) =>
+        ManifestSigning.TryOpen(bytes, signature ?? ManifestSigning.Sign(_root, bytes), [key ?? _root], now ?? Now, last, hash, out _);
 
     [Fact]
     public void ASignedManifest_IsOpened_AndFilesAndRealmsAreThere()
     {
         var bytes = ManifestSigning.Serialize(Make());
-        ManifestSigning.TryOpen(bytes, ManifestSigning.Sign(_root, bytes), [_root], Now, 5, out var m).Should().Be(ManifestError.None);
-        m!.Files.Should().ContainSingle(f => f.Matches(Content));
+        ManifestSigning.TryOpen(bytes, ManifestSigning.Sign(_root, bytes), [_root], Now, 5, null, out var opened).Should().Be(ManifestError.None);
+        var m = opened!.Manifest;
+        m.Files.Should().ContainSingle(f => f.Matches(Content));
         m.FindRealm("r")!.CipherRequired.Should().BeTrue();
     }
 
@@ -69,7 +70,7 @@ public sealed class ManifestTests : IDisposable
         using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var bytes = ManifestSigning.Serialize(Make());
         Open(bytes, key: other).Should().Be(ManifestError.BadSignature);
-        ManifestSigning.TryOpen(bytes, ManifestSigning.Sign(other, bytes), [_root, other], Now, 0, out _).Should().Be(ManifestError.None);
+        ManifestSigning.TryOpen(bytes, ManifestSigning.Sign(other, bytes), [_root, other], Now, 0, null, out _).Should().Be(ManifestError.None);
     }
 
     [Fact]
@@ -112,6 +113,7 @@ public sealed class ManifestTests : IDisposable
     [InlineData("a/b*")]
     [InlineData("")]
     [InlineData("//server/share/x")]
+    [InlineData("cafe\u0301")]
     public void DangerousPaths_AreRefused(string path)
     {
         ManifestPath.IsSafe(path).Should().BeFalse();
@@ -132,6 +134,63 @@ public sealed class ManifestTests : IDisposable
         Open(ManifestSigning.Serialize(Make(files: [new("a/x", "zz", 5)]))).Should().Be(ManifestError.BadFile);
         Open(ManifestSigning.Serialize(Make(files: [new("a/x", hash.ToUpperInvariant(), 5)]))).Should().Be(ManifestError.BadFile);
         Open(ManifestSigning.Serialize(Make(files: [new("a/x", hash, -1)]))).Should().Be(ManifestError.BadFile);
+    }
+
+    [Fact]
+    public void AnEndpointHasOneOrTwoDifferentKeys()
+    {
+        using var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var third = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var realm = Make().Realms[0];
+        ManifestRealm With(IReadOnlyList<ManifestKey> keys) => realm with { Auth = realm.Auth with { Keys = keys } };
+        var k = ManifestKey.For(_server);
+        Open(ManifestSigning.Serialize(Make(realms: [With([k, ManifestKey.For(next)])]))).Should().Be(ManifestError.None);
+        Open(ManifestSigning.Serialize(Make(realms: [With([])]))).Should().Be(ManifestError.BadKey);
+        Open(ManifestSigning.Serialize(Make(realms: [With([k, ManifestKey.For(next), ManifestKey.For(third)])]))).Should().Be(ManifestError.BadKey);
+        Open(ManifestSigning.Serialize(Make(realms: [With([k, k])]))).Should().Be(ManifestError.BadKey);
+    }
+
+    [Fact]
+    public void TheClientAcceptsTheSecondKey_ByItsFingerprint()
+    {
+        using var next = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var bytes = ManifestSigning.Serialize(Make(realms: [new ManifestRealm("r", false,
+            ManifestEndpoint.For("h:1", _server, next), ManifestEndpoint.For("h:2", _server))]));
+        ManifestSigning.TryOpen(bytes, ManifestSigning.Sign(_root, bytes), [_root], Now, 0, null, out var opened).Should().Be(ManifestError.None);
+        var options = QuantumCore.HeadlessClient.CipherClientOptions.FromManifest(opened!, "r");
+        var auth = QuantumCore.Networking.Cipher.CipherService.Auth;
+        options.FindKey(auth, QuantumCore.Networking.Cipher.CipherSigning.KeyFingerprint(next)).Should().NotBeNull();
+        options.FindKey(auth, QuantumCore.Networking.Cipher.CipherSigning.KeyFingerprint(_server)).Should().NotBeNull();
+        options.FindKey(auth, QuantumCore.Networking.Cipher.CipherSigning.KeyFingerprint(other)).Should().BeNull();
+    }
+
+    [Fact]
+    public void DuplicatePropertiesAndOtherCaseNames_AreRefused()
+    {
+        var text = Encoding.UTF8.GetString(ManifestSigning.Serialize(Make()));
+        Open(Encoding.UTF8.GetBytes(text.Replace("\"version\": 5,", "\"version\": 5, \"version\": 6,"))).Should().Be(ManifestError.Malformed);
+        Open(Encoding.UTF8.GetBytes(text.Replace("\"version\"", "\"Version\""))).Should().Be(ManifestError.Malformed);
+    }
+
+    [Fact]
+    public void AFileAndTheFolderOfAnother_AreRefused()
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Content));
+        Open(ManifestSigning.Serialize(Make(files: [new("a", hash, 5), new("a/b", hash, 5)]))).Should().Be(ManifestError.FileAndFolder);
+        Open(ManifestSigning.Serialize(Make(files: [new("data/A", hash, 5), new("DATA/a/b", hash, 5)]))).Should().Be(ManifestError.FileAndFolder);
+        Open(ManifestSigning.Serialize(Make(files: [new("a", hash, 5), new("ab/b", hash, 5)]))).Should().Be(ManifestError.None);
+    }
+
+    [Fact]
+    public void TheSameVersionWithOtherContent_IsRefused()
+    {
+        var bytes = ManifestSigning.Serialize(Make());
+        ManifestSigning.TryOpen(bytes, ManifestSigning.Sign(_root, bytes), [_root], Now, 5, null, out var first).Should().Be(ManifestError.None);
+        Open(bytes, last: 5, hash: first!.ContentHash).Should().Be(ManifestError.None);
+        var other = ManifestSigning.Serialize(Make(validity: TimeSpan.FromDays(3)));
+        Open(other, last: 5, hash: first.ContentHash).Should().Be(ManifestError.SameVersionOtherContent);
+        Open(other, last: 4, hash: first.ContentHash).Should().Be(ManifestError.None); // a higher version is a new manifest
     }
 
     [Fact]
@@ -161,9 +220,9 @@ public sealed class ManifestTests : IDisposable
         Open(ManifestSigning.Serialize(Make() with { Format = 2 })).Should().Be(ManifestError.UnsupportedFormat);
         var realm = Make().Realms[0];
         Open(ManifestSigning.Serialize(Make(realms: [realm, realm]))).Should().Be(ManifestError.BadRealm);
-        Open(ManifestSigning.Serialize(Make(realms: [realm with { Auth = realm.Auth with { Fingerprint = "0000000000000000" } }])))
+        Open(ManifestSigning.Serialize(Make(realms: [realm with { Auth = realm.Auth with { Keys = [realm.Auth.Keys[0] with { Fingerprint = "0000000000000000" }] } }])))
             .Should().Be(ManifestError.BadKey);
-        Open(ManifestSigning.Serialize(Make(realms: [realm with { Game = realm.Game with { PublicKey = "AAAA" } }])))
+        Open(ManifestSigning.Serialize(Make(realms: [realm with { Game = realm.Game with { Keys = [realm.Game.Keys[0] with { PublicKey = "AAAA" }] } }])))
             .Should().Be(ManifestError.BadKey);
         using var p384 = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         Open(ManifestSigning.Serialize(Make(realms: [realm with { Game = ManifestEndpoint.For("h:1", p384) }])))
@@ -191,14 +250,37 @@ public sealed class ManifestTests : IDisposable
 
             Run("keygen", P("root.key"), P("root.pub")).Should().Be(0);
             Run("keygen", P("root.key"), P("root.pub")).Should().Be(2); // never over an existing key
+            Run("keygen", P("new.key"), P("root.pub")).Should().Be(2);
+            File.Exists(P("new.key")).Should().BeFalse(); // and nothing half made
             var realms = ManifestEndpoint.For("127.0.0.1:13001", _server);
             File.WriteAllText(P("realms.json"), System.Text.Json.JsonSerializer.Serialize(
                 new[] { new ManifestRealm("r", true, realms, realms) }, Web));
             var manifest = Path.Combine(site, "manifest.json");
+            File.WriteAllText(Path.Combine(site, "link-target"), "x");
+            try
+            {
+                File.CreateSymbolicLink(Path.Combine(site, "link"), Path.Combine(site, "link-target"));
+                Run("create", site, "--version", "3", "--valid-days", "2", "--out", manifest).Should().Be(2);
+                File.Delete(Path.Combine(site, "link"));
+            }
+            catch (Exception e) when (e is UnauthorizedAccessException or IOException)
+            {
+                // no right to make links here: the rest still runs
+            }
+
+            File.Delete(Path.Combine(site, "link-target"));
             Run("create", site, "--version", "3", "--valid-days", "2", "--realms", P("realms.json"), "--out", manifest).Should().Be(0);
             Run("sign", manifest, "--key", P("root.key")).Should().Be(0);
             Run("verify", manifest, "--key", P("root.pub"), "--folder", site).Should().Be(0);
             Run("verify", manifest, "--key", P("root.pub"), "--last-seen", "4").Should().Be(1);
+            Run("create", site, "--version", "3", "--valid-days", "15", "--out", manifest).Should().Be(2);
+            Run("create", site, "--version", "0", "--valid-days", "2", "--out", manifest).Should().Be(2);
+            Run("create", site, "--version", "99999999999999999999", "--valid-days", "2", "--out", manifest).Should().Be(2);
+            Run("create", site, "--version", "4", "--valid-days", "1e300", "--out", manifest).Should().Be(2);
+            using (var wrong = ECDsa.Create(ECCurve.NamedCurves.nistP384))
+                File.WriteAllText(P("p384.key"), wrong.ExportPkcs8PrivateKeyPem());
+            Run("sign", manifest, "--key", P("p384.key")).Should().Be(2);
+            Run("pubkey", P("root.key")).Should().Be(0);
             File.WriteAllText(Path.Combine(site, "data", "a.bin"), "hellp");
             Run("verify", manifest, "--key", P("root.pub"), "--folder", site).Should().Be(1);
             File.AppendAllText(manifest, " ");
