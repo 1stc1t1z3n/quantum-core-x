@@ -18,7 +18,7 @@ namespace QuantumCore.HeadlessClient;
 
 /// <summary>
 /// A bot that speaks the protocol of our server like the real client: auth login, token login on the game
-/// server, character create/select and entering the game. See docs/plan/TESTES-HEADLESS.md.
+/// server, character create/select and entering the game. See docs/plan/HEADLESS-TESTS.md.
 /// </summary>
 public sealed class HeadlessClient : IAsyncDisposable
 {

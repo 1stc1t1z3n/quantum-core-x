@@ -104,7 +104,7 @@ inventory or does the steps out of order.
 
 **The server validates.** Distance to the NPC, items and counts, who counts for the kill, limits.
 
-**E2E scenario.** The headless test that proves the quest, in steps (`docs/plan/TESTES-HEADLESS.md`).
+**E2E scenario.** The headless test that proves the quest, in steps (`docs/plan/HEADLESS-TESTS.md`).
 ```
 
 Rules for rewards:

@@ -1,14 +1,14 @@
 ---
-description: Build sem avisos, testes unitários, cenários E2E headless e benchmark curto. Usa antes de dar qualquer tarefa por terminada.
+description: Warning-free build, unit tests, headless E2E scenarios and a short benchmark. Use before declaring any task done.
 ---
 
-Corre, a partir de `src/`, e para no primeiro passo que falhar:
+Run, from `src/`, and stop at the first step that fails:
 
 1. `dotnet build QuantumCore.slnx -warnaserror`
-2. `dotnet test --solution QuantumCore.slnx` (ou `dotnet test QuantumCore.slnx` se o SDK não aceitar `--solution`)
-3. Se existir `Tests/E2E`: `dotnet test Tests/E2E` (cenários headless, servidor isolado em background)
-4. Se a alteração tocar em `World/`, `Networking/` ou `PacketHandlers/`: corre o benchmark relevante
-   em `Game.Benchmarks` com `--job short` e compara com o último resultado em `docs/qa/`.
+2. `dotnet test --solution QuantumCore.slnx` (or `dotnet test QuantumCore.slnx` if the SDK does not accept `--solution`)
+3. If `Tests/E2E` exists: `dotnet test Tests/E2E` (headless scenarios, isolated server in the background)
+4. If the change touches `World/`, `Networking/` or `PacketHandlers/`: run the relevant benchmark
+   in `Game.Benchmarks` with `--job short` and compare it with the last result in `docs/qa/`.
 
-No fim, resume em português: o que passou, o que falhou (com o erro e o ficheiro:linha) e a
-causa provável. Não corrijas nada sem o pedido explícito: $ARGUMENTS
+At the end, summarize in Portuguese: what passed, what failed (with the error and file:line) and the
+likely cause. Do not fix anything without an explicit request: $ARGUMENTS

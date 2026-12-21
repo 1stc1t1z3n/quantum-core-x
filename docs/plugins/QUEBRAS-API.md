@@ -25,7 +25,7 @@ QuestFlagBudget? budget = null)`; o sem argumentos continua e dá um estado que 
 `InitializePlayer(IPlayerEntity, IReadOnlyCollection<QuestStateData>?)` com implementação por omissão (quem implementa a
 interface não tem de mudar). `WriteBehindQueue.SaveQuestState` e `IQuestStateRepository` são novos; as tabelas
 `PlayerQuests` e `PlayerQuestFlags` (migração `AddPlayerQuests`) chegam em SQLite, MySQL e PostgreSQL. Ver
-`docs/design/missoes/estado-persistente.md`.
+`docs/design/quests/persistent-state.md`.
 
 ## Trocas entre jogadores
 

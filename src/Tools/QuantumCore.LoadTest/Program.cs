@@ -14,7 +14,7 @@ using QuantumCore.API.Packets.Skills;
 using QuantumCore.HeadlessClient;
 using QuantumCore.LoadTest;
 
-// Load test of S0-06 (docs/plan/TESTES-HEADLESS.md). Without --host it starts the Single server as a child
+// Load test of S0-06 (docs/plan/HEADLESS-TESTS.md). Without --host it starts the Single server as a child
 // process ("serve"), so the bots and their packet logs do not share the GC and the CPU of the server they measure.
 Options options;
 try

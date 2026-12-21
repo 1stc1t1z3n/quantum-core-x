@@ -1,9 +1,9 @@
 # ADR-007 — API de gestão do servidor
 
 Estado: **proposto** (dezembro 2026). Dá ao backoffice e ao site uma porta interna para ler o estado do servidor e pedir um
-número fechado de ações. Assenta no [ADR-001](ADR-001-modelo-de-execucao.md) (o mundo só muda no tick), no
-[ADR-003](ADR-003-write-behind.md) e [ADR-004](ADR-004-sessao-e-gravacao.md) (gravar fora do tick, "feito" só depois do commit) e
-no [ADR-006](ADR-006-manifesto-assinado.md) (assinatura ECDSA P-256 com rótulo próprio). Contas e sanções (S2-49, S2-50) já
+número fechado de ações. Assenta no [ADR-001](ADR-001-execution-model.md) (o mundo só muda no tick), no
+[ADR-003](ADR-003-write-behind.md) e [ADR-004](ADR-004-session-and-saving.md) (gravar fora do tick, "feito" só depois do commit) e
+no [ADR-006](ADR-006-signed-manifest.md) (assinatura ECDSA P-256 com rótulo próprio). Contas e sanções (S2-49, S2-50) já
 existem; o histórico de itens (S2-48) entra quando estiver no `main`.
 
 ## Decisão
