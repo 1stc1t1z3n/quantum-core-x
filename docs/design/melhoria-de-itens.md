@@ -9,16 +9,13 @@ sorteia, grava e só depois mostra o resultado.
 
 ## O que fica igual ao original
 
-Comparado, só para ler, com o source do servidor original (nada foi copiado; as regras estão escritas aqui com
-palavras nossas).
-
 - **Cadeia de vnums:** no `item_proto`, `UpgradeId` é o vnum refinado (o seguinte) e `UpgradeSet` é o conjunto
   de refinação (a linha da `refine_proto`). O sucesso passa o item ao vnum seguinte na mesma instância:
   **pedras (sockets) e bónus ficam**.
 - **Ferreiro:** o item entregue ao NPC mostra a janela; na falha o item é destruído; materiais e yang gastam-se
   sempre. A probabilidade é a da tabela. Os ferreiros são 20016, 20044 (armas), 20045 (armaduras), 20046
   (acessórios) e 20091 (o segundo geral).
-- **Só itens da mochila:** os vestidos nunca se refinam (o original só olha para a mochila).
+- **Só itens da mochila:** os vestidos nunca se refinam (como no original).
 - **O nível de refinação** é o número depois do último `+` do nome do item (+0 a +9).
 - **Pergaminhos** (no original são itens `USE` de subtipo 2, e o primeiro valor diz o tipo). Todos cobram o
   custo da tabela e os materiais, e gastam-se sempre. O que muda é a probabilidade e o que acontece na falha:
@@ -41,10 +38,10 @@ palavras nossas).
 
 - **Os números** (custos, probabilidades por nível, listas de materiais): ficam em ficheiros de configuração
   fora do repo. As probabilidades próprias dos pergaminhos também. O repo só tem o formato.
-- **Ferro de Hyun:** o original mostra um aviso de destruição mas o código da falha, na prática, deixa o item
-  (deve ser um esquecimento). Aqui destrói, como o aviso diz ao jogador.
+- **Ferro de Hyun:** no original o aviso fala em destruição mas a falha deixa o item. Aqui destrói, como o aviso
+  diz ao jogador; quem quiser outra regra muda o tipo do pergaminho no ficheiro.
 - **Pergaminho do dragão azul** e o conjunto de refinação "501" que o original recusa para pergaminhos: são
-  regras fixas no código do original para itens e conjuntos concretos. Quem as quiser configura-as com `fixed`.
+  regras para itens e conjuntos concretos. Quem as quiser configura-as com `fixed`.
 - **Refinação "só yang" da torre dos demónios, refinação grátis da missão do nível 7, bloqueio de 5 minutos por
   evento e a falha das pedras de nível mínimo:** são ligações a missões e eventos que ainda não existem aqui.
 - **A descida da bênção** usa o vnum anterior (`vnum - 1`) se esse aponta para o item atual; o original
@@ -125,8 +122,7 @@ O `TPacketGCRefineInformation` (GC 95, sem `type`) existe também no client, mas
 
 ## Dados: `refine_proto.txt` e `refine_scrolls.txt` (opcionais)
 
-A `refine_proto` do original está na base de dados e ainda não foi extraída (BAL-08). Até lá o servidor lê dois
-ficheiros opcionais da pasta de dados; sem o primeiro nada se refina, sem o segundo só funciona o ferreiro.
+O servidor lê dois ficheiros opcionais da pasta de dados; sem o primeiro nada se refina, sem o segundo só funciona o ferreiro.
 `#` começa um comentário; uma linha inválida é ignorada e registada; de um conjunto repetido vale a última linha.
 
 `refine_proto.txt`, uma linha por conjunto, separada por espaços ou tabulações:
@@ -150,9 +146,9 @@ Os testes usam só dados inventados como estes.
 
 ## Por confirmar
 
-- Os vnums dos pergaminhos de cada tipo e os seus números: vêm do ficheiro de configuração, que não temos.
+- Os vnums dos pergaminhos de cada tipo e os seus números: vêm do ficheiro de configuração.
 - Se o `UpgradeId`/`UpgradeSet` do nosso carregador do `item_proto` está nas posições certas (a ordem dos campos
   coincide com a do original, mas só foi testado com protos inventados).
-- A lista de ferreiros foi lida da enumeração do original; o NPC de cada região depende dos dados do mapa.
+- O NPC de cada região depende dos dados do mapa.
 - A descida da bênção quando a cadeia de vnums não é seguida.
 - Nada foi experimentado com o client gráfico, só com o client headless.
