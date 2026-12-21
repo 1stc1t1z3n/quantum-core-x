@@ -85,7 +85,7 @@ public class GuildExperienceInvestHandler : IGamePacketHandler<GuildExperienceIn
             _logger.LogError("Guild experience of player {PlayerId} may or may not have been written", player.Player.Id);
             return;
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             _logger.LogError(e, "The guild did not take the experience of player {PlayerId}", player.Player.Id);
             taken = 0; // failed before its commit: nothing was written, so it is given back
@@ -96,7 +96,16 @@ public class GuildExperienceInvestHandler : IGamePacketHandler<GuildExperienceIn
             // left the guild meanwhile, another donation filled the level, or the guild failed: not charged
             player.SetPoint(EPoint.EXPERIENCE, player.Player.Experience + (amount - taken));
             player.SendPoints();
-            await player.SavePlayerCommittedAsync();
+            try
+            {
+                await player.SavePlayerCommittedAsync();
+            }
+            catch (Exception e) when (e is DeadLetterException or WriteBehindStoppedException)
+            {
+                _logger.LogError(e, "Giving back {Amount} guild experience to player {PlayerId} was not saved",
+                    amount - taken, player.Player.Id);
+                return;
+            }
         }
 
         if (taken == 0) return;

@@ -468,17 +468,4 @@ public class SessionNumberTests(TestDatabases databases) : IAsyncLifetime
         (await _db.Players.AsNoTracking().AnyAsync(x => x.Id == p, ct)).Should().BeFalse();
         (await _db.Items.AsNoTracking().AnyAsync(x => x.PlayerId == p, ct)).Should().BeFalse();
     }
-
-    /// <summary>Runs something after a transaction committed, once, as a connection that fails right after it</summary>
-    private sealed class CommitHook : DbTransactionInterceptor
-    {
-        public Func<Task>? After;
-
-        public override async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
-            CancellationToken cancellationToken = default)
-        {
-            var after = Interlocked.Exchange(ref After, null);
-            if (after is not null) await after();
-        }
-    }
 }

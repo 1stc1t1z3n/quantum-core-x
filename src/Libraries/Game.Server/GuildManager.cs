@@ -297,7 +297,7 @@ public class GuildManager : IGuildManager
         {
             await transaction.CommitAsync(token);
         }
-        catch (Exception e) when (e is not OperationCanceledException)
+        catch (Exception e)
         {
             // the commit may have landed: the caller must not give back what it charged
             throw new WriteOutcomeUnknownException("The guild's experience may or may not have been written", e);

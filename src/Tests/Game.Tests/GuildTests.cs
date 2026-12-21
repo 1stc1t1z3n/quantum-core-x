@@ -1,4 +1,7 @@
 ﻿using AwesomeAssertions;
+using Game.Tests.Extensions;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using QuantumCore.Game.Persistence;
 using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -12,7 +15,6 @@ using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types;
 using QuantumCore.Game;
 using QuantumCore.Game.Extensions;
-using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 using QuantumCore.Game.Persistence.Extensions;
 using QuantumCore.Tests;
@@ -187,6 +189,46 @@ public class GuildTests(TestDatabases databases)
         guild.Members.Single().SpentExperience.Should().Be(2_400_000);
 
         (await gm.AddExperienceAsync(1, 1, 100, ct)).Should().Be(0);
+    }
+
+    // The commit is the one step whose result can be unknown: it failed after it landed. On every provider.
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AddExperience_WhenTheConnectionFailsAtTheCommit_TheResultIsNotKnownAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var commits = new CommitHook();
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow),
+            database: (provider, await databases.CreateAsync(provider)), interceptors: commits);
+        var gm = services.GetRequiredService<IGuildManager>();
+        commits.After = () => throw new IOException("connection lost");
+
+        var add = () => gm.AddExperienceAsync(1, 1, 1_000, ct);
+
+        await add.Should().ThrowExactlyAsync<WriteOutcomeUnknownException>();
+        (await gm.GetGuildByIdAsync(1, ct))!.Experience.Should().Be(1_000, "the commit did land");
+    }
+
+    // A command that fails before the commit: its own exception comes out and nothing of the donation is left
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task AddExperience_WhenACommandFails_TheExceptionComesOutAndNothingChangesAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var failures = new WriteFailures();
+        var services = await SetupServicesAsync(new FakeTimeProvider(DateTimeOffset.UtcNow),
+            database: (provider, await databases.CreateAsync(provider)), interceptors: failures);
+        var gm = services.GetRequiredService<IGuildManager>();
+        await gm.AddExperienceAsync(1, 1, 1_000, ct);
+        failures.On("UPDATE", "GuildMembers"); // after the lock and the reads, before the guild's own update
+
+        var add = () => gm.AddExperienceAsync(1, 1, 2_000, ct);
+
+        (await add.Should().ThrowAsync<Exception>()).Which.Should().NotBeOfType<WriteOutcomeUnknownException>();
+        failures.Stop();
+        var guild = (await gm.GetGuildByIdAsync(1, ct))!;
+        guild.Experience.Should().Be(1_000);
+        guild.Members.Single().SpentExperience.Should().Be(1_000);
     }
 
     [Fact]
@@ -374,7 +416,8 @@ public class GuildTests(TestDatabases databases)
 
     /// <param name="database">Provider and connection string; the SQLite test.db by default</param>
     private static async Task<ServiceProvider> SetupServicesAsync(TimeProvider time,
-        Action<GameOptions>? configure = null, (DatabaseProvider Provider, string ConnectionString)? database = null)
+        Action<GameOptions>? configure = null, (DatabaseProvider Provider, string ConnectionString)? database = null,
+        params IInterceptor[] interceptors)
     {
         var serviceCollection = new ServiceCollection();
         serviceCollection.AddSingleton(time);
@@ -391,6 +434,7 @@ public class GuildTests(TestDatabases databases)
         guildExperienceManager.GetMaxPlayers(2).Returns((ushort)34);
         guildExperienceManager.GetMaxPlayers(3).Returns((ushort)36);
         guildExperienceManager.MaxLevel.Returns((byte)3);
+        foreach (var interceptor in interceptors) serviceCollection.AddSingleton(interceptor);
         var services = serviceCollection
             .AddLogging()
             .AddGameDatabase()
