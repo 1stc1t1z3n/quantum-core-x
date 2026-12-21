@@ -46,6 +46,9 @@ public abstract partial class Entity
 
     internal bool IsSlowed => _slowLeft > TimeSpan.Zero;
 
+    /// <summary>Any status running: the one flag the many entities with none are asked each tick</summary>
+    internal bool StatusActive { get; private set; }
+
     private bool HasStatus => _poison.Left > 0 || _fire.Left > 0 || _stunLeft > TimeSpan.Zero ||
                               _slowLeft > TimeSpan.Zero;
 
@@ -61,6 +64,7 @@ public abstract partial class Entity
         ref var dot = ref (type == EDamageType.POISON ? ref _poison : ref _fire);
         if (dot.Left > 0 || ticks <= 0 || Dead) return false;
 
+        StatusActive = true;
         dot = new DamageOverTime { Left = ticks, Amount = amount, Wait = TimeSpan.Zero, Interval = interval, Source = source };
         if (type == EDamageType.POISON && this is not PlayerEntity) PoisonedBefore = true;
         OnStatusStarted(type, (int)Math.Ceiling((ticks - 1) * interval.TotalSeconds) + 1);
@@ -71,6 +75,7 @@ public abstract partial class Entity
     internal void StartStun(TimeSpan duration)
     {
         if (duration <= _stunLeft || Dead) return;
+        StatusActive = true;
         _stunLeft = duration;
         Stop();
         OnStatusStarted(null, (int)Math.Ceiling(duration.TotalSeconds), stun: true);
@@ -80,6 +85,7 @@ public abstract partial class Entity
     internal void StartSlow(TimeSpan duration, int percent)
     {
         if (IsSlowed || Dead) return;
+        StatusActive = true;
         _slowLeft = duration;
         if (SlowsTheSpeed)
         {
@@ -99,8 +105,6 @@ public abstract partial class Entity
     /// <summary>The countdown of the status, once per tick; nothing to do for the many that have none</summary>
     internal void UpdateStatus(TickContext ctx)
     {
-        if (!HasStatus) return;
-
         if (Dead)
         {
             ClearStatus();
@@ -112,6 +116,7 @@ public abstract partial class Entity
 
         if (_stunLeft > TimeSpan.Zero) _stunLeft -= ctx.Delta;
         if (_slowLeft > TimeSpan.Zero && (_slowLeft -= ctx.Delta) <= TimeSpan.Zero) EndSlow();
+        StatusActive = HasStatus;
     }
 
     private void Tick(ref DamageOverTime dot, EDamageType type, TimeSpan delta)
@@ -154,5 +159,6 @@ public abstract partial class Entity
         _fire = default;
         _stunLeft = TimeSpan.Zero;
         if (IsSlowed) EndSlow();
+        StatusActive = false;
     }
 }
