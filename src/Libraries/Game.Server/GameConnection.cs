@@ -27,6 +27,8 @@ public class GameConnection : Connection, IGameConnection
     private long _pingEventId = -1;
     private bool _closed;
     private readonly double _droppedPacketScore;
+    private readonly SimulationThread? _simulation;
+    private bool _unsent; // in SimulationThread.Unsent; tick thread only
     public IServerBase Server { get; }
     public Guid? AccountId { get; set; }
     public string Username { get; set; } = "";
@@ -40,7 +42,8 @@ public class GameConnection : Connection, IGameConnection
         IWorld world,
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketReader packetReader,
-        ICacheManager cacheManager, EventSystem events, IOptionsMonitor<HostingOptions> hosting)
+        ICacheManager cacheManager, EventSystem events, IOptionsMonitor<HostingOptions> hosting,
+        IServiceProvider? services = null)
         : base(logger, packetReader,
             (hosting ?? throw new ArgumentNullException(nameof(hosting))).Get(HostingOptions.MODE_GAME))
     {
@@ -49,9 +52,29 @@ public class GameConnection : Connection, IGameConnection
         Server = server;
         _cacheManager = cacheManager;
         _events = events;
+        _simulation = services?.GetService<SimulationThread>();
         var dropsToKick = hosting.Get(HostingOptions.MODE_GAME).PacketLimits.DroppedToKick;
         _droppedPacketScore = dropsToKick > 0 ? MovementValidator.DisconnectScore / dropsToKick : 0;
         Init(client);
+    }
+
+    protected override bool FlushesWithTheTick()
+    {
+        if (_simulation?.IsCurrent != true) return false; // the login, the ping of a stopped tick: at once
+        if (!_unsent)
+        {
+            _unsent = true;
+            _simulation.Unsent.Add(this);
+        }
+
+        return true;
+    }
+
+    /// <summary>The end of a tick that sent something here (<see cref="SimulationThread.SendUnsent"/>)</summary>
+    internal void SendTick()
+    {
+        _unsent = false;
+        FlushTick();
     }
 
     protected override bool LoggedIn => AccountId is not null;

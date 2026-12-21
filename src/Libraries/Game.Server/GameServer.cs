@@ -172,6 +172,8 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
             }
         }
 
+        _simulation?.SendUnsent(); // also after a failed tick: what it sent before the failure
+
         _tickDuration.Record(Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds);
     }
 }

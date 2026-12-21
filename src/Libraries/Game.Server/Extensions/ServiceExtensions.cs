@@ -74,7 +74,8 @@ public static class ServiceExtensions
         services.AddOptions<AuthOptions>().BindConfiguration("Auth");
         services.AddGameOptions();
         services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting")
-            .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError).ValidateOnStart();
+            .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError)
+            .Validate(o => o.MaxQueuedSendBytesIsValid, HostingOptions.MaxQueuedSendBytesError).ValidateOnStart();
         services.AddHttpClient("", (provider, http) =>
         {
             var options = provider.GetRequiredService<IOptions<AuthOptions>>().Value;

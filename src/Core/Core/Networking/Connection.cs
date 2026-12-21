@@ -16,10 +16,19 @@ using QuantumCore.Networking;
 
 namespace QuantumCore.Core.Networking;
 
-public abstract class Connection : BackgroundService, IConnection
+public abstract class Connection : BackgroundService, IConnection, IThreadPoolWorkItem
 {
     private readonly ILogger _logger;
-    private readonly ConcurrentQueue<object> _packetsToSend = new();
+    /// <summary>At a close, how long the last packets may take to leave for a client that does not read</summary>
+    internal TimeSpan LastSendTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>The size is the one counted for <see cref="_queuedBytes"/></summary>
+    private readonly ConcurrentQueue<(object Packet, int Size)> _packetsToSend = new();
+    private readonly int _maxQueuedBytes;
+    private int _queuedBytes; // counted by CountQueued and not yet taken by the socket
+    private int _tickBytes; // sent by the running tick, not counted yet; tick thread only
+    private int _flushes; // asked for and not yet served: above 0 a writer is on its way or running
+    private int _tooSlow;
     private readonly IPacketReader _packetReader;
 
     private TcpClient? _client;
@@ -52,19 +61,20 @@ public abstract class Connection : BackgroundService, IConnection
         _loginTimeout = hosting.LoginTimeout;
         _pongTimeout = hosting.PongTimeout;
         _packetLimits = hosting.PacketLimits;
+        _maxQueuedBytes = hosting.MaxQueuedSendBytes;
         Id = Guid.NewGuid();
     }
 
     public void Init(TcpClient client)
     {
+        ArgumentNullException.ThrowIfNull(client);
         _client = client;
+        client.NoDelay = true; // a tick is one write already: Nagle could hold a small one until the ACK of the last
         BoundIpAddress = ((IPEndPoint) _client.Client.LocalEndPoint!).Address;
         var remote = ((IPEndPoint) _client.Client.RemoteEndPoint!).Address;
         // A dual-stack listener reports IPv4 clients as ::ffff:a.b.c.d; auth and game must compare the same form
         RemoteIpAddress = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
         _cts = new CancellationTokenSource();
-        _ = Task.Factory.StartNew(SendPacketsWhenAvailableAsync, _cts.Token, TaskCreationOptions.LongRunning,
-            TaskScheduler.Current);
     }
 
     protected abstract void OnHandshakeFinished();
@@ -123,9 +133,12 @@ public abstract class Connection : BackgroundService, IConnection
                 if (limiter is not null)
                 {
                     var verdict = Limit(limiter, packet);
-                    if (verdict == PacketVerdict.Close) break; // closes after the loop
+                    if (verdict == PacketVerdict.Close) break;
                     if (verdict == PacketVerdict.Drop) continue;
                 }
+
+                // read past while the last packets leave: unread bytes at the close would reset the connection
+                if (IsClosed) continue;
 
                 if (packet is SkippedPacket) continue; // SEC-04: read past, counted above, nothing to handle
 
@@ -136,19 +149,21 @@ public abstract class Connection : BackgroundService, IConnection
         catch (IOException e)
         {
             _logger.LogDebug(e, "Connection was closed. Probably by the other party");
-            Close(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Normal shutdown, don't log as error
-            Close(false);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Failed to read from stream");
-            Close(false);
         }
 
+        // Nobody reads any more (the client's end, a flood, the shutdown): the socket ends before this task does, which
+        // gives back the place in MaxConnectionsPerIp. The Close alone would leave it to the last packets, or do nothing
+        // if the connection was closing already. A writer in the middle fails and ends. A graceful close does not come
+        // here before its last packets left: it reads on until the writer closes the socket
+        _client.Close();
         Close(false);
     }
 
@@ -186,13 +201,31 @@ public abstract class Connection : BackgroundService, IConnection
     /// Closes once: the read loop, a handler, a command and the server shutdown can all call it, and only the first
     /// call runs <see cref="OnCloseAsync"/> (it saves the player). It ran twice before (the read loop calls Close in
     /// its catch and again after it), so two saves of one player raced with the tick disposing it.
+    /// What was sent before it still reaches the client: the socket closes after it (<see cref="WriteQueuedAsync"/>),
+    /// except when the read loop ends first (the client's end, a flood, the shutdown) or the client does not read.
     /// </summary>
     public void Close(bool expected = true)
     {
         if (Interlocked.Exchange(ref _closed, 1) == 1) return;
 
-        _cts?.Cancel();
-        _client?.Close();
+        if (_tooSlow == 1)
+        {
+            _client?.Close(); // it does not read: nothing to wait for
+        }
+        else
+        {
+            try
+            {
+                _cts?.CancelAfter(LastSendTimeout);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Dispose came first and closed the socket: the logout below still has to run
+            }
+
+            Flush();
+        }
+
         _ = RunOnCloseAsync(expected);
     }
 
@@ -273,83 +306,181 @@ public abstract class Connection : BackgroundService, IConnection
         GC.SuppressFinalize(this);
     }
 
+    /// <summary>
+    /// Queues the packet: from any thread, in order, without waiting. It leaves at once, or with the rest of its tick
+    /// (<see cref="FlushesWithTheTick"/>). A client that reads so slowly that more than
+    /// <see cref="HostingOptions.MaxQueuedSendBytes"/> wait for it is disconnected.
+    /// </summary>
     public void Send<T>(T packet) where T : IPacketSerializable
     {
-        _packetsToSend.Enqueue(packet);
-    }
+        if (IsClosed || Volatile.Read(ref _tooSlow) == 1) return;
 
-    private async Task SendPacketsWhenAvailableAsync()
-    {
-        if (_client?.Connected != true)
+        int size;
+        try
         {
-            _logger.LogWarning("Tried to send data to a closed connection");
+            size = packet.GetSize();
+        }
+        catch (Exception e)
+        {
+            // a packet without its text or its list: only it is lost, not the rest of the tick that sends it
+            _logger.LogError(e, "Failed to serialize {Type}", typeof(T));
             return;
         }
 
-        while (_cts?.IsCancellationRequested != true)
+        if (FlushesWithTheTick())
         {
-            try
+            _tickBytes += size; // counted once, when the tick ends: an atomic add per packet costs the tick more than the queue itself
+            _packetsToSend.Enqueue((packet, size));
+        }
+        else if (CountQueued(size))
+        {
+            _packetsToSend.Enqueue((packet, size));
+            Flush();
+        }
+    }
+
+    /// <summary>True when the caller is a tick that calls <see cref="FlushTick"/> on this connection when it ends</summary>
+    protected virtual bool FlushesWithTheTick() => false;
+
+    /// <summary>The end of a tick (its thread): what it sent leaves in one write</summary>
+    protected void FlushTick()
+    {
+        var bytes = _tickBytes;
+        _tickBytes = 0;
+        if (CountQueued(bytes)) Flush();
+    }
+
+    /// <summary>False, and the connection closes, when too much waits for a client that does not read</summary>
+    private bool CountQueued(int size)
+    {
+        if (Interlocked.Add(ref _queuedBytes, size) <= _maxQueuedBytes) return true;
+        // Close starts the logout: never on the caller, which can be the tick
+        if (Interlocked.Exchange(ref _tooSlow, 1) == 0)
+            ThreadPool.UnsafeQueueUserWorkItem(static c => c.CloseTooSlow(), this, preferLocal: false);
+        return false;
+    }
+
+    /// <summary>Writes to the socket so far, for the tests and the benchmarks</summary>
+    internal long SocketWrites { get; private set; }
+
+    /// <summary>What is queued goes to the socket in one write, on the thread pool: the caller does no I/O</summary>
+    private void Flush()
+    {
+        if (_client is not null && Interlocked.Increment(ref _flushes) == 1)
+            ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+    }
+
+    void IThreadPoolWorkItem.Execute() => _ = WriteQueuedAsync();
+
+    private void CloseTooSlow()
+    {
+        _logger.LogWarning("Closing connection {Id} from {RemoteIp}: over {Limit} bytes wait for a client that does not read them",
+            Id, RemoteIpAddress, _maxQueuedBytes);
+        Close(false);
+    }
+
+    /// <summary>
+    /// The only writer of the socket while it runs (<see cref="_flushes"/>), so the bytes leave in the order of the
+    /// queue: a cipher belongs here. One write per flush at most; the flushes asked for during a write share the next.
+    /// </summary>
+    private async Task WriteQueuedAsync()
+    {
+        try
+        {
+            int served;
+            do
             {
-                if (_packetsToSend.TryDequeue(out var obj))
+                served = Volatile.Read(ref _flushes);
+                var closing = IsClosed; // before the queue is emptied: all that was sent before the close is in it
+                var bytes = ArrayPool<byte>.Shared.Rent(Math.Max(Volatile.Read(ref _queuedBytes), 1));
+                try
                 {
-                    var packet = (IPacketSerializable) obj;
-                    var size = packet.GetSize();
-                    var bytes = ArrayPool<byte>.Shared.Rent(size);
-                    Array.Clear(bytes, 0, size);
-                    packet.Serialize(bytes);
-                    var bytesToSend = bytes.AsMemory(0, size);
-
-                    try
+                    var (length, counted) = SerializeQueued(ref bytes);
+                    if (length > 0)
                     {
-                        if (_stream is null)
-                        {
-                            if (_cts is not null)
-                            {
-                                await _cts.CancelAsync();
-                            }
-
-                            _logger.LogCritical("Stream unexpectedly became null. This shouldn't happen");
-                            break;
-                        }
-
-                        await _stream.WriteAsync(bytesToSend).ConfigureAwait(false);
-                        await _stream.FlushAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception e)
-                    {
-                        _logger.LogError(e, "Failed to send packet");
+                        SocketWrites++;
+                        await _client!.GetStream().WriteAsync(bytes.AsMemory(0, length), _cts!.Token)
+                            .ConfigureAwait(false);
                     }
 
-                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
-                    {
-                        _logger.LogDebug("OUT: {Type} => (redacted)", packet.GetType());
-                    }
-                    else if (_logger.IsEnabled(LogLevel.Debug))
-                    {
-                        _logger.LogDebug("OUT: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
-#pragma warning disable VSTHRD103 // use async overload - doesn't work here
-                            JsonSerializer.Serialize(obj),
-#pragma warning restore VSTHRD103
-                            string.Join("", bytesToSend.ToArray().Select(x => x.ToString("X2"))));
-                    }
-
+                    Interlocked.Add(ref _queuedBytes, -counted);
+                }
+                finally
+                {
                     ArrayPool<byte>.Shared.Return(bytes);
                 }
-                else
+
+                if (closing)
                 {
-                    await Task.Delay(1).ConfigureAwait(false); // wait at least 1ms
+                    _client!.Close();
+                    return;
                 }
-            }
-            catch (SocketException)
+            } while (Interlocked.Add(ref _flushes, -served) > 0);
+        }
+        catch (Exception e)
+        {
+            // _flushes stays above 0: no other writer starts
+            // InvalidOperationException: the stream of a socket that is not connected any more, or disposed
+            if (e is IOException or SocketException or OperationCanceledException or InvalidOperationException)
             {
-                // connection closed. Ignore
-                break;
+                _logger.LogDebug(e, "Connection {Id} was closed while sending", Id);
             }
-            catch (IOException)
+            else
             {
-                // broken pipe / connection reset. Ignore
-                break;
+                _logger.LogError(e, "Failed to send packets");
             }
+
+            _client!.Close();
+            Close(false);
+        }
+    }
+
+    /// <summary>Empties the queue into <paramref name="bytes"/>, swapped for a bigger one if it does not fit</summary>
+    /// <returns>The bytes written and the ones counted in <see cref="_queuedBytes"/> for them</returns>
+    private (int Length, int Counted) SerializeQueued(ref byte[] bytes)
+    {
+        var length = 0;
+        var counted = 0;
+        while (_packetsToSend.TryDequeue(out var queued))
+        {
+            var packet = (IPacketSerializable)queued.Packet;
+            counted += queued.Size;
+            try
+            {
+                int size = packet.GetSize();
+                if (bytes.Length - length < size)
+                {
+                    var bigger = ArrayPool<byte>.Shared.Rent(length + size);
+                    bytes.AsSpan(0, length).CopyTo(bigger);
+                    ArrayPool<byte>.Shared.Return(bytes);
+                    bytes = bigger;
+                }
+
+                bytes.AsSpan(length, size).Clear();
+                packet.Serialize(bytes, length);
+                length += size;
+                if (_logger.IsEnabled(LogLevel.Debug)) LogSent(packet, bytes.AsSpan(length - size, size));
+            }
+            catch (Exception e)
+            {
+                // this packet only: the others of the batch are not to blame
+                _logger.LogError(e, "Failed to serialize {Type}", packet.GetType());
+            }
+        }
+
+        return (length, counted);
+    }
+
+    private void LogSent(IPacketSerializable packet, ReadOnlySpan<byte> bytes)
+    {
+        if (packet is ISensitivePacket)
+        {
+            _logger.LogDebug("OUT: {Type} => (redacted)", packet.GetType());
+        }
+        else
+        {
+            _logger.LogDebug("OUT: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
+                JsonSerializer.Serialize<object>(packet), Convert.ToHexString(bytes));
         }
     }
 
