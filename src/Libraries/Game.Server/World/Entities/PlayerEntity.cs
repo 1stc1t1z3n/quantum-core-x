@@ -188,8 +188,8 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
-    private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
-    private const int MANA_REGEN_INTERVAL = 3 * 1000;
+    private static readonly TimeSpan HealthRegenInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ManaRegenInterval = TimeSpan.FromSeconds(3);
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
 
@@ -1853,13 +1853,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastHealthRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) > TimeSpan.FromMilliseconds(HEALTH_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) >= HealthRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Health = Math.Min((int)maxHp, Health + 15 + (int)(maxHp * factor));
                 hpOrSpChanged = true;
 
-                _lastHealthRegenTime = ctx.Timestamp;
+                _lastHealthRegenTime = RegenDue(ctx, _lastHealthRegenTime.Value, HealthRegenInterval);
             }
         }
 
@@ -1871,13 +1871,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastManaRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) > TimeSpan.FromMilliseconds(MANA_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) >= ManaRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Mana = Math.Min((int)maxSp, Mana + 15 + (int)(maxSp * factor));
                 hpOrSpChanged = true;
 
-                _lastManaRegenTime = ctx.Timestamp;
+                _lastManaRegenTime = RegenDue(ctx, _lastManaRegenTime.Value, ManaRegenInterval);
             }
         }
 
@@ -1885,6 +1885,16 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         {
             this.SendPoints();
         }
+    }
+
+    /// <summary>
+    /// Where the next interval counts from: when this one was due, not the tick that noticed it, or every interval
+    /// would last up to a tick more, whatever the tick rate. After a pause of a whole interval it starts over: no burst
+    /// </summary>
+    private static ServerTimestamp RegenDue(TickContext ctx, ServerTimestamp last, TimeSpan interval)
+    {
+        var due = ctx.Clock.Advance(last, interval);
+        return ctx.ElapsedSince(due) < interval ? due : ctx.Timestamp;
     }
 
     /// <summary>

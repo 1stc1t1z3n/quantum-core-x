@@ -32,6 +32,20 @@ public class GameOptions
     /// queue (ADR-003). A crash loses at most this much of the player row; gold changes are saved at once.
     /// </summary>
     public int PlayerSnapshotSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// Ticks of the world a second. The game goes at the same speed at any rate: a lower one costs less CPU and answers
+    /// later (up to a tick for each packet). Not below <see cref="MinTickRate"/>: two hits received in different ticks
+    /// look up to a tick closer than they were sent, and the attack speed check (S2-04) leaves the fastest legit
+    /// pace (a dagger's, ~117 ms with a limit of ~48) room for the 40 ms of the original's pulse, not for much more.
+    /// </summary>
+    public int TickRate { get; set; } = 100;
+
+    /// <summary>The original's PASSES_PER_SEC</summary>
+    public const int MinTickRate = 25;
+
+    /// <summary>10 ms: the sleep of the tick thread is ~1 ms precise</summary>
+    public const int MaxTickRate = 100;
 }
 
 public class BattleOptions

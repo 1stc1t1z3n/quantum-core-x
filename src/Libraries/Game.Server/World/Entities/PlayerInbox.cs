@@ -17,7 +17,7 @@ internal sealed class PlayerInbox
 {
     /// <summary>
     /// Items a connection may have waiting (power of two). A client reports its position every 300 ms and the tick
-    /// runs every 10 ms: a full ring is a flood (SEC, rule 3), and the connection closes.
+    /// runs every 10 to 40 ms (Game:TickRate): a full ring is a flood (SEC, rule 3), and the connection closes.
     /// </summary>
     public const int Capacity = 64;
 

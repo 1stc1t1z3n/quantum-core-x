@@ -252,6 +252,18 @@ internal sealed class TickWorld : IDisposable
 
     public void Tick(double elapsedMilliseconds = 0.2) => _world.Update(Context(elapsedMilliseconds));
 
+    /// <summary>A whole tick of the server: the timed events (affects, respawns) and then the world</summary>
+    /// <param name="elapsedMilliseconds">Since the last tick</param>
+    /// <param name="maxDelta">The most game time a late tick counts (500 ms in the server)</param>
+    public void ServerTick(double elapsedMilliseconds, double maxDelta = 500)
+    {
+        var ctx = Context(elapsedMilliseconds);
+        ctx = new TickContext(ctx.Clock, TimeSpan.FromMilliseconds(Math.Min(elapsedMilliseconds, maxDelta)),
+            ctx.Timestamp);
+        Get<EventSystem>().Update(ctx);
+        _world.Update(ctx);
+    }
+
     /// <summary>A monster on the map, for tests that move one by hand (no dice).</summary>
     public IEntity AnyMonster => _world.GetMapAt(0, 0)!.Entities.First(e => e.Type == EEntityType.MONSTER);
 
