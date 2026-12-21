@@ -25,9 +25,10 @@ internal abstract class PacketDispatcher
         {
             factory = ActivatorUtilities.CreateFactory(handlerType, Type.EmptyTypes);
         }
-        catch (InvalidOperationException)
+        catch (Exception)
         {
-            // several constructors: which one fits depends on the services, that only CreateInstance looks at
+            // several constructors: which one fits depends on the services, that only CreateInstance looks at. Or a
+            // handler nothing can create (an open generic class): CreateInstance then fails for each packet
             factory = (services, _) => ActivatorUtilities.CreateInstance(services, handlerType);
         }
 

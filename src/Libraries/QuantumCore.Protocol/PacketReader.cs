@@ -47,180 +47,226 @@ public class PacketReader : IPacketReader
     {
         ArgumentNullException.ThrowIfNull(stream);
         var buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
-        using var body = new PrefixedStream(stream); // disposing it leaves the connection open
-        while (true)
+        try
         {
-            // read header
-            try
+            using var input = new ReadBuffer(stream, buffer); // disposing it leaves the connection open
+            while (true)
             {
-                await stream.ReadExactlyAsync(buffer.AsMemory(0, 1), token);
-            }
-            catch (ObjectDisposedException)
-            {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
-                break;
-            }
-            catch (IOException)
-            {
-                _logger.LogDebug("Connection was closed while reading a packet header. This may be fine");
-                break;
-            }
-
-            var header = buffer[0];
-
-            // read sub header: right after the header, or after the fields before it (TPacketGCShop: WORD size).
-            // Those bytes are handed back to the deserializer, which reads them as its first fields.
-            byte? subHeader = null;
-            var subHeaderOffset = 0;
-
-            try
-            {
-                if (_packetManager.IsSubPacketDefinition(header))
+                // read header
+                try
                 {
-                    subHeaderOffset = _packetManager.GetSubHeaderOffset(header);
-                    await stream.ReadExactlyAsync(buffer.AsMemory(1, subHeaderOffset + 1), token);
-                    subHeader = buffer[1 + subHeaderOffset];
+                    await input.EnsureAsync(1, token);
                 }
-            }
-            catch (ObjectDisposedException)
-            {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
-                break;
-            }
-            catch (IOException)
-            {
-                _logger.LogDebug("Connection was closed while reading a packet sub header. This may be fine");
-                break;
-            }
-
-            if (!_packetManager.TryGetPacketInfo(header, subHeader, out var packetInfo))
-            {
-                if (subHeader is null && _packetManager.TryGetSkippedSize(header, out var skippedSize))
+                catch (ObjectDisposedException)
                 {
-                    // SEC-04: a packet of the original client we do not define yet. Its size is known, so the next
-                    // header is found and the connection stays. Debug only: it is legitimate traffic, not an attack
-                    try
+                    _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
+                    break;
+                }
+                catch (IOException)
+                {
+                    _logger.LogDebug("Connection was closed while reading a packet header. This may be fine");
+                    break;
+                }
+
+                var header = input.TakeAt(0);
+
+                // read sub header: right after the header, or after the fields before it (TPacketGCShop: WORD size).
+                // Those bytes stay for the deserializer, which reads them as its first fields.
+                byte? subHeader = null;
+
+                try
+                {
+                    if (_packetManager.IsSubPacketDefinition(header))
                     {
-                        for (var left = skippedSize - 1; left > 0; left -= buffer.Length)
+                        var subHeaderOffset = _packetManager.GetSubHeaderOffset(header);
+                        await input.EnsureAsync(subHeaderOffset + 1, token);
+                        subHeader = input.TakeAt(subHeaderOffset);
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
+                    break;
+                }
+                catch (IOException)
+                {
+                    _logger.LogDebug("Connection was closed while reading a packet sub header. This may be fine");
+                    break;
+                }
+
+                if (!_packetManager.TryGetPacketInfo(header, subHeader, out var packetInfo))
+                {
+                    if (subHeader is null && _packetManager.TryGetSkippedSize(header, out var skippedSize))
+                    {
+                        // SEC-04: a packet of the original client we do not define yet. Its size is known, so the next
+                        // header is found and the connection stays. Debug only: it is legitimate traffic, not an attack
+                        try
                         {
-                            await stream.ReadExactlyAsync(buffer.AsMemory(0, Math.Min(left, buffer.Length)), token);
+                            for (var left = skippedSize - 1; left > 0; left -= input.Skip(left))
+                            {
+                                await input.EnsureAsync(1, token);
+                            }
                         }
-                    }
-                    catch (Exception e) when (e is ObjectDisposedException or IOException)
-                    {
-                        _logger.LogDebug("Connection was closed while skipping a packet. This may be fine");
-                        break;
+                        catch (Exception e) when (e is ObjectDisposedException or IOException)
+                        {
+                            _logger.LogDebug("Connection was closed while skipping a packet. This may be fine");
+                            break;
+                        }
+
+                        if (_logger.IsEnabled(LogLevel.Debug))
+                        {
+                            _logger.LogDebug("Skipped packet 0x{Header:X2} of the original protocol ({Size} bytes)",
+                                header, skippedSize);
+                        }
+
+                        yield return SkippedPacket.For(header); // counted in the packet limits, not handled
+                        continue;
                     }
 
-                    if (_logger.IsEnabled(LogLevel.Debug))
-                    {
-                        _logger.LogDebug("Skipped packet 0x{Header:X2} of the original protocol ({Size} bytes)",
-                            header, skippedSize);
-                    }
-
-                    yield return SkippedPacket.For(header); // counted in the packet limits, not handled
-                    continue;
+                    // Without the packet's size there is no way to find the next header: the connection ends, like
+                    // the original (UNKNOWN HEADER closes the descriptor). Never the payload: it may hold a password.
+                    LogUnreadable("unknown header", header, subHeader);
+                    break;
                 }
 
-                // Without the packet's size there is no way to find the next header: the connection ends, like
-                // the original (UNKNOWN HEADER closes the descriptor). Never the payload: it may hold a password.
-                LogUnreadable("unknown header", header, subHeader);
-                break;
-            }
-
-            // read full packet from stream
-            IPacketSerializable packet;
-            try
-            {
-                body.SetPrefix(buffer.AsMemory(1, subHeaderOffset));
-                packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(body);
-                if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                // read the rest of the packet: from the buffer, and from the connection what has not arrived yet
+                IPacketSerializable packet;
+                try
                 {
-                    _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
-                }
-                else if (_logger.IsEnabled(LogLevel.Debug))
-                {
-                    // Serialize leaves the gaps of fixed-size fields untouched, and the pooled buffer can hold an
-                    // earlier packet of another connection (a password): clear it first, as Connection does
-                    Array.Clear(buffer, 0, packet.GetSize());
-                    packet.Serialize(buffer);
-                    var bytes = string.Join("", buffer[..packet.GetSize()].Select(x => x.ToString("X2")));
-                    _logger.LogDebug(" IN: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
+                    packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(input);
+                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                    {
+                        _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
+                    }
+                    else if (_logger.IsEnabled(LogLevel.Debug))
+                    {
+                        // Serialize leaves the gaps of fixed-size fields untouched: a new array, not a pooled one that can
+                        // hold an earlier packet of another connection (a password)
+                        var bytes = new byte[packet.GetSize()];
+                        packet.Serialize(bytes);
+                        _logger.LogDebug(" IN: {Type} => {Packet} (0x{Bytes})", packet.GetType(),
 #pragma warning disable VSTHRD103 // use async overload - doesn't work here
-                        JsonSerializer.Serialize<object>(packet), bytes);
+                            JsonSerializer.Serialize<object>(packet), Convert.ToHexString(bytes));
 #pragma warning restore VSTHRD103
+                    }
                 }
-            }
-            catch (InvalidDataException)
-            {
-                // a declared size above the packet buffer (NetworkingConstants.BufferSize) or below the fixed part:
-                // nothing more is read from the client, so memory stays bounded, and the connection ends
-                LogUnreadable("invalid size", header, subHeader);
-                break;
-            }
-            catch (ObjectDisposedException)
-            {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
-                break;
-            }
-            catch (IOException)
-            {
-                _logger.LogDebug("Connection was closed while reading a packet body. This may be fine");
-                break;
-            }
-
-            yield return packet;
-
-            try
-            {
-                if (packetInfo.HasSequence)
+                catch (InvalidDataException)
                 {
-                    // read sequence to finalize the package read process
-                    await stream.ReadExactlyAsync(buffer.AsMemory(0, 1), token);
+                    // a declared size above the packet buffer (NetworkingConstants.BufferSize) or below the fixed part:
+                    // nothing more is read from the client, so memory stays bounded, and the connection ends
+                    LogUnreadable("invalid size", header, subHeader);
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
+                    break;
+                }
+                catch (IOException)
+                {
+                    _logger.LogDebug("Connection was closed while reading a packet body. This may be fine");
+                    break;
+                }
+
+                yield return packet;
+
+                try
+                {
+                    if (packetInfo.HasSequence)
+                    {
+                        // read sequence to finalize the package read process
+                        await input.EnsureAsync(1, token);
+                        input.Skip(1);
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
+                    break;
+                }
+                catch (IOException)
+                {
+                    _logger.LogDebug("Connection was closed while reading a packet sequence. This may be fine");
+                    break;
                 }
             }
-            catch (ObjectDisposedException)
+        }
+        finally
+        {
+            // Also when the caller stops at a packet (a flood). No read is using it: the enumeration only ends between
+            // reads. Cleared, as it may hold a password
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    /// <summary>
+    /// What is read ahead of a connection: one read takes all that has arrived, up to the buffer, instead of one read
+    /// per field. It never waits for more than it is asked for, and reads again only when the buffer has not got it.
+    /// </summary>
+    private sealed class ReadBuffer(Stream inner, byte[] buffer) : Stream
+    {
+        private int _start; // the bytes not taken yet are _start.._end
+        private int _end;
+
+        /// <summary>Waits until at least <paramref name="count"/> bytes are there to take</summary>
+        /// <exception cref="ObjectDisposedException">The connection was closed on this side: what it had sent before is
+        /// not read any more, as when each read went to the socket (a wrong handshake closes only the socket)</exception>
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))] // no allocation when it has to wait
+        public async ValueTask EnsureAsync(int count, CancellationToken token)
+        {
+            ObjectDisposedException.ThrowIf(!inner.CanRead, inner);
+            token.ThrowIfCancellationRequested();
+            while (_end - _start < count)
             {
-                _logger.LogDebug("Connection was disposed while waiting or reading new packages. This may be fine");
-                break;
-            }
-            catch (IOException)
-            {
-                _logger.LogDebug("Connection was closed while reading a packet sequence. This may be fine");
-                break;
+                if (await FillAsync(token) == 0) throw new EndOfStreamException();
             }
         }
 
-        ArrayPool<byte>.Shared.Return(buffer);
-    }
-
-    /// <summary>Reads <see cref="SetPrefix"/> first, then the connection: the fields read before the sub header</summary>
-    private sealed class PrefixedStream(Stream inner) : Stream
-    {
-        private Memory<byte> _prefix;
-
-        public void SetPrefix(Memory<byte> prefix) => _prefix = prefix;
-
-        public override int Read(Span<byte> buffer)
+        /// <summary>Takes the byte after the next <paramref name="offset"/> ones, which stay</summary>
+        public byte TakeAt(int offset)
         {
-            if (_prefix.IsEmpty) return inner.Read(buffer);
-            var count = Math.Min(buffer.Length, _prefix.Length);
-            _prefix.Span[..count].CopyTo(buffer);
-            _prefix = _prefix[count..];
+            var value = buffer[_start + offset];
+            buffer.AsSpan(_start, offset).CopyTo(buffer.AsSpan(_start + 1));
+            _start++;
+            return value;
+        }
+
+        /// <summary>Drops up to <paramref name="count"/> of the bytes that are there</summary>
+        /// <returns>How many</returns>
+        public int Skip(int count)
+        {
+            count = Math.Min(count, _end - _start);
+            _start += count;
             return count;
         }
 
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        /// <summary>The only read of the connection. A cipher belongs here, but note that a read can hold the packet that
+        /// turns it on and ciphered bytes after it.</summary>
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+        private async ValueTask<int> FillAsync(CancellationToken token)
         {
-            return _prefix.IsEmpty
-                ? inner.ReadAsync(buffer, cancellationToken)
-                : ValueTask.FromResult(Read(buffer.Span));
+            buffer.AsSpan(_start, _end - _start).CopyTo(buffer);
+            _end -= _start;
+            _start = 0;
+            var read = await inner.ReadAsync(buffer.AsMemory(_end), token);
+            _end += read;
+            return read;
         }
 
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override async ValueTask<int> ReadAsync(Memory<byte> destination,
+            CancellationToken cancellationToken = default)
+        {
+            if (_start == _end) await FillAsync(cancellationToken);
+            var count = Math.Min(destination.Length, _end - _start);
+            buffer.AsSpan(_start, count).CopyTo(destination.Span);
+            _start += count;
+            return count;
+        }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
         public override bool CanRead => true;
         public override bool CanSeek => false;
