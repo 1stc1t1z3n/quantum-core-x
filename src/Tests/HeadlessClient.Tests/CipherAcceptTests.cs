@@ -57,13 +57,18 @@ public class CipherAcceptTests
             await stream.ReadAsync(new byte[1], ct); // until the client closes
         }, ct);
 
-        await using var bot = await PacketConnection.ConnectAsync("game", (IPEndPoint)listener.LocalEndpoint,
-            QuantumCore.HeadlessClient.HeadlessClient.GetPacketReader(QuantumCore.HeadlessClient.HeadlessClient.MODE_GAME),
-            (_, _, _) => { }, Limit, options, CipherService.Game, ct);
-
-        var wait = () => bot.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, Limit, ct);
-        var thrown = await wait.Should().ThrowAsync<IOException>();
-        thrown.Which.InnerException.Should().NotBeOfType<ArgumentNullException>();
+        // the second accept can end the connection while ConnectAsync still runs, or after it: both are the end expected
+        var wait = async () =>
+        {
+            await using var bot = await PacketConnection.ConnectAsync("game", (IPEndPoint)listener.LocalEndpoint,
+                QuantumCore.HeadlessClient.HeadlessClient.GetPacketReader(QuantumCore.HeadlessClient.HeadlessClient.MODE_GAME),
+                (_, _, _) => { }, Limit, options, CipherService.Game, ct);
+            await bot.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, Limit, ct);
+        };
+        // refused during the connect (the key agreement fails) or after it (the connection is closed)
+        var thrown = (await wait.Should().ThrowAsync<Exception>()).Which;
+        (thrown is IOException or CryptographicException).Should().BeTrue(thrown.ToString());
+        (thrown.InnerException is ArgumentNullException).Should().BeFalse(thrown.ToString());
         await server.WaitAsync(Limit, ct);
     }
 
