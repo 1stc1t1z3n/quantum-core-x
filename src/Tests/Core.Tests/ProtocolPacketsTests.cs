@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using AwesomeAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore;

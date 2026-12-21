@@ -32,11 +32,12 @@ public class CipherTests
     private static byte[] T(CipherService s = CipherService.Game, string realm = "realm-1", CipherServerMode m = CipherServerMode.Required)
         => CipherSigning.Transcript(s, realm, m, Hello(), AcceptSigned());
 
-    private static (CipherSession Server, CipherSession Client) Pair(byte[]? t = null, ulong max = CipherConstants.MaxRecords)
+    private static (CipherSession Server, CipherSession Client) Pair(byte[]? t = null, ulong max = CipherConstants.MaxRecords,
+        ulong? clientMax = null)
     {
         t ??= T();
         CipherSession.TryCreate(Key(R, GR), H(GI), t, CipherRole.Server, out var server, max).Should().BeTrue();
-        CipherSession.TryCreate(Key(I, GI), H(GR), t, CipherRole.Client, out var client, max).Should().BeTrue();
+        CipherSession.TryCreate(Key(I, GI), H(GR), t, CipherRole.Client, out var client, clientMax ?? max).Should().BeTrue();
         return (server!, client!);
     }
 
@@ -109,7 +110,7 @@ public class CipherTests
     public void Packets_AreTheExactBytes()
     {
         var hello = new CipherHello { Flags = 1, Point = H(GI) };
-        CipherSigning.HelloBytes(hello).Should().Equal(Hello()).And.HaveCount(CipherConstants.HelloSize);
+        CipherSigning.Wire(hello).Should().Equal(Hello()).And.HaveCount(CipherConstants.HelloSize);
         var accept = new CipherAccept { Fingerprint = [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11], Point = H(GR),
             Signature = new byte[64] };
         CipherSigning.AcceptSignedBytes(accept).Should().Equal(AcceptSigned());
@@ -166,7 +167,7 @@ public class CipherTests
             var plain = RandomNumberGenerator.GetBytes(size);
             var record = Seal(server, plain);
             var open = new byte[4096];
-            client.TryOpen(record, false, open, out var n).Should().BeTrue();
+            client.TryOpen(record, open, out var n).Should().BeTrue();
             open[..n].Should().Equal(plain);
         }
     }
@@ -176,7 +177,7 @@ public class CipherTests
     {
         var (server, _) = Pair();
         var (_, other) = Pair(T(CipherService.Auth)); // the same keys agreed, another service in T
-        other.TryOpen(Seal(server, [1, 2, 3]), false, new byte[16], out _).Should().BeFalse();
+        other.TryOpen(Seal(server, [1, 2, 3]), new byte[16], out _).Should().BeFalse();
     }
 
     [Theory]
@@ -188,7 +189,7 @@ public class CipherTests
         var (server, client) = Pair();
         var record = Seal(server, [1, 2, 3, 4, 5]);
         record[index < 0 ? record.Length + index : index] ^= 1;
-        client.TryOpen(record, false, new byte[4096], out _).Should().BeFalse();
+        client.TryOpen(record, new byte[4096], out _).Should().BeFalse();
     }
 
     [Fact]
@@ -196,8 +197,8 @@ public class CipherTests
     {
         var (server, client) = Pair();
         var record = Seal(server, [1, 2, 3]);
-        client.TryOpen(record, false, new byte[16], out _).Should().BeTrue();
-        client.TryOpen(record, false, new byte[16], out _).Should().BeFalse();
+        client.TryOpen(record, new byte[16], out _).Should().BeTrue();
+        client.TryOpen(record, new byte[16], out _).Should().BeFalse();
     }
 
     [Fact]
@@ -206,7 +207,7 @@ public class CipherTests
         var (server, client) = Pair();
         var first = Seal(server, [1]);
         var second = Seal(server, [2]);
-        client.TryOpen(second, false, new byte[16], out _).Should().BeFalse(); // the first one was dropped or is late
+        client.TryOpen(second, new byte[16], out _).Should().BeFalse(); // the first one was dropped or is late
         _ = first;
     }
 
@@ -220,10 +221,21 @@ public class CipherTests
         CipherSession.TryReadLength([0x00, 0x10], false, out _).Should().BeTrue(); // 4096
         CipherSession.TryReadLength([0x01, 0x10], false, out _).Should().BeFalse(); // 4097
         CipherSession.TryReadLength([0xFF, 0xFF], true, out _).Should().BeFalse();
-        // an empty record is only valid where it is allowed
+        // an empty record is only valid as the first one the client gets: not later, and not for the server at all
         var empty = new byte[CipherConstants.RecordOverhead];
         server.TrySeal([], empty, out _).Should().BeTrue();
-        client.TryOpen(empty, false, new byte[16], out _).Should().BeFalse();
+        client.NextMayBeEmpty.Should().BeTrue();
+        server.NextMayBeEmpty.Should().BeFalse();
+        var (s2, c2) = Pair();
+        c2.TryOpen(Seal(s2, [1]), new byte[16], out _).Should().BeTrue();
+        c2.NextMayBeEmpty.Should().BeFalse();
+        var late = new byte[CipherConstants.RecordOverhead];
+        s2.TrySeal([], late, out _).Should().BeTrue();
+        c2.TryOpen(late, new byte[16], out _).Should().BeFalse();
+        var (s3, c3) = Pair();
+        var first = new byte[CipherConstants.RecordOverhead];
+        c3.TrySeal([], first, out _).Should().BeTrue();
+        s3.TryOpen(first, new byte[16], out _).Should().BeFalse(); // the server never takes an empty one
         // a plaintext above the limit is not sealed
         server.TrySeal(new byte[4097], new byte[4097 + 18], out _).Should().BeFalse();
     }
@@ -236,7 +248,7 @@ public class CipherTests
         var (server, client) = Pair();
         var record = Seal(server, [1, 2, 3]);
         Array.Resize(ref record, record.Length + difference);
-        client.TryOpen(record, false, new byte[16], out _).Should().BeFalse();
+        client.TryOpen(record, new byte[16], out _).Should().BeFalse();
     }
 
     [Fact]
@@ -246,8 +258,8 @@ public class CipherTests
         var good = Seal(server, [1, 2, 3]);
         var altered = (byte[])good.Clone();
         altered[^1] ^= 1;
-        client.TryOpen(altered, false, new byte[16], out _).Should().BeFalse();
-        client.TryOpen(good, false, new byte[16], out _).Should().BeFalse("the connection closes at the first one");
+        client.TryOpen(altered, new byte[16], out _).Should().BeFalse();
+        client.TryOpen(good, new byte[16], out _).Should().BeFalse("the connection closes at the first one");
     }
 
     [Fact]
@@ -256,28 +268,59 @@ public class CipherTests
         var (server, client) = Pair();
         var empty = new byte[CipherConstants.RecordOverhead];
         server.TrySeal([], empty, out _).Should().BeTrue();
-        client.TryOpen(empty, true, new byte[1], out var n).Should().BeTrue();
+        client.TryOpen(empty, new byte[1], out var n).Should().BeTrue();
         n.Should().Be(0);
     }
 
     [Fact]
     public void Counter_StopsAtTheLimit_BothWays()
     {
-        var (server, client) = Pair(max: 3);
+        // the sender may go further than the receiver: the receiver's limit is proved with valid records of the pair
+        var (server, client) = Pair(max: 10, clientMax: 3);
         var buffer = new byte[32];
-        for (var i = 0; i < 3; i++)
-        {
-            var record = Seal(server, [(byte)i]);
-            client.TryOpen(record, false, buffer, out _).Should().BeTrue();
-        }
+        for (var i = 0; i < 3; i++) client.TryOpen(Seal(server, [(byte)i]), buffer, out _).Should().BeTrue();
+        client.TryOpen(Seal(server, [3]), buffer, out _).Should().BeFalse();
+        // the sender stops at its own
+        var (s2, _) = Pair(max: 3);
+        for (var i = 0; i < 3; i++) s2.TrySeal([(byte)i], buffer, out _).Should().BeTrue();
+        s2.TrySeal([9], buffer, out _).Should().BeFalse(); // the next one would be the limit
+    }
 
-        server.TrySeal([9], buffer, out _).Should().BeFalse(); // the next one would be the limit
-        // the opener at the limit refuses, whatever it is handed
-        var (s2, c2) = Pair(max: 1);
-        var r = Seal(s2, [1]);
-        var late = Seal(Pair().Server, [2]);
-        c2.TryOpen(r, false, buffer, out _).Should().BeTrue();
-        c2.TryOpen(late, false, buffer, out _).Should().BeFalse();
+    [Fact]
+    public void MoreRecordsThanTheLimit_IsRefused_AndABadPointStillTakesTheLocalKey()
+    {
+        var local = Key(I, GI);
+        var create = () => CipherSession.TryCreate(local, H(GR), T(), CipherRole.Client, out _, CipherConstants.MaxRecords + 1);
+        create.Should().Throw<ArgumentOutOfRangeException>();
+        local.Dispose();
+        var key = Key(I, GI);
+        CipherSession.TryCreate(key, new byte[65], T(), CipherRole.Client, out _).Should().BeFalse();
+        var used = () => key.ExportParameters(false);
+        used.Should().Throw<ObjectDisposedException>("the local key is disposed whatever the point");
+    }
+
+    [Theory]
+    [InlineData(0, CipherServerMode.Required)]
+    [InlineData(3, CipherServerMode.Required)]
+    [InlineData(2, CipherServerMode.None)]
+    [InlineData(2, (CipherServerMode)3)]
+    public void Transcript_RefusesAServiceOrModeThatIsNotDefined(int service, CipherServerMode mode)
+    {
+        var make = () => CipherSigning.Transcript((CipherService)service, "r", mode, Hello(), AcceptSigned());
+        make.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public async Task Accept_ReadsBack_WithASignatureOfNonZeroBytes()
+    {
+        var signature = Enumerable.Range(1, 64).Select(i => (byte)i).ToArray();
+        var accept = new CipherAccept { Fingerprint = H("56c3e8114463c124"), Point = H(GR), Signature = signature };
+        var wire = CipherSigning.Wire(accept);
+        var read = (CipherAccept)await CipherAccept.DeserializeFromStreamAsync(new MemoryStream(wire[1..]));
+        read.Version.Should().Be(1);
+        read.Fingerprint.Should().Equal(accept.Fingerprint);
+        read.Point.Should().Equal(H(GR));
+        read.Signature.Should().Equal(signature);
     }
 
     [Fact]
@@ -290,7 +333,7 @@ public class CipherTests
         for (var i = 0; i < 100; i++) // warm up (JIT, the first use of the primitives)
         {
             server.TrySeal(plain, record, out _);
-            client.TryOpen(record, false, open, out _);
+            client.TryOpen(record, open, out _);
         }
 
         var ok = true;
@@ -298,7 +341,7 @@ public class CipherTests
         for (var i = 0; i < 1000; i++)
         {
             ok &= server.TrySeal(plain, record, out _);
-            ok &= client.TryOpen(record, false, open, out _);
+            ok &= client.TryOpen(record, open, out _);
         }
 
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -362,7 +405,7 @@ public class CipherTests
         CipherSession.TryCreate(a, pb, t, CipherRole.Client, out var client).Should().BeTrue();
         CipherSession.TryCreate(b, pa, t, CipherRole.Server, out var server).Should().BeTrue();
         var open = new byte[8];
-        client!.TryOpen(Seal(server!, [7]), false, open, out _).Should().BeTrue();
+        client!.TryOpen(Seal(server!, [7]), open, out _).Should().BeTrue();
     }
 
     [Fact]
