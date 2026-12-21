@@ -11,7 +11,7 @@ using Xunit;
 namespace E2E;
 
 /// <summary>
-/// S1-05, SEC-27 of docs/qa/matriz-seguranca-e2e.md: a speed hack with short jumps is put back and, kept up,
+/// S1-05, SEC-27 of docs/qa/security-e2e-matrix.md: a speed hack with short jumps is put back and, kept up,
 /// disconnected. Normal movement is the scenario of S1-04.
 /// </summary>
 public sealed class SpeedHackTests(TestServer server) : IClassFixture<TestServer>

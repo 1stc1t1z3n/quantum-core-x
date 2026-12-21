@@ -1690,7 +1690,7 @@ public class CommandTests : IAsyncLifetime
         skill.MasterType.Should().Be(ESkillMasterType.MASTER);
     }
 
-    // Berserk (vnum 3) formulas from the original skill_proto; at M1 it costs 120 SP (validacao-ulthar-v2.md)
+    // Berserk (vnum 3) formulas from the original skill_proto; at M1 it costs 120 SP (ulthar-v2-validation.md)
     private SkillData PrepareBerserk(ESkillLevel level = ESkillLevel.MASTER_M1,
         ESkillMasterType masterType = ESkillMasterType.MASTER)
     {

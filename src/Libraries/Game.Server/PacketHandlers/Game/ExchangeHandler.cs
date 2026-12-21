@@ -7,7 +7,7 @@ using QuantumCore.Game.World.Entities;
 namespace QuantumCore.Game.PacketHandlers.Game;
 
 /// <summary>
-/// The trade window (docs/design/trocas.md). The packet only names things: a player, a cell, a slot, an amount. Each
+/// The trade window (docs/design/trades.md). The packet only names things: a player, a cell, a slot, an amount. Each
 /// is checked against the real state in <see cref="Trade"/>; anything that does not make sense (no trade, a
 /// subheader we do not have, a value out of range) is ignored, as the original does.
 /// </summary>

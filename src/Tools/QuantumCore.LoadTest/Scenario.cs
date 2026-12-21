@@ -25,18 +25,18 @@ internal sealed record Mix(int Move, int Attack, int Chat, int Shop)
         {
             var kv = part.Split('=', 2, StringSplitOptions.TrimEntries);
             if (kv.Length != 2 || !int.TryParse(kv[1], NumberStyles.None, CultureInfo.InvariantCulture, out var w))
-                throw new ArgumentException($"--mix: \"{part}\" não é nome=peso (peso inteiro, 0 ou mais)");
+                throw new ArgumentException($"--mix: \"{part}\" is not name=weight (integer weight, 0 or more)");
             mix = kv[0] switch
             {
                 "move" => mix with { Move = w },
                 "attack" => mix with { Attack = w },
                 "chat" => mix with { Chat = w },
                 "shop" => mix with { Shop = w },
-                _ => throw new ArgumentException($"--mix: ação desconhecida \"{kv[0]}\" (move, attack, chat, shop)")
+                _ => throw new ArgumentException($"--mix: unknown action \"{kv[0]}\" (move, attack, chat, shop)")
             };
         }
 
-        return mix.Total > 0 ? mix : throw new ArgumentException("--mix: pelo menos um peso tem de ser positivo");
+        return mix.Total > 0 ? mix : throw new ArgumentException("--mix: at least one weight must be positive");
     }
 
     public override string ToString() => $"move={Move},attack={Attack},chat={Chat},shop={Shop}";

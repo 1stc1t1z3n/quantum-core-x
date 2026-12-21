@@ -40,13 +40,13 @@ namespace QuantumCore.LoadTest
                                  [--shop-ms 30000] [--mix move=60,attack=25,chat=10,shop=5] [--monsters 0]
                                  [--concurrent-logins 0]
                                  [--host 127.0.0.1 --port 11002 --game-port 13001] [--prefix lt] [--password ...]
-              sem --host: arranca o Single (Development, SQLite temporário) num processo filho e lê o tick dele
-              --move-ms:  tempo médio entre dois passos de um bot (mínimo 400)
-              --chat-ms / --shop-ms: tempo mínimo entre duas falas (mínimo 1000) / duas idas à loja (mínimo 5000)
-              --mix:      peso de cada ação de um passo; um chat ou loja antes do tempo mínimo passa a movimento
-              --monsters: cães à volta do início no servidor filho (0 = metade dos bots, pelo menos 5)
-              --concurrent-logins N: no máximo N logins ao mesmo tempo (0 = sem limite)
-              serve:      só o servidor, com as contas <prefix>0..N-1; escreve MARK/STOP na consola
+              without --host: starts Single (Development, temporary SQLite) in a child process and reads its tick
+              --move-ms:  mean time between two steps of a bot (minimum 400)
+              --chat-ms / --shop-ms: minimum time between two chat lines (minimum 1000) / two shop visits (minimum 5000)
+              --mix:      weight of each action of a step; a chat or shop before the minimum time becomes a move
+              --monsters: dogs around the start in the child server (0 = half of the bots, at least 5)
+              --concurrent-logins N: at most N logins at the same time (0 = no limit)
+              serve:      only the server, with the accounts <prefix>0..N-1; writes MARK/STOP to the console
             """;
 
         public int Bots { get; init; } = 50;
@@ -85,7 +85,7 @@ namespace QuantumCore.LoadTest
             var o = new Options();
             for (var i = 0; i < args.Length; i += 2)
             {
-                if (i + 1 >= args.Length) throw new ArgumentException($"Falta o valor de {args[i]}");
+                if (i + 1 >= args.Length) throw new ArgumentException($"Missing the value of {args[i]}");
                 var v = args[i + 1];
                 var inv = CultureInfo.InvariantCulture;
                 o = args[i] switch
@@ -104,15 +104,15 @@ namespace QuantumCore.LoadTest
                     "--game-port" => o with { GamePort = ushort.Parse(v, inv) },
                     "--prefix" => o with { Prefix = v },
                     "--password" => o with { Password = v },
-                    _ => throw new ArgumentException($"Opção desconhecida: {args[i]}")
+                    _ => throw new ArgumentException($"Unknown option: {args[i]}")
                 };
             }
 
             if (o.Bots < 1 || o.Ramp <= 0 || o.ConcurrentLogins < 0 || o.Monsters < 0)
-                throw new ArgumentException("--bots e --ramp têm de ser positivos, --concurrent-logins e --monsters não negativos");
+                throw new ArgumentException("--bots and --ramp must be positive, --concurrent-logins and --monsters not negative");
             // a real player's pace: under the chat limit (S2-10) and the packet limit (S2-35) whatever the mix
             if (o.MoveMs < 400 || o.ChatMs < 1000 || o.ShopMs < 5000)
-                throw new ArgumentException("--move-ms tem de ser 400 ou mais, --chat-ms 1000 ou mais, --shop-ms 5000 ou mais");
+                throw new ArgumentException("--move-ms must be 400 or more, --chat-ms 1000 or more, --shop-ms 5000 or more");
             return o;
         }
     }
@@ -213,14 +213,14 @@ namespace QuantumCore.LoadTest
             }
 
             var bots = Enumerable.Range(0, o.Bots).Select(i => new Bot(i)).ToArray();
-            await Console.Error.WriteLineAsync($"A ligar {o.Bots} bots a {auth} / {game}, {o.Ramp} por segundo...");
+            await Console.Error.WriteLineAsync($"Connecting {o.Bots} bots to {auth} / {game}, {o.Ramp} per second...");
             var ramp = Stopwatch.StartNew();
             using var loginSlots = o.ConcurrentLogins > 0 ? new SemaphoreSlim(o.ConcurrentLogins) : null;
             await Task.WhenAll(bots.Select(b => LoginAsync(b, o, auth, game, loginSlots)));
             var rampSeconds = ramp.Elapsed.TotalSeconds;
             var online = bots.Where(b => b.Client is not null).ToArray();
             await Console.Error.WriteLineAsync(
-                $"{online.Length}/{o.Bots} no jogo em {rampSeconds:0.0} s; {o.Minutes} min a andar e falar...");
+                $"{online.Length}/{o.Bots} in the game in {rampSeconds:0.0} s; {o.Minutes} min walking and talking...");
 
             server?.Send("MARK");
             using (var cts = new CancellationTokenSource(TimeSpan.FromMinutes(o.Minutes)))
@@ -321,7 +321,7 @@ namespace QuantumCore.LoadTest
                 }
                 catch (Exception e)
                 {
-                    Fail(bot, "cenário", e);
+                    Fail(bot, "scenario", e);
                 }
             }
         }
@@ -505,7 +505,7 @@ namespace QuantumCore.LoadTest
             }
             catch (Exception e)
             {
-                Fail(bot, seq < 0 ? "fim" : "chat", e);
+                Fail(bot, seq < 0 ? "end" : "chat", e);
             }
         }
 
@@ -530,35 +530,35 @@ namespace QuantumCore.LoadTest
                 var login = Percentiles.Of(online.Select(b => b.LoginMs));
                 var rtt = Percentiles.Of(online.SelectMany(b => b.ChatRtt));
                 var w = Console.Out;
-                w.WriteLine($"### {o.Bots} bots, {o.Minutes:0.#} min (rampa {o.Ramp:0.#}/s, " +
-                            $"logins em simultâneo {(o.ConcurrentLogins == 0 ? "sem limite" : o.ConcurrentLogins)}, " +
-                            $"passo {o.MoveMs} ms, chat {o.ChatMs} ms, loja {o.ShopMs} ms, mistura {o.Mix})");
+                w.WriteLine($"### {o.Bots} bots, {o.Minutes:0.#} min (ramp {o.Ramp:0.#}/s, " +
+                            $"concurrent logins {(o.ConcurrentLogins == 0 ? "no limit" : o.ConcurrentLogins)}, " +
+                            $"step {o.MoveMs} ms, chat {o.ChatMs} ms, shop {o.ShopMs} ms, mix {o.Mix})");
                 w.WriteLine();
-                w.WriteLine($"- No jogo: {online.Length}/{o.Bots} (rampa de {rampSeconds:0.0} s); " +
-                            $"desligados durante a carga: {online.Count(b => b.Disconnected)}");
-                w.WriteLine($"- Login até ao mundo (ms, p50/p95/p99/máx): {login.Ms}");
-                w.WriteLine($"- Ida e volta do chat (ms, p50/p95/p99/máx, n={rtt.Count}): {rtt.Ms}");
+                w.WriteLine($"- In the game: {online.Length}/{o.Bots} (ramp of {rampSeconds:0.0} s); " +
+                            $"disconnected during the load: {online.Count(b => b.Disconnected)}");
+                w.WriteLine($"- Login to the world (ms, p50/p95/p99/max): {login.Ms}");
+                w.WriteLine($"- Chat round trip (ms, p50/p95/p99/max, n={rtt.Count}): {rtt.Ms}");
                 var shop = Percentiles.Of(online.SelectMany(b => b.ShopRtt));
-                w.WriteLine($"- Movimentos enviados: {online.Sum(b => b.Moves)}");
-                w.WriteLine($"- Combate: {online.Sum(b => b.Fights)} lutas, {online.Sum(b => b.Hits)} golpes, " +
-                            $"{online.Sum(b => b.Kills)} monstros mortos, {online.Sum(b => b.Misses)} golpes sem " +
-                            $"resposta; bots mortos {online.Sum(b => b.Deaths)}");
-                w.WriteLine($"- Loja: {online.Sum(b => b.ShopVisits)} visitas, {online.Sum(b => b.Purchases)} compras; " +
-                            $"do clique à resposta da compra (ms, p50/p95/p99/máx, n={shop.Count}): {shop.Ms}");
+                w.WriteLine($"- Moves sent: {online.Sum(b => b.Moves)}");
+                w.WriteLine($"- Combat: {online.Sum(b => b.Fights)} fights, {online.Sum(b => b.Hits)} hits, " +
+                            $"{online.Sum(b => b.Kills)} monsters killed, {online.Sum(b => b.Misses)} hits without " +
+                            $"answer; dead bots {online.Sum(b => b.Deaths)}");
+                w.WriteLine($"- Shop: {online.Sum(b => b.ShopVisits)} visits, {online.Sum(b => b.Purchases)} purchases; " +
+                            $"from click to shop purchase answer (ms, p50/p95/p99/max, n={shop.Count}): {shop.Ms}");
                 if (server is not null)
                 {
                     foreach (var window in server.Windows)
                     {
-                        w.WriteLine($"- Servidor, {window.Name} ({window.Seconds:0} s): tick (ms, p50/p95/p99/máx) " +
-                                    $"{window.TickDuration.Ms}; período do tick {window.TickInterval.Ms}, " +
-                                    $"{window.IntervalsOver50Ms} acima de 50 ms; CPU {window.CpuPercent:0}% de um núcleo; " +
-                                    $"GC {window.Gen0}/{window.Gen1}/{window.Gen2} (pausa {window.GcPauseMs:0} ms); " +
-                                    $"alocação {window.AllocatedMbPerSecond:0.0} MB/s");
+                        w.WriteLine($"- Server, {window.Name} ({window.Seconds:0} s): tick (ms, p50/p95/p99/max) " +
+                                    $"{window.TickDuration.Ms}; tick period {window.TickInterval.Ms}, " +
+                                    $"{window.IntervalsOver50Ms} over 50 ms; CPU {window.CpuPercent:0}% of one core; " +
+                                    $"GC {window.Gen0}/{window.Gen1}/{window.Gen2} (pause {window.GcPauseMs:0} ms); " +
+                                    $"allocation {window.AllocatedMbPerSecond:0.0} MB/s");
                     }
 
-                    w.WriteLine($"- Servidor no fim: {server.Connections} ligações, {server.Players} jogadores; " +
-                                $"memória máx. {server.PeakWorkingSetMb:0} MB; avisos {server.Warnings}, " +
-                                $"erros {server.Errors}, \"running slow\" {server.SlowTicks}");
+                    w.WriteLine($"- Server at the end: {server.Connections} connections, {server.Players} players; " +
+                                $"memory max. {server.PeakWorkingSetMb:0} MB; warnings {server.Warnings}, " +
+                                $"errors {server.Errors}, \"running slow\" {server.SlowTicks}");
                     // every error group, but only the 3 biggest warning groups (the player load repeats the same ones)
                     var warnings = server.Logs.Where(e => e.Key.StartsWith("Warning", StringComparison.Ordinal));
                     foreach (var (key, count, sample) in server.Logs.Except(warnings).Concat(warnings.Take(3)))
@@ -573,8 +573,8 @@ namespace QuantumCore.LoadTest
                     }
                 }
 
-                if (exitInfo is not null) w.WriteLine($"- **Servidor terminou antes do fim:** {exitInfo}");
-                w.WriteLine(errors.IsEmpty ? "- Erros nos bots: 0" : "- Erros nos bots:");
+                if (exitInfo is not null) w.WriteLine($"- **Server ended before the end:** {exitInfo}");
+                w.WriteLine(errors.IsEmpty ? "- Errors in the bots: 0" : "- Errors in the bots:");
                 foreach (var (key, count) in errors.OrderByDescending(e => e.Value))
                 {
                     w.WriteLine($"  - {count}× `{key}`");
@@ -647,14 +647,14 @@ namespace QuantumCore.LoadTest
             if (line is null)
             {
                 // stdout closed: the process ended
-                ExitInfo ??= _result.Task.IsCompleted ? null : "o processo do servidor fechou o stdout";
+                ExitInfo ??= _result.Task.IsCompleted ? null : "the server process closed its stdout";
                 var error = new InvalidOperationException("Server process exited");
                 _ready.TrySetException(error);
                 _result.TrySetException(error);
             }
             else if (line.StartsWith("READY ", StringComparison.Ordinal)) _ready.TrySetResult(line[6..]);
             else if (line.StartsWith("RESULT ", StringComparison.Ordinal)) _result.TrySetResult(line[7..]);
-            else Console.Error.WriteLine("[servidor] " + line);
+            else Console.Error.WriteLine("[server] " + line);
         }
 
         public void Send(string command)
@@ -672,7 +672,7 @@ namespace QuantumCore.LoadTest
             catch (Exception)
             {
                 await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-                ExitInfo = $"código {_process.ExitCode}{Environment.NewLine}{string.Join(Environment.NewLine, _stderr)}";
+                ExitInfo = $"code {_process.ExitCode}{Environment.NewLine}{string.Join(Environment.NewLine, _stderr)}";
                 return null;
             }
             finally

@@ -4,14 +4,14 @@ using QuantumCore.Game.PlayerUtils;
 
 namespace Game.Tests;
 
-/// <summary>The design tables of PR #199: docs/design/dados/item_attr*.txt through the real Parse, and its design limits</summary>
+/// <summary>The design tables of PR #199: docs/design/data/item_attr*.txt through the real Parse, and its design limits</summary>
 public class ItemAttributeDesignTablesTests
 {
     private static string Read(string name)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "docs", "design", "dados"))) dir = dir.Parent;
-        return File.ReadAllText(Path.Combine(dir!.FullName, "docs", "design", "dados", name));
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "docs", "design", "data"))) dir = dir.Parent;
+        return File.ReadAllText(Path.Combine(dir!.FullName, "docs", "design", "data", name));
     }
 
     private static (List<ItemAttributeRow> Rows, List<string> Skipped) Load(string name)

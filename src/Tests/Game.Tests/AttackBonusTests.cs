@@ -20,7 +20,7 @@ namespace Game.Tests;
 
 /// <summary>
 /// F2-03: <see cref="Entity.CalculateAttackBonus"/> against the original's CalcAttBonus (battle.cpp), which the spec
-/// follows in everything (docs/design/sistemas-do-client.md, section 1, Hélder's decision). Every step is <c>attack += attack × bonus / 100</c> on the value so
+/// follows in everything (docs/design/client-systems.md, section 1, Hélder's decision). Every step is <c>attack += attack × bonus / 100</c> on the value so
 /// far, truncated; the expected values are worked out by hand in each case.
 /// </summary>
 public class AttackBonusTests

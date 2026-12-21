@@ -5,10 +5,10 @@ Dono: `quest-designer`. Última revisão: 20 dez. 2026, contra o `main` em `orig
 Ficheiros desta pasta:
 
 - `README.md` (este): o que o motor de quests faz hoje, o que o client espera e o que falta.
-- `guia-de-escrita.md`: tom, vocabulário PT-PT, tamanho das falas e o formato de uma spec.
-- `cadeia-01-o-sino-da-aldeia.md`: primeira cadeia de missões original, níveis 1 a 20.
-- `itens-para-o-producer.md`: os itens propostos para o BACKLOG (motor e missões).
-- `estado-persistente.md`: o estado das missões (QM-03): API, limites, gravação e recompensa tudo-ou-nada.
+- `writing-guide.md`: tom, vocabulário PT-PT, tamanho das falas e o formato de uma spec.
+- `chain-01-the-village-bell.md`: primeira cadeia de missões original, níveis 1 a 20.
+- `items-for-the-producer.md`: os itens propostos para o BACKLOG (motor e missões).
+- `persistent-state.md`: o estado das missões (QM-03): API, limites, gravação e recompensa tudo-ou-nada.
 
 ## 1. O motor que temos
 
@@ -43,7 +43,7 @@ Para escolher o caminho de skills há `PlayerSkills.SetSkillGroup` (o jogador ta
 | Diálogo com páginas e escolhas | **sim** | `Text`/`Next`/`ChoiceAsync`. Falta validar a resposta: uma resposta fora do intervalo rebenta em `events[selected]` e o `QuestAnswer` com valor > 250 (o "continuar" do original) só é tratado se for 254 |
 | Clicar num NPC, entregar-lhe um item | **sim** | Por vnum do NPC. O `ItemGiveHandler` não verifica o alcance nem a contagem e não tira o item: cada quest tem de o fazer à mão |
 | Condições de nível, classe e reino | **sim**, em C# | O `condition` do evento recebe o `IPlayerEntity` (nível, job, reino) |
-| Guardar o estado (passo em que vai, contadores) | **sim** (QM-03) | `[Quest("id")]` e `State` (nome e flags), gravados pelo write-behind; ver `estado-persistente.md` |
+| Guardar o estado (passo em que vai, contadores) | **sim** (QM-03) | `[Quest("id")]` e `State` (nome e flags), gravados pelo write-behind; ver `persistent-state.md` |
 | Flags por jogador | **sim** (QM-03) | `State.GetFlag`, `SetFlag`, `AddFlag`: até 64 por missão e 256 por jogador |
 | Flags de servidor (event flags) e por reino | **não** | Sem tabela, sem comando de GM |
 | Kill X de Y | **não** | `MonsterEntity.Die` não avisa ninguém; tem um `todo` para os drops de quest |
@@ -106,12 +106,12 @@ Tags do texto do script que o client entende (`PythonEventManager.cpp`): `[ENTER
 `[QUESTION 1;texto|2;texto]`, `[DELAY]`, `[COLOR]`, `[WAIT]`, `[CLEAR]`, `[IMAGE]`, `[LETTER]`,
 `[INPUT]`, `[SELECT_ITEM]`, `[WINDOW_SIZE]`, `[TEXT_HORIZONTAL_ALIGN_CENTER]`, entre outras.
 **O client não parte as linhas sozinho**: cada linha acaba onde o servidor põe `[ENTER]`. Daí os
-limites do `guia-de-escrita.md`.
+limites do `writing-guide.md`.
 
 ## 3. O que falta
 
 Por ordem de dependência. As estimativas seguem o BACKLOG (S ≤ 1 dia, M 2–3 dias, L 1 semana). O
-detalhe e os critérios de aceitação estão em `itens-para-o-producer.md`.
+detalhe e os critérios de aceitação estão em `items-for-the-producer.md`.
 
 | ID proposto | Peça | Dono | Est. | Precisa de |
 |---|---|---|---|---|

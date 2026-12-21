@@ -31,7 +31,7 @@ do client, que não tem remoto. Aqui não entra nenhum asset, imagem nem excerto
 5. Rever as janelas de sash, pedras do Dragão e lojas offline que já existem: textos, coerência
    visual e cores das pedras que não dependam só da cor.
 
-A lista de sistemas e as regras do servidor estão em [`docs/design/sistemas-do-client.md`](../design/sistemas-do-client.md).
+A lista de sistemas e as regras do servidor estão em [`docs/design/client-systems.md`](../design/client-systems.md).
 
 ## Ferramentas
 

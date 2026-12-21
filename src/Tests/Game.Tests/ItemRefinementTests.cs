@@ -19,7 +19,7 @@ using Xunit;
 namespace Game.Tests;
 
 /// <summary>
-/// F2-03, the refine at the blacksmith and with scrolls (docs/design/melhoria-de-itens.md), with invented tables and
+/// F2-03, the refine at the blacksmith and with scrolls (docs/design/item-upgrading.md), with invented tables and
 /// the database of <see cref="ItemDropPersistenceTests"/>: one write unit for the item, the materials and the yang.
 /// </summary>
 public partial class ItemDropPersistenceTests
@@ -363,7 +363,7 @@ public partial class ItemDropPersistenceTests
     public void Refine_Level_IsTheNumberAfterThePlus(string name, int level) =>
         Refine.Level(new ItemData { Name = name }).Should().Be(level);
 
-    // ---- trades and the other windows (docs/design/trocas.md) ----
+    // ---- trades and the other windows (docs/design/trades.md) ----
 
     [Fact]
     public async Task Offer_ItemInTheTradeWindow_Refused_AndSoIsAnyOfferWhileTrading()

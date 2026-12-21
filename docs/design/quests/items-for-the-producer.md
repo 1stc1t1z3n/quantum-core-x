@@ -3,7 +3,7 @@
 Do `quest-designer` para o `producer`. Os ids `QM-xx` (motor) e `QC-xx` (cadeia 01) são
 provisórios: o `producer` dá os ids do sprint quando os puser no `docs/plan/BACKLOG.md`.
 Estimativas: S ≤ 1 dia, M 2–3 dias, L 1 semana. O contexto está em `README.md` e o conteúdo das
-missões em `cadeia-01-o-sino-da-aldeia.md`.
+missões em `chain-01-the-village-bell.md`.
 
 ## Motor
 
@@ -18,7 +18,7 @@ missões em `cadeia-01-o-sino-da-aldeia.md`.
 | QM-07 | Setas e locais: `TargetCreate` (GC 125), `TargetUpdate` (GC 123) e `TargetDelete` (GC 124); evento "chegou ao local" (raio à volta de um ponto, verificado no movimento validado do servidor) | protocol-engineer e gameplay-engineer | M | O `client-engineer` confirma antes se o `BL_PRIVATESHOP_SEARCH_SYSTEM` está ligado no build (muda o tamanho do `TargetUpdate`). Testes de bytes das três structs. E2E: o bot recebe a seta da M1, anda até ao ponto e recebe o `TargetDelete` e o passo seguinte |
 | QM-08 | Timers no tick: por jogador (cancelados no logout) e de servidor; hora de reset diário configurável (`Game:Quests:DailyResetTime`, 06:00 em `Europe/Lisbon` por omissão), com `TimeProvider` para os testes | gameplay-engineer | M | Depende do S1-60. Testes: timer de 5 s dispara uma vez; logout cancela-o; reset às 06:00 com o `TimeProvider` falso, também na mudança da hora de verão. E2E: o cenário da D1 |
 | QM-09 | Flags de servidor e por reino (`game_flag`), com cache, gravação pelo write-behind e comando de GM `/eventflag <nome> [valor]` | gameplay-engineer | S | Testes: somar uma flag em 100 jogadores ao mesmo tempo dá 100; o valor sobrevive a reiniciar o servidor; jogador normal recebe "sem permissão" no comando. E2E: o passo 4 da M7 |
-| QM-10 | Textos fora do código: um ficheiro por quest e por língua (por exemplo `data/quests/pt-PT/sino_01.json`), carregado no arranque, com aviso quando falta uma chave e verificação dos limites do `guia-de-escrita.md` (50 caracteres por linha, 28 no título, 16 no contador) | gameplay-engineer (o tech-lead decide o formato) | S | Testes: a quest mostra o texto do ficheiro; linha com 51 caracteres falha no arranque em desenvolvimento e avisa em produção; trocar o ficheiro não obriga a recompilar |
+| QM-10 | Textos fora do código: um ficheiro por quest e por língua (por exemplo `data/quests/pt-PT/sino_01.json`), carregado no arranque, com aviso quando falta uma chave e verificação dos limites do `writing-guide.md` (50 caracteres por linha, 28 no título, 16 no contador) | gameplay-engineer (o tech-lead decide o formato) | S | Testes: a quest mostra o texto do ficheiro; linha com 51 caracteres falha no arranque em desenvolvimento e avisa em produção; trocar o ficheiro não obriga a recompilar |
 | QM-11 | Client headless para quests: ler `QuestScript` (texto e opções das tags) e `QuestInfo`; `AnswerAsync(opção)`, `ContinueAsync()`, `ClickLetterAsync(índice)`, `GiveItemAsync(npc, item)` | protocol-engineer (com qa-automation) | S | Testes em `Tests/HeadlessClient.Tests` com pacotes gravados. Pronto quando os cenários QC-xx se escrevem só com esta API |
 
 Ordem sugerida: QM-01, QM-02, QM-10 e QM-11 já (não dependem de nada); QM-03 depois do S1-03; QM-04
@@ -31,7 +31,7 @@ Ficam de fora até alguém precisar: caixa de texto (`QuestInputString`, CG 30),
 ## Cadeia 01 — O Sino da Aldeia
 
 Todos com dono `gameplay-engineer`; as recompensas acertam-se com o `balance-designer` antes do merge.
-O critério de aceitação de cada um é o "Cenário E2E" da missão em `cadeia-01-o-sino-da-aldeia.md`,
+O critério de aceitação de cada um é o "Cenário E2E" da missão em `chain-01-the-village-bell.md`,
 a correr verde em `Tests/E2E`, mais os testes das validações da secção "O servidor valida".
 
 | ID | Missão | Est. | Depende de | Critério de aceitação (resumo do E2E) |

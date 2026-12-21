@@ -1,7 +1,7 @@
 # Tecnologias para o servidor e o client — dezembro 2026
 
 Data: 20 dez. 2026 · Autor: `tech-scout` · Código lido: `main` (`origin/main` a 20 dez. 2026), o ADR-003 do PR #39
-e `docs/qa/desempenho-2026-12-20.md`. Só leitura e pesquisa: não corri builds nem testes.
+e `docs/qa/performance-2026-12-20.md`. Só leitura e pesquisa: não corri builds nem testes.
 
 Âmbito: o que tem impacto no **Sprint 1 e no Sprint 2** (ADR-001 passos 1 a 5, ADR-003, ADR-002, S0-10).
 Datas das fontes: a de publicação quando a página a mostra; senão "consultado 20 dez. 2026".

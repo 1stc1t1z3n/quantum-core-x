@@ -34,7 +34,7 @@ internal sealed record RefineScroll(RefineScrollKind Kind, int[] Chances, int Mi
 
 /// <summary>
 /// The refine tables, read from the optional files <c>refine_proto.txt</c> and <c>refine_scrolls.txt</c> in the data
-/// folder (the original keeps them in MySQL; see docs/design/melhoria-de-itens.md). Without the first no item can be
+/// folder (the original keeps them in MySQL; see docs/design/item-upgrading.md). Without the first no item can be
 /// refined; without the second only the blacksmith works.
 /// <list type="bullet">
 /// <item><c>refine_proto.txt</c>: one refine set per line, by whitespace: <c>set cost prob [vnum count]...</c> with up
@@ -70,7 +70,7 @@ internal sealed class RefineTables(ILogger<RefineTables> logger, IFileProvider f
         if (Rows.Count == 0)
         {
             logger.LogWarning("Item refining is OFF: refine_proto.txt is missing or has no valid row, so the " +
-                              "blacksmith and the scrolls refuse every item (docs/design/melhoria-de-itens.md)");
+                              "blacksmith and the scrolls refuse every item (docs/design/item-upgrading.md)");
         }
 
         if (await ReadAsync("refine_scrolls.txt", token) is { } scrolls)

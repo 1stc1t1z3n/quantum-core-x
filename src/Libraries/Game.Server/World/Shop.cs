@@ -93,7 +93,7 @@ public class Shop : IShop
         }
 
         var npc = p.Map?.GetEntity(npcVid);
-        if (p.Trade is not null || npc is null || p.DistanceTo(npc) >= SHOP_MAX_DISTANCE) // not in a trade (docs/design/trocas.md)
+        if (p.Trade is not null || npc is null || p.DistanceTo(npc) >= SHOP_MAX_DISTANCE) // not in a trade (docs/design/trades.md)
         {
             return;
         }

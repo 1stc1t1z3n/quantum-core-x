@@ -28,7 +28,7 @@ using Xunit;
 namespace Game.Tests;
 
 /// <summary>
-/// The trade window (docs/design/trocas.md) at the player entities, with the database of
+/// The trade window (docs/design/trades.md) at the player entities, with the database of
 /// <see cref="ItemDropPersistenceTests"/>: each rule of the window, and the invariants of the final step (one unit with
 /// both characters, nothing duplicated or lost, whatever the database or the sessions do).
 /// </summary>

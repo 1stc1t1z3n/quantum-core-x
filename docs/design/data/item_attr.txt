@@ -1,5 +1,5 @@
 # Bónus 1 a 5 (item_attr): design do quantum-core-x, não é um dump. Explicação e fontes em
-# docs/design/bonus-de-itens.md. Formato do ItemAttributeTables: apply, peso, valores dos níveis 1 a 5
+# docs/design/item-bonuses.md. Formato do ItemAttributeTables: apply, peso, valores dos níveis 1 a 5
 # e o nível máximo em cada tipo de item (0: nunca sai nesse tipo).
 # apply                 peso  lv1  lv2  lv3  lv4  lv5  weapon body wrist foots neck head shield ear
 # ataque contra raças

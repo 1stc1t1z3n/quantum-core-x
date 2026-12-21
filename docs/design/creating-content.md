@@ -47,7 +47,7 @@ Um equipamento novo com bónus dos tipos já suportados funciona sem código (`P
 
 | Conteúdo | Porquê | Prova |
 |---|---|---|
-| Missão | É uma classe C# com `[Quest]` | `Quest/QuestManager.cs`; estado em `docs/design/missoes/README.md` |
+| Missão | É uma classe C# com `[Quest]` | `Quest/QuestManager.cs`; estado em `docs/design/quests/README.md` |
 | Habilidade de jogador | O `skilltable.txt` muda números. O id vem de um enum e a lista por classe está no código | `Skills/PlayerSkills.cs` (`SkillList`), `UseSkillHandler.cs` |
 | Item com uso próprio | Um ramo por tipo no handler | `PacketHandlers/Game/ItemUseHandler.cs` |
 | IA diferente | `SimpleBehaviour` e `StoneBehaviour` são escolhidos no construtor pelo tipo | `World/Entities/MonsterEntity.cs`. O `Behaviour` já se pode trocar |
@@ -248,7 +248,7 @@ no arranque e antes de publicar. O pipeline só corre com alterações em `src/*
 - cadeia +0 a +9 com falhas, com tamanhos diferentes ou que dê a volta;
 - mapa sobreposto a outro, `server_attr` de tamanho errado, ponto de nascimento em terreno bloqueado;
 - drop com probabilidade 0 ou acima do máximo, quantidade acima de 255;
-- texto em falta em PT-PT, acima do limite ou fora da página 1252 (limites em `docs/design/missoes/guia-de-escrita.md`);
+- texto em falta em PT-PT, acima do limite ou fora da página 1252 (limites em `docs/design/quests/writing-guide.md`);
 - fase de dungeon sem saída, porta que nunca abre, chefe que nunca nasce;
 - gama de testes num servidor de produção.
 
@@ -404,7 +404,7 @@ tenha participado, com sorteio individual.
 ### 5.1 Orçamento de balanço
 
 Números **propostos**, para o `balance-designer` validar com simulação e o dono aprovar. Partem do estudo em
-`docs/design/game-loop-e-balanceamento.md`.
+`docs/design/game-loop-and-balance.md`.
 
 | Medida | Alvo |
 |---|---|
@@ -524,7 +524,7 @@ Testes headless:
 - **Mapa:** posição no atlas, atributos, cidade, nascimentos. Precisa de uma ferramenta que escreva o `server_attr`
   a partir de um formato aberto (CT-12), para o servidor e o client usarem a mesma fonte.
 - **NPC:** monstro com `Type` NPC, `npc.txt`, nome em `locale/`, loja ou missão. Já funciona com ficheiros.
-- **Missão:** segue `docs/design/missoes/guia-de-escrita.md`. É código C# com textos à parte (QM-10).
+- **Missão:** segue `docs/design/quests/writing-guide.md`. É código C# com textos à parte (QM-10).
 - **Habilidade:** não há conteúdo novo possível antes de as atuais darem dano (S2-11). O id viaja em 8 bits e as
   listas por classe são fixas. Mudar habilidades mexe no ritmo de combate: exige decisão do dono.
 

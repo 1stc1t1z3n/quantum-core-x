@@ -9,7 +9,7 @@ using Xunit;
 namespace E2E;
 
 /// <summary>
-/// S1-50 (SEC-06 of docs/qa/matriz-seguranca-e2e.md): a packet that announces more bytes than it sends no longer
+/// S1-50 (SEC-06 of docs/qa/security-e2e-matrix.md): a packet that announces more bytes than it sends no longer
 /// holds the connection; the server closes it after the idle timeout.
 /// </summary>
 public sealed class ReadTimeoutTests

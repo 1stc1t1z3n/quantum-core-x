@@ -68,7 +68,7 @@ Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-12).
 | **Semanas** | Não existe | — | — |
 
 O nosso loop é hoje uma passadeira de XP sem economia e sem objetivo depois do nível. A Fase 2 do
-ROADMAP (trocas, refinação, quests, dungeons) e os sistemas do client (`sistemas-do-client.md`)
+ROADMAP (trocas, refinação, quests, dungeons) e os sistemas do client (`client-systems.md`)
 preenchem o meio. Este estudo dá os números para que esse preenchimento não infle a economia nem
 encurte a progressão.
 
@@ -315,7 +315,7 @@ original: o nível usado na parte da vítima é o do atacante.** AR = a do ataca
 **Golpe normal:** dano da arma = aleatório entre o mín. e o máx. da arma, × 2. Ataque =
 (ATT_GRADE + dano da arma − 2 × nível) × AR + 2 × nível + 2 × bónus de refinação da arma. Depois:
 × (100 + ATT_BONUS + bónus mágico/corpo-a-corpo %) / 100, bónus de raça/elemento/classe (contra mobs
-há uma cadeia de "senão", ver `sistemas-do-client.md` §1), resistência da vítima à classe do
+há uma cadeia de "senão", ver `client-systems.md` §1), resistência da vítima à classe do
 atacante, e −DEF_GRADE × (100 + DEF_BONUS) / 100. Abaixo de 3 passa a um valor de 1 a 5.
 
 **Skills:** a fórmula de cada skill usa `atk` (o golpe normal contra a vítima **sem** a defesa),
@@ -555,7 +555,7 @@ Ids provisórios (BAL-xx). O `producer` atribui os definitivos e a sprint.
 e teto de 20% na sash"):
 - Nível máximo 99 no lançamento: o conteúdo e as quests até ao 99 bastam; o buraco do 70–78 (secção
   2.2) pede um mapa ou uma dungeon de nível ~75.
-- Sash: a spec do F2-04 (`sistemas-do-client.md`, §2) tem de passar a dizer que a absorção máxima é
+- Sash: a spec do F2-04 (`client-systems.md`, §2) tem de passar a dizer que a absorção máxima é
   20 % e que o servidor aplica o teto (não o client), como no BAL-11. A tabela da combinação no grau 4
   passa a "aleatório entre atual + 1 e mín(atual + 5, 20)".
 - Taxa de XP de lançamento aceite pelo dono a 2026-12-20 ("Sim, aceito a taxa de XP"): ×2,5 do 1 ao
@@ -585,4 +585,4 @@ BAL-12 (mapa ou dungeon do ~75, antes do beta aberto)
 - Custos de refinação e preços das lojas de NPC: por extrair (BAL-08).
 - As fórmulas das skills vêm da tabela de skills do client (só leitura, avaliadas por um avaliador
   com lista branca no script). O `skill_proto` do servidor pode ter cooldowns diferentes (ver a nota
-  do Berserk em `docs/qa/validacao-ulthar-v2.md`).
+  do Berserk em `docs/qa/ulthar-v2-validation.md`).

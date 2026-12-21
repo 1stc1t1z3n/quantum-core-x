@@ -4,13 +4,13 @@ Dono: `game-designer` (com o `gameplay-engineer`). Data: 20 dez. 2026. Fase 2: a
 
 Não temos o `item_attr` nem o `item_attr_rare` do servidor original: no original vêm de tabelas da
 BD e não temos dump. Estas tabelas são **design nosso**. Os valores ficam próximos do clássico e
-foram tirados de fontes públicas (abaixo) e da análise de `game-loop-e-balanceamento.md`. Não
+foram tirados de fontes públicas (abaixo) e da análise de `game-loop-and-balance.md`. Não
 copiámos nenhum ficheiro nem dump.
 
 **Ficheiros de dados** (no formato que o `ItemAttributeTables` já lê, F2-17):
 
-- `docs/design/dados/item_attr.txt`: bónus 1 a 5, com 45 linhas.
-- `docs/design/dados/item_attr_rare.txt`: bónus 6 e 7, com 21 linhas.
+- `docs/design/data/item_attr.txt`: bónus 1 a 5, com 45 linhas.
+- `docs/design/data/item_attr_rare.txt`: bónus 6 e 7, com 21 linhas.
 
 Para usar, copia os dois ficheiros para a pasta de dados do servidor (`item_attr.txt` e
 `item_attr_rare.txt`).
@@ -151,5 +151,5 @@ ao nível máximo dessa peça.
   - `MAX_HP`: a wiki não dá o nível 5, por isso o nível máximo fica 4.
   - `ATTACK_BONUS_HUMAN` de nível 5: a wiki dá 10 %; nós usamos 6 % até haver o teto de 30 % (decisão 3).
 - Os pesos e os valores dos raros por tipo de item são nossos. Vêm da análise de
-  `docs/design/game-loop-e-balanceamento.md` (secções 4.3 e 4.4) e das probabilidades de
+  `docs/design/game-loop-and-balance.md` (secções 4.3 e 4.4) e das probabilidades de
   adicionar e trocar que já estão no código.
