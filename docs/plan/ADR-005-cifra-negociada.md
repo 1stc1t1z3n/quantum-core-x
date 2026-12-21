@@ -232,7 +232,7 @@ de endereços, a ficha cobrada antes do ponto, o buffer de envio limpo ao voltar
 desligada, `clearArray` é falso e nada se paga), o `Mode` com dois nomes que falha o arranque, os benchmarks com a cifra ligada
 (`Game.Benchmarks`, `CipherBenchmark`) e os E2E do limite por endereço e da saída e nova entrada.
 
-- Do client: a memória do reino e a lista de chaves do manifesto (S2-28), que o client headless ainda recebe pela configuração.
+- Do client: a memória do reino. A lista de chaves já vem do manifesto assinado (S2-28, ADR-006) no client headless.
 - Rotação com `next`: só depois do manifesto.
 
 ## Em aberto
