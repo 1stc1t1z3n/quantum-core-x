@@ -47,6 +47,13 @@ diferença.
   ativa desliga-a sem custo de SP e sem cooldown. Antes voltava a lançá-la e nunca gastava SP. Também passou a devolver `false`
   quando a skill não pode ser paga ou quando o buff não daria nada, e nesse caso não gasta SP.
 
+## #203 (S1-137): nome genérico para o tipo de entidade pedra
+
+- O membro 2 do enum `EEntityType` passou a chamar-se `STONE`. O valor numérico não muda, nem os bytes dos
+  pacotes.
+- **Plugins:** só parte o código-fonte: quem usava o nome antigo passa a usar `EEntityType.STONE`. Um plugin já
+  compilado continua a funcionar, porque guarda o valor e não o nome.
+
 ## S2-26: versão mínima do client
 
 - **`IAuthConnection`** ganhou a propriedade `Version? ClientVersion { get; set; }`: a versão que um client nosso
