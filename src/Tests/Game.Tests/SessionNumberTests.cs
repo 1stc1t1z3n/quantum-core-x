@@ -125,6 +125,7 @@ public class SessionNumberTests(TestDatabases databases) : IAsyncLifetime
     /// <summary>The consumer stops at its next database command until the returned action is called</summary>
     private async Task<Action> HoldTheConsumerAsync(WriteBehindQueue queue)
     {
+        var filler = await PlayerAsync(_players[2], 1); // read before the gate is armed: its own commands pass it
         using var entered = new ManualResetEventSlim();
         var release = new ManualResetEventSlim();
         var armed = 1;
@@ -138,8 +139,9 @@ public class SessionNumberTests(TestDatabases databases) : IAsyncLifetime
 
             return false;
         });
-        queue.SavePlayer(await PlayerAsync(_players[2], 1)); // the first batch: the consumer waits inside it
-        await Task.Run(() => entered.Wait(TimeSpan.FromSeconds(30)), TestContext.Current.CancellationToken);
+        queue.SavePlayer(filler); // the first batch: the consumer waits inside it
+        var held = await Task.Run(() => entered.Wait(TimeSpan.FromSeconds(30)), TestContext.Current.CancellationToken);
+        held.Should().BeTrue("the consumer reached the gate");
         return () =>
         {
             release.Set();
