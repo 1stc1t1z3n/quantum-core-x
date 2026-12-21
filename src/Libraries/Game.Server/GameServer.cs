@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,6 +65,24 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
                              (serviceProvider.GetService<IOptions<GameOptions>>()?.Value ?? new GameOptions()).TickRate;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
         Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
+    }
+
+    private long _onlinePublishedAt = -1_000_000;
+
+    /// <summary>Tick thread: once a second, the players in the game for the management API (which never walks the connections itself)</summary>
+    private void PublishOnline(ServerTimestamp now)
+    {
+        var at = Environment.TickCount64;
+        if (at - _onlinePublishedAt < 1000) return;
+        _onlinePublishedAt = at;
+        var ids = new List<uint>();
+        foreach (var connection in base.Connections.Values)
+        {
+            if (connection is IGameConnection { Player: { } player }) ids.Add(player.Player.Id);
+        }
+
+        ids.Sort();
+        _tickStats!.PublishOnline(new OnlineSnapshot(DateTime.UtcNow, [.. ids]));
     }
 
     private void Update(TickContext ctx)
@@ -183,5 +201,6 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         var tickMs = Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds;
         _tickDuration.Record(tickMs);
         _tickStats?.Record(tickMs);
+        if (_tickStats is not null) PublishOnline(start);
     }
 }

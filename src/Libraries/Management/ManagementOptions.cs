@@ -18,7 +18,14 @@ public sealed class ManagementOptions
     public required int Port { get; init; }
     public required bool Https { get; init; }
     public X509Certificate2? Certificate { get; init; }
-    public int RequestsPerMinute { get; init; } = 600;
+
+    /// <summary>Requests a minute for each credential scope (the site gets many: every visit to the public pages asks)</summary>
+    public IReadOnlyDictionary<ManagementScope, int> RequestsPerMinute { get; init; } = Defaults;
+
+    private static readonly Dictionary<ManagementScope, int> Defaults = new()
+    {
+        [ManagementScope.Site] = 6000, [ManagementScope.Read] = 600, [ManagementScope.Command] = 120,
+    };
 
     /// <summary>Null when the API is off; throws when what is configured is not allowed</summary>
     public static ManagementOptions? Read(IConfiguration configuration)
@@ -53,7 +60,8 @@ public sealed class ManagementOptions
             certificate = X509CertificateLoader.LoadPkcs12FromFile(path, password);
         }
 
-        var perMinute = int.TryParse(configuration["Management:RequestsPerMinute"], out var n) && n > 0 ? n : 600;
+        var perMinute = Defaults.ToDictionary(d => d.Key, d =>
+            int.TryParse(configuration[$"Management:RequestsPerMinute:{d.Key}"], out var n) && n > 0 ? n : d.Value);
         return new ManagementOptions { Address = ip, Port = uri.Port, Https = https, Certificate = certificate, RequestsPerMinute = perMinute };
     }
 }

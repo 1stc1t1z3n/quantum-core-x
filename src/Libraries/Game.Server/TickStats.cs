@@ -9,6 +9,13 @@ public sealed class TickStats
     private const int Size = 1024; // about ten seconds at 100 Hz
     private readonly double[] _ms = new double[Size];
     private long _count;
+    private OnlineSnapshot _online = new(DateTime.MinValue, []);
+
+    /// <summary>The players in the game as the tick last saw them (at most about a second old)</summary>
+    public OnlineSnapshot Online => Volatile.Read(ref _online);
+
+    /// <summary>Tick thread only</summary>
+    public void PublishOnline(OnlineSnapshot snapshot) => Volatile.Write(ref _online, snapshot);
 
     /// <summary>Tick thread only</summary>
     public void Record(double milliseconds)
@@ -28,4 +35,12 @@ public sealed class TickStats
         Array.Sort(copy);
         return copy[Math.Min(n - 1, (int)(n * 0.99))];
     }
+}
+
+/// <summary>The ids of the characters in the game, sorted, and when the tick took them</summary>
+public sealed class OnlineSnapshot(DateTime atUtc, uint[] sortedPlayers)
+{
+    public DateTime AtUtc { get; } = atUtc;
+    public int Count => sortedPlayers.Length;
+    public bool Contains(uint id) => Array.BinarySearch(sortedPlayers, id) >= 0;
 }
