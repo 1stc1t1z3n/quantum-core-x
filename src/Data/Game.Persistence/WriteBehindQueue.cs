@@ -338,6 +338,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     internal void Unregister(PlayerSession session) =>
         _current.TryRemove(new KeyValuePair<uint, PlayerSession>(session.PlayerId, session));
 
+    /// <summary>Whether a session of the character is alive in this core (from its selection until its scope is disposed)</summary>
+    internal bool IsInPlay(uint playerId) => _current.ContainsKey(playerId);
+
     /// <summary>
     /// The session that writes: the one given, else the player's latest in this core (a GM command that gives an item
     /// to a player online here), else none, which is session 0: it only passes for a character never selected.
@@ -760,7 +763,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         return keys.Contains(KeyOf(op));
     }
 
-    /// <summary>Nothing of a character that has no row (deleted) is stale: its changes are as they were</summary>
+    /// <summary>
+    /// A character that has no row (deleted) has no session: what a core still holds of it is stale, and refused like
+    /// the writes of an older session (otherwise its items would fail on the foreign key until the dead letter)
+    /// </summary>
     private bool IsStale(in Op op)
     {
         if (op.Unit is not null)
@@ -774,7 +780,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         }
 
         var (id, number) = KeyOf(op);
-        return id != 0 && _dbNumbers.TryGetValue(id, out var current) && current != number;
+        return id != 0 && (!_dbNumbers.TryGetValue(id, out var current) || current != number);
     }
 
     /// <summary>
@@ -793,9 +799,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             CollectKeys(op, _keys);
             foreach (var (id, number) in _keys)
             {
-                var stale = _dbNumbers.TryGetValue(id, out var current) && current != number;
+                var stale = id != 0 && (!_dbNumbers.TryGetValue(id, out var current) || current != number);
                 if (stale)
                 {
+                    _dbNumbers.TryGetValue(id, out current); // 0 for a character that has no row
                     _logger.LogWarning(
                         "Write-behind refused a write of player {PlayerId}: session {Session}, the database is at session {Current}",
                         id, number, current);

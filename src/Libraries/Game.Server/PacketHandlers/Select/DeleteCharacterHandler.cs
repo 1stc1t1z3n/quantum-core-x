@@ -42,8 +42,6 @@ public class DeleteCharacterHandler : IGamePacketHandler<DeleteCharacter>
             return;
         }
 
-        ctx.Connection.Send(new DeleteCharacterSuccess { Slot = ctx.Packet.Slot });
-
         var player = await _playerManager.GetPlayerAsync(accountId.Value, ctx.Packet.Slot);
         if (player is null)
         {
@@ -62,7 +60,13 @@ public class DeleteCharacterHandler : IGamePacketHandler<DeleteCharacter>
             return;
         }
 
-        await _playerManager.DeletePlayerAsync(player);
+        if (!await _playerManager.DeletePlayerAsync(player))
+        {
+            _logger.LogInformation("Account {AccountId} tried to delete player {PlayerId}, which is in play",
+                accountId, player.Id);
+            ctx.Connection.Send(new DeleteCharacterFail());
+            return;
+        }
 
         ctx.Connection.Send(new DeleteCharacterSuccess { Slot = ctx.Packet.Slot });
     }

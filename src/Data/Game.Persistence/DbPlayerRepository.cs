@@ -97,11 +97,18 @@ public class DbPlayerRepository : IDbPlayerRepository
         player.Id = entity.Id;
     }
 
-    public async Task DeletePlayerAsync(PlayerData player)
+    /// <summary>
+    /// Deletes the character unless a session of it is alive in this core (selected, playing or still logging out).
+    /// A session in another core loses its rows with this one: the queue refuses what it writes of a character with
+    /// no row, and that session ends (ADR-003); one connection per account keeps it from happening.
+    /// </summary>
+    public async Task<bool> DeletePlayerAsync(PlayerData player)
     {
         ArgumentNullException.ThrowIfNull(player);
+        if (_writeBehind.IsInPlay(player.Id)) return false;
         await _writeBehind.FlushAsync(); // a queued item insert after the delete would break the foreign key
         await _db.Players.Where(x => x.Id == player.Id).ExecuteDeleteAsync();
+        return true;
     }
 
     public async Task UpdateEmpireAsync(Guid accountId, uint playerId, EEmpire empire)

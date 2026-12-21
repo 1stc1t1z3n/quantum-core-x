@@ -106,6 +106,11 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
     primeira gravou: `WriteOutcomeUnknownException`, que ninguém apanha para desfazer em memória (o item fica preso).
     A saída (`PersistAsync`, `WarpAsync`) esquece a unidade de escrita do fluxo que a chamou. O warp entre cores e o
     `/phase_select` seguidos de nova seleção gravam normalmente: a origem grava tudo antes de o destino selecionar.
+    Um personagem sem linha (apagado) não tem sessão: o que um core ainda tem dele conta como sessão antiga e é
+    recusado como as outras (sem esperar pela dead letter da chave estrangeira), e essa sessão sai do mundo.
+    Apagar um personagem (`DeletePlayerAsync`) é recusado enquanto houver uma sessão dele neste core (da seleção até ao
+    fim do scope); noutro core a base de dados não sabe se está em jogo, mas há uma ligação por conta, por isso a
+    sessão de lá já acabou. O client recebe só o `DeleteCharacterFail`.
     Custo: um `UPDATE` e um `SELECT` por lote. Medido num contentor local (MySQL 9.7 e PostgreSQL 18, mediana de 66
     lotes por caso, uma unidade com 1 ou 100 snapshots de jogador): MySQL 18,4 para 20,5 ms (1 jogador) e 27,3 para
     32,2 ms (100); PostgreSQL 4,3 para 5,8 ms (1) e 11,8 para 15,2 ms (100). `ponytail:` se pesar, um `SELECT ... FOR

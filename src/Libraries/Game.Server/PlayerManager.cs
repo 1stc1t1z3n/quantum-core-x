@@ -155,10 +155,11 @@ public class PlayerManager : IPlayerManager
         return player;
     }
 
-    public async Task DeletePlayerAsync(PlayerData player)
+    public async Task<bool> DeletePlayerAsync(PlayerData player)
     {
-        await _dbPlayerRepository.DeletePlayerAsync(player);
+        if (!await _dbPlayerRepository.DeletePlayerAsync(player)) return false;
         await _cachePlayerRepository.DeletePlayerAsync(player);
+        return true;
     }
 
     public async Task SetPlayerEmpireAsync(Guid accountId, uint playerId, EEmpire empire)
