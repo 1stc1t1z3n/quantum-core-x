@@ -149,6 +149,8 @@ public class ConnectionTimeoutTests
                 if (await Connection.Received.WaitAsync(TimeSpan.FromMilliseconds(100),
                         TestContext.Current.CancellationToken)) return;
             }
+
+            if (!Connection.IsClosed) throw new TimeoutException("The packet was not handled and the connection is open");
         }
 
         public async ValueTask DisposeAsync()
