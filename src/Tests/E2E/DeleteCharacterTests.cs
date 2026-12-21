@@ -48,4 +48,35 @@ public sealed class DeleteCharacterTests(TestServer server) : IClassFixture<Test
         (await players.DeletePlayerAsync(character)).Should().BeTrue();
         (await ExistsAsync(id, ct)).Should().BeFalse();
     }
+
+    private async Task<(HeadlessClient Bot, byte Slot)> AccountWithACharacterInSelectAsync(string username, string name,
+        CancellationToken ct)
+    {
+        await server.CreateAccountAsync(username);
+        var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, username, TestServer.Password,
+            cancellationToken: ct);
+        await bot.SendAsync(new QuantumCore.API.Packets.Empire { EmpireId = (QuantumCore.API.Game.Types.EEmpire)1 }, ct);
+        await bot.SendAsync(new QuantumCore.API.Packets.CreateCharacter
+        {
+            Slot = 0, Name = name, Class = EPlayerClassGendered.SURA_MALE,
+        }, ct);
+        await bot.WaitForAsync<QuantumCore.API.Packets.CreateCharacterSuccess>(null, HeadlessClient.DefaultTimeout, ct);
+        return (bot, 0);
+    }
+
+    // the account service answers in process in Single; the code of the test accounts is 1234567
+    [Fact]
+    public async Task AWrongCode_IsRefused_AndTheRightOneDeletesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, slot) = await AccountWithACharacterInSelectAsync("apagacod", "ApagaCod", ct);
+        await using var _ = bot;
+        await bot.SendAsync(new QuantumCore.API.Packets.DeleteCharacter { Slot = slot, Code = "0000000" }, ct);
+        await bot.WaitForAsync<QuantumCore.API.Packets.DeleteCharacterFail>(null, HeadlessClient.DefaultTimeout, ct);
+        bot.PacketLog.Should().NotContain(e => e.Packet is QuantumCore.API.Packets.DeleteCharacterSuccess);
+
+        await bot.SendAsync(new QuantumCore.API.Packets.DeleteCharacter { Slot = slot, Code = "1234567" }, ct);
+        var success = await bot.WaitForAsync<QuantumCore.API.Packets.DeleteCharacterSuccess>(null, HeadlessClient.DefaultTimeout, ct);
+        success.Slot.Should().Be(slot);
+    }
 }

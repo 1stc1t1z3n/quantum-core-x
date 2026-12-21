@@ -1,4 +1,4 @@
-﻿using Core.Persistence.Extensions;
+using Core.Persistence.Extensions;
 using Game.Caching.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.Core.Utils;
@@ -32,6 +32,8 @@ public static class ServiceExtensions
     internal static IServiceCollection AddGameOptions(this IServiceCollection services)
     {
         services.AddOptions<GameOptions>().BindConfiguration("Game")
+            .Validate(o => o.TickRate is >= GameOptions.MinTickRate and <= GameOptions.MaxTickRate,
+                $"Game:TickRate must be between {GameOptions.MinTickRate} and {GameOptions.MaxTickRate}")
             .Validate(o => o.Drops.Delta.IsValid,
                 $"Game:Drops:Delta:Boss and Game:Drops:Delta:Normal need {DeltaChances.Size} entries each " +
                 "(level difference -15 to +15), or none for the original tables")
@@ -77,11 +79,12 @@ public static class ServiceExtensions
             .ConfigureCipher(HostingOptions.MODE_GAME)
             .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError)
             .Validate(o => o.MaxQueuedSendBytesIsValid, HostingOptions.MaxQueuedSendBytesError).ValidateOnStart();
-        services.AddHttpClient("", (provider, http) =>
+        // the calls to the auth server: the check of a delete code (Single replaces it with the auth server's own, in process)
+        services.AddHttpClient<IDeleteCodeChecker, HttpDeleteCodeChecker>((provider, http) =>
         {
-            var options = provider.GetRequiredService<IOptions<AuthOptions>>().Value;
-            http.BaseAddress = new Uri(options.BaseUrl);
-        });
+            http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<AuthOptions>>().Value.BaseUrl);
+            http.Timeout = TimeSpan.FromSeconds(5);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false }); // the credential goes nowhere else
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();

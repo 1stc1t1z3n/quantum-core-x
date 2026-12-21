@@ -13,7 +13,11 @@ Section: `Auth`
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
-|`BaseUrl`|`string`|`http://localhost:5000`|`false`|`http://localhost:5000`|Http endpoint base for communicating with the auth server|
+|`BaseUrl`|`string`|`http://localhost:5000`|`false`|`http://auth:5000`|Http endpoint base for communicating with the auth server (the check of a delete code). Use an internal address; never publish this port|
+|`Credential`|`string`||outside Development|a random value of 32 or more characters|Shared with the auth server (the same value in both). From 32 to 256 printable characters. Never put it in the repository|
+|`CredentialFile`|`string`||`false`|`/run/secrets/qcx-auth-credential`|Path of a file that holds the credential (a mounted secret); used instead of `Credential` when set|
+
+Without the credential the game still asks, without one, and the auth server refuses (outside Development): deleting a character is then refused with the normal failure answer. In the single-process mode (`Executables/Single`) no HTTP and no credential are used. The Aspire AppHost generates one and gives it to both servers.
 
 ## Game
 
@@ -23,6 +27,7 @@ Section: `Game`
 |---|---|---|---|---|---|
 |`Game:InGameShop`|`string`|`https://example.com/`|`false`|`https://example.com/`|URL that will be opened when the client clicks on the item shop|
 |`Game:PlayerSnapshotSeconds`|`int`|`30`|`false`|`60`|Seconds between saves of each online player (position, gold, level...) through the write-behind queue. A crash loses at most this much of the player; gold changes are saved at once|
+|`Game:TickRate`|`int`|`100`|`false`|`50`, `25`|Ticks of the world a second, `25` (the original's) to `100`; outside it the start fails. The game goes at the same speed at any rate (regeneration, attacks, movement, affects, respawns). A lower rate costs less CPU and answers later: a packet waits up to one tick (40 ms at 25), and a connection runs one packet a tick of those that are not movement or combat (items, chat, shops)|
 
 ## Commands
 

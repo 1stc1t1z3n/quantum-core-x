@@ -1,5 +1,4 @@
 ﻿using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -8,7 +7,6 @@ using QuantumCore.API;
 using QuantumCore.Auth;
 using QuantumCore.Auth.Extensions;
 using QuantumCore.Auth.Persistence;
-using QuantumCore.Auth.Persistence.Extensions;
 using QuantumCore.Extensions;
 
 var hostBuilder = WebApplication.CreateBuilder(args);
@@ -23,16 +21,7 @@ hostBuilder.Services.AddSingleton<IServerBase>(provider =>
 
 var host = hostBuilder.Build();
 
-// TODO security
-host.MapGet("/account/{id:guid}", async Task<IResult> (Guid id, AuthDbContext db) =>
-{
-    var acc = await db.Accounts
-        .Where(x => x.Id == id)
-        .SelectAccountData()
-        .FirstOrDefaultAsync();
-    if (acc is null) return TypedResults.NotFound();
-    return TypedResults.Json(acc);
-});
+host.MapAccountService();
 
 await using (var scope = host.Services.CreateAsyncScope())
 {

@@ -41,7 +41,8 @@ public class MonsterItemGroup : MonsterDropContainer
 
     public void AddDrop(uint itemProtoId, uint count, uint dropChance, uint rareDropChance)
     {
-        _probabilities.Add(dropChance);
+        // the running sum of the weights: the first entry at or past a draw is the pick
+        _probabilities.Add(_probabilities.Count == 0 ? dropChance : _probabilities[^1] + dropChance);
         _drops.Add(new Drop
         {
             ItemProtoId = itemProtoId,
@@ -55,20 +56,13 @@ public class MonsterItemGroup : MonsterDropContainer
     public int GetOneIndex(Random random)
     {
         ArgumentNullException.ThrowIfNull(random);
-        var n = random.Next(0, _probabilities.Count + 1);
-        var lowerBound = 0;
-        // find first element not before n
+        var n = random.Next(1, (int)_probabilities[^1] + 1);
         for (var i = 0; i < _probabilities.Count; i++)
         {
-            if (_probabilities[i] >= n)
-            {
-                lowerBound = i;
-                break;
-            }
+            if (_probabilities[i] >= n) return i;
         }
 
-        var distance = _probabilities.Count - lowerBound;
-        return distance;
+        return _probabilities.Count - 1;
     }
 
     public Drop? GetDrop(Random random)
@@ -105,6 +99,7 @@ public class LevelItemGroup : MonsterDropContainer
         public float Chance { get; init; }
     }
 
+    public uint MonsterProtoId { get; init; }
     public uint LevelLimit { get; init; }
     public ImmutableArray<Drop> Drops { get; init; } = [];
 }

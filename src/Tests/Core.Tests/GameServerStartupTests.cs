@@ -12,6 +12,7 @@ using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Event;
 using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Networking;
 using Xunit;
 
@@ -116,6 +117,41 @@ public class GameServerStartupTests
         var stoppedAt = Volatile.Read(ref ticks);
         await Task.Delay(50, ct);
         Volatile.Read(ref ticks).Should().Be(stoppedAt, "no tick runs after StopAsync");
+    }
+
+    [Theory]
+    [InlineData(null, 10)] // the default
+    [InlineData(50, 20)]
+    [InlineData(25, 40)]
+    public async Task Tick_LastsWhatTheTickRateSaysAsync(int? rate, int periodMs)
+    {
+        // S2-02: Game:TickRate. The first tick's game time is one period
+        var ct = TestContext.Current.CancellationToken;
+        var ticked = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var world = Substitute.For<IWorld>();
+        world.InitAsync().Returns(Task.CompletedTask);
+        world.When(x => x.Update(Arg.Any<TickContext>())).Do(x => ticked.TrySetResult(x.Arg<TickContext>().Delta));
+        var provider = new ServiceCollection()
+            .AddKeyedSingleton(HostingOptions.MODE_GAME, Substitute.For<IPacketManager>())
+            .AddSingleton(Substitute.For<ICommandManager>())
+            .AddSingleton(world)
+            .AddSingleton(new ServerClock(TimeProvider.System))
+            .AddSingleton<EventSystem>()
+            .Configure<GameOptions>(options => options.TickRate = rate ?? options.TickRate)
+            .Configure<HostingOptions>(HostingOptions.MODE_GAME, options =>
+            {
+                options.Port = GetFreePort();
+                options.IpAddress = "127.0.0.1";
+            })
+            .AddQuantumCoreTestLogger()
+            .BuildServiceProvider();
+        using var server = ActivatorUtilities.CreateInstance<GameServer>(provider);
+
+        await server.StartAsync(ct);
+        var delta = await ticked.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        await server.StopAsync(ct);
+
+        delta.Should().Be(TimeSpan.FromMilliseconds(periodMs));
     }
 
     [Fact]

@@ -191,8 +191,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
-    private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
-    private const int MANA_REGEN_INTERVAL = 3 * 1000;
+    private static readonly TimeSpan HealthRegenInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ManaRegenInterval = TimeSpan.FromSeconds(3);
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
 
@@ -205,6 +205,19 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private int _dropsInWindow;
     private ServerTimestamp? _lastHealthRegenTime;
     private ServerTimestamp? _lastManaRegenTime;
+    private ServerTimestamp? _lastRecovery;
+
+    /// <summary>What the potions drunk still have to heal, a second at a time</summary>
+    internal long HpRecovery { get; private set; }
+
+    internal long SpRecovery { get; private set; }
+
+    /// <summary>Puts a normal potion's heal in the pools (negative: takes it out again). Tick only.</summary>
+    internal void AddRecovery(long hp, long sp)
+    {
+        HpRecovery = Math.Max(0, HpRecovery + hp);
+        SpRecovery = Math.Max(0, SpRecovery + sp);
+    }
 
     private readonly TimeSpan _snapshotInterval;
     private readonly double _refusedAttackScore;
@@ -848,6 +861,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // no core has a map there: it does not exist, or the core of that map has not registered yet. Either way
             // there is nowhere to send the player: it stays where it is, and nothing of it changes
             _logger.LogWarning("Warp of {Name} to {X}|{Y} refused: no core has a map there (yet)", Name, x, y);
+            this.SendChatInfo("Não é possível viajar para esse local neste momento.");
             return;
         }
 
@@ -1595,6 +1609,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        HpRecovery = SpRecovery = 0; // the potions drunk do not heal the dead, nor the one who comes back
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
         SashWindow.Close(this);
         CancelTrade(TradeEnd.Died);
@@ -1649,6 +1664,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Shop?.Close(this);
 
         Dead = false;
+        HpRecovery = SpRecovery = 0;
         PositionChanged = true; // the aggressive monsters near look at it again (Map.UpdateView)
 
         if (town && TryGetTownCoordinates(Player.Empire, Map!, out var coordinates))
@@ -1864,13 +1880,13 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastHealthRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) > TimeSpan.FromMilliseconds(HEALTH_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) >= HealthRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Health = Math.Min((int)maxHp, Health + 15 + (int)(maxHp * factor));
                 hpOrSpChanged = true;
 
-                _lastHealthRegenTime = ctx.Timestamp;
+                _lastHealthRegenTime = RegenDue(ctx, _lastHealthRegenTime.Value, HealthRegenInterval);
             }
         }
 
@@ -1882,20 +1898,71 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastManaRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) > TimeSpan.FromMilliseconds(MANA_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) >= ManaRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Mana = Math.Min((int)maxSp, Mana + 15 + (int)(maxSp * factor));
                 hpOrSpChanged = true;
 
-                _lastManaRegenTime = ctx.Timestamp;
+                _lastManaRegenTime = RegenDue(ctx, _lastManaRegenTime.Value, ManaRegenInterval);
             }
+        }
+
+        if (HpRecovery > 0 || SpRecovery > 0)
+        {
+            RecoverFromPotions(ctx, ref hpOrSpChanged);
         }
 
         if (hpOrSpChanged)
         {
             this.SendPoints();
         }
+    }
+
+    /// <summary>Each second the pools give back 7 % of the maximum at most; full, they empty</summary>
+    private void RecoverFromPotions(TickContext ctx, ref bool changed)
+    {
+        if (Dead)
+        {
+            HpRecovery = SpRecovery = 0;
+            return;
+        }
+
+        if (_lastRecovery is not { } last)
+        {
+            _lastRecovery = ctx.Timestamp;
+            return;
+        }
+
+        if (ctx.ElapsedSince(last) < TimeSpan.FromSeconds(1)) return;
+        _lastRecovery = ctx.Timestamp;
+
+        var (maxHp, maxSp) = ((long)GetPoint(EPoint.MAX_HP), (long)GetPoint(EPoint.MAX_SP));
+        if (HpRecovery > 0)
+        {
+            var step = Health >= maxHp ? HpRecovery : PlayerUtils.Potions.Step(HpRecovery, maxHp);
+            if (Health < maxHp) Health = Math.Min(maxHp, Health + step);
+            HpRecovery -= step;
+            changed = true;
+        }
+
+        if (SpRecovery > 0)
+        {
+            var step = Mana >= maxSp ? SpRecovery : PlayerUtils.Potions.Step(SpRecovery, maxSp);
+            if (Mana < maxSp) Mana = Math.Min(maxSp, Mana + step);
+            SpRecovery -= step;
+            changed = true;
+        }
+    }
+
+    /// <summary>
+    /// Where the next interval counts from: when this one was due, not the tick that noticed it, or every interval
+    /// would last up to a tick more, whatever the tick rate. After a pause of a whole interval it starts over: no burst
+    /// </summary>
+    private static ServerTimestamp RegenDue(TickContext ctx, ServerTimestamp last, TimeSpan interval)
+    {
+        var due = ctx.Clock.Advance(last, interval);
+        return ctx.ElapsedSince(due) < interval ? due : ctx.Timestamp;
     }
 
     /// <summary>

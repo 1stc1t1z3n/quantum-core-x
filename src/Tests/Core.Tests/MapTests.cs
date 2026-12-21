@@ -94,13 +94,13 @@ public class MapTests
                     {
                         Id = 101,
                         Name = "TestGroupCollection",
-                        Groups = [new SpawnGroupCollectionMember { Id = 101, Probability = 1 }]
+                        Groups = [new SpawnGroupCollectionMember { Id = 101, Probability = 0.99f }]
                     },
                     new SpawnGroupCollection
                     {
                         Id = 101,
                         Name = "TestGroupCollection",
-                        Groups = [new SpawnGroupCollectionMember { Id = 101, Probability = 1 }]
+                        Groups = [new SpawnGroupCollectionMember { Id = 101, Probability = 0.99f }]
                     }
                 ]);
                 return mock;
