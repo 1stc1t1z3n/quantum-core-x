@@ -12,6 +12,7 @@ using QuantumCore.API.Packets;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Core.Packets;
 using QuantumCore.Networking;
+using QuantumCore.Networking.Cipher;
 
 namespace QuantumCore.HeadlessClient;
 
@@ -48,6 +49,7 @@ public sealed class HeadlessClient : IAsyncDisposable
     private readonly List<PacketLogEntry> _log = [];
     private readonly TimeSpan _timeout;
     private PacketConnection? _game;
+    private CipherClientOptions? _cipherOptions;
     private int _syncs;
     private TimeSpan? _lastAttack;
     private bool _attackUnconfirmed; // a hit sent without a reply (SendAsync): SyncAsync confirms it
@@ -109,14 +111,25 @@ public sealed class HeadlessClient : IAsyncDisposable
     /// <param name="clientVersion">Sent before the login, as a client of ours does (S2-26); null logs in as an
     /// original client, which sends none</param>
     /// <param name="cancellationToken"></param>
-    public static async Task<HeadlessClient> ConnectAsync(IPEndPoint auth, IPEndPoint? game, string username,
+    public static Task<HeadlessClient> ConnectAsync(IPEndPoint auth, IPEndPoint? game, string username,
         string password, TimeSpan? timeout = null, System.Version? clientVersion = null,
+        CancellationToken cancellationToken = default)
+        => ConnectAsync(auth, game, username, password, null, timeout, clientVersion, cancellationToken);
+
+    /// <summary>
+    /// As <see cref="ConnectAsync(IPEndPoint, IPEndPoint?, string, string, TimeSpan?, System.Version?, CancellationToken)"/>,
+    /// asking both servers for the cipher of ADR-005 (<paramref name="cipher"/>; null: in the clear). A server that closes
+    /// during the negotiation is tried again a few times, waiting longer each time and by a random amount; a server whose
+    /// signature or key is not the expected one is not.
+    /// </summary>
+    public static async Task<HeadlessClient> ConnectAsync(IPEndPoint auth, IPEndPoint? game, string username,
+        string password, CipherClientOptions? cipher, TimeSpan? timeout = null, System.Version? clientVersion = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(auth);
         ArgumentNullException.ThrowIfNull(username);
         ArgumentNullException.ThrowIfNull(password);
-        var client = new HeadlessClient(username, timeout ?? DefaultTimeout);
+        var client = new HeadlessClient(username, timeout ?? DefaultTimeout) { _cipherOptions = cipher };
         try
         {
             await client.LoginAsync(auth, game ?? new IPEndPoint(auth.Address, DefaultGamePort), password,
@@ -317,10 +330,24 @@ public sealed class HeadlessClient : IAsyncDisposable
     internal static IPacketReader GetPacketReader(string mode) =>
         PacketServices.GetRequiredKeyedService<IPacketReader>(mode);
 
-    private Task<PacketConnection> ConnectAsync(string name, IPEndPoint endpoint, string mode,
+    private async Task<PacketConnection> ConnectAsync(string name, IPEndPoint endpoint, string mode,
         CancellationToken cancellationToken)
     {
-        return PacketConnection.ConnectAsync(name, endpoint, GetPacketReader(mode), Log, _timeout, cancellationToken);
+        var service = mode == MODE_AUTH ? CipherService.Auth : CipherService.Game;
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await PacketConnection.ConnectAsync(name, endpoint, GetPacketReader(mode), Log, _timeout,
+                    _cipherOptions, service, cancellationToken);
+            }
+            catch (IOException) when (_cipherOptions is not null && attempt < 4)
+            {
+                // the server closed during the negotiation (its limits): wait, longer each time and by chance
+                var wait = TimeSpan.FromMilliseconds(100 * (1 << attempt) * (1 + RandomNumberGenerator.GetInt32(1000) / 1000.0));
+                await Task.Delay(wait, cancellationToken);
+            }
+        }
     }
 
     private void Log(PacketConnection connection, bool sent, object packet)
