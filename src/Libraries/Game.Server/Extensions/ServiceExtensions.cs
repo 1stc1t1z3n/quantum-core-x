@@ -1,4 +1,4 @@
-using Core.Persistence.Extensions;
+﻿using Core.Persistence.Extensions;
 using Game.Caching.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.Core.Utils;
@@ -85,6 +85,13 @@ public static class ServiceExtensions
             http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<AuthOptions>>().Value.BaseUrl);
             http.Timeout = TimeSpan.FromSeconds(5);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false }); // the credential goes nowhere else
+        // the sanctions are the auth server's: the same credential, and in one process (Single) the service itself
+        services.AddHttpClient<ISanctionService, HttpSanctionService>((provider, http) =>
+        {
+            http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<AuthOptions>>().Value.BaseUrl);
+            http.Timeout = TimeSpan.FromSeconds(5);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+        services.AddScoped<RankedSanctions>();
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();

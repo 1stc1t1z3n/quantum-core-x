@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using NSubstitute;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types.Items;
@@ -63,5 +64,62 @@ public class ChatBlockTests
         for (var i = 0; i < new ChatOptions().WhispersPerBurst; i++) await WhisperAsync();
         world.Connections[0].Closed.Should().BeFalse("the blocked ones did not count");
         world.Connections[1].Log!.Count(t => t == typeof(WhisperOutcoming)).Should().Be(4);
+    }
+
+    private static SanctionData Mute(DateTime? endsAt = null) => new(Guid.NewGuid(), Guid.NewGuid(), SanctionKind.MUTE,
+        "motivo", "GM", DateTime.UtcNow.AddMinutes(-1), endsAt, null, null, null);
+
+    /// <summary>S2-50: the mute of the account holds for the whisper, not only for the chat line and the shout</summary>
+    [Fact]
+    public async Task AMutedAccount_CannotWhisper_UntilTheMuteIsReadAgainAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+        var player = world.Players[0];
+        world.Connections[0].AccountId = Guid.NewGuid();
+        world.Connections[1].Log = [];
+        var sanctions = Substitute.For<ISanctionService>();
+        sanctions.GetMuteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Mute());
+        var handler = new WhisperHandler(NullLogger<WhisperHandler>.Instance, world.Get<IItemManager>(), sanctions);
+        Task WhisperAsync() => handler.ExecuteAsync(new GamePacketContext<WhisperIncoming>(
+            new WhisperIncoming { NameTo = "1", Message = "olá" }, world.Connections[0]),
+            TestContext.Current.CancellationToken);
+
+        await WhisperAsync();
+        world.Connections[1].Log.Should().BeEmpty("muted");
+
+        sanctions.GetMuteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns((SanctionData?)null);
+        await WhisperAsync();
+        world.Connections[1].Log.Should().BeEmpty("the entity still has the mute it read: it reads again when told");
+
+        player.Mute.Invalidate(); // the message of the lift, or the check of the open sessions
+        await WhisperAsync();
+        world.Connections[1].Log!.Count(t => t == typeof(WhisperOutcoming)).Should().Be(1);
+    }
+
+    /// <summary>If the auth server does not answer, the last mute known stays: neither dropped nor invented</summary>
+    [Fact]
+    public async Task IfTheAuthServerDoesNotAnswer_TheLastMuteKnownStaysAsync()
+    {
+        using var world = new TickWorld(mobs: 0, players: 2);
+        var player = world.Players[0];
+        world.Connections[0].AccountId = Guid.NewGuid();
+        world.Connections[1].Log = [];
+        var sanctions = Substitute.For<ISanctionService>();
+        sanctions.GetMuteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(Mute());
+        var handler = new WhisperHandler(NullLogger<WhisperHandler>.Instance, world.Get<IItemManager>(), sanctions);
+        Task WhisperAsync() => handler.ExecuteAsync(new GamePacketContext<WhisperIncoming>(
+            new WhisperIncoming { NameTo = "1", Message = "olá" }, world.Connections[0]),
+            TestContext.Current.CancellationToken);
+        await WhisperAsync(); // reads the mute
+
+        sanctions.GetMuteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>())
+            .Returns<SanctionData?>(_ => throw new HttpRequestException("down"));
+        player.Mute.Invalidate();
+        await WhisperAsync();
+
+        world.Connections[1].Log.Should().BeEmpty("the auth server is down and the account was muted");
+        await sanctions.Received(2).GetMuteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
+        await WhisperAsync(); // not read again at once: the chat does not wait for a server that is down
+        await sanctions.Received(2).GetMuteAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>());
     }
 }

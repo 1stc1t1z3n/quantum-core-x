@@ -3652,6 +3652,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// The original's chat block (AFFECT_BLOCK_CHAT, a GM's punishment): true while it lasts, after telling the
     /// player, as the original's Chat (SendBlockChatInfo, with the time left) and Whisper (only that it is blocked)
     /// </summary>
+    internal AccountMute Mute { get; } = new(); // the mute of the account (S2-50): the chat reads it
+
     internal bool IsChatBlocked(bool withTimeLeft)
     {
         var block = _activeAffects.Find(a => a.Type == AFFECT_BLOCK_CHAT);

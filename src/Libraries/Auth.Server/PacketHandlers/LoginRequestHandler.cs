@@ -5,6 +5,7 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Auth.Packets;
+using QuantumCore.Auth.Persistence;
 using QuantumCore.Cache;
 using QuantumCore.Caching;
 using QuantumCore.Core.Networking;
@@ -33,7 +34,8 @@ public enum LoginFailedBecause
 
     /// <summary>
     /// S2-09: too many wrong logins from this IP or for this account. The original has no such lock; this is its
-    /// nearest message, the client's LOGIN_FAILURE_BLOCK_ID ("A tua conta está bloqueada.")
+    /// nearest message, the client's LOGIN_FAILURE_BLOCK_ID ("A tua conta está bloqueada."). Also what an account
+    /// with a suspension or a ban in force gets (S2-50), only after the password was right
     /// </summary>
     [EnumMember(Value = "BLOCK")] LOCKED,
 }
@@ -45,16 +47,18 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
     private readonly ILogger<LoginRequestHandler> _logger;
     private readonly ICacheManager _cacheManager;
     private readonly IOptionsMonitor<HostingOptions> _hosting;
+    private readonly ISanctionService _sanctions;
 
     private const int DROP_CONNECTION_AFTER_ATTEMPTS = 1;
 
     public LoginRequestHandler(IAccountRepository accountRepository, ILogger<LoginRequestHandler> logger,
-        ICacheManager cacheManager, IOptionsMonitor<HostingOptions> hosting)
+        ICacheManager cacheManager, IOptionsMonitor<HostingOptions> hosting, ISanctionService sanctions)
     {
         _accountRepository = accountRepository;
         _logger = logger;
         _cacheManager = cacheManager;
         _hosting = hosting;
+        _sanctions = sanctions;
     }
 
     public async Task ExecuteAsync(AuthPacketContext<LoginRequest> ctx, CancellationToken token = default)
@@ -124,6 +128,13 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 
         // Check account status stored in the database
         var status = account.AccountStatus.AllowLogin ? "" : account.AccountStatus.ClientStatus;
+
+        // A suspension or a ban in force (S2-50): the same message as a locked account, and not the reason: it goes to
+        // whoever proved the password, and the client has no place for it
+        if (string.IsNullOrWhiteSpace(status) && await _sanctions.GetLoginBlockAsync(account.Id, token) is not null)
+        {
+            status = LoginFailedBecause.LOCKED.AsString(EnumFormat.EnumMemberValue)!;
+        }
 
         // Check if the account is already logged in
         var isAlreadyLoggedIn = await CheckExistingConnectionOfAsync(account);

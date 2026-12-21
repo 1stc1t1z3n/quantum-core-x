@@ -79,6 +79,52 @@ namespace QuantumCore.Auth.Persistence.Migrations.Sqlite
                         });
                 });
 
+            modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountSanction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Author")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("EndsAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<short>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RevokeReason")
+                        .HasMaxLength(255)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RevokedBy")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("StartsAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.ToTable("account_sanctions");
+                });
+
             modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountStatus", b =>
                 {
                     b.Property<short>("Id")
@@ -121,6 +167,17 @@ namespace QuantumCore.Auth.Persistence.Migrations.Sqlite
                         .IsRequired();
 
                     b.Navigation("AccountStatus");
+                });
+
+            modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountSanction", b =>
+                {
+                    b.HasOne("QuantumCore.Auth.Persistence.Entities.Account", "Account")
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Account");
                 });
 
             modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountStatus", b =>

@@ -14,14 +14,19 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
     private readonly IChatManager _chatManager;
     private readonly ILogger<ChatIncomingHandler> _logger;
     private readonly IItemManager _itemManager;
+    private readonly ISanctionService? _sanctions;
+    private readonly TimeProvider _time;
 
     public ChatIncomingHandler(ICommandManager commandManager, IChatManager chatManager,
-        ILogger<ChatIncomingHandler> logger, IItemManager itemManager)
+        ILogger<ChatIncomingHandler> logger, IItemManager itemManager, ISanctionService? sanctions = null,
+        TimeProvider? time = null)
     {
         _commandManager = commandManager;
         _chatManager = chatManager;
         _logger = logger;
         _itemManager = itemManager;
+        _sanctions = sanctions;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>The original's ProcessTextTag, after the commands: colour needs a link, a link a prism</summary>
@@ -53,6 +58,9 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
         var entity = ctx.Connection.Player as PlayerEntity;
         if (entity is not null && !entity.AllowChat()) return;
         if (entity?.IsChatBlocked(withTimeLeft: true) == true) return; // after the counter, as the original
+
+        // S2-50: a mute on the account (the normal line and the shout)
+        if (entity is not null && await AccountMute.BlocksAsync(entity, _sanctions, _time, _logger, token)) return;
 
         if (string.IsNullOrWhiteSpace(text)) return; // only control characters (or spaces): nothing to say
 
