@@ -1,6 +1,7 @@
 # ADR-001 — Modelo de execução: uma thread de simulação
 
 Estado: **aceite** (dezembro 2026)
+A persistência está no [ADR-003](ADR-003-write-behind.md) e a sessão e a saída do jogador no [ADR-004](ADR-004-sessao-e-gravacao.md).
 
 ## Contexto
 
