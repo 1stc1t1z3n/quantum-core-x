@@ -65,8 +65,10 @@ public class CipherAcceptTests
                 (_, _, _) => { }, Limit, options, CipherService.Game, ct);
             await bot.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, Limit, ct);
         };
-        var thrown = await wait.Should().ThrowAsync<IOException>();
-        thrown.Which.InnerException.Should().NotBeOfType<ArgumentNullException>();
+        // refused during the connect (the key agreement fails) or after it (the connection is closed)
+        var thrown = (await wait.Should().ThrowAsync<Exception>()).Which;
+        (thrown is IOException or CryptographicException).Should().BeTrue(thrown.ToString());
+        thrown.InnerException.Should().NotBeOfType<ArgumentNullException>();
         await server.WaitAsync(Limit, ct);
     }
 
