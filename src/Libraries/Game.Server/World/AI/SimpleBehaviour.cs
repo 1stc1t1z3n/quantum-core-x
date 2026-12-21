@@ -49,6 +49,11 @@ public class SimpleBehaviour : IBehaviour
     }
 
     private IEntity? _target;
+
+    // walking home after giving up a target that was too long without a hit or too far from where it started: whoever
+    // is in sight is not a target until it gets there or is hit, or the same player brings it back at once and the
+    // two rules (the time and the distance from the last hit) start over
+    private bool _returning;
     private readonly Dictionary<uint, uint> _damageMap = new();
 
     public bool IsAggressive { get; set; }
@@ -190,6 +195,7 @@ public class SimpleBehaviour : IBehaviour
     /// </summary>
     internal ServerTimestamp? SleepUntil(TickContext ctx)
     {
+        if (_entity?.State != EEntityState.MOVING) _returning = false; // it got there
         if (Target is not null || _fleeTarget is not null || _damageMap.Count > 0) return null;
         if (IsAggressive && FindAggroTarget() is not null) return null; // the next Update takes it
         _asleepSince = ctx.Timestamp;
@@ -208,6 +214,8 @@ public class SimpleBehaviour : IBehaviour
             _nextMovementIn -= ctx.ElapsedSince(since) - ctx.Delta; // this tick's own is counted below, as always
             _asleepSince = null;
         }
+
+        if (_returning && _entity.State != EEntityState.MOVING) _returning = false; // it got there
 
         // Coward flee takes priority over normal combat
         if (_fleeTarget is not null)
@@ -230,6 +238,7 @@ public class SimpleBehaviour : IBehaviour
         if (Target is not null)
         {
             var targetLost = Target.Dead || Target.Map != _entity.Map;
+            var tooLong = false;
 
             if (!targetLost && GIVE_UP_DISTANCE <= MathUtils.Distance(_entity.PositionX, _entity.PositionY,
                     Target.PositionX, Target.PositionY))
@@ -244,6 +253,7 @@ public class SimpleBehaviour : IBehaviour
                     if (_proto.AttackRange < _entity.DistanceTo(Target))
                     {
                         targetLost = true;
+                        tooLong = true;
                     }
 
                     if (!targetLost)
@@ -252,6 +262,7 @@ public class SimpleBehaviour : IBehaviour
                                 _lastAttackX, _lastAttackY))
                         {
                             targetLost = true;
+                            tooLong = true;
                         }
                     }
                 }
@@ -268,7 +279,9 @@ public class SimpleBehaviour : IBehaviour
                 {
                     _lastAttackTime = null;
                     ResetChangeAttackPositionTimer(ctx);
-                    TryGoto(new Vector2(_spawnX, _spawnY), ctx.Timestamp);
+                    // not for a target that died or left, or one out of the sight: the next one in it is a target
+                    _returning = TryGoto(new Vector2(_spawnX, _spawnY), ctx.Timestamp) && tooLong &&
+                                 _entity.State == EEntityState.MOVING;
                 }
             }
 
@@ -323,8 +336,22 @@ public class SimpleBehaviour : IBehaviour
         // farther than the sight and is not taken again at once
         if (Target is null && IsAggressive)
         {
-            Target = FindAggroTarget();
+            var seen = FindAggroTarget();
+            if (seen is not null) Aggro(seen);
         }
+    }
+
+    /// <summary>
+    /// A target taken by sight, with no hit before: the time and the place the two rules of Update (15 s without a
+    /// hit with the target out of reach, 5000 from where the last one was) count from
+    /// </summary>
+    private void Aggro(IEntity player)
+    {
+        if (_entity?.Map is not Map map) return;
+        _lastAttackTime = map.Clock.Now;
+        _lastAttackX = _entity.PositionX;
+        _lastAttackY = _entity.PositionY;
+        Target = player;
     }
 
     /// <summary>
@@ -519,6 +546,7 @@ public class SimpleBehaviour : IBehaviour
             return;
         }
 
+        _returning = false;
         _lastAttackTime = (_entity.Map as Map)!.Clock.Now;
         _lastAttackX = _entity.PositionX;
         _lastAttackY = _entity.PositionY;
@@ -555,7 +583,11 @@ public class SimpleBehaviour : IBehaviour
     /// </summary>
     private IEntity? FindAggroTarget()
     {
-        if (_entity is null || _proto is null || Target is not null || _fleeTarget is not null) return null;
+        if (_entity is null || _proto is null || Target is not null || _fleeTarget is not null || _returning)
+        {
+            return null;
+        }
+
 
         foreach (var candidate in _entity.NearbyEntities)
         {
@@ -581,9 +613,9 @@ public class SimpleBehaviour : IBehaviour
     /// <summary>A player appeared or moved in its view</summary>
     internal void LookAt(IEntity player)
     {
-        if (IsAggressive && Target is null && _fleeTarget is null && IsInAggressiveSight(player))
+        if (IsAggressive && Target is null && _fleeTarget is null && !_returning && IsInAggressiveSight(player))
         {
-            Target = player;
+            Aggro(player);
         }
     }
 }

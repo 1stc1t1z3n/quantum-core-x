@@ -136,8 +136,8 @@ public class AggressiveMonsterTests
     }
 
     /// <summary>
-    /// Even with a sight wider than the distance a chase is given up at, a target it lost is not taken back and lost
-    /// again on every tick: it gives up at 4000 and takes nobody farther than 3999
+    /// A target given up (more than 4000 away) with the sight wider than that: not taken again on every tick, and a
+    /// player who stays outside 3999 is never a target
     /// </summary>
     [Fact]
     public void AfterGivingUp_ItDoesNotAlternate()
@@ -145,11 +145,12 @@ public class AggressiveMonsterTests
         var (world, mob, player) = Setup();
         using var _w = world;
         mob.Proto.AggressiveSight = 9000;
-        var spawnX = mob.PositionX;
-        player.Move(spawnX + 4500, mob.PositionY);
+        var (x, y) = (mob.PositionX, mob.PositionY);
+        player.Move(x + 1500, y);
         world.Tick(10);
-        mob.Target.Should().BeNull("beyond the 4000 where a chase ends");
+        mob.Target.Should().Be(player);
 
+        player.Move(x + 4500, y);
         var changes = 0;
         for (var i = 0; i < 300; i++)
         {
@@ -158,7 +159,140 @@ public class AggressiveMonsterTests
         }
 
         changes.Should().Be(0);
-        mob.Proto.AggressiveSight = SIGHT;
+    }
+
+    /// <summary>
+    /// The player keeps out of its reach, in its sight: every time it gets near he is somewhere else, on the other side,
+    /// so it zigzags around where it started
+    /// </summary>
+    private static (TickWorld World, MonsterEntity Mob, PlayerEntity Player, int X, int Y) Unreachable(bool hit)
+    {
+        var (world, mob, player) = Setup();
+        var (x, y) = (mob.PositionX, mob.PositionY);
+        player.Move(x + 700, y);
+        if (hit) mob.Damage(player, EDamageType.NORMAL, 1);
+        world.Tick(10);
+        mob.Target.Should().Be(player);
+        return (world, mob, player, x, y);
+    }
+
+    /// <summary>Ticks until it has no target, at most <paramref name="ms"/>; the time it took</summary>
+    private static int Dodge(TickWorld world, MonsterEntity mob, PlayerEntity player, int ms)
+    {
+        var i = 0;
+        for (; i < ms && (i == 0 || mob.Target is not null); i += 10)
+        {
+            world.Tick(10);
+            if (Math.Abs(mob.PositionX - player.PositionX) < 300)
+            {
+                var side = player.PositionX > mob.PositionX ? -1 : 1;
+                player.Move(mob.PositionX + side * 700, mob.PositionY);
+            }
+        }
+
+        return i;
+    }
+
+    /// <summary>
+    /// 15 s with the target out of reach: it gives up and goes home, and the player, who never left its sight, is not
+    /// taken again on the way (that restarted the two rules, and the player took the monster where he wanted)
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GivesUpAfterFifteenSeconds_GoesHome_ThenAttacksWhoIsInSight(bool hitFirst)
+    {
+        var (world, mob, player, x, y) = Unreachable(hitFirst);
+        using var _w = world;
+        var lost = Dodge(world, mob, player, 16_000);
+        lost.Should().BeInRange(15_000, 15_500, "15 s without a hit, out of reach");
+        mob.Target.Should().BeNull();
+        mob.State.Should().Be(EEntityState.MOVING, "home is not where it is");
+        player.Move(x + 1000, y); // still, in the sight of the monster and of its home
+        for (var i = 0; i < 300 && mob.Target is null; i++)
+        {
+            world.Tick(10);
+            if (mob.Target is null && mob.PositionX != x) mob.State.Should().Be(EEntityState.MOVING, "it is walking home");
+        }
+
+        mob.Target.Should().Be(player, "at home with the player in sight");
+        (mob.PositionX, mob.PositionY).Should().Be((x, y), "and it got home before");
+    }
+
+    /// <summary>The player left in the middle of the way, out of the sight of the spawn: nobody to take at home</summary>
+    [Fact]
+    public void HomeWithNobodyInSight_ItStaysThere()
+    {
+        var (world, mob, player, x, y) = Unreachable(false);
+        using var _w = world;
+        Dodge(world, mob, player, 16_000).Should().BeLessThan(16_000);
+        mob.Target.Should().BeNull();
+
+        player.Move(x + 3000, y);
+        Run(world, 8_000);
+
+        (mob.PositionX, mob.PositionY).Should().Be((x, y));
+        mob.Target.Should().BeNull();
+    }
+
+    [Fact]
+    public void AHitOnTheWayHome_TurnsItAround()
+    {
+        var (world, mob, player, x, y) = Unreachable(false);
+        using var _w = world;
+        Dodge(world, mob, player, 16_000).Should().BeLessThan(16_000);
+        mob.Target.Should().BeNull();
+        mob.State.Should().Be(EEntityState.MOVING);
+
+        mob.Damage(player, EDamageType.NORMAL, 1);
+        world.Tick(10);
+
+        mob.Target.Should().Be(player);
+    }
+
+    /// <summary>
+    /// A player who walks away at the monster's own pace, always at reach: 15 s later, 7500 from where it started, it
+    /// gives up (before: it never gave up, having never been hit)
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AWalkingPlayerTakesItNowhereForever(bool hitFirst)
+    {
+        var (world, mob, player) = Setup();
+        using var _w = world;
+        var (x, y) = (mob.PositionX, mob.PositionY);
+        player.Move(x + 1000, y);
+        if (hitFirst) mob.Damage(player, EDamageType.NORMAL, 1);
+        world.Tick(10);
+        mob.Target.Should().Be(player);
+
+        var px = x + 1000;
+        for (var i = 0; i < 1500 + 100; i++)
+        {
+            px = Math.Max(px, mob.PositionX + 1000); // 1000 ahead of it, out of reach, in the sight
+            player.Move(px, y);
+            world.Tick(10);
+        }
+
+        mob.Target.Should().BeNull("15 s without a hit and out of reach");
+        var from = mob.PositionX;
+        player.Move(x - 3000, y); // and he stops following
+        Run(world, 25_000);
+        mob.PositionX.Should().BeLessThan(from, "it goes back");
+        Math.Abs(mob.PositionX - x).Should().BeLessThan(10);
+    }
+
+    /// <summary>A monster hitting a player who stays at reach does not give up for no reason</summary>
+    [Fact]
+    public void HittingAStillPlayerInReach_ItDoesNotGiveUp()
+    {
+        var (world, mob, player) = Setup();
+        using var _w = world;
+        player.Move(mob.PositionX + 100, mob.PositionY);
+        Run(world, 40_000);
+        mob.Target.Should().Be(player);
+        player.Health.Should().BeLessThan(int.MaxValue);
     }
 
     [Fact]

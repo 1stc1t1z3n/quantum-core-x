@@ -316,7 +316,6 @@ public class Map : IMap, IMovementTerrain
         // Clear our temporary lists
         _nearby.Clear();
         _remove.Clear();
-
     }
 
     /// <summary>
