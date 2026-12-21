@@ -49,10 +49,12 @@ diferença.
 
 ## #203 (S1-137): nome genérico para o tipo de entidade pedra
 
-- O membro 2 do enum `EEntityType` passou a chamar-se `STONE`. O valor numérico não muda, nem os bytes dos
-  pacotes.
-- **Plugins:** só parte o código-fonte: quem usava o nome antigo passa a usar `EEntityType.STONE`. Um plugin já
-  compilado continua a funcionar, porque guarda o valor e não o nome.
+- O membro 2 do enum `EEntityType` passou de `METIN_STONE` a `STONE`. O valor numérico não muda, nem os bytes
+  dos pacotes.
+- **Plugins:** no código-fonte, troca o nome antigo por `EEntityType.STONE`. Um plugin já compilado que só use o
+  membro do enum continua a funcionar, porque guarda o valor e não o nome. Quem usa o nome como texto
+  (`Enum.Parse`, `ToString()`, configuração) tem de o trocar também aí: não dá erro de compilação e só falha em
+  runtime.
 
 ## S2-26: versão mínima do client
 
