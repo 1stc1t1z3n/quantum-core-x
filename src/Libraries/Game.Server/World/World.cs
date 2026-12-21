@@ -375,7 +375,7 @@ public class World : IWorld
         var player = e as IPlayerEntity;
         if (player is PlayerEntity { LeftTheGame: true })
         {
-            // the connection closed while it entered (EnterGame awaits the cache before this): the logout ran first
+            // the connection closed before the EnterGame ran: the logout ran first
             _logger.LogInformation("Player {PlayerName} logged out while entering the game: not spawned", player.Name);
             return;
         }
