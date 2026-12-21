@@ -198,6 +198,97 @@ public partial class ItemDropPersistenceTests
         GroundItems(map).Should().ContainSingle();
     }
 
+    // a swap of two worn items is one write unit: the items stay held until it is decided, not only while the
+    // moves inside it run (they return at once there)
+    [Fact]
+    public async Task SwapInFlight_BothItemsStayWhereTheyAre()
+    {
+        var map = NewMap();
+        _player.Map = map;
+        var worn = await GiveAsync(WEAPON_A);
+        await UseAsync(worn);
+        var other = await GiveAsync(WEAPON_B);
+        await Queue.FlushAsync();
+        var hold = HoldWrites("UPDATE", "Items");
+        var swap = UseAsync(other);
+        await ReachedAsync(hold);
+
+        _player.IsHeld(worn).Should().BeTrue();
+        _player.IsHeld(other).Should().BeTrue();
+        await _player.DropItemAsync(worn, 0);
+        hold.Gate.Set();
+        await swap;
+
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().BeEmpty();
+        _player.Inventory.EquipmentWindow.Weapon.Should().BeSameAs(other);
+        _player.IsHeld(worn).Should().BeFalse();
+        _player.IsHeld(other).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SwapRefused_ReleasesBothItems()
+    {
+        var worn = await GiveAsync(WEAPON_A);
+        await UseAsync(worn);
+        var other = await GiveAsync(WEAPON_B);
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(other)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.IsHeld(worn).Should().BeFalse();
+        _player.IsHeld(other).Should().BeFalse();
+    }
+
+    // a purchase is one unit too: the item is held while the cache step after the place is awaited
+    [Fact]
+    public async Task BuyInFlight_TheBoughtItemIsNotDropped_AndIsReleasedAfter()
+    {
+        var map = NewMap();
+        var (shop, npc) = OpenShopAtNpc();
+        _player.Map = map;
+        npc.Map.Returns(map);
+        _player.SetPoint(EPoint.GOLD, 100);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+#pragma warning disable VSTHRD003 // the task of this test, to hold the cache delete
+        var dels = 0; // the place deletes the entry once, the purchase once more after it: that one is held
+        _serverCache.HoldDel = _ => ++dels == 2 ? release.Task : Task.CompletedTask;
+#pragma warning restore VSTHRD003
+        var buy = shop.BuyAsync(_player, 0, 1);
+        using var limit = new CancellationTokenSource(WaitLimit);
+        while (_player.Inventory.Items.Count == 0) await Task.Delay(5, limit.Token); // in the bag, the cache step is held
+        var bought = _player.Inventory.Items.Single();
+
+        _player.IsHeld(bought).Should().BeTrue();
+        await _player.DropItemAsync(bought, 0);
+        release.SetResult();
+        await buy;
+
+        Tick(map, TimeSpan.Zero);
+        GroundItems(map).Should().BeEmpty();
+        _player.Inventory.Items.Should().ContainSingle().Which.Should().BeSameAs(bought);
+        _player.IsHeld(bought).Should().BeFalse();
+    }
+
+    // a refused buy releases the item too (the unit is refused when it is closed: nothing is held meanwhile)
+    [Fact]
+    public async Task BuyRefusedByTheDatabase_ReleasesTheItem()
+    {
+        var (shop, _) = OpenShopAtNpc();
+        _player.SetPoint(EPoint.GOLD, 100);
+        await FailOnAsync("INSERT Items");
+
+        try
+        {
+            await shop.BuyAsync(_player, 0, 1);
+        }
+        catch (DeadLetterException)
+        {
+        }
+
+        _player.Inventory.Items.Where(_player.IsHeld).Should().BeEmpty();
+    }
+
     // ---- property: use, drop, move, sell and destroy started without waiting for each other
 
     private abstract record FlightOp;

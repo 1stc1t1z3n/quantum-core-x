@@ -166,20 +166,29 @@ public class Shop : IShop
         // cache step after the write threw. A failed database write leaves both as they were. One write-behind
         // unit: item and gold reach the database in the same transaction or not at all (ADR-003).
         var placed = false;
-        using var unit = p.BeginWriteUnit();
+        // held until the cache step after the place is done too: inside the unit the place returns at once
+        p.Bag.Mark(playerItem);
         try
         {
-            placed = await p.Inventory.PlaceItemAsync(playerItem);
+            using var unit = p.BeginWriteUnit();
+            try
+            {
+                placed = await p.Inventory.PlaceItemAsync(playerItem);
+            }
+            finally
+            {
+                if (p.Inventory.Items.Contains(playerItem))
+                {
+                    p.AddPoint(EPoint.GOLD, -(int)item.Price);
+                    p.SendPoints();
+                    p.SendItem(playerItem);
+                    await p.ForgetCachedItemAsync(playerItem); // PlaceItemAsync cached it ahead of the commit
+                }
+            }
         }
         finally
         {
-            if (p.Inventory.Items.Contains(playerItem))
-            {
-                p.AddPoint(EPoint.GOLD, -(int)item.Price);
-                p.SendPoints();
-                p.SendItem(playerItem);
-                await p.ForgetCachedItemAsync(playerItem); // PlaceItemAsync cached it ahead of the commit
-            }
+            p.Bag.Unmark(playerItem);
         }
 
         if (!placed)
@@ -241,28 +250,36 @@ public class Shop : IShop
         // Gold follows the item: paid exactly when the sold units left the inventory (the row is gone or holds
         // the rest), also when the cache step after the database write threw. A failed database write leaves both
         // as they were. One write-behind unit, like BuyAsync.
-        using var unit = p.BeginWriteUnit();
+        p.Bag.Mark(item); // the moves inside the unit return at once: held until the unit is closed
         try
         {
-            if (sold == stack)
+            using var unit = p.BeginWriteUnit();
+            try
             {
-                await p.DestroyItemAsync(item);
+                if (sold == stack)
+                {
+                    await p.DestroyItemAsync(item);
+                }
+                else
+                {
+                    await p.TakeFromStackAsync(item, sold);
+                }
             }
-            else
+            finally
             {
-                await p.TakeFromStackAsync(item, sold);
+                var paid = sold == stack
+                    ? !ReferenceEquals(p.Inventory.GetItem(position), item)
+                    : item.Count == stack - sold;
+                if (paid)
+                {
+                    p.AddPoint(EPoint.GOLD, (int)price); // below MaxGold, so it fits an int
+                    p.SendPoints();
+                }
             }
         }
         finally
         {
-            var paid = sold == stack
-                ? !ReferenceEquals(p.Inventory.GetItem(position), item)
-                : item.Count == stack - sold;
-            if (paid)
-            {
-                p.AddPoint(EPoint.GOLD, (int)price); // below MaxGold, so it fits an int
-                p.SendPoints();
-            }
+            p.Bag.Unmark(item);
         }
     }
 
