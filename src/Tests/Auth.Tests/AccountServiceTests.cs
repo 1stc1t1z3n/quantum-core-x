@@ -29,6 +29,7 @@ public sealed class AccountServiceTests : IAsyncLifetime
     private const string Credential = "test-credential-0123456789abcdef";
     private static readonly Guid Account = Guid.NewGuid();
     private readonly IDeleteCodeChecker _checker = Substitute.For<IDeleteCodeChecker>();
+    private readonly IAccountLanguageWriter _languages = Substitute.For<IAccountLanguageWriter>();
     private readonly List<WebApplication> _apps = [];
     private readonly string _dir = Directory.CreateTempSubdirectory("qc-account-").FullName;
 
@@ -46,6 +47,7 @@ public sealed class AccountServiceTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment });
         if (credential is not null) builder.Configuration["Auth:Credential"] = credential;
         builder.Services.AddSingleton(_checker);
+        builder.Services.AddSingleton(_languages);
         var app = builder.Build();
         app.Urls.Add("http://127.0.0.1:0");
         if (remote is not null)
@@ -169,6 +171,54 @@ public sealed class AccountServiceTests : IAsyncLifetime
         var tooShort = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Auth:Credential"] = "short" }).Build();
         var read = () => ServiceCredential.Read(tooShort);
         read.Should().Throw<InvalidOperationException>().Which.Message.Should().NotContain("short");
+    }
+
+    private static HttpRequestMessage PostLanguage(string body, string? credential = Credential) =>
+        new(HttpMethod.Post, ServiceCredential.AccountLanguagePath)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            Headers = { Authorization = credential is null ? null : new AuthenticationHeaderValue("Bearer", credential) },
+        };
+
+    [Fact]
+    public async Task TheLanguage_IsKeptWithTheCredentialAsync()
+    {
+        using var http = await StartAsync("Production", Credential);
+        var response = await http.SendAsync(PostLanguage($$"""{"accountId":"{{Account}}","language":"EN"}"""),
+            TestContext.Current.CancellationToken);
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        await _languages.Received(1).SaveAsync(Account, Language.En, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("""{"accountId":"00000000-0000-0000-0000-000000000000","language":"en"}""", HttpStatusCode.BadRequest, Credential)]
+    [InlineData("""{"accountId":"df2ce2b2-e1b9-46e4-9d62-991b8b590d1b","language":"de"}""", HttpStatusCode.BadRequest, Credential)]
+    [InlineData("""{"accountId":"df2ce2b2-e1b9-46e4-9d62-991b8b590d1b"}""", HttpStatusCode.BadRequest, Credential)]
+    [InlineData("""{"accountId":"df2ce2b2-e1b9-46e4-9d62-991b8b590d1b","language":"en"}""", HttpStatusCode.Unauthorized, null)]
+    public async Task AWrongLanguageOrNoCredential_KeepsNothingAsync(string body, HttpStatusCode expected, string? credential)
+    {
+        using var http = await StartAsync("Production", Credential);
+        (await http.SendAsync(PostLanguage(body, credential), TestContext.Current.CancellationToken)).StatusCode
+            .Should().Be(expected);
+        await _languages.DidNotReceiveWithAnyArgs().SaveAsync(default, default, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task TheLanguage_IsWrittenToTheAccount_AndReadBackAsync()
+    {
+        var (services, _) = await DatabaseAsync(TimeProvider.System);
+        await using var _ = services;
+        var id = QuantumCore.Auth.Persistence.Entities.Account.SeedAccountId;
+        using (var scope = services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            (await scope.ServiceProvider.GetRequiredService<IAccountRepository>().FindByIdAsync(id))!.Language
+                .Should().BeNull("an account that never chose one takes the game's default");
+            await new AccountLanguageWriter(db).SaveAsync(id, Language.En, TestContext.Current.CancellationToken);
+        }
+
+        using var read = services.CreateScope();
+        (await read.ServiceProvider.GetRequiredService<IAccountRepository>().FindByIdAsync(id))!.Language.Should().Be("en");
     }
 
     // the verifier, on a real database and the clock of the test

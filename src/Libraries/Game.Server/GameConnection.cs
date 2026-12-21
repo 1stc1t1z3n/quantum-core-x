@@ -33,7 +33,7 @@ public class GameConnection : Connection, IGameConnection
     public Guid? AccountId { get; set; }
     public string Username { get; set; } = "";
     public IPlayerEntity? Player { get; set; }
-    public string Locale { get; set; } = "en";
+    public string Locale { get; set; } = "pt";
     public uint SessionKey { get; set; }
     public bool WarpPending { get; set; }
 

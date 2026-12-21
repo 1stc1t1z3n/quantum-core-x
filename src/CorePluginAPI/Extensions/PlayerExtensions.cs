@@ -224,6 +224,37 @@ public static class PlayerExtensions
             player.Connection.Send(chat);
         }
 
+        /// <summary>The language the player reads the server's texts in (its account's)</summary>
+        public Language Language => Languages.Of(player.Connection);
+
+        /// <summary>A <see cref="Text"/> in the player's language, as a chat info line</summary>
+        public void SendText(Text text)
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            player.SendChatInfo(text.Format(player.Language));
+        }
+
+        public void SendText<T0>(Text text, T0 arg0)
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            player.SendChatInfo(text.Format(player.Language, arg0));
+        }
+
+        public void SendText<T0, T1>(Text text, T0 arg0, T1 arg1)
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            player.SendChatInfo(text.Format(player.Language, arg0, arg1));
+        }
+
+        public void SendText<T0, T1, T2>(Text text, T0 arg0, T1 arg1, T2 arg2)
+        {
+            ArgumentNullException.ThrowIfNull(text);
+            player.SendChatInfo(text.Format(player.Language, arg0, arg1, arg2));
+        }
+
+        /// <summary>A text already formatted in every language (<see cref="Text.Line()"/>): for many players</summary>
+        public void SendText(in TextLine line) => player.SendChatInfo(line.For(player.Language));
+
         public void SendTarget()
         {
             // An empty SetTarget (vid 0) clears the target bar on the client, so always send it

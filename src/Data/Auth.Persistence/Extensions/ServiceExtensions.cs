@@ -33,6 +33,7 @@ public static class ServiceExtensions
         services.AddScoped<IAccountManager, AccountManager>();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<ISanctionService, SanctionService>();
+        services.AddScoped<IAccountLanguageWriter, AccountLanguageWriter>();
         return services;
     }
 }
