@@ -251,6 +251,7 @@ public partial class ParserService : IParserService
         if (type.Equals("Kill", INV_CUL)) // MobItemGroup
         {
             var entry = new MonsterItemGroup { MonsterProtoId = monsterProtoId, MinKillCount = minKillCount, };
+            long weights = 0;
 
             foreach (var dropData in group.Data)
             {
@@ -281,7 +282,23 @@ public partial class ParserService : IParserService
                 var rareChance = int.Parse(dropData[4], InvNum);
                 rareChance = MathUtils.MinMax(0, rareChance, 100);
 
+                weights += chance;
+                if (weights > int.MaxValue)
+                {
+                    // the draw is an int: such a group would throw on every kill
+                    _logger.LogWarning("Drop group {Group} of monster {Monster} refused: its weights add up to more than {Max}",
+                        group.Name, monsterProtoId, int.MaxValue);
+                    return null;
+                }
+
                 entry.AddDrop(itemProtoId, count, chance, (uint)rareChance);
+            }
+
+            if (weights == 0)
+            {
+                _logger.LogWarning("Drop group {Group} of monster {Monster} refused: no weights", group.Name,
+                    monsterProtoId);
+                return null;
             }
 
             return entry;
@@ -359,6 +376,7 @@ public partial class ParserService : IParserService
 
             return new LevelItemGroup
             {
+                MonsterProtoId = monsterProtoId,
                 LevelLimit = levelLimit,
                 Drops = [.. drops]
             };
@@ -428,11 +446,14 @@ public partial class ParserService : IParserService
         return result;
     }
 
+    private const byte MAX_COMMON_DROP_RANK = 3;
+
     private static void ParseCommonDropAndAdd(ReadOnlySpan<char> line, List<CommonDropEntry> list)
     {
         var trimmedLine = line.Trim();
         if (trimmedLine.StartsWith("PAWN")) return; // skip if first line - headers
         var totalRead = 0;
+        byte rank = 0;
         CommonDropEntry? commonDrop;
         do
         {
@@ -440,17 +461,17 @@ public partial class ParserService : IParserService
             var startIndex = Math.Max(totalRead - 1, 0);
             commonDrop = ParseCommonDropFromLine(trimmedLine[startIndex..], out var read);
             totalRead += read;
-            if (commonDrop is not null)
+            if (commonDrop is { } found)
             {
-                list.Add(commonDrop.Value);
+                // sections past the super knight are not read, and a section without a level is empty
+                if (rank <= MAX_COMMON_DROP_RANK && found.MinLevel != 0) list.Add(found with { Rank = rank });
+                rank++;
             }
         } while (commonDrop is not null);
     }
 
     private static CommonDropEntry? ParseCommonDropFromLine(ReadOnlySpan<char> line, out int read)
     {
-        //todo: each line has 4 sections (1 section for each mob rank), currently only parsing the first one
-
         var startIndex = 0;
         while (line.Length > startIndex && line[startIndex] == '\t')
         {

@@ -19,6 +19,7 @@ using QuantumCore.API.Game.World;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
+using QuantumCore.Game.World.AI;
 using QuantumCore.Game.World.Entities;
 
 namespace Game.Tests;
@@ -232,5 +233,158 @@ public sealed class EconomyDropsTests : IAsyncDisposable
         player.GetPremiumRemainSeconds(EPremiumType.GOLD).Returns(premium ? 60 : 0);
 
         drops.GoldDropPercent(player, mob).Should().Be(expected);
+    }
+
+    // Drop groups of mob_drop_item.txt (kill, limit): loaded through the real parser
+
+    private const string KillGroup = "Group\tKill\n{\n\tMob\t101\n\tType\tkill\n\tkill_drop\t1\n\t1\t10\t1\t20\t0\n\t2\t11\t2\t25\t0\n}\n";
+
+    private async Task<DropProvider> LoadedAsync(string mobDropItem, Random dice, string? commonDrops = null)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var dir = Directory.CreateTempSubdirectory("qc-drops-").FullName;
+        var path = Path.Combine(dir, "mob_drop_item.txt");
+        await File.WriteAllTextAsync(path, mobDropItem, TestContext.Current.CancellationToken);
+        var files = Substitute.For<IFileProvider>();
+        if (commonDrops is not null)
+        {
+            var common = Path.Combine(dir, "common_drop_item.txt");
+            await File.WriteAllTextAsync(common, commonDrops, TestContext.Current.CancellationToken);
+            files.GetFileInfo("common_drop_item.txt").Returns(
+                new Microsoft.Extensions.FileProviders.Physical.PhysicalFileInfo(new FileInfo(common)));
+        }
+
+        files.GetFileInfo("mob_drop_item.txt").Returns(
+            new Microsoft.Extensions.FileProviders.Physical.PhysicalFileInfo(new FileInfo(path)));
+        var drops = new DropProvider(NullLogger<DropProvider>.Instance, Options.Create(new GameOptions()), _items,
+            new ParserService(Substitute.For<Microsoft.Extensions.Logging.ILoggerFactory>(), files), files, dice);
+        await drops.LoadAsync(TestContext.Current.CancellationToken);
+        return drops;
+    }
+
+    // A kill group is picked by weight: the lowest draw is the first item, the highest the last. It used to answer an
+    // index counted from the end of the list (out of it), so the kill threw.
+    [Theory]
+    [InlineData(true, 10u, 1)]
+    [InlineData(false, 11u, 2)]
+    public async Task KillGroup_DropsTheItemTheDrawPicks(bool lowestDice, uint item, byte count)
+    {
+        var dice = lowestDice ? FixedRandom.Lowest : FixedRandom.Highest;
+        var drops = await LoadedAsync(KillGroup, dice);
+        var mob = Monster(drops, 1, EMonsterLevel.PAWN);
+
+        var items = drops.CalculateMobDropItemGroupItems(Player(1), mob, 100, 4_000_000);
+
+        var dropped = items.Should().ContainSingle().Which;
+        dropped.ItemId.Should().Be(item);
+        dropped.Count.Should().Be(count);
+    }
+
+    // The original skips a kill group of "no kills" (kill_drop 0); here it stopped the whole load
+    [Fact]
+    public async Task KillGroup_WithZeroKillDrop_IsSkipped_AndTheRestLoads()
+    {
+        var drops = await LoadedAsync(KillGroup.Replace("kill_drop\t1", "kill_drop\t0").Replace("Mob\t101", "Mob\t102") +
+                                      KillGroup, FixedRandom.Lowest);
+
+        drops.GetMonsterDropsForMob(102).Should().BeNull();
+        drops.GetMonsterDropsForMob(101).Should().NotBeNull();
+    }
+
+    // The limit group belongs to its monster: it used to drop from any monster for a player of that level
+    [Theory]
+    [InlineData(101u, 25, 1)] // its monster, the level is enough
+    [InlineData(101u, 19, 0)] // its monster, too low
+    [InlineData(999u, 25, 0)] // another monster
+    public async Task LimitGroup_DropsOnlyFromItsMonster(uint groupMob, byte playerLevel, int expected)
+    {
+        var drops = await LoadedAsync(
+            $"Group\tLimit\n{{\n\tMob\t{groupMob}\n\tType\tlimit\n\tLevel_limit\t20\n\t1\t10\t1\t1\n}}\n",
+            FixedRandom.Lowest);
+        var mob = Monster(drops, 1, EMonsterLevel.PAWN);
+
+        drops.CalculateLevelDropItems(Player(playerLevel), mob, 100, 4_000_000).Length.Should().Be(expected);
+    }
+
+    // A failing drop must not leave the death half done: the monster is dead and the killer has the experience
+    [Fact]
+    public void Kill_WhenTheDropsThrow_TheMonsterStillDies()
+    {
+        var drops = Substitute.For<IDropProvider>();
+        drops.CalculateDropPercentages(Arg.Any<IPlayerEntity>(), Arg.Any<MonsterEntity>())
+            .Returns(_ => throw new InvalidOperationException("broken drop"));
+        var player = Player(1);
+        var mob = Monster(drops, 1, EMonsterLevel.PAWN);
+
+        var kill = () => mob.Damage(player, EDamageType.NORMAL, 100);
+
+        kill.Should().NotThrow();
+        mob.Dead.Should().BeTrue();
+        player.GetPoint(EPoint.EXPERIENCE).Should().BePositive();
+    }
+
+    // A line of common_drop_item.txt has a section per rank (pawn, super pawn, knight, super knight): a monster
+    // drops from its own rank's, and a boss or a king from none. Every section used to apply to every monster.
+    private const string CommonDrops =
+        "A\t1\t100\t400\t11\t1\tB\t1\t100\t400\t12\t1\tC\t1\t100\t400\t13\t1\tD\t1\t100\t400\t14\t1";
+
+    [Theory]
+    [InlineData(EMonsterLevel.PAWN, 11u)]
+    [InlineData(EMonsterLevel.S_PAWN, 12u)]
+    [InlineData(EMonsterLevel.KNIGHT, 13u)]
+    [InlineData(EMonsterLevel.S_KNIGHT, 14u)]
+    [InlineData(EMonsterLevel.BOSS, 0u)]
+    [InlineData(EMonsterLevel.KING, 0u)]
+    public async Task CommonDrops_AreOfTheMonstersRank(EMonsterLevel rank, uint expected)
+    {
+        var drops = await LoadedAsync("", FixedRandom.Lowest, CommonDrops);
+        var mob = Monster(drops, 1, rank);
+
+        var items = drops.CalculateCommonDropItems(Player(5), mob, 100, 4_000_000);
+
+        items.Select(x => x.ItemId).Should().Equal(expected == 0 ? [] : [expected]);
+    }
+
+    // A repeated drop group adds its items to the first (they were lost), a repeated limit group is ignored
+    [Fact]
+    public async Task RepeatedGroups_DropJoins_LimitKeepsTheFirst()
+    {
+        const string Drop = "Group\tDrop\n{{\n\tMob\t101\n\tType\tdrop\n\t1\t{0}\t1\t1\n}}\n";
+        const string Limit = "Group\tLimit\n{{\n\tMob\t101\n\tType\tlimit\n\tLevel_limit\t5\n\t1\t{0}\t1\t1\n}}\n";
+        var drops = await LoadedAsync(string.Format(Drop, 10) + string.Format(Drop, 11) + string.Format(Limit, 20) +
+                                      string.Format(Limit, 21), FixedRandom.Lowest);
+
+        drops.GetDropItemsGroupForMob(101)!.Drops.Select(x => x.ItemProtoId).Should().Equal(10u, 11u);
+        drops.LevelDrops.Should().ContainSingle().Which.Drops.Single().ItemProtoId.Should().Be(20u);
+    }
+
+    // A metin draws one group a stage and spawns it 1, 1, 2, 2, 2, 2, 3, 3, 3, 3 times: it used to spawn every group
+    [Fact]
+    public void Metin_SpawnsOneGroupAStage_WithTheStagesCount()
+    {
+        var world = Substitute.For<IWorld>();
+        foreach (var id in new uint[] { 1, 2 })
+        {
+            world.GetGroup(id).Returns(new SpawnGroup { Id = id, Leader = 101, Members = [new SpawnMember { Id = 101 }] });
+        }
+
+        var drops = Drops();
+        var stone = Monster(drops, 1, EMonsterLevel.PAWN);
+        stone.Map = _map;
+        stone.Proto.AttackSpeed = 1;
+        stone.Proto.MoveSpeed = 2;
+        var behaviour = new StoneBehaviour(world, _monsters, drops, Substitute.For<IAnimationManager>(),
+            NullLogger<StoneBehaviour>.Instance, _services);
+        behaviour.Init(stone);
+        var attacker = Player(1);
+        int Spawned() => world.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IWorld.SpawnEntity));
+
+        stone.Health = 95; // the first tenth lost
+        behaviour.TookDamage(attacker, 5);
+        Spawned().Should().Be(2, "one group of two monsters, once");
+
+        stone.Health = 5; // the tenth stage at once: three times
+        behaviour.TookDamage(attacker, 90);
+        Spawned().Should().Be(2 + 6);
     }
 }

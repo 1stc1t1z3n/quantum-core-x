@@ -436,4 +436,64 @@ public partial class ItemDropPersistenceTests
             _refusals++;
         }
     }
+
+    // The database refuses the use of a quick potion: only what it gave is taken back, never below 1 HP
+    [Fact]
+    public async Task QuickPotionRefused_TakesBackOnlyWhatItGave()
+    {
+        var potion = await HeldItemAsync(QUICK_POTION, 3);
+        _player.Player.MaxHp = 500;
+        _player.Health = 1;
+        await FailOnAsync(FAIL_UPDATE);
+
+        await FluentActions.Awaiting(() => UseAsync(potion)).Should().ThrowAsync<DeadLetterException>();
+
+        _player.Health.Should().Be(1);
+        potion.Count.Should().Be(3);
+    }
+
+    // a potion with negative values neither heals nor hurts nor is used up
+    [Theory]
+    [InlineData(BAD_QUICK_POTION)]
+    [InlineData(BAD_POTION)]
+    public async Task PotionWithNegativeValues_DoesNothing(uint vnum)
+    {
+        var potion = await HeldItemAsync(vnum, 3);
+        _player.Player.MaxHp = 500;
+        _player.Health = 200;
+
+        await UseAsync(potion);
+
+        _player.Health.Should().Be(200);
+        _player.HpRecovery.Should().Be(0);
+        potion.Count.Should().Be(3);
+    }
+
+    // a stack that is held (a write in flight, a trade) is not drunk
+    [Fact]
+    public async Task HeldPotion_IsNotDrunk()
+    {
+        var potion = await HeldItemAsync(QUICK_POTION, 3);
+        _player.Player.MaxHp = 500;
+        _player.Health = 1;
+        _player.Bag.Mark(potion);
+
+        await UseAsync(potion);
+
+        _player.Health.Should().Be(1);
+        potion.Count.Should().Be(3);
+        _player.Bag.Unmark(potion);
+    }
+
+    // the pool of a normal potion is gone with the life, not paid out to the one who comes back
+    [Fact]
+    public void Death_EmptiesThePotionPool()
+    {
+        _player.AddRecovery(300, 300);
+
+        _player.Die();
+
+        _player.HpRecovery.Should().Be(0);
+        _player.SpRecovery.Should().Be(0);
+    }
 }

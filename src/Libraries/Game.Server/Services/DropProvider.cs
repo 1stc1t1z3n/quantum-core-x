@@ -177,8 +177,8 @@ internal sealed class DropProvider : IDropProvider, ILoadable
             }
             else
             {
-                // We're skipping groups with no data. But if there is data, we throw an exception because it shouldn't occur.
-                if (mobGroup.Data.Count > 0) throw new InvalidOperationException("Invalid group format");
+                // a kill group of "no kills" (kill_drop 0) is skipped; a malformed one throws in the parser
+                _logger.LogDebug("Skipping drop group {Group}", mobGroup.Name);
             }
         }
 
@@ -196,14 +196,34 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         {
             if (_itemDrops.TryGetValue(dropItem.MonsterProtoId, out var drop))
             {
-                drop.Drops.AddRange(dropItem.Drops);
+                // the drops of a repeated group join the first one's (ImmutableArray.AddRange returns a new array)
+                _logger.LogWarning("Duplicate drop group for {MonsterProtoId}: its items join the first one's",
+                    dropItem.MonsterProtoId);
+                _itemDrops[dropItem.MonsterProtoId] = new DropItemGroup
+                {
+                    MonsterProtoId = drop.MonsterProtoId, Drops = [.. drop.Drops, .. dropItem.Drops]
+                };
                 continue;
             }
 
             _itemDrops[dropItem.MonsterProtoId] = dropItem;
         }
 
-        LevelDrops = [.. parsedGroups.OfType<LevelItemGroup>()];
+        // one limit group per monster, the first one: a repeated one is ignored
+        var levelGroups = new List<LevelItemGroup>();
+        foreach (var level in parsedGroups.OfType<LevelItemGroup>())
+        {
+            if (levelGroups.Exists(x => x.MonsterProtoId == level.MonsterProtoId))
+            {
+                _logger.LogWarning("Duplicate limit drop group for {MonsterProtoId}: the first one is kept",
+                    level.MonsterProtoId);
+                continue;
+            }
+
+            levelGroups.Add(level);
+        }
+
+        LevelDrops = [.. levelGroups];
 
         _logger.LogDebug("Found {Count:D} group drops", parsedGroups.Count);
     }
@@ -402,7 +422,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
 
-        var commonDrops = this.GetPossibleCommonDropsForPlayer(player);
+        var commonDrops = this.GetPossibleCommonDropsForPlayer(player, monster.Rank);
         foreach (var drop in commonDrops)
         {
             var percent = (drop.Chance * delta) / 100;
@@ -538,7 +558,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
 
-        var levelDrops = this.GetPossibleLevelDropsForPlayer(player);
+        var levelDrops = this.GetPossibleLevelDropsForPlayer(player, monster.Proto.Id);
 
         foreach (var levelDrop in levelDrops)
         {
