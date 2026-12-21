@@ -78,10 +78,6 @@ public abstract class Connection : BackgroundService, IConnection
     /// <summary>Logged in: the <see cref="HostingOptions.LoginTimeout"/> no longer applies</summary>
     protected virtual bool LoggedIn => false;
 
-    /// <summary>S1-138: the connection must answer the Ping now (the game phase, no warp). Elsewhere the
-    /// <see cref="HostingOptions.PongTimeout"/> does not count</summary>
-    protected virtual bool ExpectsPong => false;
-
     /// <summary>S1-138: the packet answers the Ping (the Core does not know the packets)</summary>
     protected virtual bool IsPong(object packet) => false;
 
@@ -109,7 +105,8 @@ public abstract class Connection : BackgroundService, IConnection
             Timeout.InfiniteTimeSpan);
         using var login = time.CreateTimer(static c => ((Connection)c!).CloseNotLoggedIn(), this, _loginTimeout,
             Timeout.InfiniteTimeSpan);
-        // S1-138: the Pong is noted here, on the read, not in its handler: a stopped tick does not make a client late
+        // S1-138: the Pong is noted as it is read, before it waits for the tick (OnReceiveAsync). A tick that stops delays
+        // the Ping and the read too, as it does the IdleTimeout
         using var pongCheck = _pongTimeout > TimeSpan.Zero
             ? time.CreateTimer(static c => ((Connection)c!).CheckPong(), this, PongCheckInterval, PongCheckInterval)
             : null;
@@ -214,9 +211,9 @@ public abstract class Connection : BackgroundService, IConnection
         var now = time.GetTimestamp();
         var sinceCheck = time.GetElapsedTime(_lastPongCheck, now);
         _lastPongCheck = now;
-        if (!ExpectsPong || sinceCheck > PongCheckInterval * 3)
+        if (!LoggedIn || sinceCheck > PongCheckInterval * 3)
         {
-            Volatile.Write(ref _lastPong, now); // not counted: no Ping to answer yet, or the server was stopped
+            Volatile.Write(ref _lastPong, now); // not counted: before the login (LoginTimeout), or this check ran late (the process was stopped)
             return;
         }
 

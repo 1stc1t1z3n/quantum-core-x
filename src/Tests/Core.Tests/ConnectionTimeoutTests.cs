@@ -52,7 +52,7 @@ public class ConnectionTimeoutTests
     public async Task SendingButNeverAnsweringThePing_ClosesAtThePongTimeoutAsync()
     {
         // S1-138: it sends a packet every 5 s, so the idle timeout never fires, and no Pong
-        await using var test = await TimedConnection.StartAsync(loggedIn: true, expectsPong: true);
+        await using var test = await TimedConnection.StartAsync(loggedIn: true);
         var pongTimeout = new HostingOptions().PongTimeout;
 
         for (var elapsed = TimeSpan.Zero; elapsed < pongTimeout - TimeSpan.FromSeconds(5);
@@ -74,36 +74,25 @@ public class ConnectionTimeoutTests
     }
 
     [Fact]
-    public async Task AnsweringThePing_NeverClosesAtThePongTimeoutAsync()
+    public async Task StoppedServer_DoesNotCountAgainstTheClientAsync()
     {
-        await using var test = await TimedConnection.StartAsync(loggedIn: true, expectsPong: true);
-
-        for (var elapsed = TimeSpan.Zero; elapsed < TimeSpan.FromMinutes(10); elapsed += TimeSpan.FromSeconds(5))
-        {
-            test.Time.Advance(TimeSpan.FromSeconds(5));
-            await test.ReceiveAsync(new Pong());
-        }
-
-        test.Connection.Closing.IsCompleted.Should().BeFalse();
-    }
-
-    [Fact]
-    public async Task NoPongWhileNotInTheGame_DoesNotCountAgainstTheClientAsync()
-    {
-        // loading, a warp: the client loop blocks and sends no Pong; the count starts when the game phase does
-        await using var test = await TimedConnection.StartAsync(loggedIn: true, expectsPong: false);
-        var pongTimeout = new HostingOptions().PongTimeout;
-
-        for (var elapsed = TimeSpan.Zero; elapsed < pongTimeout * 3; elapsed += TimeSpan.FromSeconds(5))
+        // a check that runs late (the process was stopped) restarts the count
+        await using var test = await TimedConnection.StartAsync(loggedIn: true);
+        for (var i = 0; i < 11; i++)
         {
             test.Time.Advance(TimeSpan.FromSeconds(5));
             await test.ReceiveAsync(new Ping());
         }
 
-        test.Connection.ExpectingPong = true;
-        test.Time.Advance(pongTimeout - TimeSpan.FromSeconds(5));
-        await test.ReceiveAsync(new Ping());
+        test.Time.Advance(TimeSpan.FromSeconds(20));
         test.Connection.Closing.IsCompleted.Should().BeFalse();
+        for (var i = 0; i < 12; i++)
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeTrue();
     }
 
     [Fact]
@@ -132,18 +121,15 @@ public class ConnectionTimeoutTests
         public FakeTimeProvider Time { get; } = new();
         public TestConnection Connection { get; }
 
-        private TimedConnection(bool loggedIn, bool expectsPong)
+        private TimedConnection(bool loggedIn)
         {
-            Connection = new TestConnection(new ServerClock(Time), _packets.Reader)
-            {
-                Authenticated = loggedIn, ExpectingPong = expectsPong
-            };
+            Connection = new TestConnection(new ServerClock(Time), _packets.Reader) { Authenticated = loggedIn };
         }
 
-        public static async Task<TimedConnection> StartAsync(bool loggedIn, bool expectsPong = false)
+        public static async Task<TimedConnection> StartAsync(bool loggedIn)
         {
             var ct = TestContext.Current.CancellationToken;
-            var test = new TimedConnection(loggedIn, expectsPong);
+            var test = new TimedConnection(loggedIn);
             test._listener.Start();
             await test._client.ConnectAsync((IPEndPoint)test._listener.LocalEndpoint, ct);
             test.Connection.Init(await test._listener.AcceptTcpClientAsync(ct));
@@ -180,8 +166,6 @@ public class ConnectionTimeoutTests
 
         protected override bool LoggedIn => Authenticated;
 
-        public bool ExpectingPong { get; set; }
-        protected override bool ExpectsPong => ExpectingPong;
         protected override bool IsPong(object packet) => packet is Pong;
 
         protected override void OnHandshakeFinished()

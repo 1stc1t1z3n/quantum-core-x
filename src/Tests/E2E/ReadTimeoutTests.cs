@@ -83,11 +83,14 @@ public sealed class ReadTimeoutTests
     {
         // the packets it sends keep the idle timeout away; before, the character stayed busy for as long as it sent
         var ct = TestContext.Current.CancellationToken;
+        HostingOptions? game = null;
         await using var server = new TestServer
         {
             Hosting = (mode, opts) =>
             {
-                if (mode == HostingOptions.MODE_GAME) opts.PongTimeout = TimeSpan.FromSeconds(3);
+                if (mode != HostingOptions.MODE_GAME) return;
+                game = opts;
+                opts.PongTimeout = TimeSpan.FromSeconds(3);
             }
         };
         await server.InitializeAsync();
