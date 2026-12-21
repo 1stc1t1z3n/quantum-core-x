@@ -16,6 +16,8 @@ public interface IMap
     public IReadOnlyCollection<IEntity> Entities { get; }
     TownCoordinates? TownCoordinates { get; }
 
+    /// <summary>The entity with this vid on the map, or null. Only on the tick's thread (ADR-001): the map's
+    /// entities are the tick's alone and nothing here locks.</summary>
     public IEntity? GetEntity(uint vid);
 
     public void SpawnEntity(IEntity entity);
