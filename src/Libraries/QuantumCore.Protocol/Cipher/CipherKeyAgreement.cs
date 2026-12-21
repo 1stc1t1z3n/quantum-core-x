@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 
 namespace QuantumCore.Networking.Cipher;
@@ -20,14 +22,24 @@ public static class CipherKeyAgreement
         return point;
     }
 
+    // NIST P-256: p, and b of y^2 = x^3 - 3x + b
+    private static readonly BigInteger P = BigInteger.Parse("0ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+        NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+    private static readonly BigInteger B = BigInteger.Parse("05ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+        NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+
     /// <summary>
-    /// Checks size, prefix and that the point is on the curve (coordinates below p, not the infinity), before any key
-    /// is made. One answer for every cause.
+    /// Checks size, prefix and that the point is on the curve, before any key is made: both coordinates below p and
+    /// y^2 = x^3 - 3x + b (mod p), checked here and not left to the platform (the point is public). One answer for
+    /// every cause.
     /// </summary>
     public static bool TryImportPoint(ReadOnlySpan<byte> point, out ECDiffieHellman? peer)
     {
         peer = null;
         if (point.Length != CipherConstants.PointSize || point[0] != 0x04) return false;
+        var x = new BigInteger(point.Slice(1, 32), isUnsigned: true, isBigEndian: true);
+        var y = new BigInteger(point.Slice(33, 32), isUnsigned: true, isBigEndian: true);
+        if (x >= P || y >= P || (y * y - (x * x * x - 3 * x + B)) % P != 0) return false;
         try
         {
             var parameters = new ECParameters

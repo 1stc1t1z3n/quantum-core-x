@@ -74,6 +74,7 @@ public static class ServiceExtensions
         services.AddOptions<AuthOptions>().BindConfiguration("Auth");
         services.AddGameOptions();
         services.AddOptions<HostingOptions>(HostingOptions.MODE_GAME).BindConfiguration("Hosting")
+            .ConfigureCipher(HostingOptions.MODE_GAME)
             .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError)
             .Validate(o => o.MaxQueuedSendBytesIsValid, HostingOptions.MaxQueuedSendBytesError).ValidateOnStart();
         services.AddHttpClient("", (provider, http) =>
@@ -96,6 +97,7 @@ public static class ServiceExtensions
         services.AddLoadable<IMonsterManager, MonsterManager>();
         services.AddLoadable<IExperienceManager, ExperienceManager>();
         services.AddLoadable<ItemAttributeTables, ItemAttributeTables>();
+        services.AddLoadable<RefineTables, RefineTables>();
         services.AddLoadable<ComboSpeeds, ComboSpeeds>();
         services.AddLoadable<IQuestManager, QuestManager>();
         services.AddLoadable<IDropProvider, DropProvider>();

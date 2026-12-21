@@ -49,6 +49,26 @@ public class BowTests
         Shoot(world, player, mob); // nothing left to shoot
     }
 
+    /// <summary>A stack with a write in flight stays as it is, as for every other use of an item</summary>
+    [Fact]
+    public void Shot_WithTheArrowsBeingWritten_DoesNothing()
+    {
+        using var world = World();
+        var (player, mob) = Archer(world, arrows: 10);
+        var health = mob.Health;
+        var arrows = Arrows(player)!;
+
+        player.Bag.Mark(arrows);
+        Shoot(world, player, mob);
+        mob.Health.Should().Be(health);
+        arrows.Count.Should().Be(10);
+
+        player.Bag.Unmark(arrows);
+        Shoot(world, player, mob);
+        mob.Health.Should().BeLessThan(health);
+        arrows.Count.Should().Be(9);
+    }
+
     [Theory]
     [InlineData(EPlayerClassGendered.WARRIOR_MALE, BOW, 10)] // only a ninja, as the original
     [InlineData(EPlayerClassGendered.NINJA_FEMALE, SWORD, 10)] // no bow

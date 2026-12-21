@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <RootNamespace>QuantumCore.ManifestTool</RootNamespace>
+        <AssemblyName>qc-manifest</AssemblyName>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\Libraries\QuantumCore.Protocol\QuantumCore.Protocol.csproj"/>
+    </ItemGroup>
+
+</Project>

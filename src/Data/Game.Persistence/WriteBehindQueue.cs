@@ -56,6 +56,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private long _deadLettered;
     private long _staleRefused;
     private int _disposed;
+    private volatile bool _stopping; // StopAsync or Dispose began: nothing new is taken
 
     // Reused by the single consumer
     private readonly Changes _changes = new();
@@ -225,9 +226,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0, [], []);
 
-    private async Task EnqueueCommittedAsync(Op op)
+    private async Task EnqueueCommittedAsync(Op op, bool alone = false)
     {
-        if (_unit.Value is { } unit)
+        // alone: its own unit, whatever unit the flow of the caller has open
+        if (!alone && _unit.Value is { } unit)
         {
             unit.Add(op);
             return;
@@ -359,6 +361,44 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     /// <summary>Whether a session of the character is alive in this core (from its selection until its scope is disposed)</summary>
     internal bool IsInPlay(uint playerId) => _current.ContainsKey(playerId);
+
+    /// <summary>
+    /// The session is the latest of its character in this core and nothing of it was refused (dead letter, a later
+    /// selection): a trade checks both sides with this before it changes anything. A session with no character
+    /// (id 0, an entity of a test) has nothing to check.
+    /// </summary>
+    public bool IsCurrent(PlayerSession? session) =>
+        session is not { IsBound: true } s ||
+        _current.TryGetValue(s.PlayerId, out var current) && ReferenceEquals(current, s) &&
+        !_deadPlayers.ContainsKey((s.PlayerId, s.Number));
+
+    /// <summary>Takes new changes: false once the queue is stopping (shutdown) or its loop ended</summary>
+    public bool Accepting => !_stopping && !_loop.IsCompleted;
+
+    /// <summary>
+    /// A trade between two characters as one unit (never split by a batch): the moved items, each with the session
+    /// of its new owner, and the row of both characters, also of one that only gives. Unlike the single-change
+    /// methods it does not skip a dead-lettered character: the consumer then refuses the whole unit and ends the
+    /// session of the other character too (their memory has what the unit changed), so one side is never written
+    /// without the other. Completes when it is committed; throws if it was refused. No I/O: safe in the tick.
+    /// </summary>
+    public Task QueueTradeAsync(IReadOnlyList<(ItemInstance Item, PlayerSession? Session)> items, PlayerData first,
+        PlayerSession? firstSession, PlayerData second, PlayerSession? secondSession)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        var ops = new List<Op>(items.Count + 2);
+        foreach (var (item, session) in items)
+        {
+            if (item.Id == Guid.Empty) item.Id = Guid.NewGuid();
+            ops.Add(new Op(ItemSave(item), null, null, null, null, WriterOf(item.PlayerId, session)));
+        }
+
+        ops.Add(new Op(default, first.Clone(), null, null, null, WriterOf(first.Id, firstSession)));
+        ops.Add(new Op(default, second.Clone(), null, null, null, WriterOf(second.Id, secondSession)));
+        return EnqueueCommittedAsync(new Op(default, null, null, ops.ToArray(), null), alone: true);
+    }
 
     /// <summary>
     /// The session that writes: the one given, else the player's latest in this core (a GM command that gives an item
@@ -1154,6 +1194,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// <summary>Drains the queue; if the host's shutdown timeout ends first, what is left is lost (logged)</summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _stopping = true;
         _channel.Writer.TryComplete();
         try
         {
@@ -1181,6 +1222,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             return;
         }
 
+        _stopping = true;
         _channel.Writer.TryComplete();
         _kill.Cancel();
         _kill.Dispose();

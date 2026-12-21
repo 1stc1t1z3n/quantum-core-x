@@ -155,6 +155,7 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 
         // Send the auth token to the client and let it connect to our game server
         ctx.Connection.Send(new LoginSuccess { Key = authToken, Result = 1 });
+        (ctx.Connection as QuantumCore.Core.Networking.Connection)?.NoteLogin(); // the interface is the API of the plugins: not changed for this
     }
 
     /// <summary>S2-09: a wrong password or an unknown account, counted on the IP, the account and the connection</summary>

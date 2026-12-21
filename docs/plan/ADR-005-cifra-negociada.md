@@ -21,21 +21,24 @@ para alterar o client continuam válidas e a decisão é do dono do projeto.
   | Header | Sentido | Nome | Corpo | Total |
   |---|---|---|---|---|
   | `0xF6` | client → servidor | `CipherHello` | versão (1), flags (1: bit 0 = o client exige a cifra, os outros a 0), chave pública efémera, ponto P-256 não comprimido (65) | 68 |
-  | `0xF7` | servidor → client | `CipherAccept` | versão (1), `keyId` (8), chave pública efémera (65), assinatura (64) | 139 |
+  | `0xF7` | servidor → client | `CipherAccept` | versão (1), `fingerprint` (8), chave pública efémera (65), assinatura (64) | 139 |
 
   C++ a documentar no PR 1: `TPacketCGCipherHello { BYTE header; BYTE version; BYTE flags; BYTE pub[65]; }` e
-  `TPacketGCCipherAccept { BYTE header; BYTE version; BYTE key_id[8]; BYTE pub[65]; BYTE sig[64]; }`.
+  `TPacketGCCipherAccept { BYTE header; BYTE version; BYTE fingerprint[8]; BYTE pub[65]; BYTE sig[64]; }`.
 - Não estão em `OriginalClientPackets` nem registados. O servidor só envia `0xF7` em resposta a um `0xF6`. **A confirmar** contra a
   captura do S0-12; se o tráfego original os usar, escolhe-se outro par.
 - **Opção `Cipher = Off | Optional | Required`, por serviço (auth e game).** Omissão `Off` (`0xF6` é header desconhecido). Com
   `Optional` ou `Required` **sem chave de assinatura válida o arranque falha** com uma mensagem que diz que chave falta.
   - `Optional`: aceita `0xF6`; sem ele, fala em claro.
-  - `Required`: antes de a cifra estar ligada só passam o handshake, o `0xF6` e o `StateCheck` (0xCE: é aceite antes do login e
-    não leva segredos, por isso passa em claro). Qualquer outro pacote fecha a ligação, e o servidor não põe na fila nada além do
-    handshake e do `CipherAccept` antes da cifra.
+  - `Required`: antes de a cifra estar ligada, do client só passam o handshake, o `0xF6` e o `StateCheck` (0xCE: é aceite antes do
+    login, não leva segredos e a resposta sai em claro); qualquer outro pacote fecha a ligação. Do servidor, antes do `CipherAccept`,
+    saem o handshake, a mudança de fase que diz ao client que o handshake acabou, o `Ping` e a resposta ao `StateCheck`: nada com
+    segredos. A mudança de `Optional` para `Required` (ou o contrário) exige **publicar o manifesto com o modo novo antes** de mudar a
+    opção, porque o modo entra na assinatura e o client toma-o do manifesto; está dito na documentação da opção. O client **não
+    responde ao `Ping` enquanto a cifra não está ligada**: a resposta iria em claro e `Required` fecharia a ligação.
 - **Quem trata o `0xF6`:** o `PacketReader` entrega-o como qualquer pacote e o ciclo de leitura da `Connection` trata-o
   ali, antes de ler mais; assim passa pelos limites de pacotes (S2-35) e pelo `IsClosed`. Só é válido **uma vez, com o handshake
-  terminado e antes do login**; um segundo `0xF6`, um fora dessa janela, ou um com a cifra já ligada, fecha a ligação (nunca
+  terminado e antes de chegar qualquer pacote que não seja o handshake ou o `StateCheck`**; um segundo `0xF6`, um fora dessa janela, ou um com a cifra já ligada, fecha a ligação (nunca
   renegoceia). A `Connection` passa ao leitor um `Stream` seu (ver ponto 4): o `IPacketReader` não muda de assinatura e não
   precisa de conhecer a fase, a opção nem a chave.
 - **Depois de enviar o `0xF6` o client nunca recua para claro na mesma ligação** (o servidor já lê registos). Se o `0xF7` não vem,
@@ -50,31 +53,39 @@ para alterar o client continuam válidas e a decisão é do dono do projeto.
 Um ECDH sem chave conhecida não protege de um atacante ativo, por isso o servidor assina.
 
 - **Uma chave ECDSA P-256 por serviço** (auth e game, cada um com a sua; uma máquina comprometida só perde a sua).
-  `keyId` = primeiros 8 bytes do SHA-256 da chave pública (SPKI).
+  `fingerprint` (a impressão da chave) = primeiros 8 bytes do SHA-256 da chave pública (SPKI).
 - **Transcrição**, concatenada por esta ordem, com cada campo de comprimento variável precedido do seu tamanho (u16 LE):
   `"QCX-CIPHER-1"`, serviço (1 byte: 1 = auth, 2 = game), identificador do reino (UTF-8), modo do servidor (1 byte: 1 =
   `Optional`, 2 = `Required`), os **68 bytes do `0xF6` tal como vão no fio, header incluído**, e os **75 bytes do `0xF7` até à
-  assinatura (header, versão, `keyId`, chave pública), header incluído**. `T = SHA-256(...)`.
+  assinatura (header, versão, `fingerprint`, chave pública), header incluído**. `T = SHA-256(...)`.
 - **Assinatura:** `ECDsa.SignHash(T, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)` (r ‖ s, 64 bytes); o client
   verifica com `VerifyHash` e o mesmo formato. O client **reconstrói T**: o serviço, o reino e o modo são os que ele espera
   para o endereço a que ligou, não vêm do fio; um `0xF7` de outro serviço ou reino não verifica.
 - **Chave privada (PKCS#8):** fora do repo e da imagem, num ficheiro ou segredo montado, com permissões só para a conta do
-  serviço; lida uma vez no arranque, que confirma que `current` e `next` são pares válidos. Nunca em logs (só o `keyId`). O CI
-  recusa ficheiros de chave privada (PEM e PKCS#8, em qualquer caminho).
-- **Rotação:** a configuração tem `current` (assina) e `next`. O servidor passa a assinar com a `next` quando os clients já a
-  conhecem (janela de atualização); a antiga sai do manifesto depois. Chave comprometida: sai do manifesto e o serviço muda de chave.
-- **O client conhece as chaves pelo manifesto assinado do S2-28** (lista de `keyId` + chave pública por serviço e reino, flag
+  serviço; lida uma vez no arranque, que confirma que é um par ECDSA P-256 válido (um ficheiro só com a chave pública dá uma
+  mensagem própria). Nunca em logs (só o `fingerprint`). O CI recusa texto de chave privada no repositório: um passo do workflow
+  existente faz `git grep` do cabeçalho PEM de uma chave privada, com exceção explícita para o teste que o escreve de propósito.
+  A implementação do PR 2 tem **um `KeyFile` por serviço**; a configuração é `Hosting:Cipher` (base) com `Hosting:auth:Cipher` e
+  `Hosting:game:Cipher` por cima, e uma secção que ninguém leia, uma chave desconhecida ou um `Mode` que não seja um dos nomes
+  (número incluído, ou dois nomes separados por vírgula) falha o arranque.
+- **Rotação:** a desenhada tem `current` (assina) e `next`: o servidor passa a assinar com a `next` quando os clients já a
+  conhecem (janela de atualização); a antiga sai do manifesto depois. Até haver manifesto (S2-28) a rotação é trocar o `KeyFile`,
+  depois de a chave pública nova estar publicada. Chave comprometida: sai do manifesto e o serviço muda de chave.
+- **O client conhece as chaves pelo manifesto assinado do S2-28** (lista de `fingerprint` + chave pública por serviço e reino, flag
   "cifra obrigatória"), assinado por uma chave raiz offline que o client traz de origem. O manifesto tem um **número de versão
   que só sobe** (o client guarda o maior visto e recusa um mais antigo) e **validade curta**, para que retirar uma chave valha
-  também para quem tem um manifesto antigo ainda dentro do prazo. O formato fica no S2-28; até lá a lista de chaves do client
+  também para quem tem um manifesto antigo ainda dentro do prazo. O formato fica no S2-28 ([ADR-006](ADR-006-manifesto-assinado.md)); até lá a lista de chaves do client
   headless vem da configuração do teste.
+- **Memória do reino (client):** um client que já falou com a cifra com um reino guarda-o e **recusa um servidor desse reino
+  que responda sem ela** (nem em `Optional`): sem isto, quem se põe no meio tira a cifra a um client que a sabe usar. Não está
+  no client headless (ver "Por fazer").
 
 ### 3. Derivação, nonces, confirmação
 
 - Segredo ECDH bruto (32 bytes, `DeriveRawSecretAgreement`) e HKDF-SHA256 com `salt = T`: `info = "qcx c2s"` e `"qcx s2c"`,
   36 bytes cada = chave AES-256 (32) + prefixo de nonce (4). Uma chave por sentido; a chave efémera do servidor é **sempre nova**
   por ligação, nunca reutilizada.
-- **Nonce** de 12 bytes = prefixo (4) ‖ contador u64 (8), por sentido, de 0, +1 por registo, não enviado. Cada chave serve no
+- **Nonce** de 12 bytes = prefixo (4) ‖ contador u64 (8, **big-endian**), por sentido, de 0, +1 por registo, não enviado. Cada chave serve no
   máximo 2^32 registos por sentido: a ligação **fecha quando o próximo registo seria o 2^32** (o client volta a fazer login).
   Sem renegociação.
 - **Confirmação das chaves:** o servidor manda, logo atrás do `0xF7`, um **registo vazio** (tamanho 0, só a etiqueta) e o client só
@@ -97,10 +108,14 @@ Um ECDH sem chave conhecida não protege de um atacante ativo, por isso o servid
 - A `Connection` dá ao leitor, e ao escritor, um `Stream` que embrulha o do socket e é transparente até a cifra ligar. O
   `ReadBuffer` e o `FillAsync` não mudam: a leitura do socket e a decifra ficam no embrulho, que tem o seu buffer cru (4096 + 18)
   e serve os bytes decifrados aos poucos, por isso o `ReadBuffer` não precisa de folga extra e a memória não cresce com o `len`
-  declarado. O buffer cru só se aluga quando a cifra liga.
+  declarado. O buffer cru e o de texto só se alugam quando a cifra liga e voltam ao pool limpos, também num fecho a meio; o
+  `Dispose` espera que a leitura e a escrita em curso terminem. O `CanRead` do embrulho segue o do socket. **No client**, desde
+  que pede a cifra e até ela ligar, o embrulho entrega um byte por leitura: o servidor manda o `0xF7` e o registo vazio na
+  mesma escrita, e o `ReadBuffer` não pode ler para lá do `0xF7` para um buffer que não decifra. Com a cifra `Off` não há
+  embrulho: o caminho é o de hoje, sem leitura, escrita, cópia ou alocação a mais.
 - **Envio:** um registo por escrita em lote; o `WriteQueuedAsync` continua o único escritor, por isso o contador não precisa de
-  trinco. O `CipherAccept` é, **num só elemento da fila**, o `0xF7` e o registo vazio: o `SerializeQueued` escreve o que vem antes
-  em claro, o `0xF7`, liga a cifra e o que vem a seguir no mesmo lote sai cifrado (contador a 0). Nada pode ficar entre o `0xF7` e a
+  trinco. O `CipherAccept` é o marcador, **num só elemento da fila**: o `SerializeQueued` pára nele, o que vem antes e o `0xF7` saem
+  em claro **com o registo vazio na mesma escrita**, a cifra liga e o resto da fila sai cifrado (contador a 1). Nada pode ficar entre o `0xF7` e a
   ligação da cifra. As chaves publicam-se (barreira) antes de o elemento entrar na fila.
 - **Bytes depois do `0xF6`:** o client não manda nada antes de decifrar o registo vazio. O leitor recusa um `0xF6` que não seja o
   último da leitura (bytes a seguir no buffer): a ligação fecha. Não há cifra a "recuperar" do buffer de pacotes.
@@ -117,12 +132,21 @@ Um ECDH sem chave conhecida não protege de um atacante ativo, por isso o servid
 ### 5. Custo do aperto de mão
 
 Cerca de 2,1 ms de CPU no servidor (ver Medições), antes de qualquer login. Regras, com valores por omissão **configuráveis**:
-1. rejeição barata primeiro (tamanho, versão, flags, prefixo, ponto) e só depois a chave efémera;
+1. rejeição barata primeiro (tamanho, versão, flags, prefixo, ponto) e só depois a chave efémera; a ficha do balde é cobrada
+   **inteira antes** de importar o ponto e, se o pedido for inválido, devolve-se tudo menos a parte barata (um décimo): um pedido
+   fora do orçamento é recusado sem gastar a importação, e pedidos válidos em simultâneo de um só endereço não ficam presos a
+   meio da cobrança (em duas partes, cada um tirava a parte barata e nenhum o resto);
 2. **teto de apertos em simultâneo**: `max(2, núcleos / 4)`; os que passam do teto esperam a sua vez até ao `LoginTimeout`
    (atrasam, não recusam);
 3. **ritmo por IP**: balde de 100, reposição de 20/s (um IP partilhado por muitos jogadores, auth e game incluídos, não fica
-   bloqueado); **ritmo global**: balde de 2000, reposição de 500/s (cerca de um núcleo). Acima do ritmo a ligação fecha e o
-   client volta a tentar com espera.
+   bloqueado até cerca de 50 jogadores; acima disso o client espera e repete); **ritmo global**: balde de 2000, reposição de
+   500/s (cerca de um núcleo), com **25 % reservado** a endereços com um **login completo recente** (a auth deu o token, ou o
+   game aceitou a conta; a memória tem teto de 10 000 endereços e validade de 30 minutos, configuráveis), para que um pico de
+   apertos de endereços novos não deixe de fora quem já jogou aqui. Um endereço que usou menos de metade do seu
+   balde pode tirar metade da reserva (toda enquanto não há logins em memória, como depois de um reinício); os outros só tiram
+   acima dela. No pior caso, com o global esgotado por um pico, quem chega pela primeira vez espera a reposição, que são 500 por segundo. Quando o limite global recusa há um aviso no log, no máximo um por segundo. Acima do ritmo a ligação fecha e o client repete com espera
+   **crescente e aleatória**;
+4. **as recusas baratas também contam**, a um décimo do custo de um aperto completo.
 - **Conta da entrada de 1000 jogadores depois de um reinício:** são 2000 apertos (auth e game), 2000 × 2,1 ms ≈ 4,2 s de CPU;
   cabem no balde global de 2000 e, com um teto de 5 apertos (20 threads / 4), saem em cerca de 0,85 s no relógio. Um IP com
   30 jogadores a entrar de uma vez gasta 60 do seu balde de 100. Ninguém é recusado, nem os que partilham o IP.
@@ -199,7 +223,17 @@ Três PRs, cada um com os seus testes (regra 6).
    `len` no máximo e máximo + 1, etiqueta cortada, contador em limite - 1 e no limite (limite injetado pequeno), duas ligações
    sem chaves partilhadas, S2-35 sobre os pacotes decifrados, os números do benchmark com a cifra ligada.
 
-A parte do manifesto (lista de chaves, flag, versão que só sobe, validade, recusa de um manifesto expirado ou mais antigo) é do S2-28.
+A parte do manifesto (lista de chaves, flag, versão que só sobe, validade, recusa de um manifesto expirado ou mais antigo) é do S2-28, definida no [ADR-006](ADR-006-manifesto-assinado.md).
+
+## Por fazer (parte 3)
+
+Feito na parte 3 (S2-27): a reserva do balde global para endereços com login recente, o aviso do limite global, o contador
+de endereços, a ficha cobrada antes do ponto, o buffer de envio limpo ao voltar ao pool com a cifra ligada (a `CipherStream.Sealing`;
+desligada, `clearArray` é falso e nada se paga), o `Mode` com dois nomes que falha o arranque, os benchmarks com a cifra ligada
+(`Game.Benchmarks`, `CipherBenchmark`) e os E2E do limite por endereço e da saída e nova entrada.
+
+- Do client: a memória do reino e a lista de chaves do manifesto (S2-28), que o client headless ainda recebe pela configuração.
+- Rotação com `next`: só depois do manifesto.
 
 ## Em aberto
 
