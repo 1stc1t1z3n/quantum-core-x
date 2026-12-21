@@ -1,5 +1,7 @@
 using System.Net;
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Packets;
@@ -38,6 +40,18 @@ public class ServeTests
                 Client.DefaultTimeout, ct);
             // the shop opens from 1000 units at most, and the dogs spawn up to 1500 from the start
             await bot.MoveToAsync(dog.PositionX + 100, dog.PositionY, ct);
+            // the move is the tick's and the click is not: the connection waits at most a second (PlayerInbox.EmptyTimeout)
+            // for the tick before it reads the click, so a late tick left the player at the start and the shop shut.
+            // The server says when it has the bot there.
+            var game = server.Host.Services.GetRequiredService<IGameServer>();
+            using var arrived = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            arrived.CancelAfter(Client.DefaultTimeout);
+            while (!game.Connections.Any(c => c.Player is { Name: "Lt0" } p &&
+                                             p.PositionX == dog.PositionX + 100 && p.PositionY == dog.PositionY))
+            {
+                await Task.Delay(10, arrived.Token);
+            }
+
             await bot.SendAsync(new ClickNpc { Vid = dog.Vid }, ct);
             var open = await bot.WaitForAsync<ShopOpen>(s => s.Vid == dog.Vid, Client.DefaultTimeout, ct);
             var offer = open.Items.First(i => i is { ItemId: not 0 });
