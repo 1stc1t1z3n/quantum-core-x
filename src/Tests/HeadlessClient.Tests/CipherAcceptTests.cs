@@ -57,11 +57,14 @@ public class CipherAcceptTests
             await stream.ReadAsync(new byte[1], ct); // until the client closes
         }, ct);
 
-        await using var bot = await PacketConnection.ConnectAsync("game", (IPEndPoint)listener.LocalEndpoint,
-            QuantumCore.HeadlessClient.HeadlessClient.GetPacketReader(QuantumCore.HeadlessClient.HeadlessClient.MODE_GAME),
-            (_, _, _) => { }, Limit, options, CipherService.Game, ct);
-
-        var wait = () => bot.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, Limit, ct);
+        // the second accept can end the connection while ConnectAsync still runs, or after it: both are the end expected
+        var wait = async () =>
+        {
+            await using var bot = await PacketConnection.ConnectAsync("game", (IPEndPoint)listener.LocalEndpoint,
+                QuantumCore.HeadlessClient.HeadlessClient.GetPacketReader(QuantumCore.HeadlessClient.HeadlessClient.MODE_GAME),
+                (_, _, _) => { }, Limit, options, CipherService.Game, ct);
+            await bot.WaitForAsync<GcPhase>(p => p.Phase == EPhase.GAME, Limit, ct);
+        };
         var thrown = await wait.Should().ThrowAsync<IOException>();
         thrown.Which.InnerException.Should().NotBeOfType<ArgumentNullException>();
         await server.WaitAsync(Limit, ct);
