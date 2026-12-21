@@ -14,7 +14,7 @@ using Xunit;
 namespace E2E;
 
 /// <summary>ADR-005, PR 2: the negotiated cipher end to end, with a server of each mode and keys made for each run</summary>
-public abstract class CipherServerFixture(CipherPolicy mode) : IAsyncLifetime
+public abstract class CipherServerFixture(CipherPolicy mode, TimeSpan? loginTimeout = null) : IAsyncLifetime
 {
     public const string Realm = "e2e-realm";
     private readonly string _dir = Directory.CreateTempSubdirectory("qc-cipher-").FullName;
@@ -33,9 +33,13 @@ public abstract class CipherServerFixture(CipherPolicy mode) : IAsyncLifetime
         await File.WriteAllTextAsync(game, _gameKey.ExportPkcs8PrivateKeyPem());
         Server = new TestServer
         {
-            Hosting = (name, opts) => opts.Cipher = new CipherOptions
+            Hosting = (name, opts) =>
             {
-                Mode = mode, Realm = Realm, KeyFile = name == HostingOptions.MODE_AUTH ? auth : game,
+                opts.Cipher = new CipherOptions
+                {
+                    Mode = mode, Realm = Realm, KeyFile = name == HostingOptions.MODE_AUTH ? auth : game,
+                };
+                if (loginTimeout is { } timeout) opts.LoginTimeout = timeout;
             },
         };
         await Server.InitializeAsync();
@@ -53,6 +57,13 @@ public abstract class CipherServerFixture(CipherPolicy mode) : IAsyncLifetime
 public sealed class OptionalCipherServer : CipherServerFixture
 {
     public OptionalCipherServer() : base(CipherPolicy.Optional)
+    {
+    }
+}
+
+public sealed class ShortTimeoutCipherServer : CipherServerFixture
+{
+    public ShortTimeoutCipherServer() : base(CipherPolicy.Optional, TimeSpan.FromSeconds(1))
     {
     }
 }
@@ -138,6 +149,51 @@ public sealed class CipherOptionalTests(OptionalCipherServer fixture) : IClassFi
     }
 
     [Fact]
+    public async Task ARequestBeforeTheHandshake_ClosesTheConnectionAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var raw = new TcpClient();
+        await raw.ConnectAsync(fixture.Server.Game, ct);
+        var stream = raw.GetStream();
+        var hello = new CipherHello { Point = CipherKeyAgreement.ExportPoint(CipherKeyAgreement.CreateEphemeral()) };
+        await stream.WriteAsync(CipherSigning.Wire(hello), ct); // the server's handshake is not answered yet
+        (await RawCipherClient.DrainAsync(stream, ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ARequestAfterAnotherPacket_ClosesTheConnectionAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var raw = new TcpClient();
+        await raw.ConnectAsync(fixture.Server.Game, ct);
+        var stream = raw.GetStream();
+        await RawCipherClient.HandshakeAsync(stream, ct);
+        var pong = new Pong();
+        var bytes = new byte[pong.GetSize()];
+        pong.Serialize(bytes);
+        await stream.WriteAsync(bytes, ct); // a packet that is not the handshake or the StateCheck: the window is shut
+        var hello = new CipherHello { Point = CipherKeyAgreement.ExportPoint(CipherKeyAgreement.CreateEphemeral()) };
+        await stream.WriteAsync(CipherSigning.Wire(hello), ct);
+        (await RawCipherClient.DrainAsync(stream, ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AStateCheckBeforeTheRequest_DoesNotShutTheWindowAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Game, fixture.Client, CipherService.Game, ct,
+            async stream =>
+            {
+                await stream.WriteAsync(new byte[] { 0xCE }, ct);
+                var reply = new byte[9]; // D2 01 00 00 00 port ONLINE 01, in the clear
+                await stream.ReadExactlyAsync(reply, ct);
+                reply[0].Should().Be(0xD2);
+            });
+        // the keys came, and a record opens
+        await wire.SendRecordAsync([0xFE], false, ct);
+    }
+
+    [Fact]
     public async Task ASecondHello_ClosesTheConnectionAsync()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -183,6 +239,30 @@ public sealed class CipherOptionalTests(OptionalCipherServer fixture) : IClassFi
         var hello = new CipherHello { Flags = 0x80, Point = CipherKeyAgreement.ExportPoint(CipherKeyAgreement.CreateEphemeral()) };
         await stream.WriteAsync(CipherSigning.Wire(hello), ct);
         (await RawCipherClient.DrainAsync(stream, ct)).Should().BeTrue();
+    }
+}
+
+public sealed class CipherLoginTimeoutTests(ShortTimeoutCipherServer fixture) : IClassFixture<ShortTimeoutCipherServer>
+{
+    [Fact]
+    public async Task ARequestThatStopsHalfWay_FallsToTheLoginTimeoutAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var raw = new TcpClient();
+        await raw.ConnectAsync(fixture.Server.Game, ct);
+        var stream = raw.GetStream();
+        await RawCipherClient.HandshakeAsync(stream, ct);
+        var hello = new CipherHello { Point = CipherKeyAgreement.ExportPoint(CipherKeyAgreement.CreateEphemeral()) };
+        await stream.WriteAsync(CipherSigning.Wire(hello).AsMemory(0, 30), ct);
+        (await RawCipherClient.DrainAsync(stream, ct)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ARequestThatIsAnsweredAndThenTheClientStops_FallsToTheLoginTimeoutAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Game, fixture.Client, CipherService.Game, ct);
+        (await wire.ClosedAsync(ct)).Should().BeTrue();
     }
 }
 
@@ -265,12 +345,13 @@ internal sealed class RawCipherClient : IAsyncDisposable
     }
 
     public static async Task<RawCipherClient> ConnectAsync(System.Net.IPEndPoint endpoint, CipherClientOptions options,
-        CipherService service, CancellationToken ct)
+        CipherService service, CancellationToken ct, Func<NetworkStream, Task>? beforeTheHello = null)
     {
         var tcp = new TcpClient();
         await tcp.ConnectAsync(endpoint, ct);
         var stream = tcp.GetStream();
         await HandshakeAsync(stream, ct);
+        if (beforeTheHello is not null) await beforeTheHello(stream);
         var local = CipherKeyAgreement.CreateEphemeral();
         var hello = new CipherHello { Point = CipherKeyAgreement.ExportPoint(local) };
         var helloWire = CipherSigning.Wire(hello);

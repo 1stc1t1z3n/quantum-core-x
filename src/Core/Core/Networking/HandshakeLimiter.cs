@@ -14,6 +14,7 @@ public sealed class HandshakeLimiter : IDisposable
     {
         public double Tokens = tokens;
         public long Stamp = stamp;
+        public bool Removed; // under its lock: the sweep took it out of the table, so what is taken from it is lost
     }
 
     private readonly CipherOptions _options;
@@ -45,25 +46,40 @@ public sealed class HandshakeLimiter : IDisposable
     {
         ArgumentNullException.ThrowIfNull(address);
         var now = _time.GetTimestamp();
-        Sweep(now);
-        var bucket = _perIp.GetOrAdd(ConnectionLimiter.KeyOf(address), static (_, s) => new Bucket(s.Burst, s.Now),
-            (Burst: _options.PerIpBurst, Now: now));
-        lock (bucket)
+        Sweep(now, false);
+        var key = ConnectionLimiter.KeyOf(address);
+        while (true)
         {
-            Refill(bucket, now, _options.PerIpBurst, _options.PerIpPerSecond);
-            if (bucket.Tokens < cost) return false;
-            // an address that has used more than half of its own can only take what is left above the reserve
-            var heavy = bucket.Tokens < _options.PerIpBurst / 2.0;
-            lock (_global)
+            if (!_perIp.TryGetValue(key, out var bucket))
             {
-                Refill(_global, now, _options.GlobalBurst, _options.GlobalPerSecond);
-                var floor = heavy ? _options.GlobalBurst * _options.ReservedFraction : 0;
-                if (_global.Tokens - cost < floor) return false;
-                _global.Tokens -= cost;
+                if (_perIp.Count >= _options.MaxTrackedAddresses)
+                {
+                    Sweep(now, true); // at the ceiling: forget the full ones now, and refuse if none was
+                    if (_perIp.Count >= _options.MaxTrackedAddresses) return false;
+                }
+
+                bucket = _perIp.GetOrAdd(key, static (_, s) => new Bucket(s.Burst, s.Now),
+                    (Burst: _options.PerIpBurst, Now: now));
             }
 
-            bucket.Tokens -= cost;
-            return true;
+            lock (bucket)
+            {
+                if (bucket.Removed) continue; // swept between the lookup and the lock: take from a bucket that is in the table
+                Refill(bucket, now, _options.PerIpBurst, _options.PerIpPerSecond);
+                if (bucket.Tokens < cost) return false;
+                // an address that has used more than half of its own can only take what is left above the reserve
+                var heavy = bucket.Tokens < _options.PerIpBurst / 2.0;
+                lock (_global)
+                {
+                    Refill(_global, now, _options.GlobalBurst, _options.GlobalPerSecond);
+                    var floor = heavy ? _options.GlobalBurst * _options.ReservedFraction : 0;
+                    if (_global.Tokens - cost < floor) return false;
+                    _global.Tokens -= cost;
+                }
+
+                bucket.Tokens -= cost;
+                return true;
+            }
         }
     }
 
@@ -82,17 +98,21 @@ public sealed class HandshakeLimiter : IDisposable
 
     /// <summary>Once a minute, forgets the addresses whose bucket is full again: the table does not grow with the
     /// addresses that ever came</summary>
-    private void Sweep(long now)
+    private void Sweep(long now, bool force)
     {
-        var last = Interlocked.Read(ref _lastSweep);
-        if (_time.GetElapsedTime(last, now) < TimeSpan.FromMinutes(1) ||
-            Interlocked.CompareExchange(ref _lastSweep, now, last) != last) return;
+        if (!force)
+        {
+            var last = Interlocked.Read(ref _lastSweep);
+            if (_time.GetElapsedTime(last, now) < TimeSpan.FromMinutes(1) ||
+                Interlocked.CompareExchange(ref _lastSweep, now, last) != last) return;
+        }
+
         foreach (var (key, bucket) in _perIp)
         {
             lock (bucket)
             {
                 Refill(bucket, now, _options.PerIpBurst, _options.PerIpPerSecond);
-                if (bucket.Tokens >= _options.PerIpBurst) _perIp.TryRemove(key, out _);
+                if (bucket.Tokens >= _options.PerIpBurst && _perIp.TryRemove(key, out _)) bucket.Removed = true;
             }
         }
     }

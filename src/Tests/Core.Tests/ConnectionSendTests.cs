@@ -205,7 +205,7 @@ public class ConnectionSendTests
             using var negotiator = CipherNegotiator.Create(
                 new HostingOptions { Cipher = new CipherOptions { Mode = CipherPolicy.Optional, Realm = "r", KeyFile = file } },
                 HostingOptions.MODE_GAME, NullLogger.Instance)!;
-            await TurnOnWithASlowPacketBehindAsync(negotiator);
+            await TurnOnWithASlowPacketBehindAsync(negotiator, false);
         }
         finally
         {
@@ -213,7 +213,27 @@ public class ConnectionSendTests
         }
     }
 
-    private static async Task TurnOnWithASlowPacketBehindAsync(CipherNegotiator negotiator)
+    [Fact]
+    public async Task AnAcceptQueuedWhileTheWriterIsEmptyingTheQueue_StillTurnsTheCipherOnAsync()
+    {
+        // the writer is inside a flush when the accept is queued: it must still send the empty record with it
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, key.ExportPkcs8PrivateKeyPem(), TestContext.Current.CancellationToken);
+            using var negotiator = CipherNegotiator.Create(
+                new HostingOptions { Cipher = new CipherOptions { Mode = CipherPolicy.Optional, Realm = "r", KeyFile = file } },
+                HostingOptions.MODE_GAME, NullLogger.Instance)!;
+            await TurnOnWithASlowPacketBehindAsync(negotiator, true);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    private static async Task TurnOnWithASlowPacketBehindAsync(CipherNegotiator negotiator, bool writerRunning)
     {
         var ct = TestContext.Current.CancellationToken;
         await using var test = await Pair.StartAsync(negotiator: negotiator);
@@ -224,20 +244,42 @@ public class ConnectionSendTests
         var hello = new CipherHello { Point = CipherKeyAgreement.ExportPoint(local) };
         using var slow = new SlowPacket();
 
-        // the accept and the slow packet in one flush: the writer sends the accept alone and comes back for the other
-        test.Connection.Ticking = true;
-        (await test.Connection.HandleCipherHelloAsync(hello, ct)).Should().BeTrue();
-        test.Connection.Send(slow);
-        test.Connection.EndTick();
-        test.Connection.Ticking = false;
-        (await slow.Started.WaitAsync(Limit, ct)).Should().BeTrue();
-        test.Connection.Send(new CharacterMoveOut { Vid = 2 });
-        await Task.Delay(100, ct); // time for a second writer, if one could start
-        slow.Go.Set();
+        if (writerRunning)
+        {
+            // the writer is inside the serialization of the slow packet when the accept enters the queue behind it
+            test.Connection.Send(slow);
+            (await slow.Started.WaitAsync(Limit, ct)).Should().BeTrue();
+            (await test.Connection.HandleCipherHelloAsync(hello, ct)).Should().BeTrue();
+            test.Connection.Send(new CharacterMoveOut { Vid = 2 });
+            slow.Go.Set();
+        }
+        else
+        {
+            // the accept and the slow packet in one flush: the writer sends the accept alone and comes back for the other
+            test.Connection.Ticking = true;
+            (await test.Connection.HandleCipherHelloAsync(hello, ct)).Should().BeTrue();
+            test.Connection.Send(slow);
+            test.Connection.EndTick();
+            test.Connection.Ticking = false;
+            (await slow.Started.WaitAsync(Limit, ct)).Should().BeTrue();
+            test.Connection.Send(new CharacterMoveOut { Vid = 2 });
+            await Task.Delay(100, ct); // time for a second writer, if one could start
+            slow.Go.Set();
+        }
+
         test.Connection.Close();
         var wire = await test.ReadToEndAsync();
+        if (writerRunning)
+        {
+            wire[..4].Should().Equal("slow"u8.ToArray()); // left in the clear before the accept
+            wire = wire[4..];
+        }
 
         wire[0].Should().Be(0xF7);
+        // the connection has ended with all that was queued sent, and the cipher went with it
+        await test.Connection.StopAsync(ct).WaitAsync(Limit, ct); // the reader of this test reads nothing: the stop ends the loop
+        await test.Connection.ExecuteTask!.WaitAsync(Limit, ct);
+        test.Connection.CipherReleased.Should().BeTrue();
         var accept = new CipherAccept { Fingerprint = wire[2..10], Point = wire[10..75], Signature = wire[75..139] };
         var transcript = CipherSigning.Transcript(CipherService.Game, "r", CipherServerMode.Optional,
             CipherSigning.Wire(hello), CipherSigning.AcceptSignedBytes(accept));
@@ -254,7 +296,10 @@ public class ConnectionSendTests
             at += record.Length;
         }
 
-        plain.Should().Equal([.. "slow"u8, .. Bytes(new CharacterMoveOut { Vid = 2 })], "they leave in the order of the queue");
+        byte[] expected = writerRunning
+            ? Bytes(new CharacterMoveOut { Vid = 2 })
+            : [.. "slow"u8, .. Bytes(new CharacterMoveOut { Vid = 2 })];
+        plain.Should().Equal(expected, "they leave in the order of the queue");
     }
 
     /// <summary>Holds the writer of the connection until <see cref="Go"/></summary>

@@ -254,6 +254,9 @@ public sealed class CipherStream : Stream
         base.Dispose(disposing);
     }
 
+    /// <summary>The session and the buffers have been given back (after <see cref="Dispose()"/>, once no read or write runs)</summary>
+    public bool Released => Volatile.Read(ref _released) == 1;
+
     private void Release()
     {
         if (Interlocked.Exchange(ref _released, 1) == 1) return;

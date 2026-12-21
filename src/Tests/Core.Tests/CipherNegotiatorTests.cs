@@ -72,6 +72,16 @@ public sealed class CipherNegotiatorTests : IDisposable
     }
 
     [Fact]
+    public void AFileWithThePublicKeyOnly_FailsTheStart_WithAClearMessage()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var path = Path.Combine(_dir, "public.pem");
+        File.WriteAllText(path, key.ExportSubjectPublicKeyInfoPem());
+        var create = () => Create(path);
+        create.Should().Throw<InvalidOperationException>().WithMessage("*KeyFile*private key*");
+    }
+
+    [Fact]
     public async Task Negotiation_AnswersWithASignatureTheClientVerifies_AndBothSidesTalkAsync()
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -208,5 +218,34 @@ public sealed class CipherNegotiatorTests : IDisposable
         (await limiter.EnterAsync(TimeSpan.FromMilliseconds(50), CancellationToken.None)).Should().BeFalse();
         limiter.Leave();
         (await limiter.EnterAsync(TimeSpan.FromSeconds(1), CancellationToken.None)).Should().BeTrue();
+    }
+
+    [Fact]
+    public void TheTable_HasACeiling_ItForgetsTheFullOnesAtIt_AndRefusesWhenNoneIsFull()
+    {
+        var time = new FakeTimeProvider();
+        using var limiter = new HandshakeLimiter(
+            Limits(o => { o.MaxTrackedAddresses = 50; o.PerIpBurst = 10; o.PerIpPerSecond = 1; }), time);
+        for (var i = 0; i < 50; i++) limiter.TryTake(IPAddress.Parse($"10.1.0.{i + 1}"), 1).Should().BeTrue();
+        // all 50 have used a token: none is full, a new address is refused (and the known ones still work)
+        limiter.TryTake(IPAddress.Parse("10.2.0.1"), 1).Should().BeFalse();
+        limiter.Tracked.Should().Be(50);
+        limiter.TryTake(IPAddress.Parse("10.1.0.1"), 1).Should().BeTrue();
+        // a second later they are full again: the table forgets them to make room, before the minute is over
+        time.Advance(TimeSpan.FromSeconds(1));
+        limiter.TryTake(IPAddress.Parse("10.2.0.1"), 1).Should().BeTrue();
+        limiter.Tracked.Should().BeLessThan(50);
+    }
+
+    [Fact]
+    public async Task ManyAddresses_AtOnce_NeverGrowTheTableOverItsCeilingByMuchAsync()
+    {
+        using var limiter = new HandshakeLimiter(Limits(o => o.MaxTrackedAddresses = 1000));
+        await Parallel.ForAsync(0, 20000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, (i, _) =>
+        {
+            limiter.TryTake(IPAddress.Parse($"10.{i / 65536 % 256}.{i / 256 % 256}.{i % 256}"), 0.1);
+            return ValueTask.CompletedTask;
+        });
+        limiter.Tracked.Should().BeLessThan(1000 + 64, "a few racing adds may pass the ceiling, never a flood");
     }
 }

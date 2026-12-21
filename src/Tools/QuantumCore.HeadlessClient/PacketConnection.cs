@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
@@ -302,7 +302,8 @@ public sealed class PacketConnection : IAsyncDisposable
         {
             var options = _cipherOptions ?? throw new CryptographicException();
             var key = _service == CipherService.Auth ? options.AuthKey : options.GameKey;
-            if (_helloWire is null || accept.Version != CipherConstants.Version ||
+            // a second accept (or one nobody asked for) has no ephemeral key left: the connection ends, cleanly
+            if (_helloWire is null || _ephemeral is null || accept.Version != CipherConstants.Version ||
                 !CipherSigning.KeyFingerprint(key).AsSpan().SequenceEqual(accept.Fingerprint))
                 throw new CryptographicException("The server's key is not one this client knows");
             var mode = options.Required ? CipherServerMode.Required : CipherServerMode.Optional;

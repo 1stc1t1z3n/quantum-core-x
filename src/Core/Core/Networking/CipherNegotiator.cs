@@ -89,7 +89,16 @@ public sealed class CipherNegotiator : IDisposable
                 throw new InvalidOperationException($"{name}:KeyFile is not a PEM private key");
             }
 
-            var parameters = key.ExportParameters(true);
+            ECParameters parameters;
+            try
+            {
+                parameters = key.ExportParameters(true); // a file with the public key only cannot be exported with D
+            }
+            catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException)
+            {
+                throw new InvalidOperationException($"{name}:KeyFile has no private key (a public key was given?)");
+            }
+
             if (parameters.D is null || key.KeySize != 256 || parameters.Curve.Oid.Value != "1.2.840.10045.3.1.7")
                 throw new InvalidOperationException($"{name}:KeyFile is not an ECDSA P-256 private key");
             CryptographicOperations.ZeroMemory(parameters.D);
@@ -142,11 +151,22 @@ public sealed class CipherNegotiator : IDisposable
 #pragma warning disable CA2000 // TryCreate takes it and disposes it
             var local = CipherKeyAgreement.CreateEphemeral(); // always new, never kept
 #pragma warning restore CA2000
-            var accept = new CipherAccept { Fingerprint = _fingerprint, Point = CipherKeyAgreement.ExportPoint(local) };
-            var mode = Required ? CipherServerMode.Required : CipherServerMode.Optional;
-            var transcript = CipherSigning.Transcript(_service, _options.Realm, mode, CipherSigning.Wire(hello),
-                CipherSigning.AcceptSignedBytes(accept));
-            accept.Signature = CipherSigning.Sign(_key, transcript);
+            CipherAccept accept;
+            byte[] transcript;
+            try
+            {
+                accept = new CipherAccept { Fingerprint = _fingerprint, Point = CipherKeyAgreement.ExportPoint(local) };
+                var mode = Required ? CipherServerMode.Required : CipherServerMode.Optional;
+                transcript = CipherSigning.Transcript(_service, _options.Realm, mode, CipherSigning.Wire(hello),
+                    CipherSigning.AcceptSignedBytes(accept));
+                accept.Signature = CipherSigning.Sign(_key, transcript);
+            }
+            catch
+            {
+                local.Dispose(); // TryCreate did not take it
+                throw;
+            }
+
             if (!CipherSession.TryCreate(local, hello.Point, transcript, CipherRole.Server, out var session))
             {
                 Refused("invalid request");

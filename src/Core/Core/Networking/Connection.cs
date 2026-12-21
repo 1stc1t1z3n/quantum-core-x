@@ -40,11 +40,11 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     internal CipherNegotiator? Negotiator { get; set; }
 
     private CipherStream? Cipher => _stream as CipherStream;
+    private static long _cipherOffCount;
+    private static long _cipherOffLastLog;
     private bool _handshakeDone;
     private bool _cipherWindowOpen = true; // nothing but the handshake and the StateCheck has come yet
     private bool _helloSeen;
-    private bool _cipherOn;
-    private object? _cipherMarker; // the CipherAccept in the queue: what comes after it is sealed
     private ServerTimestamp _lastHandshakeTime;
     private CancellationTokenSource? _cts;
     private int _closed;
@@ -156,15 +156,13 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 // read past while the last packets leave: unread bytes at the close would reset the connection
                 if (IsClosed) continue;
 
-                if (packet is SkippedPacket) continue; // SEC-04: read past, counted above, nothing to handle
-
                 if (packet is CipherHello hello)
                 {
                     if (!await HandleCipherHelloAsync(hello, stoppingToken)) break;
                     continue;
                 }
 
-                if (Negotiator is { } cipher && !_cipherOn && packet is not (GcHandshake or StateCheckPacket))
+                if (Negotiator is { } cipher && !_helloSeen && packet is not (GcHandshake or StateCheckPacket)) // a skipped packet counts too
                 {
                     _cipherWindowOpen = false;
                     if (cipher.Required)
@@ -173,6 +171,8 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                         break;
                     }
                 }
+
+                if (packet is SkippedPacket) continue; // SEC-04: read past, counted above, nothing to handle
 
                 // _logger.LogDebug(" IN: {Type} {Data}", packet.GetType(), JsonSerializer.Serialize(packet));
                 await OnReceiveAsync((IPacketSerializable) packet);
@@ -197,7 +197,12 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         // here before its last packets left: it reads on until the writer closes the socket
         _client.Close();
         Close(false);
+        // the socket is closed and what was to leave has left: the session and the buffers of the cipher go too, whichever
+        // way the connection ended (a write still running finishes with an error and the last one gives them back)
+        if (Cipher is { } sealedStream) await sealedStream.DisposeAsync();
     }
+
+    internal bool CipherReleased => Cipher?.Released ?? false;
 
     /// <summary>
     /// ADR-005: the hello is valid once, with the handshake done and before any packet but the handshake and the
@@ -207,8 +212,19 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     internal async Task<bool> HandleCipherHelloAsync(CipherHello hello, CancellationToken token)
     {
         var negotiator = Negotiator;
-        if (negotiator is null) return false; // Off: as an unknown header
-        if (_helloSeen || _cipherOn || !_cipherWindowOpen || !_handshakeDone)
+        if (negotiator is null)
+        {
+            // Off: as an unknown header, with a line in the log (at most one a second, for all connections)
+            var count = Interlocked.Increment(ref _cipherOffCount);
+            var now = Environment.TickCount64;
+            var last = Interlocked.Read(ref _cipherOffLastLog);
+            if (now - last >= 1000 && Interlocked.CompareExchange(ref _cipherOffLastLog, now, last) == last)
+                _logger.LogWarning("Closing connection {Id}: it asked for the cipher and this server has it Off ({Count} since start)",
+                    Id, count);
+            return false;
+        }
+
+        if (_helloSeen || !_cipherWindowOpen || !_handshakeDone)
         {
             negotiator.Refused("request out of its place");
             return false;
@@ -218,9 +234,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         var result = await negotiator.NegotiateAsync(hello, RemoteIpAddress, token);
         if (result is not var (accept, session)) return false;
         Cipher!.EnableReading(session);
-        _cipherOn = true;
-        Volatile.Write(ref _cipherMarker, accept);
-        Send(accept);
+        Send(accept); // the CipherAccept in the queue is where the writer turns the cipher on: what comes after it is sealed
         return true;
     }
 
@@ -507,7 +521,6 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     private (int Length, int Counted) SerializeQueued(ref byte[] bytes, out bool cipherNext)
     {
         cipherNext = false;
-        var marker = Volatile.Read(ref _cipherMarker); // null unless the cipher is being turned on
         var length = 0;
         var counted = 0;
         while (_packetsToSend.TryDequeue(out var queued))
@@ -529,7 +542,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 packet.Serialize(bytes, length);
                 length += size;
                 if (_logger.IsEnabled(LogLevel.Debug)) LogSent(packet, bytes.AsSpan(length - size, size));
-                if (marker is not null && ReferenceEquals(packet, marker))
+                if (packet is CipherAccept) // read here, in the loop: a marker read before it could miss the accept of a queue that was being emptied
                 {
                     cipherNext = true;
                     break;
@@ -547,7 +560,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
 
     private void LogSent(IPacketSerializable packet, ReadOnlySpan<byte> bytes)
     {
-        if (packet is ISensitivePacket)
+        if (packet is ISensitivePacket or CipherAccept) // the accept: a point and a signature, nothing for a log
         {
             _logger.LogDebug("OUT: {Type} => (redacted)", packet.GetType());
         }

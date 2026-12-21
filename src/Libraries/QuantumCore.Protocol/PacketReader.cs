@@ -136,7 +136,7 @@ public class PacketReader : IPacketReader
                 try
                 {
                     packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(input);
-                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket or CipherHello)
                     {
                         _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
                     }
