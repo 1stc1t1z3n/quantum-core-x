@@ -82,6 +82,9 @@ public class HostingOptions
 
     public const string MaxQueuedSendBytesError = "Hosting:MaxQueuedSendBytes must be at least 65536";
 
+    /// <summary>The negotiated cipher of this server (ADR-005): off by default</summary>
+    public CipherOptions Cipher { get; set; } = new();
+
     /// <summary>Packets a connection may send per second (S2-35)</summary>
     public PacketLimitOptions PacketLimits { get; set; } = new();
 }

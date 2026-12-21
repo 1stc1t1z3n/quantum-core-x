@@ -11,6 +11,7 @@ public static class ServiceExtensions
     {
         services.AddPacketProvider<AuthPacketLocationProvider>(HostingOptions.MODE_AUTH);
         services.AddOptions<HostingOptions>(HostingOptions.MODE_AUTH).BindConfiguration("Hosting")
+            .ConfigureCipher(HostingOptions.MODE_AUTH)
             .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError)
             .Validate(o => o.MaxQueuedSendBytesIsValid, HostingOptions.MaxQueuedSendBytesError)
             .Validate(o => o.MinClientVersionIsValid, HostingOptions.MinClientVersionError).ValidateOnStart();

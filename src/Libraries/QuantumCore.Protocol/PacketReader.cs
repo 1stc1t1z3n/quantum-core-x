@@ -5,6 +5,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using QuantumCore.Networking.Cipher;
+
 namespace QuantumCore.Networking;
 
 public class PacketReader : IPacketReader
@@ -134,7 +136,7 @@ public class PacketReader : IPacketReader
                 try
                 {
                     packet = (IPacketSerializable)await packetInfo.DeserializeFromStreamAsync(input);
-                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket)
+                    if (_logger.IsEnabled(LogLevel.Debug) && packet is ISensitivePacket or CipherHello)
                     {
                         _logger.LogDebug(" IN: {Type} => (redacted)", packet.GetType());
                     }
@@ -165,6 +167,14 @@ public class PacketReader : IPacketReader
                 catch (IOException)
                 {
                     _logger.LogDebug("Connection was closed while reading a packet body. This may be fine");
+                    break;
+                }
+
+                if (header is 0xF6 or 0xF7 && input.HasUnread && packet is CipherHello or CipherAccept) // by header first: it costs nothing per packet
+                {
+                    // what follows a hello or an accept is records, which only the stream decrypts: nothing may be in
+                    // the buffer by now
+                    LogUnreadable("bytes after the cipher negotiation", header, subHeader);
                     break;
                 }
 
@@ -207,6 +217,9 @@ public class PacketReader : IPacketReader
     {
         private int _start; // the bytes not taken yet are _start.._end
         private int _end;
+
+        /// <summary>Bytes read from the connection that no packet has taken yet</summary>
+        public bool HasUnread => _end > _start;
 
         /// <summary>Waits until at least <paramref name="count"/> bytes are there to take</summary>
         /// <exception cref="ObjectDisposedException">The connection was closed on this side: what it had sent before is
