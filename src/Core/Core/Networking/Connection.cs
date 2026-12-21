@@ -29,6 +29,9 @@ public abstract class Connection : BackgroundService, IConnection
     private int _closed;
     private readonly TimeSpan _idleTimeout;
     private readonly TimeSpan _loginTimeout;
+    private readonly TimeSpan _pongTimeout;
+    private long _lastPong;
+    private long _lastPongCheck;
     private readonly PacketLimitOptions _packetLimits;
     private readonly TaskCompletionSource _closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -47,6 +50,7 @@ public abstract class Connection : BackgroundService, IConnection
         _packetReader = packetReader;
         _idleTimeout = hosting.IdleTimeout;
         _loginTimeout = hosting.LoginTimeout;
+        _pongTimeout = hosting.PongTimeout;
         _packetLimits = hosting.PacketLimits;
         Id = Guid.NewGuid();
     }
@@ -74,6 +78,13 @@ public abstract class Connection : BackgroundService, IConnection
     /// <summary>Logged in: the <see cref="HostingOptions.LoginTimeout"/> no longer applies</summary>
     protected virtual bool LoggedIn => false;
 
+    /// <summary>S1-138: the packet answers the Ping (the Core does not know the packets)</summary>
+    protected virtual bool IsPong(object packet) => false;
+
+    /// <summary>How often the <see cref="HostingOptions.PongTimeout"/> is checked; a check three times this late (a
+    /// stopped server) restarts the count</summary>
+    private TimeSpan PongCheckInterval => TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(5).Ticks, _pongTimeout.Ticks / 2));
+
     protected async override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (_client is null)
@@ -94,6 +105,12 @@ public abstract class Connection : BackgroundService, IConnection
             Timeout.InfiniteTimeSpan);
         using var login = time.CreateTimer(static c => ((Connection)c!).CloseNotLoggedIn(), this, _loginTimeout,
             Timeout.InfiniteTimeSpan);
+        // S1-138: the Pong is noted as it is read, before it waits for the tick (OnReceiveAsync). A tick that stops delays
+        // the Ping and the read too, as it does the IdleTimeout
+        using var pongCheck = _pongTimeout > TimeSpan.Zero
+            ? time.CreateTimer(static c => ((Connection)c!).CheckPong(), this, PongCheckInterval, PongCheckInterval)
+            : null;
+        _lastPong = _lastPongCheck = time.GetTimestamp();
         var limiter = _packetLimits.Enabled ? new PacketRateLimiter(_packetLimits, time) : null;
         StartHandshake();
 
@@ -102,6 +119,7 @@ public abstract class Connection : BackgroundService, IConnection
             await foreach (var packet in _packetReader.EnumerateAsync(_stream, stoppingToken))
             {
                 idle.Change(_idleTimeout, Timeout.InfiniteTimeSpan);
+                if (IsPong(packet)) Volatile.Write(ref _lastPong, time.GetTimestamp());
                 if (limiter is not null)
                 {
                     var verdict = Limit(limiter, packet);
@@ -183,6 +201,25 @@ public abstract class Connection : BackgroundService, IConnection
         if (Volatile.Read(ref _closed) == 1) return;
         _logger.LogInformation("Closing connection {Id} from {RemoteIp}: no packet for {Timeout}", Id, RemoteIpAddress,
             _idleTimeout);
+        Close(false);
+    }
+
+    private void CheckPong()
+    {
+        if (Volatile.Read(ref _closed) == 1) return;
+        var time = GetClock().TimeProvider;
+        var now = time.GetTimestamp();
+        var sinceCheck = time.GetElapsedTime(_lastPongCheck, now);
+        _lastPongCheck = now;
+        if (!LoggedIn || sinceCheck > PongCheckInterval * 3)
+        {
+            Volatile.Write(ref _lastPong, now); // not counted: before the login (LoginTimeout), or this check ran late (the process was stopped)
+            return;
+        }
+
+        if (time.GetElapsedTime(Volatile.Read(ref _lastPong), now) < _pongTimeout) return;
+        _logger.LogInformation("Closing connection {Id} from {RemoteIp}: no Pong for {Timeout}", Id, RemoteIpAddress,
+            _pongTimeout);
         Close(false);
     }
 

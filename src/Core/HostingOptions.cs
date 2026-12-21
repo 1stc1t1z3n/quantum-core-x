@@ -15,6 +15,14 @@ public class HostingOptions
     /// machine on the loading screen blocks the client's loop</summary>
     public TimeSpan IdleTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>S1-138: game server, from the login, in every phase: a connection that sends packets but answers no
+    /// Ping (a Pong every 5 s) for this long closes, and saves the character like any close. Without it a client that
+    /// never answers kept the character busy for as long as it sent anything: the account key (kept alive by Pongs)
+    /// expires within seconds, the auth lets a new login in, and the game refuses the character that is "still in".
+    /// 60 s like <see cref="IdleTimeout"/>: raise both together for slow loading screens. A check that runs late (the
+    /// process stopped) restarts the count; a stopped tick delays the Ping and the read, so it counts. 0: off</summary>
+    public TimeSpan PongTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
     /// <summary>A connection not logged in by then closes, even if it keeps sending (handshakes, Pongs). An auth
     /// connection never logs in: the client leaves it once it has the login key, and reconnects to log in again</summary>
     public TimeSpan LoginTimeout { get; set; } = TimeSpan.FromSeconds(30);

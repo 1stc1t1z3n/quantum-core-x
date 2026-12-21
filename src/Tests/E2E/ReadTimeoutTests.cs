@@ -1,6 +1,8 @@
 using System.Net.Sockets;
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using QuantumCore;
+using QuantumCore.API;
 using QuantumCore.HeadlessClient;
 using Xunit;
 
@@ -74,6 +76,52 @@ public sealed class ReadTimeoutTests
         await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "ecralogin",
             TestServer.Password, cancellationToken: ct);
         bot.Characters.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task S1_138_ClientThatSendsButNeverAnswersThePing_IsClosed_AndTheCharacterCanEnterAgainAsync()
+    {
+        // the packets it sends keep the idle timeout away; before, the character stayed busy for as long as it sent
+        var ct = TestContext.Current.CancellationToken;
+        HostingOptions? game = null;
+        await using var server = new TestServer
+        {
+            Hosting = (mode, opts) =>
+            {
+                if (mode != HostingOptions.MODE_GAME) return;
+                game = opts;
+                opts.PongTimeout = TimeSpan.FromSeconds(3);
+            }
+        };
+        await server.InitializeAsync();
+        var (bot, _) = await server.EnterGameAsync("semresposta", "SemResposta", ct);
+        var accountId = server.Player("SemResposta").Player.AccountId;
+        await using (bot)
+        {
+            bot.AnswerPings = false;
+            await TestServer.WaitUntilAsync(async () =>
+            {
+                try
+                {
+                    await bot.ChatAsync("ainda aqui", ct);
+                }
+                catch (Exception e) when (e is IOException or InvalidOperationException or SocketException)
+                {
+                    // the server closed it
+                }
+
+                await Task.Delay(200, ct);
+                return server.World.GetPlayer("SemResposta") is null &&
+                       await server.Services.GetRequiredService<ICacheManager>().Shared
+                           .ExistsAsync($"account:token:{accountId}") == 0;
+            }, "the server closed the client that never answers the Ping and ended its session", ct);
+        }
+
+        server.Logs.Should().Contain(m => m.Contains("no Pong for"));
+        game!.PongTimeout = TimeSpan.Zero; // 3 s is less than the 5 s between Pings
+        var (again, _) = await server.EnterGameAsync("semresposta", "SemResposta", ct);
+        await using var _ = again;
+        server.World.GetPlayer("SemResposta").Should().NotBeNull();
     }
 
     /// <summary>Reads what the server sends (its handshake) until it closes the connection</summary>

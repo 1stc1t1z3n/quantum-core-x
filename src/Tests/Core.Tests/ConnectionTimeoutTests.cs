@@ -9,6 +9,7 @@ using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
 using Xunit;
+using Ping = QuantumCore.API.Packets.Ping;
 using Pong = QuantumCore.API.Packets.Pong;
 
 namespace Core.Tests;
@@ -45,6 +46,53 @@ public class ConnectionTimeoutTests
         }
 
         test.Connection.Closing.IsCompleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SendingButNeverAnsweringThePing_ClosesAtThePongTimeoutAsync()
+    {
+        // S1-138: it sends a packet every 5 s, so the idle timeout never fires, and no Pong
+        await using var test = await TimedConnection.StartAsync(loggedIn: true);
+        var pongTimeout = new HostingOptions().PongTimeout;
+
+        for (var elapsed = TimeSpan.Zero; elapsed < pongTimeout - TimeSpan.FromSeconds(5);
+             elapsed += TimeSpan.FromSeconds(5))
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeFalse();
+        for (var i = 0; i < 3; i++)
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeTrue("it closes through Close, which saves the player");
+        test.Connection.Closes.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task StoppedServer_DoesNotCountAgainstTheClientAsync()
+    {
+        // a check that runs late (the process was stopped) restarts the count
+        await using var test = await TimedConnection.StartAsync(loggedIn: true);
+        for (var i = 0; i < 11; i++)
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Time.Advance(TimeSpan.FromSeconds(20));
+        test.Connection.Closing.IsCompleted.Should().BeFalse();
+        for (var i = 0; i < 12; i++)
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeTrue();
     }
 
     [Fact]
@@ -117,6 +165,8 @@ public class ConnectionTimeoutTests
         public SemaphoreSlim Received { get; } = new(0);
 
         protected override bool LoggedIn => Authenticated;
+
+        protected override bool IsPong(object packet) => packet is Pong;
 
         protected override void OnHandshakeFinished()
         {
