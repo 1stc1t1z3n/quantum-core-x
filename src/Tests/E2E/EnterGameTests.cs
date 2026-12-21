@@ -1,0 +1,103 @@
+using AwesomeAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Packets;
+using QuantumCore.Core.Event;
+using QuantumCore.Core.Networking;
+using QuantumCore.Game;
+using QuantumCore.Game.World.Entities;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.HeadlessClient;
+using Xunit;
+
+namespace E2E;
+
+/// <summary>What the entry into the world starts, and only when the entry is accepted</summary>
+public sealed class EnterGameTests
+{
+    /// <summary>The entity the connection of that character holds once the selection loaded it</summary>
+    private static async Task<PlayerEntity> EntityOfAsync(TestServer server, uint id, CancellationToken ct)
+    {
+        PlayerEntity? entity = null;
+        await TestServer.WaitUntilAsync(() =>
+        {
+            entity = server.Services.GetRequiredService<IGameServer>().Connections.OfType<GameConnection>()
+                .Select(c => c.Player).OfType<PlayerEntity>().SingleOrDefault(p => p.Player.Id == id);
+            return Task.FromResult(entity is not null);
+        }, "the entity of the selection exists", ct);
+        return entity!;
+    }
+
+    [Fact]
+    public async Task AnAcceptedEntry_StartsThePlayTimeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        var (bot, character) = await server.EnterGameAsync("tempo", "Tempo", ct);
+        await using var _ = bot;
+
+        ((PlayerEntity)server.Player("Tempo")).PlayTimeCountedTo.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ARefusedEntry_DoesNotTouchThePlayTimeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("tempo2");
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "tempo2",
+            TestServer.Password, cancellationToken: ct);
+        var character = await bot.CreateOrSelectCharacterAsync("Recusa", EPlayerClassGendered.SURA_MALE, ct);
+        await SingleSessionTests.WaitUntilCreatedAsync(server, character.Id, ct);
+        var entity = await EntityOfAsync(server, character.Id, ct);
+        SingleSessionTests.HoldTheName(server, "Recusa");
+
+        await bot.SendAsync(new EnterGame(), ct);
+
+        await SingleSessionTests.WaitUntilFreedAsync(server, character.Id, ct);
+        entity.PlayTimeCountedTo.Should().BeNull("a refused entry starts no session");
+    }
+
+    // The saved position is in no map of this core: the player is not placed, so nothing of the entry goes on
+    [Fact]
+    public async Task APositionWithoutAMap_StartsNoTimers_ClosesTheConnection_AndFreesTheEntityAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        await server.CreateAccountAsync("semmapa");
+        uint id;
+        await using (var first = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "semmapa",
+                         TestServer.Password, cancellationToken: ct))
+        {
+            id = (await first.CreateOrSelectCharacterAsync("Semmapa", EPlayerClassGendered.SURA_MALE, ct)).Id;
+        }
+
+        using (var scope = server.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            await db.Players.Where(x => x.Id == id).ExecuteUpdateAsync(x => x
+                .SetProperty(p => p.PositionX, 1).SetProperty(p => p.PositionY, 1), ct);
+            db.PlayerAffects.Add(new PlayerAffect { PlayerId = id, Type = 1, ApplyOn = 1, Value = 5, Duration = 600 });
+            await db.SaveChangesAsync(ct);
+        }
+
+        await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "semmapa",
+            TestServer.Password, cancellationToken: ct);
+        await bot.CreateOrSelectCharacterAsync("Semmapa", EPlayerClassGendered.SURA_MALE, ct);
+        await SingleSessionTests.WaitUntilCreatedAsync(server, id, ct);
+        var entity = await EntityOfAsync(server, id, ct);
+        var events = server.Services.GetRequiredService<EventSystem>();
+
+        await bot.SendAsync(new EnterGame(), ct);
+
+        await SingleSessionTests.WaitUntilFreedAsync(server, id, ct);
+        events.Count.Should().Be(0, "the affects of a player that never entered the world start no timers");
+        entity.PlayTimeCountedTo.Should().BeNull("the entry was not accepted: no session");
+    }
+}

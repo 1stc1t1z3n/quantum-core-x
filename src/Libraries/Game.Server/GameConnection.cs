@@ -90,7 +90,7 @@ public class GameConnection : Connection, IGameConnection
         // before any await: Close() does not wait for this method, and the ping must stop with the connection
         StopPing();
 
-        // an EnterGame still waiting for the cache must not put this player in the world after the close
+        // an EnterGame that runs after the close must not put this player in the world
         if (Player is PlayerEntity leaving) leaving.LeftTheGame = true;
 
         // Runs once per connection (Connection.Close is idempotent), for every way a connection ends: a lost

@@ -212,6 +212,16 @@ public sealed class SingleSessionTests
             .Should().Be(1, "only the selection that created the character took a number");
     }
 
+    /// <summary>Puts a player of that name in the world, so the entry of the character with it is refused (S1-64)</summary>
+    internal static void HoldTheName(TestServer server, string name)
+    {
+        var standIn = System.Reflection.DispatchProxy.Create<IPlayerEntity, NamedPlayer>();
+        var players = (Dictionary<string, IPlayerEntity>)typeof(QuantumCore.Game.World.World)
+            .GetField("_players", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(server.World)!;
+        lock (players) players[name] = standIn;
+    }
+
     /// <summary>A player of the world that is only its name and an id no character has</summary>
     public class NamedPlayer : System.Reflection.DispatchProxy
     {
@@ -322,11 +332,7 @@ public sealed class SingleSessionTests
             TestServer.Password, cancellationToken: ct);
         var character = await bot.CreateOrSelectCharacterAsync("Recusa", EPlayerClassGendered.SURA_MALE, ct);
         await WaitUntilCreatedAsync(server, character.Id, ct);
-        var standIn = System.Reflection.DispatchProxy.Create<IPlayerEntity, NamedPlayer>(); // holds the name in the world
-        var players = (Dictionary<string, IPlayerEntity>)typeof(QuantumCore.Game.World.World)
-            .GetField("_players", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .GetValue(server.World)!;
-        lock (players) players["Recusa"] = standIn;
+        HoldTheName(server, "Recusa");
 
         await bot.SendAsync(new EnterGame(), ct);
 

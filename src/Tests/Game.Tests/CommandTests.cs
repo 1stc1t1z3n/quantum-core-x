@@ -263,6 +263,7 @@ public class CommandTests : IAsyncLifetime
         _services.GetRequiredService<IServerBase>().Clock.Returns(_clock);
         // a warp (/tp, /tphere) sends this address; a substitute would return null
         _services.GetRequiredService<IServerBase>().AdvertisedIpAddress.Returns(IPAddress.Loopback);
+        _services.GetRequiredService<IServerBase>().Port.Returns((ushort)13001); // port 0 is a place no core has
 
         _player = _services.GetRequiredService<IPlayerEntity>();
         _player.Player.PlayTime = 0;
@@ -744,6 +745,7 @@ public class CommandTests : IAsyncLifetime
         world.GetPlayer(_player.Name).Should().NotBeNull();
 
         _player.Player.PlayTime = 0;
+        ((PlayerEntity)_player).PlayTimeCountedTo = _clock.Elapsed; // the entry was accepted
         _timeProvider.Advance(TimeSpan.FromMinutes(1));
 
         await _commandManager.HandleAsync(_connection, "/logout");
@@ -826,6 +828,7 @@ public class CommandTests : IAsyncLifetime
             .NotContainEquivalentOf(new GcPhase { Phase = EPhase.SELECT });
 
         _player.Player.PlayTime = 0;
+        ((PlayerEntity)_player).PlayTimeCountedTo = _clock.Elapsed; // the entry was accepted
         _timeProvider.Advance(TimeSpan.FromMinutes(1));
 
         await _commandManager.HandleAsync(_connection, "/phase_select");
@@ -2561,8 +2564,7 @@ public class CommandTests : IAsyncLifetime
     public async Task EnterGame_SpawnsThePlayerOnTheTickAsync()
     {
         var world = await PrepareWorldAsync();
-        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world,
-            _services.GetRequiredService<ICacheManager>());
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world);
         _connection.Phase = EPhase.LOADING;
         var enter = () => handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection));
 
@@ -2572,48 +2574,12 @@ public class CommandTests : IAsyncLifetime
         ShouldAllBeSentFrom(tick);
     }
 
-    // #160 review (aa840f6b): the logout ran while EnterGame awaited the cache, then EnterGame spawned a player with
-    // no connection that never left the world
-    [Fact]
-#pragma warning disable VSTHRD003, CA2012 // the test's own completions; the substitute's ValueTask is awaited once
-    public async Task EnterGame_WhileTheConnectionCloses_LeavesNoGhostAsync()
-    {
-        var world = await PrepareWorldAsync();
-        var setting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cache = _services.GetRequiredService<ICacheManager>();
-        cache.Server.SetAsync(Arg.Is<string>(k => k.EndsWith(":loggedInTime")), Arg.Any<object>())
-            .Returns(_ => new ValueTask<string>(WaitAsync()));
-
-        async Task<string> WaitAsync()
-        {
-            setting.TrySetResult();
-            await release.Task;
-            return "OK";
-        }
-
-        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world, cache);
-        _connection.Phase = EPhase.LOADING;
-
-        await OnTheTickAsync(world,
-            () => handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection)),
-            async () =>
-            {
-                await setting.Task;
-                await world.DespawnPlayerAsync(_player); // the socket ended: GameConnection.OnCloseAsync
-                release.SetResult();
-            });
-
-        world.GetPlayer(_player.Name).Should().BeNull("logged out while entering: no ghost in the world");
-        _player.Map.Should().BeNull();
-    }
-
+#pragma warning disable VSTHRD003, CA2012
     [Fact]
     public async Task EnterGame_AfterTheConnectionClosed_SpawnsNothingAsync()
     {
         var world = await PrepareWorldAsync();
-        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world,
-            _services.GetRequiredService<ICacheManager>());
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world);
         _connection.Phase = EPhase.LOADING;
 
         // the close came first, before the EnterGame began
@@ -2632,8 +2598,7 @@ public class CommandTests : IAsyncLifetime
     public async Task EnterGameOffTheTick_IsCaughtByTheDebugCheckAsync()
     {
         var world = await PrepareWorldAsync();
-        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world,
-            _services.GetRequiredService<ICacheManager>());
+        var handler = new EnterGameHandler(NullLogger<EnterGameHandler>.Instance, world);
         var offTheTick = () => Task.Run(() =>
             handler.ExecuteAsync(new GamePacketContext<EnterGame>(new EnterGame(), _connection)));
 
