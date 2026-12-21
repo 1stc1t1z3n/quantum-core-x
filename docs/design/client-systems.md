@@ -1,101 +1,101 @@
-# Sistemas do client Ulthar SF v2 que o servidor ainda não tem
+# Ulthar SF v2 client systems that the server does not have yet
 
-Dono: `game-designer` (com o `producer` para a ordem e o backlog). Data: 20 dez. 2026.
+Owner: `game-designer` (with the `producer` for the order and the backlog). Date: 20 Dec 2026.
 
-O client que usamos (Ulthar SF v2) foi compilado com sistemas que vieram depois do Metin2 clássico:
-elementos, sash, fatos, pedras do Dragão, lojas offline, won, etc. O nosso servidor implementa
-quase nenhum. Este documento diz, sistema a sistema, o que o jogador vê, o que o client já faz e
-espera do servidor (pacotes), as regras do servidor original, o que já temos, os riscos e o esforço.
+The client we use (Ulthar SF v2) was built with systems that came after classic Metin2:
+elements, sash, costumes, Dragon stones, offline shops, won, etc. Our server implements
+almost none of them. This document says, system by system, what the player sees, what the client already does and
+expects from the server (packets), the rules of the original server, what we already have, the risks and the effort.
 
-**Fontes.** O source do client, o servidor C++ original deste client e os dados do servidor estão
-fora do repo, só para leitura (`quantum-core-x-recursos/ulthar-sf-v2/extracted/`). Pela regra 9 do
-`CLAUDE.md`, aqui só há descrições por palavras, tabelas de campos e fórmulas escritas por nós.
-Nenhum código, trecho ou asset foi copiado.
+**Sources.** The client source, the original C++ server of this client and the server data are
+outside the repo, read-only (`quantum-core-x-recursos/ulthar-sf-v2/extracted/`). By rule 9 of
+`CLAUDE.md`, here there are only descriptions in words, tables of fields and formulas written by us.
+No code, excerpt or asset was copied.
 
-**Convenções dos pacotes.** Estruturas compactadas a 1 byte (sem padding), little-endian. Os tamanhos
-incluem o header. Os pacotes do client para o servidor (CG) levam mais 1 byte de sequência no fim,
-salvo onde se diz o contrário. `TItemPos` são 3 bytes: janela (u8) e célula (u16). Yang em 4 bytes
-(`FULL_YANG` está desligado nos dois lados). Os headers novos citados aqui (0x3A, 0x3C, 0xCD, 0xD1,
-0xD3, 0xD7, 0xD8, 0xD9, 0xDA) estão livres no nosso `Libraries/QuantumCore.Protocol/Packets/Game`.
+**Packet conventions.** Structures packed to 1 byte (no padding), little-endian. Sizes
+include the header. The client-to-server packets (CG) carry 1 more byte of sequence at the end,
+except where said otherwise. `TItemPos` is 3 bytes: window (u8) and cell (u16). Yang in 4 bytes
+(`FULL_YANG` is off on both sides). The new headers cited here (0x3A, 0x3C, 0xCD, 0xD1,
+0xD3, 0xD7, 0xD8, 0xD9, 0xDA) are free in our `Libraries/QuantumCore.Protocol/Packets/Game`.
 
-**Dados.** `item_proto`, `mob_proto`, `item_attr`, `dragon_soul_table.txt`, `blend.txt` e as quests
-vêm do servidor do utilizador, não do repo. Quando se citam vnums, são os do Ulthar SF v2, como
-exemplo do que os dados do utilizador têm de ter.
+**Data.** `item_proto`, `mob_proto`, `item_attr`, `dragon_soul_table.txt`, `blend.txt` and the quests
+come from the user's server, not from the repo. When vnums are cited, they are those of Ulthar SF v2, as
+an example of what the user's data has to contain.
 
-## Resumo
+## Summary
 
-| # | Sistema | Prioridade | Esforço | Dono | Dependências |
+| # | System | Priority | Effort | Owner | Dependencies |
 |---|---|---|---|---|---|
-| 0 | Base: sockets e bónus nos itens, motor de bónus do equipamento | P0 (bloqueia 1–8) | L | persistence-engineer + gameplay-engineer | — |
-| 1 | Bónus de elementos (ataque e resistência) aplicados ao dano | P1 | M | gameplay-engineer | 0; S1-39 (fórmula de dano) |
-| 2 | Sash (faixa): absorção, combinação, limpeza | P1 | L | gameplay-engineer | 0; slots de fato (3) |
-| 3 | Fatos, fato de arma, fato de montada | P2 | M + M | gameplay-engineer | 0 |
-| 4 | Pedras do Dragão, incluindo o grau Mítico | P2 | L + M | gameplay-engineer | 0; janela 5 |
-| 5 | Lojas offline e pesquisa de lojas | P3 | L + M | gameplay-engineer | Fase 2 item 1 (lojas privadas); 11 (gift) |
-| 6 | Won (cheque) | P3 | M | gameplay-engineer | trocas (Fase 2 item 1) |
-| 7 | Sistema de energia | P4 | M | gameplay-engineer | 0 |
-| 8 | Pet antigo | P4 | M | gameplay-engineer | 0; quests |
-| 9 | Info do alvo (drops) e HP do alvo | vitória rápida | S | gameplay-engineer | — |
-| 10 | Brilho (shining) | só client | S (verificação) | client-engineer | 3 (parts certos) |
-| 11 | Gift system (caixa de itens) | com o 5 | M | persistence-engineer | — |
+| 0 | Base: sockets and bonuses on items, equipment bonus engine | P0 (blocks 1–8) | L | persistence-engineer + gameplay-engineer | — |
+| 1 | Element bonuses (attack and resistance) applied to damage | P1 | M | gameplay-engineer | 0; S1-39 (damage formula) |
+| 2 | Sash: absorption, combination, cleaning | P1 | L | gameplay-engineer | 0; costume slots (3) |
+| 3 | Costumes, weapon costume, mount costume | P2 | M + M | gameplay-engineer | 0 |
+| 4 | Dragon stones, including the Mythic grade | P2 | L + M | gameplay-engineer | 0; window 5 |
+| 5 | Offline shops and shop search | P3 | L + M | gameplay-engineer | Phase 2 item 1 (private shops); 11 (gift) |
+| 6 | Won (cheque) | P3 | M | gameplay-engineer | trades (Phase 2 item 1) |
+| 7 | Energy system | P4 | M | gameplay-engineer | 0 |
+| 8 | Old pet | P4 | M | gameplay-engineer | 0; quests |
+| 9 | Target info (drops) and target HP | quick win | S | gameplay-engineer | — |
+| 10 | Shining | client only | S (verification) | client-engineer | 3 (right parts) |
+| 11 | Gift system (item box) | with 5 | M | persistence-engineer | — |
 
-Itens no `docs/plan/BACKLOG.md` (Fase 2): #0 → F2-01 e F2-02; #1 → F2-03; #2 → F2-04; #3 → F2-05 e
-F2-06; #4 → F2-07 e F2-08; #5 → F2-10 e F2-11; #6 → F2-12; #7 → F2-13; #8 → F2-14; #9 → F2-15;
-#10 → F2-16; #11 → F2-09. Os achados de passagem são o S2-16 e o S2-17.
+Items in `docs/plan/BACKLOG.md` (Phase 2): #0 → F2-01 and F2-02; #1 → F2-03; #2 → F2-04; #3 → F2-05 and
+F2-06; #4 → F2-07 and F2-08; #5 → F2-10 and F2-11; #6 → F2-12; #7 → F2-13; #8 → F2-14; #9 → F2-15;
+#10 → F2-16; #11 → F2-09. The findings made in passing are S2-16 and S2-17.
 
-### A ordem pedida e o que mudo
+### The order requested and what I change
 
-Mantenho a ordem pedida para os sistemas, com três ajustes:
+I keep the requested order for the systems, with three adjustments:
 
-1. **Ponho primeiro uma base comum (#0).** Hoje o `ItemInstance` não tem sockets nem bónus
-   (atributos), e os applies do `item_proto` não entram nos pontos do jogador: o `GetPoint` só soma
-   affects. Sem isto, um bónus de elemento numa arma ou numa pedra não faz nada, a sash não tem o que
-   absorver e os fatos não dão bónus. Fazer os elementos sem a base seria trabalho deitado fora.
-2. **A info do alvo (#9) é uma vitória rápida** e não depende de nada: o HP do alvo já está feito,
-   falta só a lista de drops. Pode entrar em qualquer sprint, em paralelo.
-3. **O gift (#11) anda com as lojas offline (#5).** No original, o yang das vendas e os itens das
-   lojas fechadas vão para o gift. Sem ele, as lojas offline não têm onde pôr o dinheiro.
+1. **I put a common base first (#0).** Today `ItemInstance` has no sockets or bonuses
+   (attributes), and the `item_proto` applies do not go into the player's points: `GetPoint` only adds
+   affects. Without this, an element bonus on a weapon or a stone does nothing, the sash has nothing to
+   absorb and costumes give no bonuses. Doing elements without the base would be work thrown away.
+2. **Target info (#9) is a quick win** and depends on nothing: the target HP is already done,
+   only the list of drops is missing. It can go into any sprint, in parallel.
+3. **Gift (#11) goes with offline shops (#5).** In the original, the yang from sales and the items of
+   closed shops go to the gift. Without it, offline shops have nowhere to put the money.
 
-Um aviso para o raciocínio de PvP: **no servidor original os elementos só contam contra monstros**
-(ataque do jogador contra mob com o elemento, resistência do jogador contra mob que ataca com o
-elemento). Em PvP não entram. Continuam em primeiro porque são baratos depois da base, as pedras do
-Dragão e muitos itens trazem-nos, e o client já os mostra nos tooltips: um bónus visível que não faz
-nada é o pior dos mundos.
+A warning for the PvP reasoning: **on the original server elements only count against monsters**
+(player attack against a mob with the element, player resistance against a mob that attacks with
+the element). They do not apply in PvP. They stay first because they are cheap after the base, Dragon
+stones and many items bring them, and the client already shows them in tooltips: a visible bonus that does
+nothing is the worst of both worlds.
 
-## 0. Base: sockets, bónus e motor de bónus do equipamento
+## 0. Base: sockets, bonuses and equipment bonus engine
 
-**O que falta.** `ItemInstance` (`CorePluginAPI/Core/Models/ItemInstance.cs`) só tem id, dono,
-vnum, janela, posição e quantidade. O `SetItem` (GC 0x15) já tem espaço para 3 sockets e 7 bónus,
-mas vão a zero. O `PlayerEntity.GetPoint` resolve os pontos de combate pelo dicionário
-`_pointToApply`, que só soma affects (`GetAffectBonus`); do equipamento só se usam a velocidade de
-movimento, a de ataque e o dano da arma.
+**What is missing.** `ItemInstance` (`CorePluginAPI/Core/Models/ItemInstance.cs`) only has id, owner,
+vnum, window, position and amount. `SetItem` (GC 0x15) already has room for 3 sockets and 7 bonuses,
+but they go as zero. `PlayerEntity.GetPoint` resolves combat points through the dictionary
+`_pointToApply`, which only adds affects (`GetAffectBonus`); from equipment only the movement
+speed, the attack speed and the weapon damage are used.
 
-**O que é preciso.**
-- Sockets (3 × i32) e bónus (7 × {tipo u8, valor i16}) no `ItemInstance`, com migração, e enviados
-  no `SetItem` e no `ShopItem`.
-- Um motor que recalcule os pontos do jogador a partir do estado (applies do proto e bónus de cada
-  item equipado, affects), sempre por recálculo completo e nunca por somas e subtrações. O original
-  soma e subtrai e tem bugs por isso (energia em dobro, ver #7; pet, ver #8).
-- Carregar o `item_attr` (e `item_attr_rare`) do utilizador para gerar bónus aleatórios em drops e
-  itens de troca de bónus (a Fase 2 item 2 também precisa disto).
+**What is needed.**
+- Sockets (3 × i32) and bonuses (7 × {type u8, value i16}) in `ItemInstance`, with a migration, and sent
+  in `SetItem` and `ShopItem`.
+- An engine that recomputes the player's points from the state (proto applies and bonuses of each
+  equipped item, affects), always by full recomputation and never by additions and subtractions. The original
+  adds and subtracts and has bugs because of it (double energy, see #7; pet, see #8).
+- Load the user's `item_attr` (and `item_attr_rare`) to generate random bonuses on drops and
+  on bonus-switch items (Phase 2 item 2 also needs this).
 
-**Riscos.** O client nunca manda bónus nem sockets: tudo vem do servidor. A migração não pode perder
-itens (backup e teste de ida e volta).
+**Risks.** The client never sends bonuses or sockets: everything comes from the server. The migration cannot lose
+items (backup and round-trip test).
 
-**Estimativa:** L. **Dono:** `persistence-engineer` (modelo e migração) e `gameplay-engineer` (motor).
+**Estimate:** L. **Owner:** `persistence-engineer` (model and migration) and `gameplay-engineer` (engine).
 
-## 1. Bónus de elementos
+## 1. Element bonuses
 
-### Para o jogador
-Seis elementos: **Relâmpago, Fogo, Gelo, Vento, Terra e Trevas**. Os monstros têm um elemento de
-ataque (aparece no client). O jogador junta bónus de "Força contra X" (mais dano contra monstros
-desse elemento) e "Resistência a X" (menos dano de monstros que atacam com esse elemento), em
-itens, bónus e pedras do Dragão.
+### For the player
+Six elements: **Lightning, Fire, Ice, Wind, Earth and Dark**. Monsters have an attack element
+(it shows in the client). The player collects "Strength against X" bonuses (more damage against monsters
+of that element) and "Resistance to X" (less damage from monsters that attack with that element), on
+items, bonuses and Dragon stones.
 
-### O que o client já faz e espera
-Não há pacote novo. O client só precisa dos tipos de apply e dos índices de ponto certos:
+### What the client already does and expects
+There is no new packet. The client only needs the right apply types and point indexes:
 
-| Apply (item/bónus) | N.º | Ponto (no `CharacterPoints`) | N.º |
+| Apply (item/bonus) | No. | Point (in `CharacterPoints`) | No. |
 |---|---|---|---|
 | RESIST_FIRE | 35 | RESIST_FIRE | 75 |
 | RESIST_ELEC | 36 | RESIST_ELEC | 76 |
@@ -106,685 +106,685 @@ Não há pacote novo. O client só precisa dos tipos de apply e dos índices de 
 | ATTBONUS_STONE | 92 | ATTBONUS_STONE | 138 |
 | ATTBONUS_BOSS | 93 | ATTBONUS_BOSS | 139 |
 | ATTBONUS_ELEC | 94 | ATTBONUS_ELEC | 140 |
-| ATTBONUS_FIRE | 95 | ATTBONUS_FIRE (o antigo, de raça) | 50 |
-| ATTBONUS_ICE | 96 | ATTBONUS_ICE (o antigo, de raça) | 51 |
+| ATTBONUS_FIRE | 95 | ATTBONUS_FIRE (the old, race one) | 50 |
+| ATTBONUS_ICE | 96 | ATTBONUS_ICE (the old, race one) | 51 |
 | ATTBONUS_WIND | 97 | ATTBONUS_WIND | 141 |
 | ATTBONUS_EARTH | 98 | ATTBONUS_EARTH | 142 |
 | ATTBONUS_DARK | 99 | ATTBONUS_DARK | 143 |
 
-- Os pontos vão no `CharacterPoints` (GC 0x10, 255 × u32, já existe) e nas mudanças com o
+- The points go in `CharacterPoints` (GC 0x10, 255 × u32, already exists) and in changes with
   `CharacterPointChange` (GC 0x11).
-- Os monstros trazem o elemento nas flags de raça do `mob_proto`: bits 11 a 16 (`ATT_ELEC`,
-  `ATT_FIRE`, `ATT_ICE`, `ATT_WIND`, `ATT_EARTH`, `ATT_DARK`). Os bits 17 a 20 existem no enum do
-  original mas ninguém os usa.
-- Nota: no enum de applies do client, 75 a 77 estão por outra ordem (só afeta tooltips desses três,
-  que não usamos). De 78 para cima bate com o servidor.
+- Monsters carry the element in the race flags of the `mob_proto`: bits 11 to 16 (`ATT_ELEC`,
+  `ATT_FIRE`, `ATT_ICE`, `ATT_WIND`, `ATT_EARTH`, `ATT_DARK`). Bits 17 to 20 exist in the original's
+  enum but nobody uses them.
+- Note: in the client's applies enum, 75 to 77 are in another order (it only affects the tooltips of those three,
+  which we do not use). From 78 up it matches the server.
 
-### Regras do servidor original
-Tudo no cálculo do bónus de ataque, depois do ataque base e antes da defesa:
+### Rules of the original server
+All in the attack bonus calculation, after the base attack and before the defense:
 
-1. **Jogador contra monstro.** O original percorre uma cadeia de "senão": se o monstro tem a flag
-   `ATT_ELEC`, soma `ataque × ATTBONUS_ELEC / 100`; senão, se tem `ATT_WIND`, usa o vento; senão
-   terra; senão trevas; só se não tiver nenhuma destas é que entra o bónus de raça (animal, morto-vivo,
-   diabo, humano, orc, esotérico, inseto, fogo, gelo, deserto, árvore). Fogo e Gelo usam os pontos
-   antigos 50 e 51 e são acionados pelas flags de **raça** `FIRE`/`ICE` (bits 7 e 8), não por
+1. **Player against monster.** The original walks an "else" chain: if the monster has the flag
+   `ATT_ELEC`, it adds `attack × ATTBONUS_ELEC / 100`; else, if it has `ATT_WIND`, it uses wind; else
+   earth; else dark; only if it has none of these does the race bonus apply (animal, undead,
+   devil, human, orc, esoteric, insect, fire, ice, desert, tree). Fire and Ice use the old points
+   50 and 51 and are triggered by the **race** flags `FIRE`/`ICE` (bits 7 and 8), not by
    `ATT_FIRE`/`ATT_ICE`.
-   Depois soma-se sempre o bónus contra monstros (`ATTBONUS_MONSTER`), contra metins (`ATTBONUS_STONE`,
-   se é pedra) e contra chefes (`ATTBONUS_BOSS`, se é chefe e não pedra). Cada passo é inteiro e
-   multiplica o valor já acumulado.
-2. **Monstro contra jogador.** Se o monstro tem uma flag `ATT_x`, o dano baixa
-   `dano × 30 × RESIST_x / 10000`, isto é, **cada ponto de resistência vale 0,3 %** (50 % de
-   resistência ao fogo tiram 15 % ao dano de um mob de fogo). Também é cadeia de "senão" (um só
-   elemento por mob), pela ordem Relâmpago, Fogo, Gelo, Vento, Terra, Trevas.
-3. **Skills contra monstros.** Uma skill com a flag de vento, relâmpago ou fogo perde
-   `RESIST_x` % do dano contra um NPC, com a resistência do `mob_proto` (11 resistências:
-   espada, duas mãos, adaga, sino, leque, arco, fogo, relâmpago, magia, vento, veneno; não há gelo,
-   terra nem trevas nos mobs).
-4. **PvP:** nenhum bónus nem resistência de elemento entra.
+   After that the bonus against monsters (`ATTBONUS_MONSTER`), against metins (`ATTBONUS_STONE`,
+   if it is a stone) and against bosses (`ATTBONUS_BOSS`, if it is a boss and not a stone) is always added. Each step is an integer and
+   multiplies the value already accumulated.
+2. **Monster against player.** If the monster has an `ATT_x` flag, the damage drops by
+   `damage × 30 × RESIST_x / 10000`, that is, **each point of resistance is worth 0.3 %** (50 %
+   fire resistance takes 15 % off the damage of a fire mob). It is also an "else" chain (a single
+   element per mob), in the order Lightning, Fire, Ice, Wind, Earth, Dark.
+3. **Skills against monsters.** A skill with the wind, lightning or fire flag loses
+   `RESIST_x` % of the damage against an NPC, with the resistance from the `mob_proto` (11 resistances:
+   sword, two-hand, dagger, bell, fan, bow, fire, lightning, magic, wind, poison; there is no ice,
+   earth or dark on mobs).
+4. **PvP:** no element bonus or resistance applies.
 
-**Decisão (Hélder, 2026-12-20): igual ao original em tudo.** O jogo fica o mais próximo possível
-do original, por isso as duas propostas que esta secção fazia (elemento e raça a somar; Fogo e Gelo
-pelas flags `ATT_FIRE`/`ATT_ICE`) caíram. O servidor segue as regras 1 a 4 acima à letra:
-- **Elemento ou raça, nunca os dois.** Uma só cadeia de "senão", pela ordem Relâmpago, Vento, Terra,
-  Trevas, animal, morto-vivo, diabo, humano, orc, esotérico, inseto, fogo, gelo, deserto, árvore. Um
-  mob de Relâmpago que também seja animal leva só o bónus de Relâmpago, mesmo que o jogador não tenha
-  nenhum. Exemplo: ataque 1000 com 20 % contra Relâmpago e 20 % contra animais dá 1200 contra um
-  animal de Relâmpago (antes, a somar, dava 1440).
-- **`ATT_FIRE` e `ATT_ICE` não dão bónus de ataque.** Os pontos 50 e 51 só contam contra mobs com
-  as flags de raça antigas `FIRE`/`ICE`. As duas flags continuam a valer para a resistência do
-  jogador (regra 2). Um mob `ATT_FIRE` que seja animal leva o bónus contra animais.
-- **Sem teto no cálculo.** O original não limita nenhum destes pontos no golpe. O
-  `Game:Battle:ElementApplyCap` (20 por omissão) só avisa no arranque sobre `item_proto` acima do
-  teto (ver Riscos).
-- Cada passo é inteiro e trunca como em C, sobre o valor já acumulado.
-- PvP sem elementos, como no original (os bónus de PvP continuam a ser classe e humano).
-- Ficam de fora só os bónus de casamento do início do `CalcAttBonus`, porque ainda não há casamento.
+**Decision (Hélder, 2026-12-20): same as the original in everything.** The game stays as close as possible
+to the original, so the two proposals this section made (element and race adding up; Fire and Ice
+by the `ATT_FIRE`/`ATT_ICE` flags) were dropped. The server follows rules 1 to 4 above to the letter:
+- **Element or race, never both.** A single "else" chain, in the order Lightning, Wind, Earth,
+  Dark, animal, undead, devil, human, orc, esoteric, insect, fire, ice, desert, tree. A
+  Lightning mob that is also an animal gets only the Lightning bonus, even if the player has
+  none. Example: attack 1000 with 20 % against Lightning and 20 % against animals gives 1200 against a
+  Lightning animal (before, adding up, it gave 1440).
+- **`ATT_FIRE` and `ATT_ICE` give no attack bonus.** Points 50 and 51 only count against mobs with
+  the old race flags `FIRE`/`ICE`. The two flags still apply to the player's
+  resistance (rule 2). An `ATT_FIRE` mob that is an animal gets the bonus against animals.
+- **No cap in the calculation.** The original does not limit any of these points on the hit. The
+  `Game:Battle:ElementApplyCap` (20 by default) only warns on startup about an `item_proto` above the
+  cap (see Risks).
+- Each step is an integer and truncates as in C, over the value already accumulated.
+- PvP without elements, as in the original (PvP bonuses are still class and human).
+- Only the marriage bonuses at the start of `CalcAttBonus` are left out, because there is no marriage yet.
 
-### O que já existe no QuantumCore
-- `EApplyType` vai até 91 (`ANTI_PENETRATE_PCT`): **faltam 92 a 99**.
-- `EPoint` tem 133 a 137 e os 43 a 58 de raça, mas **faltam 138 a 143**.
-- `_pointToApply` em `PlayerEntity` já liga as resistências 75–78 e 133–135, mas só a affects.
-- `ERaceFlags` tem os bits 0 a 16 (inclui `ATTACK_ELEC`…`ATTACK_DARK`); faltam os 17 a 20, que não
-  são precisos.
-- `Entity.CalculateAttackBonus` é um esqueleto vazio ("todo" para raças, classes e elementos). As
-  resistências de classe e de arma também não se aplicam. O S1-39 já mexe na fórmula de dano.
+### What already exists in QuantumCore
+- `EApplyType` goes up to 91 (`ANTI_PENETRATE_PCT`): **92 to 99 are missing**.
+- `EPoint` has 133 to 137 and the 43 to 58 of race, but **138 to 143 are missing**.
+- `_pointToApply` in `PlayerEntity` already links the resistances 75–78 and 133–135, but only to affects.
+- `ERaceFlags` has bits 0 to 16 (includes `ATTACK_ELEC`…`ATTACK_DARK`); 17 to 20 are missing, which are not
+  needed.
+- `Entity.CalculateAttackBonus` is an empty skeleton ("todo" for races, classes and elements). The
+  class and weapon resistances do not apply either. S1-39 already touches the damage formula.
 
-### Riscos (regra 3)
-O client não manda nenhum valor de elemento: o servidor calcula tudo a partir do equipamento e do
-`mob_proto`. O risco é de dados: um `item_proto` ou `item_attr` com valores absurdos. Limitar os
-valores ao máximo do `item_attr` quando se geram bónus e registar avisos no arranque se um proto
-tiver um apply de elemento acima de um teto configurado.
+### Risks (rule 3)
+The client sends no element value: the server computes everything from the equipment and the
+`mob_proto`. The risk is data: an `item_proto` or `item_attr` with absurd values. Limit the
+values to the `item_attr` maximum when generating bonuses and log warnings on startup if a proto
+has an element apply above a configured cap.
 
-### Dados
-`item_proto` (applies 92–99 nas armas, armaduras e pedras), `item_attr`/`item_attr_rare` (linhas
-dos novos applies, se o utilizador quiser que saiam em bónus aleatórios), `mob_proto` (flags
-`ATT_x` e resistências), `dragon_soul_table.txt` (as pedras de Terra, Relâmpago e Trevas dão
-`RESIST_x` e `ATTBONUS_x` de 10).
+### Data
+`item_proto` (applies 92–99 on weapons, armors and stones), `item_attr`/`item_attr_rare` (rows
+of the new applies, if the user wants them to be drawn as random bonuses), `mob_proto` (`ATT_x`
+flags and resistances), `dragon_soul_table.txt` (the Earth, Lightning and Dark stones give
+`RESIST_x` and `ATTBONUS_x` of 10).
 
-### Estimativa e dono
-**M** depois da base (#0). Dono: `gameplay-engineer`. O mesmo item fecha o resto do
-`CalculateAttackBonus` (raças, classes, resistências de classe), que é a mesma função.
+### Estimate and owner
+**M** after the base (#0). Owner: `gameplay-engineer`. The same item closes the rest of
+`CalculateAttackBonus` (races, classes, class resistances), which is the same function.
 
-## 2. Sash (faixa)
+## 2. Sash
 
-### Para o jogador
-A faixa é um fato que se veste no slot próprio. Absorve uma percentagem dos valores e dos bónus de
-uma arma ou de uma armadura, que é destruída na absorção. Duas faixas do mesmo grau combinam-se para
-subir de grau; no grau 4, combinar sobe a percentagem até 25 %. Um pergaminho limpa a absorção.
+### For the player
+The sash is a costume worn in its own slot. It absorbs a percentage of the values and bonuses of
+a weapon or an armor, which is destroyed in the absorption. Two sashes of the same grade combine to
+go up a grade; at grade 4, combining raises the percentage up to 25 %. A scroll cleans the absorption.
 
-### O que o client já faz e espera
+### What the client already does and expects
 
-**Slot e aparência.**
-- Slot de fato da sash: **posição de equipamento 21** (célula 180 + 21 = 201). Os fatos ficam em
-  19 (corpo), 20 (cabelo), 21 (sash), 22 (arma), 23 (montada); anéis em 24/25 e cinto em 26.
-- Subtipo do item: `COSTUME_SASH = 2` (tipo `COSTUME = 28`).
-- A aparência vai na **5.ª parte** dos pacotes de personagem (`CharacterInfo` 0x88,
-  `CharacterUpdate` 0x13 e lista de personagens). Valor: vnum − 85000, mais 1000 se a absorção for
-  19 % ou mais (efeito visual maior); 0 sem sash. O client soma os 85000 de volta.
+**Slot and appearance.**
+- Sash costume slot: **equipment position 21** (cell 180 + 21 = 201). Costumes are at
+  19 (body), 20 (hair), 21 (sash), 22 (weapon), 23 (mount); rings at 24/25 and belt at 26.
+- Item subtype: `COSTUME_SASH = 2` (type `COSTUME = 28`).
+- The appearance goes in the **5th part** of the character packets (`CharacterInfo` 0x88,
+  `CharacterUpdate` 0x13 and character list). Value: vnum − 85000, plus 1000 if the absorption is
+  19 % or more (bigger visual effect); 0 without a sash. The client adds the 85000 back.
 
-**Pacote da janela** (o mesmo struct nos dois sentidos): `TPacketSash`, header **CG 211 (0xD3)**
-e **GC 215 (0xD7)**, **23 bytes** (o CG leva mais o byte de sequência).
+**Window packet** (the same struct in both directions): `TPacketSash`, header **CG 211 (0xD3)**
+and **GC 215 (0xD7)**, **23 bytes** (the CG carries the sequence byte on top).
 
-| Offset | Tipo | Tam. | Campo | Significado |
+| Offset | Type | Size | Field | Meaning |
 |---|---|---|---|---|
-| 0 | u8 | 1 | header | 0xD3 (CG) ou 0xD7 (GC) |
-| 1 | u8 | 1 | subheader | ver tabela abaixo |
-| 2 | u8 (bool) | 1 | bWindow | 1 = janela de combinação, 0 = de absorção |
-| 3 | u32 | 4 | dwPrice | custo em yang mostrado (GC) |
-| 7 | u8 | 1 | bPos | slot da janela: 0 ou 1; 255 = "primeiro livre" (CG ADD) |
-| 8 | u8 | 1 | tPos.window | janela do item no inventário |
-| 9 | u16 | 2 | tPos.cell | célula do item |
-| 11 | u32 | 4 | dwItemVnum | vnum do resultado previsto (GC ADDED) |
-| 15 | u32 | 4 | dwMinAbs | absorção mínima do resultado |
-| 19 | u32 | 4 | dwMaxAbs | absorção máxima; no REFINED, 100 = sucesso e 0 = falha (combinação), 1 = absorção feita |
+| 0 | u8 | 1 | header | 0xD3 (CG) or 0xD7 (GC) |
+| 1 | u8 | 1 | subheader | see table below |
+| 2 | u8 (bool) | 1 | bWindow | 1 = combination window, 0 = absorption window |
+| 3 | u32 | 4 | dwPrice | cost in yang shown (GC) |
+| 7 | u8 | 1 | bPos | window slot: 0 or 1; 255 = "first free" (CG ADD) |
+| 8 | u8 | 1 | tPos.window | window of the item in the inventory |
+| 9 | u16 | 2 | tPos.cell | cell of the item |
+| 11 | u32 | 4 | dwItemVnum | vnum of the predicted result (GC ADDED) |
+| 15 | u32 | 4 | dwMinAbs | minimum absorption of the result |
+| 19 | u32 | 4 | dwMaxAbs | maximum absorption; in REFINED, 100 = success and 0 = failure (combination), 1 = absorption done |
 
-| Sentido | Sub | Nome | Uso |
+| Direction | Sub | Name | Use |
 |---|---|---|---|
-| GC | 0 | OPEN | abre a janela (bWindow diz qual) |
-| GC | 1 | CLOSE | fecha |
-| GC | 2 | ADDED | material aceite: bPos, tPos, preço e resultado previsto |
-| GC | 3 | REMOVED | material retirado; se bPos = 0, saem os dois |
-| GC | 4 | REFINED | resultado da operação |
-| CG | 0 | CLOSE | o jogador fecha |
-| CG | 1 | ADD | põe o item de tPos no slot bPos |
-| CG | 2 | REMOVE | tira o slot bPos |
-| CG | 3 | REFINE | executa |
+| GC | 0 | OPEN | opens the window (bWindow says which) |
+| GC | 1 | CLOSE | closes |
+| GC | 2 | ADDED | material accepted: bPos, tPos, price and predicted result |
+| GC | 3 | REMOVED | material removed; if bPos = 0, both leave |
+| GC | 4 | REFINED | result of the operation |
+| CG | 0 | CLOSE | the player closes |
+| CG | 1 | ADD | puts the item at tPos in slot bPos |
+| CG | 2 | REMOVE | takes slot bPos out |
+| CG | 3 | REFINE | executes |
 
-A janela abre-se pelo servidor (no original, uma quest do NPC 20406 chama "abrir sash" com
-combinação ou absorção). O client não abre a janela sozinho.
+The window is opened by the server (in the original, a quest of NPC 20406 calls "open sash" with
+combination or absorption). The client does not open the window by itself.
 
-### Regras do servidor original
+### Rules of the original server
 
-**Graus e absorção inicial** (o grau está no VALUE0 do proto; no Ulthar, vnums 85001–85019).
-A absorção fica no socket 0 e o vnum do item absorvido no socket 1.
+**Grades and initial absorption** (the grade is in VALUE0 of the proto; in Ulthar, vnums 85001–85019).
+The absorption goes in socket 0 and the vnum of the absorbed item in socket 1.
 
-| Grau | Absorção ao criar | Preço da combinação | Sucesso da combinação | Resultado |
+| Grade | Absorption on creation | Combination price | Combination success | Result |
 |---|---|---|---|---|
-| 1 | 1 % | 100 000 | 80 % | grau 2 (vnum + 1), 5 % |
-| 2 | 5 % | 200 000 | 70 % | grau 3, 10 % |
-| 3 | 10 % | 300 000 | 50 % | grau 4, aleatório de 12 % a 19 % |
-| 4 | 11 % a 19 % (aleatório) | 500 000 | 30 % | mesmo vnum, aleatório entre atual + 1 e min(atual + 5, 25) |
+| 1 | 1 % | 100,000 | 80 % | grade 2 (vnum + 1), 5 % |
+| 2 | 5 % | 200,000 | 70 % | grade 3, 10 % |
+| 3 | 10 % | 300,000 | 50 % | grade 4, random from 12 % to 19 % |
+| 4 | 11 % to 19 % (random) | 500,000 | 30 % | same vnum, random between current + 1 and min(current + 5, 25) |
 
-**Combinação.** Dois itens sash do mesmo grau; o segundo tem de ter o grau do primeiro, e nenhum pode
-estar já nos 25 %. O preço é cobrado nos dois casos.
-- Sucesso: cria o item resultado, copia os bónus e o item absorvido da **primeira** faixa, destrói as
-  duas e põe o novo na célula da primeira.
-- Falha: destrói só a **segunda**; a primeira fica igual.
+**Combination.** Two sash items of the same grade; the second has to have the first's grade, and neither can
+already be at 25 %. The price is charged in both cases.
+- Success: creates the result item, copies the bonuses and the absorbed item from the **first** sash, destroys
+  both and puts the new one in the first's cell.
+- Failure: destroys only the **second**; the first stays the same.
 
-**Absorção.** Slot 0: uma sash sem absorção feita (socket 1 a 0). Slot 1: uma arma ou uma armadura de
-corpo. Copia os bónus do item para a sash (os negativos ficam a 0), guarda o vnum do item no socket 1
-e destrói o item. **No original não custa yang** (o preço vai no pacote, mas não é cobrado).
+**Absorption.** Slot 0: a sash with no absorption done (socket 1 at 0). Slot 1: a weapon or a body
+armor. It copies the item's bonuses to the sash (negative ones become 0), stores the item's vnum in socket 1
+and destroys the item. **In the original it costs no yang** (the price goes in the packet, but is not charged).
 
-**O que a sash dá** (calculado a partir do proto do item absorvido, cada valor
-arredondado a meio e, se o original era positivo, nunca abaixo de 1):
-- Arma absorvida: ataque = (maior dos danos mín./máx. + bónus de refinação) × absorção %, mais 1;
-  ataque mágico = (maior dos mágicos + refinação) × absorção %, mais 1.
-- Armadura absorvida: defesa = (defesa base + 2 × refinação) × absorção %, mais 1; defesa mágica =
-  base mágica × absorção %, mais 1.
-- Cada apply positivo do proto absorvido × absorção % (os negativos não passam).
-- Cada bónus guardado na sash × absorção %.
-- Os applies do proto da própria sash não contam.
+**What the sash gives** (computed from the proto of the absorbed item, each value
+rounded half up and, if the original was positive, never below 1):
+- Absorbed weapon: attack = (the larger of min/max damage + refine bonus) × absorption %, plus 1;
+  magic attack = (the larger of the magic ones + refine) × absorption %, plus 1.
+- Absorbed armor: defense = (base defense + 2 × refine) × absorption %, plus 1; magic defense =
+  magic base × absorption %, plus 1.
+- Each positive apply of the absorbed proto × absorption % (negative ones do not pass).
+- Each bonus stored on the sash × absorption %.
+- The applies of the sash's own proto do not count.
 
-**Limpeza.** Um item de uso do subtipo "detachment" com VALUE0 = 7 (no Ulthar, vnum 85009, subtipo `USE_DETACHMENT`), usado
-sobre a sash, apaga os 7 bónus e o item absorvido; gasta 1 pergaminho. A absorção % mantém-se.
+**Cleaning.** A use item of subtype "detachment" with VALUE0 = 7 (in Ulthar, vnum 85009, subtype `USE_DETACHMENT`), used
+on the sash, erases the 7 bonuses and the absorbed item; uses up 1 scroll. The absorption % stays.
 
-**Bloqueios.** Com a janela aberta não se mexe em itens (sem troca, loja, armazém), não se abre a
-outra janela, e a janela fecha ao morrer. Itens trancados, equipados, no cinto ou pedras do Dragão
-não entram. Os pedidos são ignorados enquanto o jogador está numa quest.
+**Blocks.** With the window open, items cannot be touched (no trade, shop, storage), the
+other window cannot be opened, and the window closes on death. Locked items, equipped ones, on the belt or Dragon stones
+do not go in. Requests are ignored while the player is in a quest.
 
-### O que já existe no QuantumCore
-- `CharacterInfo` e `CharacterUpdate` já têm 5 partes; o `Character` (lista) tem `SashPart`. A 5.ª
-  parte vai sempre a 0.
-- Faltam o slot 21 em `EquipmentSlot`, o subtipo `COSTUME_SASH` em `EItemSubtype`, os pacotes
-  0xD3/0xD7 e toda a lógica. Os sockets e os bónus dependem da base (#0).
+### What already exists in QuantumCore
+- `CharacterInfo` and `CharacterUpdate` already have 5 parts; the `Character` (list) has `SashPart`. The 5th
+  part always goes as 0.
+- Missing are slot 21 in `EquipmentSlot`, the subtype `COSTUME_SASH` in `EItemSubtype`, the packets
+  0xD3/0xD7 and all the logic. Sockets and bonuses depend on the base (#0).
 
-### Riscos (regra 3) e bugs do original a não copiar
-- **Validar tudo no REFINE, não só no ADD.** Entre o ADD e o REFINE o item pode ter mudado. Guardar o
-  id do item (não a célula) e, no REFINE, confirmar que continua no inventário do jogador, na mesma
-  célula, sem estar equipado, trancado nem em troca.
-- No original, a verificação "o slot 0 é uma sash" na absorção é sobrescrita pela seguinte (só conta
-  a do slot 1). Verificar os dois.
-- No original, a limpeza aceita qualquer item cujo **subtipo** seja 2 (por exemplo um arco, que é
-  arma de subtipo 2) se o socket 1 não for 0, e apaga-lhe os bónus e a pedra. Exigir tipo fato **e**
-  subtipo sash.
-- Yang: verificar e cobrar na mesma operação do tick, antes de criar o item; o sorteio é do servidor.
-- Um jogador com a janela aberta não pode largar, vender, trocar nem equipar os materiais (o item
-  fica trancado até fechar).
-- Registar cada combinação e absorção (auditoria da Fase 3): itens destruídos, criados, yang.
+### Risks (rule 3) and bugs of the original not to copy
+- **Validate everything on REFINE, not only on ADD.** Between ADD and REFINE the item may have changed. Store the
+  item id (not the cell) and, on REFINE, confirm that it is still in the player's inventory, in the same
+  cell, not equipped, locked or in a trade.
+- In the original, the check "slot 0 is a sash" in the absorption is overwritten by the next one (only that of
+  slot 1 counts). Check both.
+- In the original, cleaning accepts any item whose **subtype** is 2 (for example a bow, which is a
+  weapon of subtype 2) if socket 1 is not 0, and erases its bonuses and the stone. Require the costume type **and**
+  the sash subtype.
+- Yang: check and charge in the same tick operation, before creating the item; the draw is the server's.
+- A player with the window open cannot drop, sell, trade or equip the materials (the item
+  stays locked until it closes).
+- Log each combination and absorption (Phase 3 audit): items destroyed, created, yang.
 
-### Dados
-`item_proto`: as sashes (`COSTUME`/`COSTUME_SASH`, grau em VALUE0), a cadeia vnum → vnum + 1 entre
-graus, o pergaminho de limpeza (VALUE0 = 7). Quest/NPC que abre a janela (no Ulthar, 20406).
+### Data
+`item_proto`: the sashes (`COSTUME`/`COSTUME_SASH`, grade in VALUE0), the chain vnum → vnum + 1 between
+grades, the cleaning scroll (VALUE0 = 7). Quest/NPC that opens the window (in Ulthar, 20406).
 
-### Estimativa e dono
-**L.** Dono: `gameplay-engineer` (o `protocol-engineer` revê os testes de bytes). Depende de #0 e do
-slot de fato.
+### Estimate and owner
+**L.** Owner: `gameplay-engineer` (the `protocol-engineer` reviews the byte tests). Depends on #0 and on the
+costume slot.
 
-## 3. Fatos, fato de arma e fato de montada
+## 3. Costumes, weapon costume and mount costume
 
-### Para o jogador
-O fato muda a aparência do corpo, do cabelo ou da arma sem tirar o equipamento verdadeiro. Os fatos
-também dão bónus (applies do proto e bónus aleatórios). O fato de montada põe um animal a seguir o
-jogador e, com `/ride`, monta-o com os bónus do item.
+### For the player
+The costume changes the appearance of the body, hair or weapon without taking off the real equipment. Costumes
+also give bonuses (proto applies and random bonuses). The mount costume makes an animal follow the
+player and, with `/ride`, mounts it with the item's bonuses.
 
-### O que o client já faz e espera
-Não há pacotes próprios: só as partes e o vnum da montada.
+### What the client already does and expects
+There are no packets of their own: only the parts and the mount's vnum.
 
-| Parte (`awPart`) | Valor |
+| Part (`awPart`) | Value |
 |---|---|
-| 0 corpo | vnum do fato de corpo, se houver; senão o da armadura |
-| 1 arma | vnum do fato de arma, se houver; senão o da arma |
-| 2 cabeça | 0 |
-| 3 cabelo | **VALUE3 do proto do cabelo** (a forma), não o vnum |
-| 4 sash | ver #2 |
+| 0 body | vnum of the body costume, if there is one; otherwise that of the armor |
+| 1 weapon | vnum of the weapon costume, if there is one; otherwise that of the weapon |
+| 2 head | 0 |
+| 3 hair | **VALUE3 of the hair proto** (the shape), not the vnum |
+| 4 sash | see #2 |
 
-- `CharacterInfo` (0x88, 56 bytes) e `CharacterUpdate` (0x13, 41 bytes) acabam com
-  `dwMountVnum` (u32): vnum do mob montado ou 0. Já existem no nosso repo.
-- Slots: corpo 19, cabelo 20, arma 22, montada 23 (células 199, 200, 202, 203). Subtipos: corpo 0,
-  cabelo 1, arma 3, montada 4.
-- O client decide a mão da arma de fato pelo VALUE3 (arco na esquerda, adaga e leque nas duas).
+- `CharacterInfo` (0x88, 56 bytes) and `CharacterUpdate` (0x13, 41 bytes) end with
+  `dwMountVnum` (u32): vnum of the mounted mob or 0. They already exist in our repo.
+- Slots: body 19, hair 20, weapon 22, mount 23 (cells 199, 200, 202, 203). Subtypes: body 0,
+  hair 1, weapon 3, mount 4.
+- The client decides the weapon costume's hand by VALUE3 (bow on the left, dagger and fan on both).
 
-### Regras do servidor original
-- **Bónus:** applies do proto e bónus do item contam como em qualquer equipamento. Ao criar, um fato
-  de corpo, cabelo ou arma pode receber bónus aleatórios dos conjuntos de corpo, cabeça e arma; a
-  montada não recebe. O apply 84 (`COSTUME_ATTR_BONUS`) dá N % sobre a soma dos bónus dos fatos de
-  corpo, cabelo, arma e montada.
-- **Trocar bónus dos fatos está bloqueado** (os itens de troca e de adição de bónus recusam fatos).
-- **Duração:** pelos limites do proto: tempo real desde a criação, tempo real desde o primeiro uso
-  (socket 0 = fim, socket 1 = n.º de usos) ou só enquanto vestido. Ao expirar, o item é destruído.
-- **Fato de arma:** só se veste com uma arma equipada **do mesmo subtipo** (VALUE3 do fato = subtipo
-  da arma: espada 0, adaga 1, arco 2, duas mãos 3, sino 4, leque 5). Com o fato vestido não se troca
-  nem tira a arma (exceto flechas). Assim a aparência nunca fica errada.
-- **Montada:** VALUE1 do proto = vnum do mob. Ao vestir, aparece um mob seguidor ("Dono - Nome") que
-  segue o dono (a 4500 teletransporta, acima de 300 aproxima-se até 200). `/ride` desaparece com o
-  seguidor e aplica dois affects (221 montada, com o ponto 109 = vnum do mob, e 533 bónus de
-  montada, um por apply do proto), com a duração restante do item. Montar e desmontar volta a mandar
-  a personagem inteira aos vizinhos com o `dwMountVnum`. Bloqueado no mapa do OX (113), em arena e
-  polimorfado; no login os affects de montada são limpos e o seguidor volta.
-- `/costume` lista os fatos; `/costume b` tira o de corpo e `/costume m` o de montada.
+### Rules of the original server
+- **Bonuses:** proto applies and item bonuses count as on any equipment. On creation, a body,
+  hair or weapon costume can receive random bonuses from the body, head and weapon sets; the
+  mount does not. Apply 84 (`COSTUME_ATTR_BONUS`) gives N % over the sum of the bonuses of the body,
+  hair, weapon and mount costumes.
+- **Switching costume bonuses is blocked** (the bonus-switch and bonus-add items refuse costumes).
+- **Duration:** by the proto's limits: real time since creation, real time since first use
+  (socket 0 = end, socket 1 = number of uses) or only while worn. On expiring, the item is destroyed.
+- **Weapon costume:** can only be worn with an equipped weapon **of the same subtype** (VALUE3 of the costume = the
+  weapon's subtype: sword 0, dagger 1, bow 2, two-hand 3, bell 4, fan 5). With the costume worn the weapon cannot be
+  swapped or removed (except arrows). That way the appearance is never wrong.
+- **Mount:** VALUE1 of the proto = mob vnum. When worn, a follower mob appears ("Owner - Name") that
+  follows the owner (at 4500 it teleports, above 300 it approaches to 200). `/ride` makes the
+  follower disappear and applies two affects (221 mount, with point 109 = the mob's vnum, and 533 mount
+  bonus, one per proto apply), with the item's remaining duration. Mounting and dismounting sends the whole
+  character again to the neighbors with the `dwMountVnum`. Blocked on the OX map (113), in an arena and
+  when polymorphed; on login the mount affects are cleared and the follower comes back.
+- `/costume` lists the costumes; `/costume b` takes off the body one and `/costume m` the mount one.
 
-### O que já existe no QuantumCore
-- Fatos de corpo e cabelo: slots 19 e 20, por subtipo (`ItemExtensions.GetWearSlot`, `Equipment`).
-- As partes enviadas usam só a armadura e a arma verdadeiras: **o fato de corpo não aparece**, a
-  arma de fato não existe e o cabelo é calculado pelo vnum com desvios fixos
-  (`GetHairPartOffsetForClient`), não pelo VALUE3 (a confirmar com o `item_proto` do utilizador: os
-  cabelos de fato 45xxx dão 0). `MountVnum` nunca é preenchido.
-- Faltam os slots 21–26, os subtipos 2–4, as regras da arma de fato, a montada, a duração por socket
-  e os bónus (dependem de #0).
+### What already exists in QuantumCore
+- Body and hair costumes: slots 19 and 20, by subtype (`ItemExtensions.GetWearSlot`, `Equipment`).
+- The parts sent only use the real armor and weapon: **the body costume does not show**, the
+  weapon costume does not exist and the hair is computed from the vnum with fixed offsets
+  (`GetHairPartOffsetForClient`), not from VALUE3 (to confirm with the user's `item_proto`: the
+  45xxx costume hairs give 0). `MountVnum` is never filled in.
+- Missing are slots 21–26, subtypes 2–4, the weapon costume rules, the mount, the duration by socket
+  and the bonuses (they depend on #0).
 
-### Riscos (regra 3) e bugs do original
-- O vnum do mob da montada vem do proto, nunca do client.
-- No original o evento de uso do item de montada dispara também com sinos e sapatos (testa só o
-  subtipo 4, não o tipo) e algumas guardas de `/ride` usam a condição errada. Testar tipo e subtipo.
-- Expiração no tick, não num temporizador à parte (regra 1).
-- Rate limit de `/ride` (respawn completo aos vizinhos é caro).
+### Risks (rule 3) and bugs of the original
+- The mount's mob vnum comes from the proto, never from the client.
+- In the original the use event of the mount item also fires with bells and shoes (it only tests the
+  subtype 4, not the type) and some `/ride` guards use the wrong condition. Test type and subtype.
+- Expiry on the tick, not in a separate timer (rule 1).
+- Rate limit on `/ride` (a full respawn to the neighbors is expensive).
 
-### Dados
-`item_proto` (fatos tipo 28 com subtipos 0–4, VALUE3 do cabelo e da arma, VALUE1 da montada,
-limites de tempo), `item_attr` (conjuntos de corpo, cabeça e arma), `mob_proto` (mobs das montadas).
+### Data
+`item_proto` (costumes type 28 with subtypes 0–4, VALUE3 of the hair and the weapon, VALUE1 of the mount,
+time limits), `item_attr` (body, head and weapon sets), `mob_proto` (mount mobs).
 
-### Estimativa e dono
-**M** (fatos e arma) + **M** (montada). Dono: `gameplay-engineer`.
+### Estimate and owner
+**M** (costumes and weapon) + **M** (mount). Owner: `gameplay-engineer`.
 
-## 4. Pedras do Dragão (Dragon Soul), com o grau Mítico
+## 4. Dragon stones (Dragon Soul), with the Mythic grade
 
-### Para o jogador
-Seis tipos de pedra (Diamante, Rubi, Jade, Safira, Granada, Ónix), cada uma com grau (Normal,
-Brilhante, Rara, Antiga, Lendária, **Mítica**), passo (1 a 5) e refinação (+0 a +6). Encaixam-se num
-de dois decks de 6 slots; o deck ativo dá os bónus e gasta o tempo das pedras. Um alquimista refina
-grau, passo e força.
+### For the player
+Six types of stone (Diamond, Ruby, Jade, Sapphire, Garnet, Onyx), each with a grade (Normal,
+Bright, Rare, Ancient, Legendary, **Mythic**), step (1 to 5) and refinement (+0 to +6). They fit into
+one of two decks of 6 slots; the active deck gives the bonuses and uses up the stones' time. An alchemist refines
+grade, step and strength.
 
-### O que o client já faz e espera
+### What the client already does and expects
 
-**Células.**
+**Cells.**
 
-| Zona | Janela | Células |
+| Zone | Window | Cells |
 |---|---|---|
-| Deck 0 equipado | equipamento | 212–217 (posição de equipamento 32–37) |
-| Deck 1 equipado | equipamento | 218–223 (38–43) |
-| Inventário de pedras | `DRAGON_SOUL_INVENTORY` = 5 | 0–1151 (6 tipos × 6 graus × 32; sem Mítico seriam 960) |
+| Deck 0 equipped | equipment | 212–217 (equipment position 32–37) |
+| Deck 1 equipped | equipment | 218–223 (38–43) |
+| Stone inventory | `DRAGON_SOUL_INVENTORY` = 5 | 0–1151 (6 types × 6 grades × 32; without Mythic it would be 960) |
 
-A célula do slot equipado é 212 + 6 × deck + subtipo (0 a 5); uma pedra só entra no slot do seu
-subtipo. No inventário, cada (tipo, grau) tem uma caixa de 32 células (8 × 4).
+The cell of the equipped slot is 212 + 6 × deck + subtype (0 to 5); a stone only goes into the slot of its
+subtype. In the inventory, each (type, grade) has a box of 32 cells (8 × 4).
 
-**Refinação** — CG **205 (0xCD)** `TPacketCGDragonSoulRefine`, **47 bytes, sem byte de sequência**
-(a confirmar na captura do S0-02):
+**Refining** — CG **205 (0xCD)** `TPacketCGDragonSoulRefine`, **47 bytes, no sequence byte**
+(to confirm in the S0-02 capture):
 
-| Offset | Tipo | Tam. | Campo |
+| Offset | Type | Size | Field |
 |---|---|---|---|
 | 0 | u8 | 1 | header 0xCD |
-| 1 | u8 | 1 | subtipo: 1 fechar, 2 grau, 3 passo, 4 força |
-| 2 | TItemPos × 15 | 45 | grelha de materiais; vazias = (1, 0xFFFF) |
+| 1 | u8 | 1 | subtype: 1 close, 2 grade, 3 step, 4 strength |
+| 2 | TItemPos × 15 | 45 | materials grid; empty ones = (1, 0xFFFF) |
 
 GC **209 (0xD1)** `TPacketGCDragonSoulRefine`, **5 bytes**:
 
-| Offset | Tipo | Tam. | Campo |
+| Offset | Type | Size | Field |
 |---|---|---|---|
 | 0 | u8 | 1 | header 0xD1 |
-| 1 | u8 | 1 | subtipo: 0 abrir, 5 falhou, 6 já no máximo, 7 material inválido, 8 sem yang, 9 material a menos, 10 material a mais, 11 sucesso |
-| 2 | u8 | 1 | janela do resultado |
-| 3 | u16 | 2 | célula do resultado |
+| 1 | u8 | 1 | subtype: 0 open, 5 failed, 6 already at maximum, 7 invalid material, 8 no yang, 9 too little material, 10 too much material, 11 success |
+| 2 | u8 | 1 | result window |
+| 3 | u16 | 2 | result cell |
 
-Pacotes que já existem e servem: `ItemMove` (equipar e tirar), `ItemUse`, `SetItem` (com janela 5),
-`AffectAdd`/`AffectRemove`. Falta o **`ItemUseToItem` CG 60 (0x3C)**, 7 bytes (header, célula do item
-usado, célula do alvo), para recarregar e extrair. Ativar e desativar o deck é por comando de chat:
-`/dragon_soul a 0|1` e `/dragon_soul d`.
+Packets that already exist and are useful: `ItemMove` (equip and remove), `ItemUse`, `SetItem` (with window 5),
+`AffectAdd`/`AffectRemove`. Missing is **`ItemUseToItem` CG 60 (0x3C)**, 7 bytes (header, cell of the item
+used, cell of the target), to recharge and extract. Activating and deactivating the deck is by chat command:
+`/dragon_soul a 0|1` and `/dragon_soul d`.
 
-### Regras do servidor original
-- **Vnum:** tipo × 10000 + grau × 1000 + passo × 100 + força × 10 (tipos 11 a 16). O proto cobre
-  intervalos de 100 vnums.
-- **Bónus:** os slots 0–2 são bónus básicos (quantidade pelo grau) e 3–5 adicionais (aleatórios),
-  com valor = base da tabela × peso(grau, passo, força) / 100. Ao subir a força, os tipos mantêm-se e
-  só os valores mudam. As pedras não usam applies do proto: os bónus são os atributos.
-- **Qualificação:** affect 540 (infinito), dado por uma quest no alquimista (NPC 20001), nível 30 e
-  10 pedras 30270. Deck ativo: affect 541 ou 542.
-- **Tempo:** socket 0 = segundos restantes; só gasta com a pedra no deck ativo; a 0 desativa (não
-  destrói). Duração cheia: Normal 24 h, Brilhante 12 h, Rara 8 h, Antiga 6 h, Lendária 4 h,
-  **Mítica 24 h** (está assim nos dados). Recarga com os corações do Dragão (100000 a 100002: uma
-  percentagem do socket, 50 % ou 30 000 s), sem passar a duração cheia.
-- **Refinar grau:** 2 pedras iguais (tipo e grau), taxa de 30 000 a 150 000; 50 % de subir. A
-  Lendária pode subir a **Mítica**; a Mítica não sobe. O resultado é uma pedra nova (passo 0, força
-  0, tempo cheio).
-- **Refinar passo:** 2 pedras iguais, taxa de 20 000 a 50 000, 50 %.
-- **Refinar força:** 1 pedra + 1 material (100300, 100400, 100500), taxa de 10 000 a 30 000.
-  Hipótese de +0 → +1 de 100 %, descendo até 20/22/30 % para +5 → +6 conforme o material. Falhar
-  baixa 1 nível, ou destrói a pedra se estava a +0.
-- **Tirar uma pedra do deck:** pode destruí-la (manter: Normal 50 %, Brilhante 40 %, Rara e Antiga
-  30 %, Lendária e Mítica 100 %); o extrator 100100 melhora 10 %. A falha dá o subproduto 30270.
-- **Mítico:** só acrescenta um grau (inventário de 1152 células) e as linhas/colunas Míticas nas
-  tabelas; o peso máximo passa de 120 (Lendária) para 160.
+### Rules of the original server
+- **Vnum:** type × 10000 + grade × 1000 + step × 100 + strength × 10 (types 11 to 16). The proto covers
+  ranges of 100 vnums.
+- **Bonuses:** slots 0–2 are basic bonuses (amount by grade) and 3–5 additional (random),
+  with value = table base × weight(grade, step, strength) / 100. When raising the strength, the types stay and
+  only the values change. The stones do not use proto applies: the bonuses are the attributes.
+- **Qualification:** affect 540 (infinite), given by a quest at the alchemist (NPC 20001), level 30 and
+  10 stones 30270. Active deck: affect 541 or 542.
+- **Time:** socket 0 = seconds remaining; it only runs down with the stone in the active deck; at 0 it deactivates (does not
+  destroy). Full duration: Normal 24 h, Bright 12 h, Rare 8 h, Ancient 6 h, Legendary 4 h,
+  **Mythic 24 h** (it is like that in the data). Recharge with the Dragon hearts (100000 to 100002: a
+  percentage of the socket, 50 % or 30,000 s), without going over the full duration.
+- **Refine grade:** 2 equal stones (type and grade), fee of 30,000 to 150,000; 50 % to go up. The
+  Legendary can go up to **Mythic**; the Mythic does not go up. The result is a new stone (step 0, strength
+  0, full time).
+- **Refine step:** 2 equal stones, fee of 20,000 to 50,000, 50 %.
+- **Refine strength:** 1 stone + 1 material (100300, 100400, 100500), fee of 10,000 to 30,000.
+  Chance of +0 → +1 of 100 %, going down to 20/22/30 % for +5 → +6 depending on the material. Failing
+  lowers 1 level, or destroys the stone if it was at +0.
+- **Taking a stone out of the deck:** it may destroy it (keep chance: Normal 50 %, Bright 40 %, Rare and Ancient
+  30 %, Legendary and Mythic 100 %); extractor 100100 improves it by 10 %. Failure gives the by-product 30270.
+- **Mythic:** only adds a grade (inventory of 1152 cells) and the Mythic rows/columns in the
+  tables; the maximum weight goes from 120 (Legendary) to 160.
 
-### O que já existe no QuantumCore
-Nada do sistema. `WindowType` só tem 0, 1 e 2 (falta o 5); `EItemType` não tem `DS` (29),
-`SPECIAL_DS` (30) nem `EXTRACT` (31); `EquipmentSlot` não tem 32–43; não há `ItemUseToItem`.
+### What already exists in QuantumCore
+Nothing of the system. `WindowType` only has 0, 1 and 2 (5 is missing); `EItemType` has no `DS` (29),
+`SPECIAL_DS` (30) or `EXTRACT` (31); `EquipmentSlot` has no 32–43; there is no `ItemUseToItem`.
 
-### Riscos (regra 3) e bugs do original
-- **Distância ao alquimista em cada pedido** e janela fechada em warp, morte e logout: no original,
-  depois de aberta uma vez, refina-se em qualquer sítio.
-- **Validar cada célula da grelha:** janela 5, intervalo certo, pedra não equipada, sem repetidos
-  (contar itens distintos). No original uma pedra equipada pode ser consumida e as células 212–223
-  do inventário de pedras confundem-se com as do equipamento (testar sempre janela e célula).
-- Cobrar a taxa só depois de saber que o item novo foi criado.
-- Rate limit em `/dragon_soul` (o original aceita-o até com o jogador morto).
-- Os bónus das pedras passam pelo motor de #0 (recalcular, não somar e subtrair).
+### Risks (rule 3) and bugs of the original
+- **Distance to the alchemist on every request** and window closed on warp, death and logout: in the original,
+  once opened, you can refine anywhere.
+- **Validate every cell of the grid:** window 5, right range, stone not equipped, no repeats
+  (count distinct items). In the original an equipped stone can be consumed and cells 212–223
+  of the stone inventory get confused with those of equipment (always test window and cell).
+- Charge the fee only after knowing the new item was created.
+- Rate limit on `/dragon_soul` (the original accepts it even with the player dead).
+- The stones' bonuses go through the engine of #0 (recompute, not add and subtract).
 
-### Dados
-`item_proto` (as pedras tipo 29 em intervalos, as linhas Míticas, os itens 100000–100500, 30270),
-`dragon_soul_table.txt` (tabelas de tipos, bónus, pesos, refinação, extração), as quests do
-alquimista. No `item_proto.txt` do Ulthar as 30 linhas Míticas têm duas colunas a mais do que o
-cabeçalho; o nosso servidor lê o `item_proto` binário do client, por isso é preciso confirmar que os
-vnums Míticos estão lá.
+### Data
+`item_proto` (the stones type 29 in ranges, the Mythic rows, items 100000–100500, 30270),
+`dragon_soul_table.txt` (tables of types, bonuses, weights, refining, extraction), the alchemist's
+quests. In Ulthar's `item_proto.txt` the 30 Mythic rows have two more columns than the
+header; our server reads the client's binary `item_proto`, so it has to be confirmed that the Mythic
+vnums are there.
 
-### Estimativa e dono
-**L** (inventário, decks, ativação, tempo, bónus) + **M** (refinação, recarga, extração). Dono:
+### Estimate and owner
+**L** (inventory, decks, activation, time, bonuses) + **M** (refining, recharge, extraction). Owner:
 `gameplay-engineer`.
 
-## 5. Lojas offline e pesquisa de lojas
+## 5. Offline shops and shop search
 
-### Para o jogador
-A loja fica aberta depois de o jogador sair do jogo, com prazo; o dinheiro das vendas vai para a
-caixa de itens (#11). Com uma lupa, pesquisa-se o que está à venda e compra-se à distância.
+### For the player
+The shop stays open after the player leaves the game, with a deadline; the money from sales goes to the
+item box (#11). With a magnifier, you search what is for sale and buy from a distance.
 
-### O que o client já faz e espera
+### What the client already does and expects
 
-**Criar a loja** — CG **55 (0x37)** `TPacketCGMyShop`, 36 bytes + N × 17:
+**Creating the shop** — CG **55 (0x37)** `TPacketCGMyShop`, 36 bytes + N × 17:
 
-| Offset | Tipo | Tam. | Campo |
+| Offset | Type | Size | Field |
 |---|---|---|---|
 | 0 | u8 | 1 | header 0x37 |
-| 1 | char[33] | 33 | nome da loja |
-| 34 | u8 | 1 | n.º de itens N |
-| 35 | u8 | 1 | id da tabela de custos (`shop_cost`), não dias |
+| 1 | char[33] | 33 | shop name |
+| 34 | u8 | 1 | number of items N |
+| 35 | u8 | 1 | id of the cost table (`shop_cost`), not days |
 
-Cada item `TShopItemTable` (17 bytes com won):
+Each item `TShopItemTable` (17 bytes with won):
 
-| Offset | Tipo | Tam. | Campo |
+| Offset | Type | Size | Field |
 |---|---|---|---|
-| 0 | u32 | 4 | vnum (o servidor ignora) |
-| 4 | u8 | 1 | quantidade (ignora) |
-| 5 | u8 | 1 | janela do item |
-| 6 | u16 | 2 | célula do item |
-| 8 | u32 | 4 | preço em yang |
-| 12 | u32 | 4 | preço em won |
-| 16 | u8 | 1 | posição na grelha 5 × 8 da loja |
+| 0 | u32 | 4 | vnum (the server ignores it) |
+| 4 | u8 | 1 | amount (ignored) |
+| 5 | u8 | 1 | item window |
+| 6 | u16 | 2 | item cell |
+| 8 | u32 | 4 | price in yang |
+| 12 | u32 | 4 | price in won |
+| 16 | u8 | 1 | position in the shop's 5 × 8 grid |
 
-**Loja** — o GC 38 (0x26) `TPacketGCShop` já existe para as lojas de NPC: header, tamanho u16,
-subheader. Subheaders novos com o won: 12 "won insuficiente" e 13 "yang e won insuficientes". Cada
-item da loja (`packet_shop_item`) tem **47 bytes**: vnum u32, preço u32, won u32, quantidade u8,
-posição u8, 3 sockets i32, 7 bónus de 3 bytes. A placa por cima do NPC é o GC 39 (0x27), 38 bytes
-(header, VID, nome char[33]). A gestão (abrir, editar preços, tirar itens, recolher) é toda por
-comandos de chat (`/shop_open`, `/update_shop_item ...`, `/close_shop`, `/shop_cheque`, e o
-servidor responde com `shop_add`, `shop_item`, `shop_cost`, etc. como comandos de chat).
+**Shop** — GC 38 (0x26) `TPacketGCShop` already exists for NPC shops: header, size u16,
+subheader. New subheaders with won: 12 "not enough won" and 13 "not enough yang and won". Each
+shop item (`packet_shop_item`) is **47 bytes**: vnum u32, price u32, won u32, amount u8,
+position u8, 3 sockets i32, 7 bonuses of 3 bytes. The sign above the NPC is GC 39 (0x27), 38 bytes
+(header, VID, name char[33]). Management (open, edit prices, take items out, collect) is all through
+chat commands (`/shop_open`, `/update_shop_item ...`, `/close_shop`, `/shop_cheque`, and the
+server answers with `shop_add`, `shop_item`, `shop_cost`, etc. as chat commands).
 
-**Pesquisa:**
+**Search:**
 
-| Pacote | Header | Struct | Tamanho |
+| Packet | Header | Struct | Size |
 |---|---|---|---|
-| CG pesquisar | 216 (0xD8) | `TPacketCGPrivateShopSearch` | 64 |
-| CG fechar | 217 (0xD9) | `TPacketCGPrivateShopSearchClose` | 1 |
-| CG comprar | 218 (0xDA) | `TPacketCGPrivateShopSearchBuyItem` | 6: header, posição u8, VID da loja u32 |
-| GC resultados | 216 (0xD8) | `TPacketGCPrivateShopSearch` | 3 (header, tamanho u16) + N × 76 |
-| GC abrir | 217 (0xD9) | `TPacketGCPrivateShopSearchOpen` | 1 |
+| CG search | 216 (0xD8) | `TPacketCGPrivateShopSearch` | 64 |
+| CG close | 217 (0xD9) | `TPacketCGPrivateShopSearchClose` | 1 |
+| CG buy | 218 (0xDA) | `TPacketCGPrivateShopSearchBuyItem` | 6: header, position u8, shop VID u32 |
+| GC results | 216 (0xD8) | `TPacketGCPrivateShopSearch` | 3 (header, size u16) + N × 76 |
+| GC open | 217 (0xD9) | `TPacketGCPrivateShopSearchOpen` | 1 |
 
-Pedido de pesquisa (64 bytes):
+Search request (64 bytes):
 
-| Offset | Tipo | Campo |
+| Offset | Type | Field |
 |---|---|---|
 | 0 | u8 | header |
-| 1 | u8 | classe (0–3) |
-| 2 | u8 | tipo de item (0 = todos) |
-| 3 | i32 | subtipo (−1 = todos) |
-| 7 / 11 | i32 / i32 | refinação mín. / máx. |
-| 15 / 19 | i32 / i32 | nível mín. / máx. |
-| 23 / 27 | i32 / i32 | yang mín. / máx. |
-| 31 | char[25] | nome (prefixo, sem maiúsculas) |
-| 56 / 60 | i32 / i32 | won mín. / máx. |
+| 1 | u8 | class (0–3) |
+| 2 | u8 | item type (0 = all) |
+| 3 | i32 | subtype (−1 = all) |
+| 7 / 11 | i32 / i32 | refine min / max |
+| 15 / 19 | i32 / i32 | level min / max |
+| 23 / 27 | i32 / i32 | yang min / max |
+| 31 | char[25] | name (prefix, no capitals) |
+| 56 / 60 | i32 / i32 | won min / max |
 
-Cada resultado: os 47 bytes do item, o nome do vendedor (char[25]) e o VID do NPC da loja (u32).
+Each result: the 47 bytes of the item, the seller's name (char[25]) and the VID of the shop's NPC (u32).
 
-### Regras do servidor original
-- A loja offline é um NPC 30000 com o nome do dono, posto perto do sítio onde o dono a abriu. Máximo
-  40 itens, 2 lojas por jogador (configurável), custo e prazo pela tabela `shop_cost`, limite por
-  mapa e canal pela `shop_limit`, bloqueada no canal 99. Fecha sozinha quando vende o último item;
-  ao fechar ou expirar, os itens que sobram vão para a caixa de itens.
-- Yang das vendas: vai para a caixa de itens como uma linha "yang". Won: acumula na loja e
-  recolhe-se, ou vai para a caixa ao fechar.
-- Pesquisa: precisa da lupa (60004, 1 h, só marca a loja no minimapa no mesmo mapa) ou do vidro de
-  comércio (60005, 7 dias, compra à distância). Só vê as lojas do mesmo core.
+### Rules of the original server
+- The offline shop is an NPC 30000 with the owner's name, placed near where the owner opened it. Maximum
+  40 items, 2 shops per player (configurable), cost and deadline from the `shop_cost` table, limit per
+  map and channel from `shop_limit`, blocked on channel 99. It closes by itself when it sells the last item;
+  on closing or expiring, the items left go to the item box.
+- Yang from sales: goes to the item box as a "yang" row. Won: accumulates in the shop and is
+  collected, or goes to the box on closing.
+- Search: needs the magnifier (60004, 1 h, only marks the shop on the minimap on the same map) or the
+  trade glass (60005, 7 days, buy from a distance). It only sees shops of the same core.
 
-### O que já existe no QuantumCore
-Loja de NPC (`World/Shop.cs`, pacotes `Shop/`). Não há trocas entre jogadores, lojas privadas,
-lojas offline, pesquisa nem gift. A Fase 2 item 1 (trocas e lojas privadas) vem antes.
+### What already exists in QuantumCore
+NPC shop (`World/Shop.cs`, `Shop/` packets). There are no trades between players, private shops,
+offline shops, search or gift. Phase 2 item 1 (trades and private shops) comes first.
 
-### Riscos (regra 3) e bugs do original a não copiar
-O original tem uma lista longa; os que mais importam:
-1. Recolher o won de **qualquer** loja só pelo id (sem verificar o dono).
-2. A validação dos itens na criação salta metade das entradas (dá para pôr à venda itens equipados,
-   trancados ou não comerciáveis) e não limita N a 40 (itens presos, custo cobrado).
-3. Duas entradas com a mesma célula de inventário → dupe na compra.
-4. Modo de edição guardado na BD e nunca reposto: se um core cai a meio, o dono tira o item noutro
-   core enquanto a loja o continua a vender (dupe entre cores).
-5. Preços sem teto (overflow para negativo) e o won sem limite na edição.
-6. Pesquisa sem verificar a lupa, sem limite de resultados (o tamanho u16 dá a volta acima de 862
-   resultados) e sem rate limit; a compra à distância não confirma preço nem vnum (o dono pode trocar
-   o item na posição e o comprador paga o novo preço).
-7. SQL montado com texto do jogador (nomes) e o imposto aplicado ao comprador em vez do vendedor.
+### Risks (rule 3) and bugs of the original not to copy
+The original has a long list; the ones that matter most:
+1. Collecting the won of **any** shop by id alone (without checking the owner).
+2. The validation of items on creation skips half the entries (you can put equipped, locked or
+   non-tradable items on sale) and does not limit N to 40 (stuck items, cost charged).
+3. Two entries with the same inventory cell → dupe on purchase.
+4. Edit mode stored in the DB and never reset: if a core crashes midway, the owner takes the item out on another
+   core while the shop keeps selling it (dupe between cores).
+5. Prices without a cap (overflow to negative) and won without a limit on editing.
+6. Search without checking the magnifier, without a result limit (the u16 size wraps around above 862
+   results) and without rate limit; the buy from a distance does not confirm price or vnum (the owner can swap
+   the item at the position and the buyer pays the new price).
+7. SQL built with player text (names) and the tax applied to the buyer instead of the seller.
 
-Para nós: uma loja tem **um só dono de estado** (o core onde está o NPC), com trinco em Redis e
-versão da linha; a compra leva o vnum e o preço que o comprador viu e falha se mudaram; todos os
-limites (40 itens, preço ≤ máximo de yang, won ≤ máximo) validados no servidor.
+For us: a shop has **a single state owner** (the core where the NPC is), with a lock in Redis and
+row version; the purchase carries the vnum and the price the buyer saw and fails if they changed; all
+limits (40 items, price ≤ maximum yang, won ≤ maximum) validated on the server.
 
-### Dados
-Tabelas novas nossas (`player_shop`, `player_shop_items`, `shop_cost`, `shop_limit`), `item_proto`
-(lupa e vidro de comércio, NPC 30000), locale das mensagens.
+### Data
+Our own new tables (`player_shop`, `player_shop_items`, `shop_cost`, `shop_limit`), `item_proto`
+(magnifier and trade glass, NPC 30000), locale of the messages.
 
-### Estimativa e dono
-Lojas offline **L** (mais o gift, #11); pesquisa **M**. Dono: `gameplay-engineer`, com revisão do
-`security-engineer` obrigatória (itens e dinheiro).
+### Estimate and owner
+Offline shops **L** (plus the gift, #11); search **M**. Owner: `gameplay-engineer`, with a mandatory review by the
+`security-engineer` (items and money).
 
 ## 6. Won (cheque)
 
-### Para o jogador
-Uma segunda moeda para valores altos: no Ulthar, **1 won = 100 000 000 yang**. Troca-se no NPC e
-usa-se em lojas e trocas.
+### For the player
+A second currency for high values: in Ulthar, **1 won = 100,000,000 yang**. It is exchanged at the NPC and
+used in shops and trades.
 
-### O que o client já faz e espera
-- Ponto **145** (`POINT_CHEQUE`) no `CharacterPoints` e no `CharacterPointChange`.
-- **`ItemDrop2` CG 20 (0x14): leva um campo won (u32) entre o yang e a quantidade**; o pacote tem
-  13 bytes (mais a sequência). O `ItemDrop` CG 12 (0x0C) idem, sem a quantidade (12 bytes).
-- Trocas (CG 27 / GC 42): subheader para pôr won (CG 6, GC 8) e "won insuficiente" (GC 9).
-- Lojas: o campo won em cada item e os subheaders 12 e 13 (ver #5).
-- Item 80020 "Won" (tipo 35): o won largado no chão.
+### What the client already does and expects
+- Point **145** (`POINT_CHEQUE`) in `CharacterPoints` and in `CharacterPointChange`.
+- **`ItemDrop2` CG 20 (0x14): carries a won field (u32) between the yang and the amount**; the packet has
+  13 bytes (plus the sequence). `ItemDrop` CG 12 (0x0C) the same, without the amount (12 bytes).
+- Trades (CG 27 / GC 42): subheader to put won (CG 6, GC 8) and "not enough won" (GC 9).
+- Shops: the won field in each item and subheaders 12 and 13 (see #5).
+- Item 80020 "Won" (type 35): the won dropped on the ground.
 
-### Regras do servidor original
-- Máximo incoerente no original: o código recusa a partir de 1000, as mensagens falam de 999 e a quest
-  de troca limita a 100. **Proposta: máximo de 999.**
-- Troca no NPC 9005: won → yang de 1 a 19 por vez sem taxa (desde que o yang não passe de 2 000 000
-  000); yang → won de 1 a 19 com 3 % de taxa.
-- Largar won cria o item 80020 sem dono (qualquer um apanha), que desaparece em 60 s.
-- Na troca, se o recetor passa do máximo, o won perde-se (é debitado e não creditado).
+### Rules of the original server
+- Inconsistent maximum in the original: the code refuses from 1000, the messages say 999 and the trade
+  quest limits it to 100. **Proposal: maximum of 999.**
+- Exchange at NPC 9005: won → yang from 1 to 19 at a time with no fee (as long as the yang does not go over 2,000,000,
+  000); yang → won from 1 to 19 with a 3 % fee.
+- Dropping won creates item 80020 with no owner (anyone picks it up), which disappears in 60 s.
+- In a trade, if the receiver goes over the maximum, the won is lost (it is debited and not credited).
 
-### O que já existe no QuantumCore
-`ShopItem` tem o campo `Cheque`. Falta o `EPoint.CHEQUE = 145`, a coluna no jogador, o campo won no
-`ItemDrop` (ver "Achados"), as trocas e o NPC de câmbio.
+### What already exists in QuantumCore
+`ShopItem` has the `Cheque` field. Missing are `EPoint.CHEQUE = 145`, the column on the player, the won field in
+`ItemDrop` (see "Findings"), trades and the exchange NPC.
 
-### Riscos (regra 3)
-- Débito e crédito na mesma operação, com o máximo verificado **antes** de debitar.
-- Yang e won como inteiros com verificação de overflow em todas as somas.
-- Câmbio do lado do servidor (comando ou NPC), sem valores do client.
+### Risks (rule 3)
+- Debit and credit in the same operation, with the maximum checked **before** debiting.
+- Yang and won as integers with overflow checks on all sums.
+- Exchange on the server side (command or NPC), with no values from the client.
 
-### Dados
-Quest do câmbio (NPC 9005), `item_proto` (80020).
+### Data
+Exchange quest (NPC 9005), `item_proto` (80020).
 
-### Estimativa e dono
-**M.** Dono: `gameplay-engineer`. Depende das trocas (Fase 2 item 1) para a parte das trocas.
+### Estimate and owner
+**M.** Owner: `gameplay-engineer`. Depends on trades (Phase 2 item 1) for the trade part.
 
-## 7. Sistema de energia
+## 7. Energy system
 
-### Para o jogador
-Entregam-se itens velhos (nível 35+) ao alquimista em troca de fragmentos de energia; 30 fragmentos
-fazem um cristal. Usar o cristal dá, por 30 minutos, mais N % de todos os bónus do equipamento.
+### For the player
+Old items (level 35+) are handed to the alchemist in exchange for energy fragments; 30 fragments
+make a crystal. Using the crystal gives, for 30 minutes, N % more of all equipment bonuses.
 
-### O que o client já faz e espera
-Sem pacotes novos: `ItemUse`, `AffectAdd` com o affect **531** e o ponto **128** (`ENERGY`), e o
-`CharacterPointChange` do ponto 128. O ponto 129 (fim da energia) é calculado pelo client a partir do
-affect; o servidor não o envia.
+### What the client already does and expects
+No new packets: `ItemUse`, `AffectAdd` with affect **531** and point **128** (`ENERGY`), and the
+`CharacterPointChange` of point 128. Point 129 (end of energy) is computed by the client from the
+affect; the server does not send it.
 
-### Regras do servidor original
-- Quest no NPC 20001: item de nível ≥ 35 → 0 a 15 fragmentos 51001 (três tabelas por nível).
-- Cristal 51002: 30 fragmentos + 1000 yang, garantido da primeira vez, 30 % depois. Ao criar, sorteia
-  o valor (1, 3, 5, 7 ou 10 %) e a duração (1800 s) pelos dados do `blend.txt`.
-- Efeito: mais v % de cada tipo de bónus somado nos itens equipados em corpo, cabeça, pés, pulso,
-  arma, colar, brinco e escudo, arredondado para baixo; acompanha o equipar e desequipar.
-- Não acumula: recusa se já houver o mesmo affect.
+### Rules of the original server
+- Quest at NPC 20001: item of level ≥ 35 → 0 to 15 fragments 51001 (three tables by level).
+- Crystal 51002: 30 fragments + 1000 yang, guaranteed the first time, 30 % afterwards. On creation, it draws
+  the value (1, 3, 5, 7 or 10 %) and the duration (1800 s) from the data in `blend.txt`.
+- Effect: v % more of each type of bonus added on the items equipped on body, head, feet, wrist,
+  weapon, necklace, earring and shield, rounded down; it follows equipping and unequipping.
+- It does not stack: it refuses if the same affect is already there.
 
-### O que já existe no QuantumCore
-`EApplyType.ENERGY = 82` e os pacotes de affect. Falta o ponto 128, o tipo de item `BLEND` (27), o
-carregamento do `blend.txt`, o affect 531 e o "bónus sobre bónus" no motor de #0.
+### What already exists in QuantumCore
+`EApplyType.ENERGY = 82` and the affect packets. Missing are point 128, the item type `BLEND` (27), the
+loading of `blend.txt`, affect 531 and the "bonus on bonus" in the engine of #0.
 
-### Riscos (regra 3) e bugs do original
-- **No original o bónus fica em dobro** depois de qualquer recálculo de pontos (aplicado duas vezes) e
-  sobra +v % quando o affect acaba. Com o motor de #0 (recálculo completo) não acontece.
-- Limitar o valor do socket aos valores do `blend.txt` (um item forjado não pode dar 200 %).
-- A quest recusa itens equipados, trancados ou em troca.
+### Risks (rule 3) and bugs of the original
+- **In the original the bonus doubles** after any recomputation of points (applied twice) and
+  +v % is left over when the affect ends. With the engine of #0 (full recomputation) it does not happen.
+- Limit the socket value to the values in `blend.txt` (a forged item cannot give 200 %).
+- The quest refuses equipped, locked or traded items.
 
-### Dados
-`blend.txt`, quest da energia, `item_proto` (51001, 51002).
+### Data
+`blend.txt`, energy quest, `item_proto` (51001, 51002).
 
-### Estimativa e dono
-**M.** Dono: `gameplay-engineer`.
+### Estimate and owner
+**M.** Owner: `gameplay-engineer`.
 
-## 8. Pet antigo
+## 8. Old pet
 
-### Para o jogador
-Um item invoca um animal que segue o jogador e, enquanto está invocado, dá os bónus do item.
+### For the player
+An item summons an animal that follows the player and, while summoned, gives the item's bonuses.
 
-### O que o client já faz e espera
-Nada de próprio: o pet é um mob normal (`SpawnCharacter` com o vnum do mob, `CharacterInfo` com o
-nome, movimento e remoção).
+### What the client already does and expects
+Nothing of its own: the pet is a normal mob (`SpawnCharacter` with the mob's vnum, `CharacterInfo` with the
+name, movement and removal).
 
-### Regras do servidor original
-- Itens de quest (no Ulthar, 53001–53017, 38200/38201) e uma quest que liga item → mob e alterna
-  invocar/desinvocar. Um pet de cada vez.
-- O pet segue com as mesmas distâncias da montada. Dá os applies e os bónus **do item** enquanto está
-  invocado (alguns só em dungeon); desaparece se o item sair do inventário.
+### Rules of the original server
+- Quest items (in Ulthar, 53001–53017, 38200/38201) and a quest that links item → mob and toggles
+  summon/unsummon. One pet at a time.
+- The pet follows with the same distances as the mount. It gives the applies and bonuses **of the item** while it is
+  summoned (some only in a dungeon); it disappears if the item leaves the inventory.
 
-### O que já existe no QuantumCore
-Spawn de mobs e quests simples. Não há seguidores.
+### What already exists in QuantumCore
+Mob spawn and simple quests. There are no followers.
 
-### Riscos (regra 3)
-O mapa item → mob fica no servidor. Verificar a cada tick que o item continua no inventário do dono
-(no original há uma janela de ~400 ms depois de trocar o item). Os bónus passam pelo motor de #0.
+### Risks (rule 3)
+The item → mob map stays on the server. Check on each tick that the item is still in the owner's inventory
+(in the original there is a window of ~400 ms after swapping the item). The bonuses go through the engine of #0.
 
-### Dados
-Quest dos pets, `item_proto` (itens de pet), `mob_proto` (mobs dos pets).
+### Data
+Pet quest, `item_proto` (pet items), `mob_proto` (pet mobs).
 
-### Estimativa e dono
-**M** (partilha o "seguidor" com a montada de #3). Dono: `gameplay-engineer`.
+### Estimate and owner
+**M** (shares the "follower" with the mount of #3). Owner: `gameplay-engineer`.
 
-## 9. Info do alvo e HP do alvo
+## 9. Target info and target HP
 
-### Para o jogador
-Ao selecionar um monstro, vê-se o HP com números e a lista do que ele pode deixar cair. Ao selecionar
-um jogador, também se vê o HP.
+### For the player
+On selecting a monster, the HP is seen with numbers and the list of what it may drop. On selecting
+a player, the HP is also seen.
 
-### O que o client já faz e espera
+### What the client already does and expects
 
-`SetTarget` GC 63 (0x3F) `TPacketGCTarget`, **14 bytes** (já existe):
+`SetTarget` GC 63 (0x3F) `TPacketGCTarget`, **14 bytes** (already exists):
 
-| Offset | Tipo | Tam. | Campo |
+| Offset | Type | Size | Field |
 |---|---|---|---|
 | 0 | u8 | 1 | header 0x3F |
-| 1 | u32 | 4 | VID do alvo (0 limpa) |
+| 1 | u32 | 4 | target VID (0 clears) |
 | 5 | u8 | 1 | HP % |
-| 6 | i32 | 4 | HP atual |
-| 10 | i32 | 4 | HP máximo |
+| 6 | i32 | 4 | current HP |
+| 10 | i32 | 4 | maximum HP |
 
-`TargetInfoLoad` CG 59 (0x3B) `TPacketCGTargetInfoLoad`, 5 bytes (header, VID u32) + sequência (já
-existe, handler vazio).
+`TargetInfoLoad` CG 59 (0x3B) `TPacketCGTargetInfoLoad`, 5 bytes (header, VID u32) + sequence (already
+exists, empty handler).
 
-`TargetInfo` GC **58 (0x3A)** `TPacketGCTargetInfo`, **14 bytes**, um pacote **por item** da lista:
+`TargetInfo` GC **58 (0x3A)** `TPacketGCTargetInfo`, **14 bytes**, one packet **per item** of the list:
 
-| Offset | Tipo | Tam. | Campo |
+| Offset | Type | Size | Field |
 |---|---|---|---|
 | 0 | u8 | 1 | header 0x3A |
-| 1 | u32 | 4 | VID do alvo |
-| 5 | u32 | 4 | raça (vnum do mob) |
-| 9 | u32 | 4 | vnum do item |
-| 13 | u8 | 1 | quantidade |
+| 1 | u32 | 4 | target VID |
+| 5 | u32 | 4 | race (mob vnum) |
+| 9 | u32 | 4 | item vnum |
+| 13 | u8 | 1 | amount |
 
-`SpawnCharacter` já leva o nível e a flag de IA (info do mob).
+`SpawnCharacter` already carries the level and the AI flag (mob info).
 
-### Regras do servidor original
-- HP de jogadores visível (exceto polimorfados, que aparecem como o mob); cavalos com o HP do cavalo
-  do dono. O HP é reenviado a todos os que têm o alvo selecionado a cada mudança.
-- Info do alvo: só para monstros e metins; a lista vem das mesmas tabelas de drops que se usam ao
-  matar, calculada para o jogador que pede.
+### Rules of the original server
+- Players' HP visible (except polymorphed ones, who show as the mob); horses with the owner's horse
+  HP. The HP is resent to everyone who has the target selected on each change.
+- Target info: only for monsters and metins; the list comes from the same drop tables used when
+  killing, computed for the player who asks.
 
-### O que já existe no QuantumCore
-`SetTarget` com o HP decimal, envio do HP para jogadores e reenvio a quem tem o alvo
-(`TargetedBy`), nível e IA no spawn. Falta o GC 0x3A e o handler do `TargetInfoLoad`.
+### What already exists in QuantumCore
+`SetTarget` with decimal HP, sending HP for players and resending to those who have the target
+(`TargetedBy`), level and AI on spawn. Missing are GC 0x3A and the `TargetInfoLoad` handler.
 
-### Riscos (regra 3)
-- **No original, um VID inexistente derruba o servidor** (não verifica o alvo) e o limite de 3 s
-  está comentado. Verificar que o VID existe, é monstro ou metin e está à vista do jogador; uma
-  resposta por alvo a cada 3 s.
-- Não revelar drops de eventos escondidos (só as tabelas normais).
+### Risks (rule 3)
+- **In the original, a nonexistent VID brings the server down** (it does not check the target) and the 3 s
+  limit is commented out. Check that the VID exists, is a monster or metin and is in view of the player; one
+  answer per target every 3 s.
+- Do not reveal drops of hidden events (only the normal tables).
 
-### Dados
-As tabelas de drops que já carregamos (`mob_drop_item`, `common_drop_item`, `etc_drop_item`).
+### Data
+The drop tables we already load (`mob_drop_item`, `common_drop_item`, `etc_drop_item`).
 
-### Estimativa e dono
-**S.** Dono: `gameplay-engineer`.
+### Estimate and owner
+**S.** Owner: `gameplay-engineer`.
 
-## 10. Brilho (shining)
+## 10. Shining
 
-É **só do client**: o client lê uma tabela própria (vnum → até 3 efeitos) e cola os efeitos ao
-modelo quando a parte do corpo ou da arma muda. O servidor não tem nada; só tem de mandar os vnums
-certos nas partes (o do fato, se houver), o que vem com #3. Tarefa: o `client-engineer` confirma que
-a tabela está no pack do client e que os itens que o servidor envia aparecem com brilho.
-**S** (verificação). Dono: `client-engineer`.
+It is **client only**: the client reads a table of its own (vnum → up to 3 effects) and attaches the effects to the
+model when the body or weapon part changes. The server has nothing; it only has to send the right vnums
+in the parts (that of the costume, if there is one), which comes with #3. Task: the `client-engineer` confirms that
+the table is in the client's pack and that the items the server sends show up with shining.
+**S** (verification). Owner: `client-engineer`.
 
-## 11. Gift system (caixa de itens)
+## 11. Gift system (item box)
 
-### Para o jogador
-Uma caixa onde chegam o yang e os won das vendas, e os itens de lojas fechadas. Abre-se e
-recolhe-se um item ou tudo.
+### For the player
+A box where the yang and won from sales arrive, and the items of closed shops. A single item or everything is opened and
+collected.
 
-### O que o client já faz e espera
-Sem pacotes binários, só comandos de chat:
+### What the client already does and expects
+No binary packets, only chat commands:
 
-| Sentido | Comando | Campos |
+| Direction | Command | Fields |
 |---|---|---|
-| servidor → client | `gift_info N` | n.º de páginas |
-| servidor → client | `gift_clear` | — |
-| servidor → client | `gift_item id vnum qtd pos data de motivo sockets bónus` | célula numa grelha 15 × 8; sockets `a\|b\|c`; bónus `t,v\|…` |
-| servidor → client | `gift_load` | fim da página |
-| client → servidor | `/gift_refresh [página]` | — |
-| client → servidor | `/gift_get <id>` ou `/gift_get all` | — |
+| server → client | `gift_info N` | number of pages |
+| server → client | `gift_clear` | — |
+| server → client | `gift_item id vnum qty pos date from reason sockets bonuses` | cell in a 15 × 8 grid; sockets `a\|b\|c`; bonuses `t,v\|…` |
+| server → client | `gift_load` | end of the page |
+| client → server | `/gift_refresh [page]` | — |
+| client → server | `/gift_get <id>` or `/gift_get all` | — |
 
-### Regras do servidor original
-Tabela `player_gift` (dono, vnum — 1 = yang, 80020 = won —, quantidade, motivo, origem, estado
-espera/entregue, datas, sockets, bónus). Atualiza a cada 5 minutos por jogador. Recolher: recusa se
-passar o máximo de yang ou de won, ou se não há espaço no inventário.
+### Rules of the original server
+Table `player_gift` (owner, vnum — 1 = yang, 80020 = won —, amount, reason, origin, state
+waiting/delivered, dates, sockets, bonuses). It refreshes every 5 minutes per player. Collecting: it refuses if it
+goes over the maximum yang or won, or if there is no space in the inventory.
 
-### O que já existe no QuantumCore
-Nada. Há `SendChatCommand` e os comandos `[Command]`, que chegam para o protocolo.
+### What already exists in QuantumCore
+Nothing. There are `SendChatCommand` and the `[Command]` commands, which are enough for the protocol.
 
-### Riscos (regra 3)
-- **No original a recolha não é atómica** (marca como entregue sem verificar que ainda estava em
-  espera): dois cores podem entregar a mesma linha. Para nós: marcar `entregue` só se estava em
-  espera e é do jogador, numa transação, e só entregar se afetou 1 linha.
-- Parâmetros na SQL (o original concatena nomes).
-- Ordem: o item entra no inventário e na fila de escrita no mesmo passo em que a linha muda de
-  estado (write-behind, ADR-003).
-- Em vez de 5 minutos por jogador, avisar o dono quando uma linha nova é criada.
+### Risks (rule 3)
+- **In the original the collection is not atomic** (it marks as delivered without checking that it was still
+  waiting): two cores can deliver the same row. For us: mark `delivered` only if it was
+  waiting and belongs to the player, in a transaction, and only deliver if it affected 1 row.
+- Parameters in the SQL (the original concatenates names).
+- Order: the item enters the inventory and the write queue in the same step in which the row changes
+  state (write-behind, ADR-003).
+- Instead of 5 minutes per player, warn the owner when a new row is created.
 
-### Estimativa e dono
-**M.** Dono: `persistence-engineer`.
+### Estimate and owner
+**M.** Owner: `persistence-engineer`.
 
-## Achados de passagem (bugs atuais, fora destes sistemas)
+## Findings made in passing (current bugs, outside these systems)
 
-1. **`ItemDrop` (CG 0x14) sem o campo won.** O client manda header, posição (3), yang (4), won (4),
-   quantidade (1); o nosso lê sem o won. Com este client, largar um item pode dessincronizar a
-   ligação. Correção pequena, com teste de bytes (S2-16).
-2. **`ShopNotEnoughMoney` e `ShopNoSpaceLeft` (GC 0x26) com o layout errado.** O client lê sempre
-   header, tamanho u16 e subheader (4 bytes); os nossos põem o subheader antes do tamanho (e o
-   `NoSpaceLeft` nem tem tamanho) (S2-17).
-3. O preço do `ShopItem` já está no S0-02 (4 bytes no original).
+1. **`ItemDrop` (CG 0x14) without the won field.** The client sends header, position (3), yang (4), won (4),
+   amount (1); ours reads without the won. With this client, dropping an item can desync the
+   connection. Small fix, with a byte test (S2-16).
+2. **`ShopNotEnoughMoney` and `ShopNoSpaceLeft` (GC 0x26) with the wrong layout.** The client always reads
+   header, size u16 and subheader (4 bytes); ours put the subheader before the size (and
+   `NoSpaceLeft` does not even have a size) (S2-17).
+3. The price of `ShopItem` is already in S0-02 (4 bytes in the original).
 
-## Cenários E2E (para o `qa-automation`)
+## E2E scenarios (for the `qa-automation`)
 
-| Sistema | Cenário |
+| System | Scenario |
 |---|---|
-| 0 | Um item com 2 bónus é largado, apanhado, guardado e relido: os bónus e os sockets mantêm-se; equipá-lo muda os pontos no `CharacterPoints`; tirá-lo repõe-nos |
-| 1 | Bot com arma de "Força contra Relâmpago 20" bate num mob `ATT_ELEC`: dano 20 % acima do bot sem o bónus (mesma semente); mob de fogo contra bot com 50 % de resistência ao fogo: −15 % |
-| 2 | Bot abre a janela, combina duas sashes de grau 1 com a semente que dá sucesso: recebe o grau 2 com 5 %, perde 100 000 yang; absorve uma arma: a arma desaparece, a sash fica com o vnum dela e os pontos sobem pela fórmula; ADD de um item equipado é recusado |
-| 3 | Fato de corpo vestido: os vizinhos recebem a parte 0 com o vnum do fato; arma de fato com subtipo diferente é recusada; montada vestida aparece como seguidor e `/ride` manda o `MountVnum` |
-| 4 | Pedra equipada no deck 0, `/dragon_soul a 0`: affect 541 e bónus; 60 s depois o socket 0 desceu 60; refinação de grau com 2 pedras diferentes devolve "material inválido" |
-| 5 | Loja offline com 2 itens; o dono sai; outro bot compra 1: o yang aparece na caixa do dono quando volta; criar com 41 itens é recusado |
-| 6 | Câmbio de 1 won: yang −103 000 000, won +1; largar 1 won e outro bot apanha |
-| 7 | Cristal de 5 %: os bónus do equipamento sobem 5 % e voltam ao valor depois de 1800 s; um recálculo a meio não os dobra |
-| 8 | Item de pet usado: aparece o mob seguidor e os pontos sobem; o item é largado e o pet desaparece |
-| 9 | `TargetInfoLoad` de um mob: chegam N pacotes 0x3A com os drops; VID inexistente: nada e a ligação continua |
-| 11 | Duas recolhas do mesmo gift em simultâneo (dois cores): só uma entrega |
+| 0 | An item with 2 bonuses is dropped, picked up, saved and read back: the bonuses and sockets are kept; equipping it changes the points in `CharacterPoints`; taking it off restores them |
+| 1 | Bot with a weapon of "Força contra Relâmpago 20" hits an `ATT_ELEC` mob: damage 20 % above the bot without the bonus (same seed); fire mob against a bot with 50 % fire resistance: −15 % |
+| 2 | Bot opens the window, combines two grade 1 sashes with the seed that gives success: receives grade 2 with 5 %, loses 100,000 yang; absorbs a weapon: the weapon disappears, the sash keeps its vnum and the points go up by the formula; ADD of an equipped item is refused |
+| 3 | Body costume worn: the neighbors receive part 0 with the costume's vnum; weapon costume with a different subtype is refused; mount worn appears as a follower and `/ride` sends the `MountVnum` |
+| 4 | Stone equipped in deck 0, `/dragon_soul a 0`: affect 541 and bonus; 60 s later socket 0 went down 60; grade refining with 2 different stones returns "invalid material" |
+| 5 | Offline shop with 2 items; the owner leaves; another bot buys 1: the yang appears in the owner's box when they come back; creating with 41 items is refused |
+| 6 | Exchange of 1 won: yang −103,000,000, won +1; drop 1 won and another bot picks it up |
+| 7 | 5 % crystal: the equipment bonuses go up 5 % and go back to the value after 1800 s; a recomputation midway does not double them |
+| 8 | Pet item used: the follower mob appears and the points go up; the item is dropped and the pet disappears |
+| 9 | `TargetInfoLoad` of a mob: N packets 0x3A arrive with the drops; nonexistent VID: nothing and the connection continues |
+| 11 | Two collections of the same gift at the same time (two cores): only one delivers |

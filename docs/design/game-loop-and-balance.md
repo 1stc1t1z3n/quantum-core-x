@@ -1,588 +1,590 @@
-# Game loop e balanceamento
+# Game loop and balance
 
-Autor: `balance-designer`, 20 dez. 2026. Estado: estudo para decisão (ainda não é spec).
+Author: `balance-designer`, 20 Dec 2026. State: study for a decision (not a spec yet).
 
-Base de comparação: o servidor original que acompanha o client Ulthar SF v2 (dados em
-`quantum-core-x-recursos`, só para leitura), contra o `main` do nosso servidor a 20 dez. 2026.
-Os números saem de `tools/analysis/balance_original.py`, que lê os dados originais a partir de
-um caminho externo e só imprime agregados. Nenhuma tabela do original entra no repo (regra 9). As
-fórmulas abaixo estão descritas por palavras.
+Basis of comparison: the original server that ships with the Ulthar SF v2 client (data in
+`quantum-core-x-recursos`, read-only), against the `main` of our server on 20 Dec 2026.
+The numbers come from `tools/analysis/balance_original.py`, which reads the original data from
+an external path and only prints aggregates. No table of the original goes into the repo (rule 9). The
+formulas below are described in words.
 
 ```
 python -I tools/analysis/balance_original.py --ulthar <recursos>/ulthar-sf-v2/extracted \
     --skilltable <client>/locale/common/skilltable.txt --kills-per-min 30 --aoe 5
 ```
 
-## Resumo
+## Summary
 
-1. **A curva de XP original é uma parede depois do 80.** Do 1 ao 99 são 19,6 mil milhões de XP, e
-   65 % disso está entre o 90 e o 99. Com as taxas a ×1, o modelo dá cerca de **2 650 h de jogo
-   dedicado até ao 99** (cerca de 4 500 h a jogar de forma casual). Há ainda um buraco de conteúdo
-   entre o 70 e o 78. A partir do 99, cada nível custa cerca de 2,2 a 2,5 mil milhões e não há mobs
-   acima do nível 100: o 120 do Ulthar é inalcançável (mais de 100 000 h).
-2. **O nosso servidor ainda não tem economia.** Os monstros não dão ouro (`MinGold`/`MaxGold` estão
-   no modelo mas não são usados). A venda a NPC paga 5,15 vezes mais do que no original e ignora a
-   quantidade da pilha. `GetMobItemRate` devolve `100_000_000`, que transborda o `int` no cálculo
-   dos drops. Antes de abrir um beta, isto tem de ser corrigido.
-3. **Os dados de drops do original vêm vazios.** No pacote extraído, `common_drop_item`,
-   `etc_drop_item` e `drop_item_group` têm 0 bytes. As pedras espirituais só saem dos metins do
-   nível 25 ao 70 (60 % por metin), e livros e upp não têm fonte nos ficheiros. A tabela de drops
-   tem de ser desenhada por nós, o que serve a regra 9 e a meta de ter conteúdo próprio.
-4. **Em PvP, o original está mais equilibrado do que se diz, mas por acaso.** Ao nível 75, com G1
-   e equipamento +7 igual, a média de tempo para matar fica entre 5 e 15 s e o DPS médio entre 690
-   (xamã de cura) e 1 180 (guerreiro corporal). Os desequilíbrios a sério vêm das regras: as skills
-   mágicas e de arco ignoram a defesa, a penetração soma a defesa da vítima ao dano, o crítico
-   não tem teto nos golpes normais, e os bónus contra classes e a sash multiplicam tudo. No nosso
-   combate há três divergências do original (ver a secção 4.3).
-5. **Decisões aceites pelo dono (2026-12-20):** "Sim, aceito nível 99 e teto de 20% na sash".
-   - **Nível máximo no lançamento: 99.**
-   - **Sash: teto de absorção de 20 % no lançamento**, aplicado no servidor (regra 3, F2-04).
+1. **The original XP curve is a wall after 80.** From 1 to 99 it is 19.6 billion XP, and
+   65 % of that is between 90 and 99. With rates at ×1, the model gives about **2,650 h of dedicated
+   play to 99** (about 4,500 h of casual play). There is also a content hole
+   between 70 and 78. From 99 on, each level costs about 2.2 to 2.5 billion and there are no mobs
+   above level 100: Ulthar's 120 is unreachable (more than 100,000 h).
+2. **Our server does not have an economy yet.** Monsters do not give gold (`MinGold`/`MaxGold` are
+   in the model but not used). Selling to an NPC pays 5.15 times more than in the original and ignores the
+   stack amount. `GetMobItemRate` returns `100_000_000`, which overflows the `int` in the drop
+   calculation. Before opening a beta, this has to be fixed.
+3. **The original's drop data comes empty.** In the extracted package, `common_drop_item`,
+   `etc_drop_item` and `drop_item_group` have 0 bytes. Spirit stones only drop from metins of
+   level 25 to 70 (60 % per metin), and books and upp have no source in the files. The drop table
+   has to be designed by us, which serves rule 9 and the goal of having content of our own.
+4. **In PvP, the original is more balanced than people say, but by chance.** At level 75, with G1
+   and equal +7 equipment, the average time to kill is between 5 and 15 s and the average DPS between 690
+   (healing shaman) and 1,180 (body warrior). The real imbalances come from the rules: magic and bow
+   skills ignore defense, penetration adds the victim's defense to the damage, critical
+   has no cap on normal hits, and bonuses against classes and the sash multiply everything. In our
+   combat there are three divergences from the original (see section 4.3).
+5. **Decisions accepted by the owner (2026-12-20):** "Sim, aceito nível 99 e teto de 20% na sash".
+   - **Maximum level at launch: 99.**
+   - **Sash: absorption cap of 20 % at launch**, applied on the server (rule 3, F2-04).
 
-   - **Taxa de XP de lançamento: ×2,5 do 1 ao 69 e ×2 do 70 ao 98** ("Sim, aceito a taxa de XP",
-     2026-12-20): ~163 h até ao 75 e ~1 300 h de jogo dedicado até ao 99. Fica no perfil de
-     lançamento do `Game:Rates` (BAL-01); o default do código continua ×1.
+   - **Launch XP rate: ×2.5 from 1 to 69 and ×2 from 70 to 98** ("Sim, aceito a taxa de XP",
+     2026-12-20): ~163 h to 75 and ~1,300 h of dedicated play to 99. It goes in the launch profile of
+     `Game:Rates` (BAL-01); the code default stays ×1.
 
-   **Recomendação:** ouro e drops a ×1 até haver telemetria. Métricas de entrada e saída de yang e
-   de itens por fonte desde o primeiro dia do beta.
+   **Recommendation:** gold and drops at ×1 until there is telemetry. Metrics of yang and item inflow and outflow
+   by source from the first day of the beta.
 
-Os itens propostos ao `producer` estão na secção 6 (BAL-01 a BAL-12).
+The items proposed to the `producer` are in section 6 (BAL-01 to BAL-12).
 
 ---
 
 ## 1. Game loop
 
-### 1.1 No original (Ulthar SF v2)
+### 1.1 In the original (Ulthar SF v2)
 
-| Escala | O que o jogador faz | O que ganha | O que o faz voltar |
+| Scale | What the player does | What they gain | What brings them back |
 |---|---|---|---|
-| **Sessão de 1 h** | Caça num mapa da sua faixa (grupos de 4 a 6 mobs com skills de área), parte metins, vende o lixo ao NPC, compra poções, sobe skills com livros | XP (1 a 10 milhões por hora entre o 30 e o 90 no modelo dedicado), 10 000 a 250 000 yang por hora, pedras espirituais, materiais | O próximo nível, a próxima pedra +4, um drop raro, o grupo da guilda |
-| **Dia** | 2 a 4 sessões: caça, uma dungeon (Torre dos Demónios, grutas), biólogo, refinar uma peça, lojas privadas, um duelo ou guerra de guilda | Equipamento +7/+9, bónus trocados (encantar), um grau de skill (M → G), yang das vendas | Temporizadores (biólogo, dungeons), eventos (OX, hora feliz), a guilda |
-| **Semanas** | Do 75 ao 90: grutas do Exílio; 90+: Cabo do Dragão e baía; sash, pedras do Dragão, guerra de reinos | Sash de grau 4, pedras do Dragão, títulos, ranking | O 99, o PvP (guerras de guilda, arena), a economia das lojas offline |
+| **1 h session** | Hunts on a map of their band (groups of 4 to 6 mobs with area skills), breaks metins, sells junk to the NPC, buys potions, raises skills with books | XP (1 to 10 million per hour between 30 and 90 in the dedicated model), 10,000 to 250,000 yang per hour, spirit stones, materials | The next level, the next +4 stone, a rare drop, the guild group |
+| **Day** | 2 to 4 sessions: hunting, a dungeon (Demon Tower, caves), biologist, refining a piece, private shops, a duel or guild war | +7/+9 equipment, switched bonuses (enchanting), a skill grade (M → G), yang from sales | Timers (biologist, dungeons), events (OX, happy hour), the guild |
+| **Weeks** | From 75 to 90: Exile caves; 90+: Dragon Cape and bay; sash, Dragon stones, realm war | Grade 4 sash, Dragon stones, titles, ranking | The 99, PvP (guild wars, arena), the economy of offline shops |
 
-### 1.2 No nosso servidor hoje (`main`, 20 dez. 2026)
+### 1.2 On our server today (`main`, 20 Dec 2026)
 
-| Escala | O que o jogador faz | O que ganha | O que o faz voltar |
+| Scale | What the player does | What they gain | What brings them back |
 |---|---|---|---|
-| **Sessão de 1 h** | Caça (golpes normais e skills de buff; as skills de ataque ainda não dão dano: `Damage` só aceita `NORMAL` e `NORMAL_RANGE`), apanha drops, vende ao NPC, compra poções | XP (sem teto por golpe nem partilha de party) e yang **só da venda a NPC** (os monstros não dão ouro) | O nível |
-| **Dia** | Party, guilda, `/pvp` com aceitação | Nada que se acumule além do nível | Pouco: não há quests encadeadas (estado em #72), refinação, trocas, dungeons nem eventos |
-| **Semanas** | Não existe | — | — |
+| **1 h session** | Hunts (normal hits and buff skills; attack skills still do not deal damage: `Damage` only accepts `NORMAL` and `NORMAL_RANGE`), picks up drops, sells to the NPC, buys potions | XP (with no cap per hit nor party sharing) and yang **only from NPC sales** (monsters do not give gold) | The level |
+| **Day** | Party, guild, `/pvp` with acceptance | Nothing that accumulates beyond the level | Little: there are no chained quests (state in #72), refining, trades, dungeons or events |
+| **Weeks** | Does not exist | — | — |
 
-O nosso loop é hoje uma passadeira de XP sem economia e sem objetivo depois do nível. A Fase 2 do
-ROADMAP (trocas, refinação, quests, dungeons) e os sistemas do client (`client-systems.md`)
-preenchem o meio. Este estudo dá os números para que esse preenchimento não infle a economia nem
-encurte a progressão.
+Our loop today is an XP treadmill without an economy and without a goal after the level. Phase 2 of the
+ROADMAP (trades, refining, quests, dungeons) and the client systems (`client-systems.md`)
+fill in the middle. This study gives the numbers so that filling it in does not inflate the economy nor
+shorten progression.
 
-### 1.3 Diagrama
+### 1.3 Diagram
 
 ```mermaid
 flowchart LR
-  subgraph Sessao["Sessão (1 h)"]
-    C[Caçar mobs e metins] --> D[XP + yang + drops]
-    D --> V[Vender ao NPC / loja privada]
-    V --> P[Comprar poções e pergaminhos]
+  subgraph Sessao["Session (1 h)"]
+    C[Hunt mobs and metins] --> D[XP + yang + drops]
+    D --> V[Sell to NPC / private shop]
+    V --> P[Buy potions and scrolls]
     P --> C
   end
-  subgraph Dia["Dia"]
-    D --> R[Refinar / encantar equipamento]
-    R --> DG[Dungeon / biólogo / evento]
+  subgraph Dia["Day"]
+    D --> R[Refine / enchant equipment]
+    R --> DG[Dungeon / biologist / event]
     DG --> D
   end
-  subgraph Semanas["Semanas"]
-    R --> E[Equipamento final: +9, sash, pedras do Dragão]
-    E --> PVP[PvP: duelos, guilda, reinos, arena]
-    PVP -->|ranking, prestígio| E
-    E -->|novo mapa de nível| C
+  subgraph Semanas["Weeks"]
+    R --> E[Final equipment: +9, sash, Dragon stones]
+    E --> PVP[PvP: duels, guild, realms, arena]
+    PVP -->|ranking, prestige| E
+    E -->|new level map| C
   end
 ```
 
-As caixas de "Dia" e de "Semanas" ainda não existem no nosso servidor. Cada sistema da Fase 2
-acrescenta uma seta, e cada seta é uma fonte ou um sumidouro que a secção 3 tem de medir.
+The "Day" and "Weeks" boxes do not exist yet on our server. Each Phase 2 system
+adds an arrow, and each arrow is a source or a sink that section 3 has to measure.
 
 ---
 
-## 2. Progressão
+## 2. Progression
 
-### 2.1 Curva de XP do original
+### 2.1 XP curve of the original
 
-A tabela usada pelo locale inglês é a "comum" de 120 níveis. Os agregados por faixa (XP para
-passar todos os níveis da faixa):
+The table used by the English locale is the "common" one of 120 levels. The aggregates per band (XP to
+pass all the levels of the band):
 
-| Faixa | XP da faixa | XP acumulado | % do total até ao 99 |
+| Band | XP of the band | Cumulative XP | % of the total up to 99 |
 |---|---:|---:|---:|
-| 1–9 | 68 600 | 68 600 | 0,0 % |
-| 10–19 | 1,48 M | 1,54 M | 0,0 % |
-| 20–29 | 10,8 M | 12,3 M | 0,1 % |
-| 30–39 | 39,9 M | 52,2 M | 0,2 % |
-| 40–49 | 103 M | 155 M | 0,5 % |
-| 50–59 | 224 M | 379 M | 1,1 % |
-| 60–69 | 523 M | 902 M | 2,7 % |
-| 70–79 | 1,47 mil M | 2,37 mil M | 7,5 % |
-| 80–89 | 4,57 mil M | 6,94 mil M | 23,3 % |
-| 90–98 | 12,65 mil M | **19,59 mil M** | 64,6 % |
-| 99–104 | 13,25 mil M | 32,84 mil M | — |
-| 105–109 | 11,84 mil M | 44,68 mil M | — |
-| 110–114 | 12,15 mil M | 56,83 mil M | — |
-| 115–119 | 12,39 mil M | 69,22 mil M | — |
+| 1–9 | 68,600 | 68,600 | 0.0 % |
+| 10–19 | 1.48 M | 1.54 M | 0.0 % |
+| 20–29 | 10.8 M | 12.3 M | 0.1 % |
+| 30–39 | 39.9 M | 52.2 M | 0.2 % |
+| 40–49 | 103 M | 155 M | 0.5 % |
+| 50–59 | 224 M | 379 M | 1.1 % |
+| 60–69 | 523 M | 902 M | 2.7 % |
+| 70–79 | 1.47 B | 2.37 B | 7.5 % |
+| 80–89 | 4.57 B | 6.94 B | 23.3 % |
+| 90–98 | 12.65 B | **19.59 B** | 64.6 % |
+| 99–104 | 13.25 B | 32.84 B | — |
+| 105–109 | 11.84 B | 44.68 B | — |
+| 110–114 | 12.15 B | 56.83 B | — |
+| 115–119 | 12.39 B | 69.22 B | — |
 
-O XP de cada morte segue estas regras do original (por palavras):
-- XP do mob × percentagem pela diferença de nível. A tabela vai de 1 % (o mob está 15 ou mais
-  níveis abaixo) a 180 % (15 ou mais acima); vale 100 % no mesmo nível e nos dois níveis
-  imediatamente abaixo. Os chefes têm uma tabela própria, mais dura abaixo do nível do jogador.
-- Multiplicadores de premium, de anel e de evento, e depois a taxa do servidor (100 % por omissão).
-- **Teto por morte:** no máximo 1/10 do XP que falta para o próximo nível.
-- Repartido pelos atacantes conforme o dano e pela party (tabela de distribuição por nível).
-- Morrer tira uma percentagem do XP do nível (tabela por nível).
-- Pontos de estado: 1 a cada quarto do nível, 3 por nível, **só até ao 90**.
+(M = million, B = billion.)
 
-### 2.2 Modelo de horas até ao 99
+The XP of each kill follows these rules of the original (in words):
+- Mob XP × percentage by level difference. The table goes from 1 % (the mob is 15 or more
+  levels below) to 180 % (15 or more above); it is worth 100 % at the same level and at the two levels
+  immediately below. Bosses have a table of their own, harsher below the player's level.
+- Premium, ring and event multipliers, and then the server rate (100 % by default).
+- **Cap per kill:** at most 1/10 of the XP missing for the next level.
+- Split among the attackers according to damage and by party (distribution table by level).
+- Dying takes away a percentage of the level's XP (table per level).
+- Status points: 1 for every quarter of the level, 3 per level, **only up to 90**.
 
-**Suposições** (todas são parâmetros do script):
-- O jogador é um guerreiro de referência: ST = 6 + 2 por nível até 90, a melhor arma de duas mãos
-  ou espada +5 disponível ao seu nível no `item_proto`, golpe normal com a fórmula original (secção
-  4.1) contra a defesa de cada mob, a 1,5 golpes por segundo.
-- As skills multiplicam o DPS dos golpes normais por 1,5. É o rácio que o modelo de PvP dá ao
-  guerreiro corporal (1 176 / 817).
-- O jogador caça em grupos de mobs com skills de área (fator AoE) e gasta 3 s por morte (andar,
-  apanhar). As mortes por minuto têm um teto (o ritmo de spawn e de pull).
-- Para cada nível, o modelo escolhe o mapa de campo ou a dungeon aberta com mais XP por hora, só
-  entre os mapas cuja média de nível dos mobs não passa do nível do jogador + 8. Os spawns vêm dos
-  ficheiros de regen do original, com os grupos resolvidos.
-- Taxas a ×1, sem premium, sem anéis de XP, sem party e sem mortes.
+### 2.2 Model of hours to 99
 
-Dois perfis:
+**Assumptions** (all are parameters of the script):
+- The player is a reference warrior: ST = 6 + 2 per level up to 90, the best two-handed weapon
+  or sword +5 available at their level in the `item_proto`, normal hit with the original formula (section
+  4.1) against the defense of each mob, at 1.5 hits per second.
+- Skills multiply the DPS of normal hits by 1.5. It is the ratio the PvP model gives the
+  body warrior (1,176 / 817).
+- The player hunts in groups of mobs with area skills (AoE factor) and spends 3 s per kill (walking,
+  picking up). Kills per minute have a cap (the pace of spawn and pull).
+- For each level, the model chooses the field map or open dungeon with the most XP per hour, only
+  among the maps whose mob level average does not go over the player's level + 8. The spawns come from the
+  original's regen files, with the groups resolved.
+- Rates at ×1, no premium, no XP rings, no party and no deaths.
 
-| | Casual (teto de 10 mortes/min, AoE ×2) | Dedicado (teto de 30 mortes/min, AoE ×5) |
+Two profiles:
+
+| | Casual (cap of 10 kills/min, AoE ×2) | Dedicated (cap of 30 kills/min, AoE ×5) |
 |---|---:|---:|
-| Até ao 30 | 31 h | 18 h |
-| Até ao 50 | 140 h | 89 h |
-| Até ao 75 | 586 h | 374 h |
-| Até ao 90 | 1 924 h | 1 162 h |
-| **Até ao 99** | **4 490 h** | **2 646 h** |
-| Até ao 105 | 10 225 h | 5 953 h |
-| Até ao 120 | > 240 000 h | > 139 000 h |
+| To 30 | 31 h | 18 h |
+| To 50 | 140 h | 89 h |
+| To 75 | 586 h | 374 h |
+| To 90 | 1,924 h | 1,162 h |
+| **To 99** | **4,490 h** | **2,646 h** |
+| To 105 | 10,225 h | 5,953 h |
+| To 120 | > 240,000 h | > 139,000 h |
 
-Primeira versão deste estudo: 4 650 h e 8 577 h até ao 99. O script lia os tipos de regen trocados
-(`g` e `r`); a revisão do PR #73 corrigiu isso. No original, `m` é um mob, `g`/`ga` um grupo de
-`group.txt` (todos os membros) e `r` um grupo de grupos de `group_group.txt` (um grupo sorteado; o
-original sorteia-o de forma uniforme e ignora o peso, `mob_manager.cpp` ~297, o que muda as contas em
-cerca de 1,3 %). As linhas comentadas não contam. Nos níveis 1 e 2 nenhum mapa passa o filtro de nível; aí o
-modelo usa o mapa com a média de nível mais baixa.
+First version of this study: 4,650 h and 8,577 h to 99. The script was reading the swapped regen types
+(`g` and `r`); the review of PR #73 fixed that. In the original, `m` is a mob, `g`/`ga` a group from
+`group.txt` (all members) and `r` a group of groups from `group_group.txt` (one group drawn; the
+original draws it uniformly and ignores the weight, `mob_manager.cpp` ~297, which changes the sums by
+about 1.3 %). Commented lines do not count. At levels 1 and 2 no map passes the level filter; there the
+model uses the map with the lowest level average.
 
-**Mapas que o modelo escolhe:** b1/a1 (mobs de nível ~12) até ao ~25; a3 no 30; vale de Seungryong no
-40; caverna das aranhas 1 no 50; caverna das aranhas 2 (mobs de nível ~64) do 60 ao 77; grutas do
-Exílio 1 (~85) do 78 ao 84 e grutas 2 (~90) do 85 ao 104; floresta da névoa e Monte Trovão a partir
-do 105. **Há um buraco de conteúdo entre o 70 e o 78:** as aranhas 2 ficam abaixo do jogador e as
-grutas 1 estão ainda 8 ou mais níveis acima. A faixa 71–80 leva 456 h, contra 110 h na 61–70. É o
-sítio certo para uma dungeon ou um mapa novo de nível ~75 (a passar ao `quest-designer` e ao
-`game-designer`). Do 99 para cima, os mobs ficam abaixo do jogador e a percentagem cai a cada
-nível (92 % no 105, 50 % no 110, 1 % do 115 em diante).
+**Maps the model chooses:** b1/a1 (mobs of level ~12) up to ~25; a3 at 30; Seungryong valley at
+40; spider cave 1 at 50; spider cave 2 (mobs of level ~64) from 60 to 77; Exile
+caves 1 (~85) from 78 to 84 and caves 2 (~90) from 85 to 104; mist forest and Thunder Mountain from
+105. **There is a content hole between 70 and 78:** spider 2 is below the player and
+caves 1 are still 8 or more levels above. The 71–80 band takes 456 h, against 110 h at 61–70. It is
+the right place for a new dungeon or map of level ~75 (to be passed to the `quest-designer` and the
+`game-designer`). From 99 up, the mobs are below the player and the percentage drops with each
+level (92 % at 105, 50 % at 110, 1 % from 115 on).
 
-### 2.3 Comparação com o "old-school" que queremos
+### 2.3 Comparison with the "old-school" we want
 
-O ROADMAP pede progressão clássica, mas o público alvo (lusófonos, comunidade pequena, a competir
-com servidores privados que se vendem pela qualidade de vida) não vai dar 2 650 h ao 99. Proponho
-estas metas para o jogador dedicado (~4 h por dia):
+The ROADMAP asks for classic progression, but the target audience (Portuguese speakers, small community, competing
+with private servers that sell themselves on quality of life) is not going to give 2,650 h to 99. I propose
+these targets for the dedicated player (~4 h per day):
 
-| Marco | Meta | Original ×1 (modelo) | Com a taxa decidida (secção 5.1) |
+| Milestone | Target | Original ×1 (model) | With the decided rate (section 5.1) |
 |---|---:|---:|---:|
-| 30 (fim do tutorial e das primeiras quests) | 5–10 h | 18 h | ~7 h |
-| 75 (PvP médio, grutas) | 150–200 h (~6 semanas) | 374 h | ~163 h |
-| 90 (fim da maior parte do conteúdo) | 450–550 h (~4 meses) | 1 162 h | ~557 h |
-| 99 (topo, **nível máximo decidido**) | 1 200–1 300 h (~10 meses) | 2 646 h | ~1 299 h |
+| 30 (end of the tutorial and the first quests) | 5–10 h | 18 h | ~7 h |
+| 75 (medium PvP, caves) | 150–200 h (~6 weeks) | 374 h | ~163 h |
+| 90 (end of most of the content) | 450–550 h (~4 months) | 1,162 h | ~557 h |
+| 99 (top, **maximum level decided**) | 1,200–1,300 h (~10 months) | 2,646 h | ~1,299 h |
 
-No perfil casual, a proposta dá ~254 h até ao 75 e ~2 206 h até ao 99. Alternativas que o script
-também calcula (`--exp-rates`): ×2 em tudo dá 187 h e 1 323 h; ×2,5 até ao 79 e ×2 a seguir dá
-150 h e 1 256 h.
+In the casual profile, the proposal gives ~254 h to 75 and ~2,206 h to 99. Alternatives that the script
+also computes (`--exp-rates`): ×2 on everything gives 187 h and 1,323 h; ×2.5 up to 79 and ×2 after gives
+150 h and 1,256 h.
 
-Continua old-school: o 99 é raro e o 90–99 é a fase mais longa, mas cabe num ano de jogo.
+It is still old-school: 99 is rare and 90–99 is the longest phase, but it fits in a year of play.
 
 ---
 
-## 3. Economia
+## 3. Economy
 
-### 3.1 Fontes de yang
+### 3.1 Sources of yang
 
-**Ouro dos monstros (original):** em cada morte há uma probabilidade de cair ouro, que depende do
-rank do mob (20 % peão, 25 % cavaleiro, 30 % cavaleiro forte, 50 % chefe, 100 % rei/metin) × a
-percentagem de diferença de nível (a mesma tabela do XP) × a taxa do servidor. A quantidade é
-uniforme entre `GOLD_MIN` e `GOLD_MAX` do `mob_proto`. Há 1 % de hipótese de cair 10 montes com a
-quantidade inteira cada (×10), e raros ×5/×10 (1/10 000 e 1/50 000). Os chefes partem o ouro em 25 a
-35 montes.
+**Gold from monsters (original):** on each kill there is a probability that gold drops, which depends on the
+mob's rank (20 % pawn, 25 % knight, 30 % strong knight, 50 % boss, 100 % king/metin) × the
+level difference percentage (the same table as XP) × the server rate. The amount is
+uniform between `GOLD_MIN` and `GOLD_MAX` of the `mob_proto`. There is a 1 % chance of 10 piles dropping, with the
+full amount each (×10), and rare ×5/×10 (1/10,000 and 1/50,000). Bosses split the gold into 25 to
+35 piles.
 
-**Ouro por hora** (modelo dedicado, ×1, só caça; os metins dão ainda 100 a 5 000 por pedra):
+**Gold per hour** (dedicated model, ×1, hunting only; metins also give 100 to 5,000 per stone):
 
-| Faixa | Yang/h (dedicado) | Yang/h (casual) |
+| Band | Yang/h (dedicated) | Yang/h (casual) |
 |---|---:|---:|
-| 1–10 | 25 000 | 15 000 |
-| 11–20 | 20 000 | 11 000 |
-| 21–30 | 48 000 | 29 000 |
-| 31–40 | 72 000 | 48 000 |
-| 41–50 | 93 000 | 58 000 |
-| 51–60 | 141 000 | 83 000 |
-| 61–70 | 160 000 | 102 000 |
-| 71–80 | 135 000 | 84 000 |
-| 81–90 | 215 000 | 123 000 |
-| 91–99 | 180 000 | 104 000 |
+| 1–10 | 25,000 | 15,000 |
+| 11–20 | 20,000 | 11,000 |
+| 21–30 | 48,000 | 29,000 |
+| 31–40 | 72,000 | 48,000 |
+| 41–50 | 93,000 | 58,000 |
+| 51–60 | 141,000 | 83,000 |
+| 61–70 | 160,000 | 102,000 |
+| 71–80 | 135,000 | 84,000 |
+| 81–90 | 215,000 | 123,000 |
+| 91–99 | 180,000 | 104,000 |
 
-Somado até ao 99, um jogador cria cerca de **450 milhões de yang** só com a caça (~190 M até ao 90),
-nos dois perfis: o perfil muda as horas, mas não o ouro por morte. Com as taxas de XP propostas, o
-jogador passa menos horas em cada nível e cria ~220 M até ao 99. O limite
-do yang no client é `u32` (4,29 mil milhões): é por isso que o Ulthar tem o won (1 won = 100 M de
+Added up to 99, a player creates about **450 million yang** from hunting alone (~190 M to 90),
+in both profiles: the profile changes the hours, but not the gold per kill. With the proposed XP rates, the
+player spends fewer hours at each level and creates ~220 M to 99. The client's
+yang limit is `u32` (4.29 billion): that is why Ulthar has the won (1 won = 100 M of
 yang, F2-12).
 
-**Venda a NPC (original):** o preço de compra do proto × a quantidade (ou a quantidade dividida pelo
-preço, nos itens contados à unidade), **÷ 5**, menos **3 % de taxa**. Uma arma +0 do 61–90 rende
-~112 000 yang.
+**Sale to an NPC (original):** the proto's purchase price × the amount (or the amount divided by the
+price, for items counted per unit), **÷ 5**, minus a **3 % fee**. A +0 weapon of 61–90 yields
+~112,000 yang.
 
-### 3.2 Sumidouros
+### 3.2 Sinks
 
-| Sumidouro | Original | Ordem de grandeza |
+| Sink | Original | Order of magnitude |
 |---|---|---|
-| Poções | Lojas de NPC (o preço está na tabela `shop` da BD, não extraída). No proto, a vermelha pequena/média/grande custa 32/96/160 e a azul 96/288/480 | 200 a 400 poções por hora a partir do 60: 30 000 a 60 000 yang/h, cerca de 1/3 do ouro da caça |
-| Refinação +0 → +9 | Custos na `refine_proto` (BD, não extraída). Pergaminho da bênção a 5 000 no proto, pérolas a 12 000–24 000 | O maior sumidouro do meio do jogo; a medir quando tivermos os dados (BAL-08) |
-| Sash | Combinação a 100 000 / 200 000 / 300 000 / 500 000 por tentativa, cobrada mesmo quando falha | **Primeira sash de grau 4: ~16 sashes de grau 1 e ~2,4 M de yang. Sash de 20 % (teto decidido): ~139 sashes de grau 1 e ~24 M de yang; a de 25 % custaria ~230 e ~40 M** (modelo de valor esperado com as taxas da spec) |
-| Livros de skill | Livro genérico a 1 000 no proto; o custo real é o tempo (atraso de 18 a 30 h entre leituras) | Pequeno em yang |
-| Lojas privadas / offline | Custo da loja (`shop_cost`) e taxa do won (3 %) | Pequeno; útil como taxa de transação |
-| Reparação | Não existe no Metin2 (sem durabilidade) | — |
-| Guilda | Investimento de XP e de yang da guilda | Médio, só no fim do jogo |
+| Potions | NPC shops (the price is in the DB's `shop` table, not extracted). In the proto, the small/medium/large red costs 32/96/160 and the blue 96/288/480 | 200 to 400 potions per hour from 60: 30,000 to 60,000 yang/h, about 1/3 of the hunting gold |
+| Refining +0 → +9 | Costs in `refine_proto` (DB, not extracted). Blessing scroll at 5,000 in the proto, pearls at 12,000–24,000 | The biggest mid-game sink; to be measured when we have the data (BAL-08) |
+| Sash | Combination at 100,000 / 200,000 / 300,000 / 500,000 per attempt, charged even when it fails | **First grade 4 sash: ~16 grade 1 sashes and ~2.4 M yang. 20 % sash (decided cap): ~139 grade 1 sashes and ~24 M yang; a 25 % one would cost ~230 and ~40 M** (expected-value model with the spec's rates) |
+| Skill books | Generic book at 1,000 in the proto; the real cost is time (a delay of 18 to 30 h between readings) | Small in yang |
+| Private / offline shops | Shop cost (`shop_cost`) and the won fee (3 %) | Small; useful as a transaction fee |
+| Repair | Does not exist in Metin2 (no durability) | — |
+| Guild | Investment of guild XP and yang | Medium, only at the end of the game |
 
-**Risco de inflação no original:** no meio do jogo a caça dá 140 000 a 215 000 yang por hora e as
-poções levam ~1/3. Sem refinação cara nem sash, sobra mais de 100 000 yang por hora e por jogador
-ativo. Com 200 jogadores ativos 3 h por dia, são ~60 M de yang novos por dia na economia. Nos
-servidores privados, os sumidouros que seguram isto são a refinação (+7 → +9) e a sash. Se esses
-sistemas entrarem tarde, os preços nas lojas privadas sobem em poucas semanas.
+**Inflation risk in the original:** in the mid-game hunting gives 140,000 to 215,000 yang per hour and
+potions take ~1/3. Without expensive refining or sash, more than 100,000 yang per hour per active
+player is left over. With 200 players active 3 h per day, that is ~60 M of new yang per day in the economy. In
+private servers, the sinks that hold this are refining (+7 → +9) and the sash. If those
+systems come in late, prices in private shops go up in a few weeks.
 
-### 3.3 Drops de itens (pedras, livros e upp)
+### 3.3 Item drops (stones, books and upp)
 
-**Fórmula do original, por palavras:** em cada morte calcula-se um "delta" (a percentagem por
-diferença de nível; tabela de chefe para chefes que não são metins), com raros +500 e +1000, × a
-taxa de itens. Cada entrada de drop passa se `percentagem do ficheiro × 10 000 × delta / 100` for
-maior ou igual a um número aleatório de 1 a 4 000 000. Com delta 100, **1 % no ficheiro dá 1/400 por
-morte** (0,25 %). Os grupos "kill" dão um item a cada N mortes em média. As pedras espirituais dos
-metins: `percentagem da pedra × delta × 400` contra os mesmos 4 000 000, isto é, a percentagem da
-pedra é a probabilidade direta com delta 100.
+**Original formula, in words:** on each kill a "delta" is calculated (the percentage by
+level difference; boss table for bosses that are not metins), with rares +500 and +1000, × the
+item rate. Each drop entry passes if `percentage in the file × 10,000 × delta / 100` is
+greater than or equal to a random number from 1 to 4,000,000. With delta 100, **1 % in the file gives 1/400 per
+kill** (0.25 %). The "kill" groups give an item every N kills on average. The metins' spirit stones:
+`stone percentage × delta × 400` against the same 4,000,000, that is, the stone's percentage is the direct
+probability with delta 100.
 
-**O que há nos dados do Ulthar v2:**
+**What is in the Ulthar v2 data:**
 
-| Fonte | Conteúdo |
+| Source | Content |
 |---|---|
-| `common_drop_item`, `etc_drop_item`, `drop_item_group` | **Vazios (0 bytes)** |
-| `mob_drop_item` | Um grupo só (um chefe de evento) |
-| Pedras espirituais dos metins | Metins do 25 ao 70: **60 % por metin**. A distribuição do grau sobe com o nível do metin: no nível 25, +0/+1/+2 a 30 % cada, +3 a 9 % e +4 a 1 %; no nível 70, 0 % de +0, 26 % de +1, 41 % de +2, 30 % de +3 e 3 % de +4. Os metins do 5 ao 20 e do 75 ao 105 não dão pedra |
-| Livros de skill, pergaminhos da bênção, pérolas e materiais de refinação | **Sem fonte nos ficheiros** (talvez em quests ou na BD) |
+| `common_drop_item`, `etc_drop_item`, `drop_item_group` | **Empty (0 bytes)** |
+| `mob_drop_item` | A single group (an event boss) |
+| Spirit stones of the metins | Metins from 25 to 70: **60 % per metin**. The grade distribution rises with the metin's level: at level 25, +0/+1/+2 at 30 % each, +3 at 9 % and +4 at 1 %; at level 70, 0 % of +0, 26 % of +1, 41 % of +2, 30 % of +3 and 3 % of +4. Metins from 5 to 20 and from 75 to 105 give no stone |
+| Skill books, blessing scrolls, pearls and refining materials | **No source in the files** (maybe in quests or the DB) |
 
-A tabela de drops tem de ser desenhada por nós (BAL-09). Metas na secção 5.2.
+The drop table has to be designed by us (BAL-09). Targets in section 5.2.
 
-### 3.4 O que o nosso servidor já implementa e o que falta
+### 3.4 What our server already implements and what is missing
 
-A revisão do PR #73 confirmou os sete bugs desta secção e da 4.3 (taxa de itens e transbordo,
-`Delta` vazio, `ATTACK_BONUS`, taxa de acerto, crítico dos golpes, venda a NPC e ouro dos mobs). A
-correção vai num PR à parte; os itens BAL-01 a BAL-06 ficam com o resto (configuração e decisões).
+The review of PR #73 confirmed the seven bugs of this section and of 4.3 (item rate and overflow,
+empty `Delta`, `ATTACK_BONUS`, hit rate, critical of hits, NPC sale and mob gold). The
+fix goes in a separate PR; items BAL-01 to BAL-06 keep the rest (configuration and decisions).
 
-| Peça | Estado no `main` |
+| Piece | State in `main` |
 |---|---|
-| Ouro dos monstros | **Não existe.** `MonsterData.MinGold`/`MaxGold` são carregados e nunca usados |
-| Venda a NPC | `Shop.SellAsync` paga `proto.SellPrice` (a coluna do preço da loja) uma vez por pilha: **5,15 vezes o original** nos itens únicos (arma +0 do 61–90: 576 000 contra 112 000) e **quantidade ignorada** nas pilhas (200 poções valem uma) |
-| Compra a NPC | `BuyPrice × count` ou o preço da loja: certo |
-| Fórmula de drops | Igual ao original na estrutura (`DropProvider`), mas `PlayerEntity.GetMobItemRate()` devolve **100 000 000** sem premium (e 100 com premium, ao contrário). `delta × 100 000 000` transborda o `int`: com delta 100 dá ~14 M (passa sempre); com delta 85 dá um número negativo (nunca passa). As tabelas `Game:Drops:Delta` vêm vazias por omissão e nenhuma configuração do repo as define: `MinMax(0, x, -1)` dá −1 e cada morte de mob lança `ArgumentOutOfRangeException` em `CalculateDrops` |
-| Pedras dos metins | Implementado como o original; `MetinStones`/`SpiritStones` vazios por omissão |
-| Taxas do servidor (XP, ouro, itens) | Não existem (`// todo: implement server rates`) |
-| Tabela de XP | `exp.csv` fora do repo; o nível máximo é o número de linhas |
-| % de XP por diferença de nível | `ExperienceConstants` usa **a tabela dos chefes** para todos os mobs (do −5 ao −15 dá menos do que o original para mobs normais, por exemplo 30 % em vez de 50 % a −10) |
-| Teto de XP por morte (1/10 do nível) | Não existe |
-| Partilha de XP (dano, party) | Não existe: o último atacante leva tudo |
-| Pontos de estado | 3 por nível **sem o teto do 90** |
-| Refinação, sash, trocas, lojas privadas | Não existem (Fase 2, F2-04, F2-10) |
+| Gold from monsters | **Does not exist.** `MonsterData.MinGold`/`MaxGold` are loaded and never used |
+| Sale to NPC | `Shop.SellAsync` pays `proto.SellPrice` (the shop price column) once per stack: **5.15 times the original** on single items (+0 weapon of 61–90: 576,000 against 112,000) and **amount ignored** on stacks (200 potions are worth one) |
+| Purchase from NPC | `BuyPrice × count` or the shop price: correct |
+| Drop formula | The same as the original in structure (`DropProvider`), but `PlayerEntity.GetMobItemRate()` returns **100,000,000** without premium (and 100 with premium, the wrong way round). `delta × 100,000,000` overflows the `int`: with delta 100 it gives ~14 M (always passes); with delta 85 it gives a negative number (never passes). The `Game:Drops:Delta` tables come empty by default and no configuration in the repo defines them: `MinMax(0, x, -1)` gives −1 and every mob kill throws `ArgumentOutOfRangeException` in `CalculateDrops` |
+| Metin stones | Implemented like the original; `MetinStones`/`SpiritStones` empty by default |
+| Server rates (XP, gold, items) | Do not exist (`// todo: implement server rates`) |
+| XP table | `exp.csv` outside the repo; the maximum level is the number of rows |
+| XP % by level difference | `ExperienceConstants` uses **the boss table** for all mobs (from −5 to −15 it gives less than the original for normal mobs, for example 30 % instead of 50 % at −10) |
+| XP cap per kill (1/10 of the level) | Does not exist |
+| XP sharing (damage, party) | Does not exist: the last attacker takes everything |
+| Status points | 3 per level **without the cap at 90** |
+| Refining, sash, trades, private shops | Do not exist (Phase 2, F2-04, F2-10) |
 
 ---
 
-## 4. Combate e PvP
+## 4. Combat and PvP
 
-### 4.1 Fórmulas do original (por palavras)
+### 4.1 Formulas of the original (in words)
 
-**Ataque base (ATT_GRADE):** 2 × nível + bónus de stat da classe. O guerreiro e o sura somam 2 × ST,
-o ninja (4 × ST + 2 × DX) / 3 e o xamã (4 × ST + 2 × IQ) / 3. Montado, o bónus de stat nunca fica
-abaixo de 2 × ST e o ataque sobe com o nível do cavalo. Somam-se os bónus de ATT_GRADE (affects,
-sash).
+**Base attack (ATT_GRADE):** 2 × level + the class's stat bonus. The warrior and the sura add 2 × ST,
+the ninja (4 × ST + 2 × DX) / 3 and the shaman (4 × ST + 2 × IQ) / 3. Mounted, the stat bonus never falls
+below 2 × ST and the attack goes up with the horse's level. The ATT_GRADE bonuses (affects,
+sash) are added.
 
-**Defesa (DEF_GRADE):** nível + HT / 1,25 + soma das armaduras (corpo, elmo, botas e escudo: valor
-base + 2 × refinação) + bónus. **Defesa mágica:** nível + (3 × IQ + HT) / 3 + metade da armadura.
+**Defense (DEF_GRADE):** level + HT / 1.25 + sum of the armors (body, helmet, boots and shield: base
+value + 2 × refine) + bonuses. **Magic defense:** level + (3 × IQ + HT) / 3 + half of the armor.
 
-**Taxa de acerto (AR):** a do atacante é (mín(90, (4 × DX + 2 × nível) / 6) + 210) / 300, de 0,7 a
-1,0. A da vítima é mín(90, (4 × DX + 2 × nível) / 6), usada como (2·E + 5) / (E + 95) × 0,3. **Bug do
-original: o nível usado na parte da vítima é o do atacante.** AR = a do atacante menos a da vítima.
+**Hit rate (AR):** the attacker's is (min(90, (4 × DX + 2 × level) / 6) + 210) / 300, from 0.7 to
+1.0. The victim's is min(90, (4 × DX + 2 × level) / 6), used as (2·E + 5) / (E + 95) × 0.3. **Bug in the
+original: the level used in the victim's part is the attacker's.** AR = the attacker's minus the victim's.
 
-**Golpe normal:** dano da arma = aleatório entre o mín. e o máx. da arma, × 2. Ataque =
-(ATT_GRADE + dano da arma − 2 × nível) × AR + 2 × nível + 2 × bónus de refinação da arma. Depois:
-× (100 + ATT_BONUS + bónus mágico/corpo-a-corpo %) / 100, bónus de raça/elemento/classe (contra mobs
-há uma cadeia de "senão", ver `client-systems.md` §1), resistência da vítima à classe do
-atacante, e −DEF_GRADE × (100 + DEF_BONUS) / 100. Abaixo de 3 passa a um valor de 1 a 5.
+**Normal hit:** weapon damage = random between the weapon's min and max, × 2. Attack =
+(ATT_GRADE + weapon damage − 2 × level) × AR + 2 × level + 2 × the weapon's refine bonus. Then:
+× (100 + ATT_BONUS + magic/melee bonus %) / 100, race/element/class bonus (against mobs
+there is an "else" chain, see `client-systems.md` §1), the victim's resistance to the attacker's
+class, and −DEF_GRADE × (100 + DEF_BONUS) / 100. Below 3 it becomes a value from 1 to 5.
 
-**Skills:** a fórmula de cada skill usa `atk` (o golpe normal contra a vítima **sem** a defesa),
-`mwep` (o ataque mágico da arma + a refinação), `ar`, os stats, `lv` e `k` = potência do nível da
-skill / 100. Depois:
-- **Corpo a corpo:** − resistência à arma, **− DEF_GRADE**.
-- **Arco:** − resistência ao arco, **sem defesa**.
-- **Magia:** bónus de raça/classe, − RESIST_MAGIC, **sem defesa**.
-- Por fim × (100 + SKILL_DAMAGE_BONUS) % × (100 − SKILL_DEFEND_BONUS, máx. 99) %; nos golpes normais o
-  par equivalente é NORMAL_HIT_DAMAGE / NORMAL_HIT_DEFEND.
+**Skills:** each skill's formula uses `atk` (the normal hit against the victim **without** the defense),
+`mwep` (the weapon's magic attack + the refine), `ar`, the stats, `lv` and `k` = the power of the skill's
+level / 100. Then:
+- **Melee:** − weapon resistance, **− DEF_GRADE**.
+- **Bow:** − bow resistance, **no defense**.
+- **Magic:** race/class bonus, − RESIST_MAGIC, **no defense**.
+- Finally × (100 + SKILL_DAMAGE_BONUS) % × (100 − SKILL_DEFEND_BONUS, max 99) %; on normal hits the
+  equivalent pair is NORMAL_HIT_DAMAGE / NORMAL_HIT_DEFEND.
 
-**Crítico:** dano × 2. Nas **skills** a percentagem passa por um teto suave (abaixo de 10 fica a
-metade; de 10 para cima, 5 + (x − 10) / 4: 50 dá 15 %). Nos **golpes normais** usa-se a percentagem
-crua. Nos dois casos subtrai-se a resistência ao crítico da vítima.
+**Critical:** damage × 2. On **skills** the percentage goes through a soft cap (below 10 it is
+halved; from 10 up, 5 + (x − 10) / 4: 50 gives 15 %). On **normal hits** the raw percentage is used.
+In both cases the victim's critical resistance is subtracted.
 
-**Penetração:** soma ao dano a defesa da vítima (DEF_GRADE × (100 + DEF_BONUS) / 100), ou seja, anula
-a defesa. Teto suave igual ao do crítico nas skills e percentagem crua nos golpes normais;
-subtraem-se a passiva de resistência e a resistência à penetração da vítima.
+**Penetration:** adds the victim's defense to the damage (DEF_GRADE × (100 + DEF_BONUS) / 100), that is, it cancels
+the defense. Soft cap equal to the critical's on skills and raw percentage on normal hits;
+the passive resistance and the victim's penetration resistance are subtracted.
 
-**Outros:** bloqueio (só golpes normais corpo a corpo) e esquiva (só golpes normais à distância) em
-%; reflexo de corpo a corpo; Hosin (resistência a golpes normais); escudo de mana (1/3 do dano para
-o SP); bónus de item shop limitados (+300 de ataque e −200 de dano no máximo).
+**Others:** block (normal melee hits only) and dodge (normal ranged hits only) in
+%; melee reflect; Hosin (resistance to normal hits); mana shield (1/3 of the damage to
+SP); capped item shop bonuses (+300 attack and −200 damage at most).
 
-**Elementos (F2-03):** só contra NPC. O bónus de elemento do jogador conta contra mobs `ATT_x`, e a
-resistência do jogador vale 0,3 % por ponto contra mobs desse elemento. **Em PvP não entra nada.**
-**Sash (F2-04):** dá uma percentagem (1 % a 25 %) do ataque ou da defesa e dos bónus do item
-absorvido. **Entra em PvP por inteiro.**
+**Elements (F2-03):** only against NPCs. The player's element bonus counts against `ATT_x` mobs, and the
+player's resistance is worth 0.3 % per point against mobs of that element. **In PvP nothing applies.**
+**Sash (F2-04):** gives a percentage (1 % to 25 %) of the attack or defense and of the bonuses of the
+absorbed item. **It applies in PvP in full.**
 
-### 4.2 Comparação das 8 builds
+### 4.2 Comparison of the 8 builds
 
-**Suposições:** os dois jogadores ao mesmo nível; a melhor arma +7 da classe e a melhor armadura de
-corpo +7 do `item_proto` até esse nível; sem acessórios, sem bónus de itens, sem crítico nem
-penetração. Os stats somam o que o nível dá (por exemplo, o guerreiro corporal a ST 90, DX 45,
-HT 85). Buffs próprios só os de ataque e defesa planos (Aura da Espada, Corpo Forte, Lâmina
-Encantada, Armadura Encantada, Proteção Sombria, Ataque+). Cada skill de ataque é usada sempre que
-o cooldown deixa, com 1 s de lançamento; o resto do tempo são golpes normais (1,5 por segundo, 3
-com adagas). Ficam de fora o controlo (atordoar, abrandar, veneno), o movimento e os buffs de
-party. HP com o sorteio por nível na média (40).
+**Assumptions:** both players at the same level; the best +7 weapon of the class and the best +7 body
+armor in the `item_proto` up to that level; no accessories, no item bonuses, no critical or
+penetration. Stats add up what the level gives (for example, the body warrior at ST 90, DX 45,
+HT 85). Own buffs only the flat attack and defense ones (Sword Aura, Strong Body, Enchanted
+Blade, Enchanted Armor, Dark Protection, Attack+). Each attack skill is used whenever the
+cooldown allows, with 1 s of cast; the rest of the time it is normal hits (1.5 per second, 3
+with daggers). Control (stun, slow, poison), movement and party buffs are left out. HP with the draw per level at the
+average (40).
 
-**Nível 75, skills em G1 (k = 0,82):**
+**Level 75, skills at G1 (k = 0.82):**
 
-| Build | HP | DEF | ATT | DPS médio | Só golpes | Tempo médio até morrer |
+| Build | HP | DEF | ATT | Average DPS | Hits only | Average time to die |
 |---|---:|---:|---:|---:|---:|---:|
-| Guerreiro corporal | 6 960 | 275 | 670 | **1 176** | 817 | 7,5 s |
-| Guerreiro mental | 7 560 | **507** | 330 | 887 | 381 | **11,5 s** |
-| Ninja adaga | 5 810 | 251 | 316 | 993 | 749 | **6,5 s** |
-| Ninja arqueiro | 6 810 | 271 | 283 | 1 021 | 685 | 7,8 s |
-| Sura armas | 6 210 | 325 | 576 | 958 | 588 | 6,8 s |
-| Sura magia negra | 7 210 | 328 | 200 | 853 | 253 | 7,9 s |
-| Xamã dragão | 7 060 | 275 | 236 | 734 | 189 | 7,4 s |
-| Xamã cura | 7 060 | 275 | 268 | **690** | 304 | 7,4 s |
+| Body warrior | 6,960 | 275 | 670 | **1,176** | 817 | 7.5 s |
+| Mental warrior | 7,560 | **507** | 330 | 887 | 381 | **11.5 s** |
+| Dagger ninja | 5,810 | 251 | 316 | 993 | 749 | **6.5 s** |
+| Archer ninja | 6,810 | 271 | 283 | 1,021 | 685 | 7.8 s |
+| Weapon sura | 6,210 | 325 | 576 | 958 | 588 | 6.8 s |
+| Dark magic sura | 7,210 | 328 | 200 | 853 | 253 | 7.9 s |
+| Dragon shaman | 7,060 | 275 | 236 | 734 | 189 | 7.4 s |
+| Healing shaman | 7,060 | 275 | 268 | **690** | 304 | 7.4 s |
 
-Tempo para matar, em segundos (a linha ataca a coluna):
+Time to kill, in seconds (the row attacks the column):
 
-| | G. corp. | G. ment. | N. adaga | N. arco | S. armas | S. MN | X. dragão | X. cura |
+| | W. body | W. mental | N. dagger | N. bow | S. weapon | S. DM | Sh. dragon | Sh. heal |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Guerreiro corporal | 5,7 | 8,1 | 5,0 | 6,0 | 5,1 | 5,9 | 5,6 | 5,6 |
-| Guerreiro mental | 7,4 | 11,9 | 6,4 | 7,7 | 6,8 | 8,0 | 7,4 | 7,4 |
-| Ninja adaga | 6,4 | 14,9 | 5,3 | 6,6 | 6,2 | 7,3 | 6,3 | 6,3 |
-| Ninja arqueiro | 6,6 | 9,3 | 5,7 | 6,8 | 5,9 | 6,9 | 6,5 | 6,5 |
-| Sura armas | 7,0 | 10,3 | 6,0 | 7,3 | 6,3 | 7,3 | 6,9 | 6,9 |
-| Sura magia negra | 7,9 | 10,7 | 6,8 | 8,2 | 7,1 | 8,3 | 7,8 | 7,8 |
-| Xamã dragão | 9,2 | 12,1 | 8,1 | 9,8 | 8,2 | 9,6 | 9,0 | 9,0 |
-| Xamã cura | 9,6 | 14,9 | 8,4 | 10,2 | 8,7 | 10,1 | 9,4 | 9,4 |
+| Body warrior | 5.7 | 8.1 | 5.0 | 6.0 | 5.1 | 5.9 | 5.6 | 5.6 |
+| Mental warrior | 7.4 | 11.9 | 6.4 | 7.7 | 6.8 | 8.0 | 7.4 | 7.4 |
+| Dagger ninja | 6.4 | 14.9 | 5.3 | 6.6 | 6.2 | 7.3 | 6.3 | 6.3 |
+| Archer ninja | 6.6 | 9.3 | 5.7 | 6.8 | 5.9 | 6.9 | 6.5 | 6.5 |
+| Weapon sura | 7.0 | 10.3 | 6.0 | 7.3 | 6.3 | 7.3 | 6.9 | 6.9 |
+| Dark magic sura | 7.9 | 10.7 | 6.8 | 8.2 | 7.1 | 8.3 | 7.8 | 7.8 |
+| Dragon shaman | 9.2 | 12.1 | 8.1 | 9.8 | 8.2 | 9.6 | 9.0 | 9.0 |
+| Healing shaman | 9.6 | 14.9 | 8.4 | 10.2 | 8.7 | 10.1 | 9.4 | 9.4 |
 
-**Nível 99, skills em P (k = 1,25):** o leque aperta. DPS de 1 124 (xamã de cura) a 1 608 (sura de
-armas); tempo até morrer de 4,8 s (ninja de adaga) a 8,2 s (guerreiro mental).
+**Level 99, skills at P (k = 1.25):** the range tightens. DPS from 1,124 (healing shaman) to 1,608 (weapon
+sura); time to die from 4.8 s (dagger ninja) to 8.2 s (mental warrior).
 
-**O que se lê:**
-- Sem bónus de itens, as classes ficam a ±25 % do DPS médio. O xamã é suporte (os buffs de party
-  não estão no modelo), e o guerreiro mental é o tanque (+55 % de tempo até morrer).
-- Os magos (sura de magia negra, xamãs) quase não dependem dos golpes. Como as skills deles ignoram
-  a defesa, **a armadura +9 não os trava**: só a resistência à magia e os bónus contra classes.
-- O ninja de adaga contra o guerreiro mental (14,9 s) é a pior combinação: a defesa do Corpo Forte
-  tira quase todo o dano dos golpes rápidos.
-- O tempo para matar (5 a 15 s) já é curto. Com 30 % de bónus contra classe, 20 % de crítico nos
-  golpes e uma sash de 19 %, cai para 2 a 6 s, e o PvP passa a ser de quem acerta primeiro.
+**What can be read:**
+- Without item bonuses, the classes stay within ±25 % of the average DPS. The shaman is support (party
+  buffs are not in the model), and the mental warrior is the tank (+55 % time to die).
+- The mages (dark magic sura, shamans) barely depend on hits. Since their skills ignore
+  defense, **+9 armor does not stop them**: only magic resistance and bonuses against classes.
+- The dagger ninja against the mental warrior (14.9 s) is the worst matchup: Strong Body's defense
+  takes away almost all the damage of the fast hits.
+- The time to kill (5 to 15 s) is already short. With 30 % bonus against class, 20 % critical on
+  hits and a 19 % sash, it drops to 2 to 6 s, and PvP becomes about who hits first.
 
-### 4.3 Desequilíbrios conhecidos do original e divergências do nosso servidor
+### 4.3 Known imbalances of the original and divergences of our server
 
-**No original (a não copiar sem decidir):**
-1. As skills mágicas e de arco ignoram a defesa (no original, a subtração da defesa está comentada
-   nesses dois casos). Os magos escalam com o IQ e a arma, e a defesa não os trava.
-2. A taxa de acerto usa o nível do atacante na parte da vítima: o nível da vítima não conta.
-3. Crítico e penetração sem teto nos golpes normais e com teto nas skills. Os itens com 20 % ou mais
-   de crítico dão mais aos builds de golpes (ninja de adaga, guerreiro corporal).
-4. A penetração soma a defesa da vítima: quanto mais tanque, mais a penetração dói. Num tanque
-   com 500 de defesa, 20 % de penetração vale +100 de dano médio por golpe.
-5. Bónus contra classe e resistência a classe empilham sem teto (contra humano, contra guerreiro,
-   resistência a guerreiro). O PvP decide-se pelo equipamento.
-6. Atordoamento e abrandamento sem rendimento decrescente: cadeias de controlo do sura de MN e do
-   xamã de cura.
-7. Sash e pedras do Dragão: a sash a 25 % dá um quarto de uma segunda arma com os bónus. É o maior
-   salto de poder do fim do jogo.
+**In the original (not to be copied without deciding):**
+1. Magic and bow skills ignore defense (in the original, the defense subtraction is commented out
+   in those two cases). Mages scale with IQ and the weapon, and defense does not stop them.
+2. The hit rate uses the attacker's level in the victim's part: the victim's level does not count.
+3. Critical and penetration without a cap on normal hits and with a cap on skills. Items with 20 % or more
+   critical give more to the hit builds (dagger ninja, body warrior).
+4. Penetration adds the victim's defense: the more tank, the more penetration hurts. On a tank
+   with 500 defense, 20 % penetration is worth +100 average damage per hit.
+5. Bonus against class and resistance to class stack without a cap (against human, against warrior,
+   resistance to warrior). PvP is decided by equipment.
+6. Stun and slow without diminishing returns: control chains of the DM sura and the
+   healing shaman.
+7. Sash and Dragon stones: the sash at 25 % gives a quarter of a second weapon with the bonuses. It is the biggest
+   power jump of the end game.
 
-**No nosso `main` (para alinhar ou decidir já):**
-- **Crítico nos golpes normais com o teto das skills** (`Entity.Damage`): um jogador com 30 % de
-  crítico tem 10 % em vez de 30 %. Como `Damage` só trata golpes normais, o teto nunca é o certo.
-- **`ATTACK_BONUS` em divisão inteira:** `attack *= (int)((100 + bónus) / 100)` ignora qualquer bónus
-  abaixo de 100 % (30 % de ataque não faz nada) e dobra o ataque quando chega aos 100 %.
-- **Taxa de acerto com o nível da vítima:** está mais "certo" do que o original, mas não é igual.
-  Proponho seguir o original e registar a decisão no teste (secção 5.3).
-- Já no backlog: `ATTACK_GRADE` igual para todos os jobs (S1-39); `CalculateAttackBonus` vazio
-  (F2-03); skills de ataque sem dano (`NotImplementedException` em `Damage`).
+**In our `main` (to align or decide now):**
+- **Critical on normal hits with the skills' cap** (`Entity.Damage`): a player with 30 %
+  critical gets 10 % instead of 30 %. As `Damage` only handles normal hits, the cap is never the right one.
+- **`ATTACK_BONUS` in integer division:** `attack *= (int)((100 + bonus) / 100)` ignores any bonus
+  below 100 % (30 % attack does nothing) and doubles the attack when it reaches 100 %.
+- **Hit rate with the victim's level:** it is more "correct" than the original, but it is not the same.
+  I propose following the original and recording the decision in the test (section 5.3).
+- Already in the backlog: `ATTACK_GRADE` the same for all jobs (S1-39); empty `CalculateAttackBonus`
+  (F2-03); attack skills without damage (`NotImplementedException` in `Damage`).
 
-### 4.4 O que queremos para o "PvP exigente"
+### 4.4 What we want for "demanding PvP"
 
-Metas mensuráveis (no simulador do script e, depois, nos testes de fidelidade):
-- **Tempo para matar 1v1 com equipamento "de servidor" (+9, bónus médios, sash de 19 %): 6 a 12 s.**
-  Nunca abaixo de 3 s, mesmo com o melhor equipamento: ninguém morre sem poder reagir.
-- **DPS médio de cada build a ±15 % da média** com o mesmo equipamento, à parte o tanque (mental:
-  −30 % de DPS, +40 % de tempo até morrer) e o suporte (xamãs: −20 % de DPS e buffs de party).
-- **Nenhuma skill tira mais de 35 % do HP de uma vítima do mesmo nível** sem bónus de classe.
-- Rendimento decrescente no controlo: o segundo atordoamento em 10 s dura metade, o terceiro
-  falha.
+Measurable targets (in the script's simulator and, later, in the fidelity tests):
+- **Time to kill 1v1 with "server" equipment (+9, average bonuses, 19 % sash): 6 to 12 s.**
+  Never below 3 s, even with the best equipment: nobody dies without being able to react.
+- **Average DPS of each build within ±15 % of the mean** with the same equipment, apart from the tank (mental:
+  −30 % DPS, +40 % time to die) and the support (shamans: −20 % DPS and party buffs).
+- **No skill takes more than 35 % of the HP of a victim of the same level** without a class bonus.
+- Diminishing returns on control: the second stun within 10 s lasts half as long, the third
+  fails.
 
-Para lá chegar, quando os sistemas forem implementados:
-- **Elementos (F2-03):** manter fora do PvP (como no original e como a spec propõe). Os elementos
-  são progressão de PvE, e o PvP fica legível.
-- **Sash (F2-04), decisão aceite pelo dono a 2026-12-20:** teto de absorção de 20 % no lançamento
-  (sem as melhorias do grau 4 de 20 % a 25 %). O servidor aplica o teto na criação, na combinação e
-  ao ler o socket da absorção (regra 3: um item com mais de 20 % vindo da BD ou de um bug fica a
-  20 %). Uma sash de 25 % só se a telemetria mostrar que o fim do jogo precisa de mais um degrau.
-  Os bónus absorvidos contam em PvP, mas o bónus contra classe absorvido é limitado ao mesmo teto
-  dos itens (abaixo).
-- **Bónus contra classe e contra humano:** teto somado de 30 % no ataque e de 30 % de resistência a
-  cada classe. O teto aplica-se na leitura do ponto, como o `GetLimitPoint` do S2-05.
-- **Crítico e penetração:** teto suave também nos golpes normais (o mesmo das skills). Este é o
-  único ponto em que me afasto do original de propósito: corta o pico dos builds de golpes sem
-  mexer nas skills.
-- **Magia sem defesa:** manter (é o balanço de 15 anos do jogo), mas dar à defesa mágica um papel:
-  −1 % de dano mágico por cada 10 de defesa mágica acima de 100, com teto de 30 %. Decisão do
-  `game-designer`, ficha no BAL-06.
+To get there, when the systems are implemented:
+- **Elements (F2-03):** keep out of PvP (as in the original and as the spec proposes). Elements
+  are PvE progression, and PvP stays readable.
+- **Sash (F2-04), decision accepted by the owner on 2026-12-20:** absorption cap of 20 % at launch
+  (without the grade 4 upgrades from 20 % to 25 %). The server applies the cap on creation, on combination and
+  when reading the absorption socket (rule 3: an item with more than 20 % coming from the DB or a bug is set
+  to 20 %). A 25 % sash only if telemetry shows that the end game needs one more step.
+  Absorbed bonuses count in PvP, but the absorbed bonus against class is limited to the same cap
+  as items (below).
+- **Bonus against class and against human:** summed cap of 30 % on attack and 30 % resistance to
+  each class. The cap applies when the point is read, like S2-05's `GetLimitPoint`.
+- **Critical and penetration:** soft cap also on normal hits (the same as skills). This is the
+  only point where I deliberately depart from the original: it cuts the peak of the hit builds without
+  touching skills.
+- **Magic without defense:** keep (it is the game's 15-year balance), but give magic defense a role:
+  −1 % magic damage per 10 magic defense above 100, with a cap of 30 %. Decision for the
+  `game-designer`, sheet in BAL-06.
 
 ---
 
-## 5. Recomendações
+## 5. Recommendations
 
-### 5.1 Taxas de XP, de ouro e de drop (número antigo → novo e porquê)
+### 5.1 XP, gold and drop rates (old number → new and why)
 
-| Taxa | Original | Proposta | Razão |
+| Rate | Original | Proposal | Reason |
 |---|---|---|---|
-| XP, níveis 1–69 | ×1 | **×2,5: decisão aceite pelo dono a 2026-12-20** ("Sim, aceito a taxa de XP") | 75 em ~163 h (meta 150–200 h); compensa o buraco de conteúdo do 70–78 |
-| XP, níveis 70–98 | ×1 | **×2: decisão aceite pelo dono a 2026-12-20** | Põe o 99 em ~1 299 h de jogo dedicado (meta: menos de 1 300 h) |
-| Nível máximo | 120 (Ulthar) | **99 no lançamento: decisão aceite pelo dono a 2026-12-20** ("Sim, aceito nível 99 e teto de 20% na sash"); 105 só com conteúdo novo | Não há mobs acima do 100; o 99–120 custa 50 mil milhões de XP e não tem onde ser ganho |
-| Absorção da sash | até 25 % | **20 %: decisão aceite pelo dono a 2026-12-20**, aplicada no servidor | Corta o maior salto de poder do PvP (secção 4.4) e baixa o custo de ~40 M para ~24 M de yang |
-| Teto de XP por morte | 1/10 do nível | **1/10 do nível** | Corta o "power leveling" em mobs muito acima, sem efeito na caça normal |
-| Ouro dos mobs (probabilidade e quantidade) | ×1 | **×1** | Escassez old-school; só sobe com telemetria (inflação semanal < 3 %) |
-| Venda a NPC | preço ÷ 5 − 3 % | **igual ao original** | É hoje a única fonte no nosso servidor, e a 5× infla antes de existirem sumidouros |
-| Drops de itens | ×1 (sem dados) | **×1 sobre a tabela nova** (5.2) | A tabela nova já é desenhada para o ritmo pretendido |
-| Pedras dos metins | 60 % do 25 ao 70 | **60 %, estendido aos metins do 75 ao 105** (grau +2 a +4) | Os metins de nível alto não dão nada no Ulthar; são o melhor sítio para pôr a fonte de pedras do fim do jogo |
-| Penalização de XP ao morrer | tabela por nível | **igual, e 0 em PvP consentido** (`/pvp`, duelo, arena) | Ninguém deve recusar um duelo por medo de perder XP |
+| XP, levels 1–69 | ×1 | **×2.5: decision accepted by the owner on 2026-12-20** ("Sim, aceito a taxa de XP") | 75 in ~163 h (target 150–200 h); makes up for the content hole at 70–78 |
+| XP, levels 70–98 | ×1 | **×2: decision accepted by the owner on 2026-12-20** | Puts 99 at ~1,299 h of dedicated play (target: under 1,300 h) |
+| Maximum level | 120 (Ulthar) | **99 at launch: decision accepted by the owner on 2026-12-20** ("Sim, aceito nível 99 e teto de 20% na sash"); 105 only with new content | There are no mobs above 100; 99–120 costs 50 billion XP and has nowhere to be earned |
+| Sash absorption | up to 25 % | **20 %: decision accepted by the owner on 2026-12-20**, applied on the server | Cuts the biggest PvP power jump (section 4.4) and lowers the cost from ~40 M to ~24 M yang |
+| XP cap per kill | 1/10 of the level | **1/10 of the level** | Cuts "power leveling" on mobs far above, with no effect on normal hunting |
+| Mob gold (probability and amount) | ×1 | **×1** | Old-school scarcity; only goes up with telemetry (weekly inflation < 3 %) |
+| Sale to NPC | price ÷ 5 − 3 % | **same as the original** | It is today the only source on our server, and at 5× it inflates before sinks exist |
+| Item drops | ×1 (no data) | **×1 over the new table** (5.2) | The new table is already designed for the intended pace |
+| Metin stones | 60 % from 25 to 70 | **60 %, extended to the metins from 75 to 105** (grade +2 to +4) | High-level metins give nothing in Ulthar; they are the best place to put the end-game stone source |
+| XP penalty on death | table per level | **same, and 0 in consented PvP** (`/pvp`, duel, arena) | Nobody should refuse a duel for fear of losing XP |
 
-### 5.2 Metas de drop por hora (para a tabela nova, BAL-09)
+### 5.2 Drop targets per hour (for the new table, BAL-09)
 
-Calculadas para o perfil dedicado (~700 a 1 000 mortes por hora até ao 60, ~600 do 60 ao 90). A
-probabilidade por morte é a meta por hora a dividir pelas mortes por hora. Na nossa fórmula, com
-delta 100, uma entrada de x % no ficheiro dá x/400 por morte.
+Computed for the dedicated profile (~700 to 1,000 kills per hour up to 60, ~600 from 60 to 90). The
+probability per kill is the target per hour divided by the kills per hour. In our formula, with
+delta 100, an entry of x % in the file gives x/400 per kill.
 
-| Item | Faixa | Meta | Por morte (normal) | Chefes / metins |
+| Item | Band | Target | Per kill (normal) | Bosses / metins |
 |---|---|---|---|---|
-| Livro de skill (da classe) | 20–60 | 1 a cada 2 h | ~1/1 800 | 1/40 no chefe do mapa |
-| Livro de skill | 60–90 | 1 a cada 1,5 h | ~1/1 000 | 1/25 |
-| Pedra da alma (G → P) | 75+ | 1 a cada 25 h | ~1/17 500 | 1/200 no chefe de dungeon |
-| Pergaminho da bênção | 30+ | 1 a cada 3 h | ~1/2 500 | 1/50 |
-| Materiais de refinação (partes de mob) | por mapa | 4 a 6 por hora | ~1/180 | 3 por chefe |
-| Pedras espirituais | metins 25–105 | 1 a cada ~6 metins | — | 60 % por metin (o grau sobe com o nível) |
+| Skill book (of the class) | 20–60 | 1 every 2 h | ~1/1,800 | 1/40 on the map boss |
+| Skill book | 60–90 | 1 every 1.5 h | ~1/1,000 | 1/25 |
+| Soul stone (G → P) | 75+ | 1 every 25 h | ~1/17,500 | 1/200 on the dungeon boss |
+| Blessing scroll | 30+ | 1 every 3 h | ~1/2,500 | 1/50 |
+| Refining materials (mob parts) | per map | 4 to 6 per hour | ~1/180 | 3 per boss |
+| Spirit stones | metins 25–105 | 1 every ~6 metins | — | 60 % per metin (the grade rises with the level) |
 
-Ao implementar cada sistema:
-- **Refinação (Fase 2 item 2):** o custo em yang de +0 → +9 de uma arma do 75 deve somar ~8–12 h de
-  ouro da caça da faixa (1,1 a 1,6 M a 135 000/h), mais os pergaminhos e os materiais acima. O
-  +7 → +9 com falha que destrói é o sumidouro principal do meio do jogo.
-- **Sash (F2-04):** manter os preços do original. A primeira sash de grau 4, de 12 % a 19 %, custa
-  ~16 sashes de grau 1 e ~2,4 M de yang, cerca de 11 h de ouro da faixa 81–90. **Com o teto de 20 %
-  decidido**, a sash no máximo custa ~139 sashes de grau 1 e ~24 M de yang (a de 25 % custaria ~230
-  e ~40 M). A fonte das sashes de grau 1 (quest, drop de chefe ou NPC) tem de existir antes: sem ela
-  o sistema não arranca.
-- **Lojas privadas e offline (F2-10):** taxa de 3 % sobre as vendas, a destruir (não vai para
-  ninguém). É o único sumidouro que cresce com a economia.
-- **Trocas (Fase 2 item 1):** sem taxa, mas com registo (auditoria).
-- **Won (F2-12):** só depois de a massa monetária por jogador ativo passar os 500 M (ver as métricas).
+When implementing each system:
+- **Refining (Phase 2 item 2):** the yang cost of +0 → +9 of a weapon of 75 should add up to ~8–12 h of
+  hunting gold of the band (1.1 to 1.6 M at 135,000/h), plus the scrolls and the materials above. The
+  +7 → +9 with a failure that destroys is the main mid-game sink.
+- **Sash (F2-04):** keep the original's prices. The first grade 4 sash, from 12 % to 19 %, costs
+  ~16 grade 1 sashes and ~2.4 M yang, about 11 h of gold of the 81–90 band. **With the decided 20 % cap**,
+  the maximum sash costs ~139 grade 1 sashes and ~24 M yang (a 25 % one would cost ~230
+  and ~40 M). The source of the grade 1 sashes (quest, boss drop or NPC) has to exist beforehand: without it
+  the system does not start.
+- **Private and offline shops (F2-10):** a 3 % fee on sales, destroyed (it goes to
+  nobody). It is the only sink that grows with the economy.
+- **Trades (Phase 2 item 1):** no fee, but with a log (audit).
+- **Won (F2-12):** only after the money supply per active player passes 500 M (see the metrics).
 
-### 5.3 Combate: o que alinhar no código já
+### 5.3 Combat: what to align in the code now
 
-1. Crítico dos golpes normais com a percentagem crua, como o original (a penetração dos golpes já é
-   crua no nosso código, `Entity.cs`; falta-lhe só a passiva de resistência à penetração). Depois, se o
-   `game-designer` aceitar, o teto suave da secção 4.4 com um interruptor
+1. Critical of normal hits with the raw percentage, as in the original (hit penetration is already
+   raw in our code, `Entity.cs`; it only lacks the passive penetration resistance). Afterwards, if the
+   `game-designer` accepts, the soft cap of section 4.4 with a switch
    (`Game:Combat:SoftCapNormalHits`).
-2. `ATTACK_BONUS` e `MAGIC_ATTACK_BONUS` em percentagem real (multiplicar e depois dividir).
-3. A taxa de acerto da vítima com o nível do atacante, como o original, com teste e um comentário
-   a explicar a escolha.
-4. XP: a tabela dos mobs normais para os normais e a dos chefes para os chefes; o teto de 1/10.
+2. `ATTACK_BONUS` and `MAGIC_ATTACK_BONUS` in real percentage (multiply and then divide).
+3. The victim's hit rate with the attacker's level, as in the original, with a test and a comment
+   explaining the choice.
+4. XP: the normal mobs' table for normal ones and the boss table for bosses; the 1/10 cap.
 
-### 5.4 Métricas de economia (telemetria, ligada ao S0-06)
+### 5.4 Economy metrics (telemetry, linked to S0-06)
 
-No `Meter` "QuantumCore:Game", que já existe (`GameServer.Meter`) e que o LoadTest do S0-06 já lê:
+In the "QuantumCore:Game" `Meter`, which already exists (`GameServer.Meter`) and which S0-06's LoadTest already reads:
 
-| Métrica | Tipo | Etiquetas | Para quê |
+| Metric | Type | Tags | What for |
 |---|---|---|---|
-| `YangCreated` | Counter (long) | `source` = mob, npc_sell, quest, event, gm | Entrada de yang |
-| `YangDestroyed` | Counter (long) | `sink` = npc_buy, refine, sash, shop_tax, guild, death_drop | Saída de yang |
-| `YangSupply` | ObservableGauge | — | Soma do yang dos jogadores online (e um snapshot diário de todos, da BD, fora do tick) |
-| `ItemsCreated` / `ItemsDestroyed` | Counter | `category` = stone, book, upp, equip, potion, sash; `source` / `sink` | Itens por fonte e por sumidouro |
-| `ExpGained` | Counter | `band` = 1-29, 30-59, 60-89, 90-99; `source` = mob, quest | XP por faixa |
-| `LevelReached` | Histogram (h de jogo) | `level` em marcos (30, 50, 75, 90, 99) | Tempo real até cada marco, contra as metas da 2.3 |
-| `Kills` | Counter | `map`, `rank` | Mortes por hora e por mapa (valida o modelo) |
-| `PvpFightDuration` | Histogram (s) | `attacker_job`, `victim_job` | Tempo para matar real, contra as metas da 4.4 |
+| `YangCreated` | Counter (long) | `source` = mob, npc_sell, quest, event, gm | Yang inflow |
+| `YangDestroyed` | Counter (long) | `sink` = npc_buy, refine, sash, shop_tax, guild, death_drop | Yang outflow |
+| `YangSupply` | ObservableGauge | — | Sum of the yang of online players (and a daily snapshot of all, from the DB, outside the tick) |
+| `ItemsCreated` / `ItemsDestroyed` | Counter | `category` = stone, book, upp, equip, potion, sash; `source` / `sink` | Items by source and by sink |
+| `ExpGained` | Counter | `band` = 1-29, 30-59, 60-89, 90-99; `source` = mob, quest | XP per band |
+| `LevelReached` | Histogram (h of play) | `level` at milestones (30, 50, 75, 90, 99) | Real time to each milestone, against the targets of 2.3 |
+| `Kills` | Counter | `map`, `rank` | Kills per hour and per map (validates the model) |
+| `PvpFightDuration` | Histogram (s) | `attacker_job`, `victim_job` | Real time to kill, against the targets of 4.4 |
 
-Regras: os contadores incrementam-se no tick (sem alocar: etiquetas de um conjunto fixo, como os
-`TagList` pré-criados), e os nomes de jogador nunca entram nas etiquetas. Os alertas do
-`devops-sre`: inflação semanal (`YangCreated − YangDestroyed`) / `YangSupply` > 5 %; uma fonte com
-mais de 50 % do yang criado (sinal de exploit ou de bot); um jogador com mais de 1 % da massa
-monetária num dia (auditoria).
+Rules: the counters are incremented on the tick (without allocating: tags from a fixed set, like pre-created
+`TagList`s), and player names never go in the tags. The `devops-sre` alerts:
+weekly inflation (`YangCreated − YangDestroyed`) / `YangSupply` > 5 %; a source with
+more than 50 % of the yang created (sign of an exploit or a bot); a player with more than 1 % of the money
+supply in a day (audit).
 
 ---
 
-## 6. Itens propostos para o `producer`
+## 6. Items proposed for the `producer`
 
-Ids provisórios (BAL-xx). O `producer` atribui os definitivos e a sprint.
+Provisional ids (BAL-xx). The `producer` assigns the final ones and the sprint.
 
-| ID | Título | Dono | Est. | Critério de aceitação |
+| ID | Title | Owner | Est. | Acceptance criteria |
 |---|---|---|---|---|
-| BAL-01 | Taxas do servidor configuráveis (`Game:Rates`, em %, documentadas em `game.md`): XP **por faixa de nível** (lista de pares nível inicial → taxa, por exemplo `Exp: [{From: 1, Rate: 250}, {From: 70, Rate: 200}]`), `GoldDrop`, `GoldAmount` e `Item`. O default do código é 100 (×1) em tudo; o perfil de lançamento (`appsettings` do `Game`) leva a taxa de XP decidida a 2026-12-20 (×2,5 do 1 ao 69, ×2 do 70 ao 98). Junta-se a correção de `GetMobItemRate` (100 sem premium; contas em `long`, sem transbordo); tabelas `Game:Drops:Delta` com valores por omissão para não indexar −1 | gameplay-engineer | S | Testes: com delta 85 e 100 a probabilidade de drop é a da fórmula (sem transbordo); premium não reduz a taxa; sem `Delta` configurado a morte não lança; sem configuração o XP de uma morte é o do ×1; com o perfil de lançamento, uma morte no nível 69 dá ×2,5 e no 70 dá ×2 (o teto de 1/10 do nível aplica-se depois da taxa) |
-| BAL-02 | Ouro dos monstros como o original: probabilidade por rank × diferença de nível × taxa, quantidade entre `GOLD_MIN` e `GOLD_MAX`, montes de chefe, 1 % de ×10; ouro sem dono, como já está no `AddGroundItem`. Depende do BAL-01 | gameplay-engineer | S | Testes por tabela (rank, diferença de nível) com aleatório fixo; 10 000 mortes de um peão do mesmo nível dão 20 % ± 1 % de drops de ouro e a média de quantidade certa; cenário E2E: matar mobs faz cair yang que se apanha |
-| BAL-03 | Venda a NPC como o original: preço da loja × quantidade (ou quantidade ÷ preço nos itens contados à unidade), ÷ 5, − 3 % | gameplay-engineer | S | Testes: vender uma arma de preço 1 000 dá 194; vender uma pilha de 200 paga as 200; o caminho do S1-42 (falha da BD) continua verde |
-| BAL-04 | XP como o original: tabela normal vs chefe, teto de 1/10 do nível, pontos de estado só até ao 90, penalização de XP ao morrer, 0 em PvP consentido | gameplay-engineer | S | Testes por tabela: −10 níveis dá 50 % num mob normal e 30 % num chefe; uma morte nunca dá mais de 1/10 do nível; no nível 91 não há pontos novos; morrer em `/pvp` não tira XP |
-| BAL-05 | Repartição do XP por dano e pela party (bónus de party por número de membros e distribuição por nível), com o spec do `game-designer` | gameplay-engineer (com game-designer) | M | Spec no PR; testes: dois atacantes a 50/50 de dano levam metade cada; party de 3 do mesmo nível recebe o bónus do spec; quem não está perto (fora do campo de visão) não recebe; cenário E2E com 2 bots em party |
-| BAL-06 | Combate alinhado com o original: crítico cru nos golpes normais (a penetração já é crua; junta-se a passiva de resistência à penetração), `ATTACK_BONUS` em percentagem real, taxa de acerto com o nível do atacante (decisão escrita); teto suave dos golpes e defesa mágica atrás de opções (`Game:Combat`), desligadas por omissão. Junto do S1-39 | gameplay-engineer (com game-designer) | M | Testes por tabela com valores calculados pela fórmula do original: 30 % de crítico dá 30 % nos golpes normais; +30 % de ataque sobe o dano 30 %; com as opções ligadas, o teto e a redução mágica dão os valores da secção 4.4 |
-| BAL-07 | Telemetria da economia (tabela da secção 5.4) no `GameServer.Meter`, sem alocações no tick, e alertas de inflação e de concentração | devops-sre (com gameplay-engineer) | M | As métricas aparecem no Prometheus/Aspire; um benchmark do tick com as métricas não regride mais de 5 %; teste: comprar, vender e apanhar ouro mexe nos contadores certos; os alertas estão documentados |
-| BAL-08 | Extrair os dados em falta do Ulthar v2 para a pasta de recursos (fora do repo): tabelas `shop`, `shop_item`, `refine_proto` e `skill_proto` do dump MySQL (parte 002) e os ficheiros de drop do servidor da VM, se lá estiverem cheios | persistence-engineer | S | Ficheiros em `quantum-core-x-recursos/ulthar-sf-v2/extracted/db/` com nota no `README` dos recursos; nada no repo; o script de análise passa a ler a `refine_proto` e a `shop` e o estudo é atualizado com os custos de refinação e das poções |
-| BAL-09 | Tabela de drops própria (escrita por nós, não copiada): livros, pedra da alma, pergaminhos, materiais por mapa e pedras dos metins do 75 ao 105, com as metas da secção 5.2, nos formatos que o `DropProvider` lê. Depende do BAL-01 | balance-designer (com gameplay-engineer) | M | Os ficheiros carregam sem avisos; uma simulação de 100 000 mortes por faixa (script ou teste) fica a ±10 % das metas por hora; nenhuma linha copiada do original |
-| BAL-10 | `exp.csv` do servidor para o lançamento: 99 níveis com a curva do original (os números são uma curva de jogo, mas ficam gerados por fórmula nossa que a aproxima a ±2 % por faixa) e as taxas da secção 5.1 por configuração. Nível máximo 99 e taxa de XP decididos pelo dono a 2026-12-20 (registar no ROADMAP) | balance-designer (com game-designer) | S | `exp.csv` com 99 linhas gerado por script em `tools/analysis/`; o total por faixa fica a ±2 % da tabela da secção 2.1; com as taxas, o modelo dá 75/90/99 dentro das metas da secção 2.3 |
-| BAL-11 | Teto da sash no F2-04: absorção máxima de 20 % (decisão do dono, 2026-12-20) aplicada **no servidor** (regra 3): na criação do grau 4, na combinação (sem melhorias acima de 20 %) e ao carregar o item (um socket com mais de 20 % passa a 20 %, com aviso no log). O valor fica em configuração (`Game:Sash:MaxAbsorption`, 20 por omissão). Entra no critério do F2-04 | gameplay-engineer (com game-designer) | S | Testes: o grau 4 criado nunca passa de 20 %; combinar uma sash de 20 % é recusado sem cobrar yang; um item com 25 % na BD carrega a 20 %; o client recebe o valor com teto; cenário E2E da sash com a combinação a parar nos 20 % |
-| BAL-12 | Buraco de conteúdo do 70–78 (secção 2.2): as aranhas 2 (mobs de nível ~64) ficam abaixo do jogador e as grutas do Exílio 1 (~85) ainda 8 ou mais níveis acima; a faixa 71–80 leva 456 h contra 110 h na 61–70. Um mapa ou uma dungeon à volta do nível 75 (mobs de 72 a 78), com spec do `game-designer` e missões do `quest-designer` | game-designer (com quest-designer e balance-designer) | M | Spec com mapa ou dungeon, mobs e níveis; com os spawns propostos, o modelo do script dá à faixa 71–80 no máximo 1,5 vezes as horas da faixa 61–70 (hoje 4,1 vezes) |
+| BAL-01 | Configurable server rates (`Game:Rates`, in %, documented in `game.md`): XP **per level band** (list of pairs starting level → rate, for example `Exp: [{From: 1, Rate: 250}, {From: 70, Rate: 200}]`), `GoldDrop`, `GoldAmount` and `Item`. The code default is 100 (×1) for everything; the launch profile (the `Game`'s `appsettings`) carries the XP rate decided on 2026-12-20 (×2.5 from 1 to 69, ×2 from 70 to 98). It includes the fix of `GetMobItemRate` (100 without premium; sums in `long`, no overflow); `Game:Drops:Delta` tables with default values so as not to index −1 | gameplay-engineer | S | Tests: with delta 85 and 100 the drop probability is the formula's (no overflow); premium does not reduce the rate; without `Delta` configured the kill does not throw; without configuration the XP of a kill is the ×1 one; with the launch profile, a kill at level 69 gives ×2.5 and at 70 gives ×2 (the 1/10 level cap applies after the rate) |
+| BAL-02 | Mob gold like the original: probability by rank × level difference × rate, amount between `GOLD_MIN` and `GOLD_MAX`, boss piles, 1 % of ×10; gold without an owner, as `AddGroundItem` already does. Depends on BAL-01 | gameplay-engineer | S | Tests by table (rank, level difference) with fixed random; 10,000 kills of a pawn of the same level give 20 % ± 1 % gold drops and the right average amount; E2E scenario: killing mobs drops yang that can be picked up |
+| BAL-03 | Sale to NPC like the original: shop price × amount (or amount ÷ price for items counted per unit), ÷ 5, − 3 % | gameplay-engineer | S | Tests: selling a weapon of price 1,000 gives 194; selling a stack of 200 pays for the 200; the S1-42 path (DB failure) stays green |
+| BAL-04 | XP like the original: normal vs boss table, cap of 1/10 of the level, status points only up to 90, XP penalty on death, 0 in consented PvP | gameplay-engineer | S | Tests by table: −10 levels gives 50 % on a normal mob and 30 % on a boss; a kill never gives more than 1/10 of the level; at level 91 there are no new points; dying in `/pvp` does not take XP |
+| BAL-05 | XP split by damage and by party (party bonus by number of members and distribution by level), with the `game-designer`'s spec | gameplay-engineer (with game-designer) | M | Spec in the PR; tests: two attackers at 50/50 damage take half each; a party of 3 of the same level receives the spec's bonus; whoever is not near (outside the field of view) does not receive; E2E scenario with 2 bots in a party |
+| BAL-06 | Combat aligned with the original: raw critical on normal hits (penetration is already raw; the passive penetration resistance is added), `ATTACK_BONUS` in real percentage, hit rate with the attacker's level (written decision); soft cap on hits and magic defense behind options (`Game:Combat`), off by default. Together with S1-39 | gameplay-engineer (with game-designer) | M | Tests by table with values computed by the original formula: 30 % critical gives 30 % on normal hits; +30 % attack raises damage 30 %; with the options on, the cap and the magic reduction give the values of section 4.4 |
+| BAL-07 | Economy telemetry (table of section 5.4) in `GameServer.Meter`, without allocations on the tick, and inflation and concentration alerts | devops-sre (with gameplay-engineer) | M | The metrics show up in Prometheus/Aspire; a tick benchmark with the metrics does not regress more than 5 %; test: buying, selling and picking up gold moves the right counters; the alerts are documented |
+| BAL-08 | Extract the missing Ulthar v2 data to the resources folder (outside the repo): `shop`, `shop_item`, `refine_proto` and `skill_proto` tables from the MySQL dump (part 002) and the server's drop files from the VM, if they are full there | persistence-engineer | S | Files in `quantum-core-x-recursos/ulthar-sf-v2/extracted/db/` with a note in the resources' `README`; nothing in the repo; the analysis script now reads `refine_proto` and `shop` and the study is updated with the refining and potion costs |
+| BAL-09 | Own drop table (written by us, not copied): books, soul stone, scrolls, materials per map and metin stones from 75 to 105, with the targets of section 5.2, in the formats `DropProvider` reads. Depends on BAL-01 | balance-designer (with gameplay-engineer) | M | The files load without warnings; a simulation of 100,000 kills per band (script or test) stays within ±10 % of the targets per hour; no line copied from the original |
+| BAL-10 | Server `exp.csv` for launch: 99 levels with the original's curve (the numbers are a game curve, but they are generated by a formula of ours that approximates it to ±2 % per band) and the rates of section 5.1 by configuration. Maximum level 99 and XP rate decided by the owner on 2026-12-20 (record in the ROADMAP) | balance-designer (with game-designer) | S | `exp.csv` with 99 rows generated by a script in `tools/analysis/`; the total per band stays within ±2 % of the table in section 2.1; with the rates, the model gives 75/90/99 within the targets of section 2.3 |
+| BAL-11 | Sash cap in F2-04: maximum absorption of 20 % (owner's decision, 2026-12-20) applied **on the server** (rule 3): on creating grade 4, on combining (no upgrades above 20 %) and on loading the item (a socket with more than 20 % becomes 20 %, with a log warning). The value stays in configuration (`Game:Sash:MaxAbsorption`, 20 by default). It goes into the F2-04 criteria | gameplay-engineer (with game-designer) | S | Tests: the grade 4 created never goes over 20 %; combining a 20 % sash is refused without charging yang; an item with 25 % in the DB loads at 20 %; the client receives the capped value; sash E2E scenario with the combination stopping at 20 % |
+| BAL-12 | Content hole at 70–78 (section 2.2): spiders 2 (mobs of level ~64) are below the player and the Exile caves 1 (~85) still 8 or more levels above; the 71–80 band takes 456 h against 110 h at 61–70. A map or dungeon around level 75 (mobs of 72 to 78), with a `game-designer` spec and `quest-designer` quests | game-designer (with quest-designer and balance-designer) | M | Spec with map or dungeon, mobs and levels; with the proposed spawns, the script's model gives the 71–80 band at most 1.5 times the hours of the 61–70 band (today 4.1 times) |
 
-**Notas para o `game-designer`** (decisões de 2026-12-20, palavras do dono: "Sim, aceito nível 99
+**Notes for the `game-designer`** (decisions of 2026-12-20, the owner's words: "Sim, aceito nível 99
 e teto de 20% na sash"):
-- Nível máximo 99 no lançamento: o conteúdo e as quests até ao 99 bastam; o buraco do 70–78 (secção
-  2.2) pede um mapa ou uma dungeon de nível ~75.
-- Sash: a spec do F2-04 (`client-systems.md`, §2) tem de passar a dizer que a absorção máxima é
-  20 % e que o servidor aplica o teto (não o client), como no BAL-11. A tabela da combinação no grau 4
-  passa a "aleatório entre atual + 1 e mín(atual + 5, 20)".
-- Taxa de XP de lançamento aceite pelo dono a 2026-12-20 ("Sim, aceito a taxa de XP"): ×2,5 do 1 ao
-  69 e ×2 do 70 ao 98, no perfil de lançamento do `Game:Rates` (BAL-01).
-- O buraco de conteúdo do 70–78 está no BAL-12 (mapa ou dungeon à volta do nível 75).
+- Maximum level 99 at launch: the content and quests up to 99 are enough; the 70–78 hole (section
+  2.2) asks for a map or dungeon of level ~75.
+- Sash: the F2-04 spec (`client-systems.md`, §2) has to say that the maximum absorption is
+  20 % and that the server applies the cap (not the client), as in BAL-11. The combination table at grade 4
+  becomes "random between current + 1 and min(current + 5, 20)".
+- Launch XP rate accepted by the owner on 2026-12-20 ("Sim, aceito a taxa de XP"): ×2.5 from 1 to
+  69 and ×2 from 70 to 98, in the launch profile of `Game:Rates` (BAL-01).
+- The 70–78 content hole is in BAL-12 (map or dungeon around level 75).
 
-### Dependências e ordem
+### Dependencies and order
 
 ```
 BAL-01 ─┬─ BAL-02 ─┐
-        ├─ BAL-03 ─┼─ BAL-07 (medir) ─ beta
+        ├─ BAL-03 ─┼─ BAL-07 (measure) ─ beta
         └─ BAL-09 ─┘
 BAL-04 ─ BAL-05
-BAL-06 (com S1-39) ─ F2-03 elementos ─ F2-04 sash (com BAL-11)
-BAL-08 ─ atualização deste estudo (refinação, lojas)
-BAL-10 (antes do beta fechado)
-BAL-12 (mapa ou dungeon do ~75, antes do beta aberto)
+BAL-06 (with S1-39) ─ F2-03 elements ─ F2-04 sash (with BAL-11)
+BAL-08 ─ update of this study (refining, shops)
+BAL-10 (before the closed beta)
+BAL-12 (map or dungeon of ~75, before the open beta)
 ```
 
-## Anexo: limites deste estudo
+## Appendix: limits of this study
 
-- O modelo de caça é de um só jogador de referência (guerreiro) e escolhe sempre o melhor mapa.
-  Na prática, as parties caçam mais depressa e os jogadores casuais mais devagar: os dois perfis
-  dão o intervalo. A métrica `LevelReached` (5.4) substitui o modelo assim que houver jogadores.
-- O modelo de PvP não tem bónus de itens, crítico, controlo, movimento nem buffs de party. Serve
-  para comparar regras e classes entre si, não para prever duelos reais.
-- Custos de refinação e preços das lojas de NPC: por extrair (BAL-08).
-- As fórmulas das skills vêm da tabela de skills do client (só leitura, avaliadas por um avaliador
-  com lista branca no script). O `skill_proto` do servidor pode ter cooldowns diferentes (ver a nota
-  do Berserk em `docs/qa/ulthar-v2-validation.md`).
+- The hunting model is of a single reference player (warrior) and always chooses the best map.
+  In practice, parties hunt faster and casual players slower: the two profiles
+  give the range. The `LevelReached` metric (5.4) replaces the model as soon as there are players.
+- The PvP model has no item bonuses, critical, control, movement or party buffs. It serves
+  to compare rules and classes among themselves, not to predict real duels.
+- Refining costs and NPC shop prices: to be extracted (BAL-08).
+- The skill formulas come from the client's skill table (read-only, evaluated by an evaluator
+  with an allow list in the script). The server's `skill_proto` may have different cooldowns (see the note
+  on Berserk in `docs/qa/ulthar-v2-validation.md`).
