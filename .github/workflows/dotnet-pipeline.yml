@@ -22,6 +22,7 @@ jobs:
   test:
 
     runs-on: ubuntu-latest
+    timeout-minutes: 15 # a test that waits without end fails here, not at the default limit of 6 hours
     permissions:
       contents: read
 
