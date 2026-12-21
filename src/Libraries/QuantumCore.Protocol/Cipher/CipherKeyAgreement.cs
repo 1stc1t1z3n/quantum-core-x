@@ -1,0 +1,48 @@
+using System.Security.Cryptography;
+
+namespace QuantumCore.Networking.Cipher;
+
+/// <summary>The ephemeral ECDH P-256 keys of a connection, and the check of the point that comes from the peer</summary>
+public static class CipherKeyAgreement
+{
+    /// <summary>A new key pair: never reused between connections</summary>
+    public static ECDiffieHellman CreateEphemeral() => ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+
+    /// <summary>The public point, uncompressed: 0x04, X, Y. The private part is never exported.</summary>
+    public static byte[] ExportPoint(ECDiffieHellman key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        var q = key.ExportParameters(false).Q;
+        var point = new byte[CipherConstants.PointSize];
+        point[0] = 0x04;
+        q.X!.CopyTo(point, 1);
+        q.Y!.CopyTo(point, 33);
+        return point;
+    }
+
+    /// <summary>
+    /// Checks size, prefix and that the point is on the curve (coordinates below p, not the infinity), before any key
+    /// is made. One answer for every cause.
+    /// </summary>
+    public static bool TryImportPoint(ReadOnlySpan<byte> point, out ECDiffieHellman? peer)
+    {
+        peer = null;
+        if (point.Length != CipherConstants.PointSize || point[0] != 0x04) return false;
+        try
+        {
+            var parameters = new ECParameters
+            {
+                Curve = ECCurve.NamedCurves.nistP256,
+                Q = new ECPoint { X = point.Slice(1, 32).ToArray(), Y = point.Slice(33, 32).ToArray() },
+            };
+            parameters.Validate();
+            peer = ECDiffieHellman.Create(parameters);
+            return true;
+        }
+        catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException)
+        {
+            // the platform answers a point that is not on the curve with either; one answer for both
+            return false;
+        }
+    }
+}
