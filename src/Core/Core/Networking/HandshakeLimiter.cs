@@ -98,14 +98,12 @@ public sealed class HandshakeLimiter : IDisposable
 
     /// <summary>Once a minute, forgets the addresses whose bucket is full again: the table does not grow with the
     /// addresses that ever came</summary>
-    private void Sweep(long now, bool force)
+    private void Sweep(long now, bool atCeiling)
     {
-        if (!force)
-        {
-            var last = Interlocked.Read(ref _lastSweep);
-            if (_time.GetElapsedTime(last, now) < TimeSpan.FromMinutes(1) ||
-                Interlocked.CompareExchange(ref _lastSweep, now, last) != last) return;
-        }
+        // at the ceiling, at most once a second: a walk of the whole table for each new address would cost more than it saves
+        var last = Interlocked.Read(ref _lastSweep);
+        if (_time.GetElapsedTime(last, now) < (atCeiling ? TimeSpan.FromSeconds(1) : TimeSpan.FromMinutes(1)) ||
+            Interlocked.CompareExchange(ref _lastSweep, now, last) != last) return;
 
         foreach (var (key, bucket) in _perIp)
         {
