@@ -9,27 +9,63 @@ sorteia, grava e só depois mostra o resultado.
 
 ## O que fica igual ao original
 
-- **Cadeia de vnums:** o sucesso passa o item ao vnum seguinte (`UpgradeId` do `item_proto`, o
-  vnum refinado), na mesma instância: **pedras (sockets) e bónus ficam**. O custo, a
-  probabilidade e os materiais vêm da linha do conjunto de refinação do item (`UpgradeSet`).
-- **Falha no ferreiro:** o item é destruído. Materiais e yang gastam-se sempre.
-- **Pergaminho da bênção (tipo 2 do client):** na falha o item desce um nível em vez de ser destruído.
-- **Pergaminho seguro (tipo 5 do client, sem pergunta de confirmação):** na falha o item fica como estava.
-- **A probabilidade e o ritmo de progressão não mudam:** vêm só da tabela de dados (abaixo). O servidor
-  não inventa nenhum valor de custo ou de probabilidade.
-- **Quem refina:** o NPC 20016 (Ferreiro) e os dois ferreiros 20044 e 20045 (lista em `RefineTables.Blacksmiths`).
+Comparado, só para ler, com o source do servidor original (nada foi copiado; as regras estão escritas aqui com
+palavras nossas).
 
-## O que é melhor
+- **Cadeia de vnums:** no `item_proto`, `UpgradeId` é o vnum refinado (o seguinte) e `UpgradeSet` é o conjunto
+  de refinação (a linha da `refine_proto`). O sucesso passa o item ao vnum seguinte na mesma instância:
+  **pedras (sockets) e bónus ficam**.
+- **Ferreiro:** o item entregue ao NPC mostra a janela; na falha o item é destruído; materiais e yang gastam-se
+  sempre. A probabilidade é a da tabela. Os ferreiros são 20016, 20044 (armas), 20045 (armaduras), 20046
+  (acessórios) e 20091 (o segundo geral).
+- **Só itens da mochila:** os vestidos nunca se refinam (o original só olha para a mochila).
+- **O nível de refinação** é o número depois do último `+` do nome do item (+0 a +9).
+- **Pergaminhos** (no original são itens `USE` de subtipo 2, e o primeiro valor diz o tipo). Todos cobram o
+  custo da tabela e os materiais, e gastam-se sempre. O que muda é a probabilidade e o que acontece na falha:
 
-| Ponto | Servidor original | Aqui |
+| Tipo do original | Probabilidade | Na falha | Aqui (`refine_scrolls.txt`) |
+|---|---|---|---|
+| bênção | da tabela | desce um nível (ou fica, se não há nível abaixo) | `blessing` |
+| ferro de Hyun | da tabela | o item deveria ser destruído | `destroy` |
+| pergaminhos com probabilidade própria por nível (0 a 8) | por nível | desce um nível | `levels c0 ... c8` |
+| de Musin e de memória | 100 %, limitados a certos níveis | (não falham) | `fixed 100 min max` |
+| do dragão azul | 80 %, só para pedras de nível +4 | desce um nível | **não feito** (ver abaixo) |
+
+- **Descontos e NPCs:** o único desconto do original está no edifício de refinação da guilda (10 % menos para
+  quem é da guilda; três vezes mais para outro império). Casamento e Yongbi não entram na refinação. Aqui não há
+  edifícios de guilda, por isso o custo é sempre o da tabela.
+- **Limites do original:** não se refina com loja própria aberta, janela da faixa, cubo, janela de almas de
+  dragão ou a mudar de mapa. Aqui: troca, janela da faixa, mudança de mapa, item ocupado ou expirado (ver abaixo).
+
+### O que não copiámos, e porquê
+
+- **Os números** (custos, probabilidades por nível, listas de materiais): ficam em ficheiros de configuração
+  fora do repo. As probabilidades próprias dos pergaminhos também. O repo só tem o formato.
+- **Ferro de Hyun:** o original mostra um aviso de destruição mas o código da falha, na prática, deixa o item
+  (deve ser um esquecimento). Aqui destrói, como o aviso diz ao jogador.
+- **Pergaminho do dragão azul** e o conjunto de refinação "501" que o original recusa para pergaminhos: são
+  regras fixas no código do original para itens e conjuntos concretos. Quem as quiser configura-as com `fixed`.
+- **Refinação "só yang" da torre dos demónios, refinação grátis da missão do nível 7, bloqueio de 5 minutos por
+  evento e a falha das pedras de nível mínimo:** são ligações a missões e eventos que ainda não existem aqui.
+- **A descida da bênção** usa o vnum anterior (`vnum - 1`) se esse aponta para o item atual; o original
+  procura qualquer item cujo vnum refinado seja o atual. Para a cadeia normal (vnums seguidos) dá o mesmo.
+
+## Melhor do que o original
+
+O que fizemos de facto, e que o original não faz (ou faz em passos separados):
+
+| Ponto | Original | Aqui |
 |---|---|---|
-| Validação | ao abrir e, em parte, ao confirmar | **tudo é validado outra vez ao confirmar**: item (no inventário do jogador, na mesma célula, sem escrita em curso, não vestido, não expirado, fora da janela da faixa e de trocas), materiais, yang, distância ao NPC, nível de refinação, e se os valores mostrados ainda são os da tabela |
-| Escrita | item, materiais e yang em passos separados | **uma só unidade de escrita** (ADR-003, 5a): o item, os materiais e o yang entram na base de dados na mesma transação, ou nenhum |
-| Resultado | | **decidido e gravado antes de ser mostrado** (o client só vê o item novo, o yang e o resultado depois do commit) |
-| Base de dados a recusar | | tudo volta ao que estava (vnum, quantidades, yang), o jogador é desligado como nas outras unidades (ADR-003 ponto 6) e vê "Não foi possível gravar a melhoria. Nada foi cobrado." |
-| Pedido repetido | | a oferta é descartada antes do primeiro `await`: o segundo pedido não encontra nada e não faz nada |
-| Item ocupado | | `IsHeld`: um item com escrita em curso, expirado, na janela da faixa (e, quando existirem, em troca) fica onde está |
-| Probabilidade | | o client mostra o campo `prob` tal como o servidor o envia: **é a probabilidade real** |
+| Validação | ao abrir e, em parte, ao confirmar | **tudo é validado outra vez ao confirmar**: item (no inventário do jogador, na mesma célula, sem escrita em curso, não vestido, não expirado, fora da janela da faixa e da janela de troca), materiais, yang, distância ao ferreiro (2000), nível máximo, se a oferta ainda é a mostrada |
+| Escrita | item, materiais e yang em passos separados, gravados quando a BD calha | **uma só unidade de escrita** (ADR-003, 5a): o item, os materiais, o pergaminho e o yang entram na mesma transação ou nenhum |
+| Resultado | | **decidido e gravado antes de ser mostrado**: o client só vê o item novo, o yang e o resultado depois do commit |
+| Base de dados a recusar | | tudo volta ao que estava (vnum, quantidades, yang), o jogador é desligado como nas outras unidades e vê "Nada foi cobrado" |
+| Pedido repetido | | a oferta é descartada antes do primeiro `await`: o segundo pedido não faz nada |
+| Item ocupado | | `IsHeld`: escrita em curso, expirado, na janela da faixa ou da troca. Material recebido numa troca ainda por gravar não conta (está marcado) e a refinação espera que a troca esteja guardada |
+| Troca | | quem está a trocar não abre nem confirma uma melhoria; se a troca abre depois da oferta, a confirmação é recusada |
+| Probabilidade | o client mostra a da tabela mesmo quando o pergaminho usa outra | **mostra a real** (a do pergaminho, por nível) |
+| Mensagens | | recusas com mensagem clara em PT-PT (tabela abaixo) |
+| Sem ficheiros | | o servidor arranca, diz no log "Item refining is OFF" e o ferreiro responde "A melhoria de itens está desligada neste servidor." |
 
 ## Fluxo
 
@@ -68,6 +104,10 @@ O `TPacketGCRefineInformation` (GC 95, sem `type`) existe também no client, mas
 
 | Situação | Mensagem |
 |---|---|
+| Servidor sem tabelas | A melhoria de itens está desligada neste servidor. |
+| Troca, janela da faixa ou mudança de mapa | Não podes melhorar itens durante uma troca, com a janela da faixa aberta ou a mudar de mapa. |
+| Troca ainda por gravar | A troca ainda está a ser guardada. Tenta outra vez daqui a pouco. |
+| Pergaminho fora dos seus níveis | Este pergaminho não funciona neste nível de melhoria. |
 | Item no nível máximo ou sem refinação | Este item já está no nível máximo ou não pode ser melhorado. |
 | Sem linha na tabela | Este item não pode ser melhorado aqui. |
 | Ferreiro longe (mais de 2000) | O ferreiro está longe demais. |
@@ -96,25 +136,23 @@ ficheiros opcionais da pasta de dados; sem o primeiro nada se refina, sem o segu
 7  10000  60  9001 3  9002 1
 ```
 
-O conjunto é o `refine_set` do `item_proto` do item (`UpgradeSet`). `refine_scrolls.txt`:
+O conjunto é o `refine_set` do `item_proto` do item (`UpgradeSet`). `refine_scrolls.txt`, uma linha por pergaminho (`vnum tipo [números]`):
 
 ```
-# vnum  tipo   (blessing ou safe)
-9100  blessing
-9101  safe
+# vnum  tipo
+9100  blessing                      # chance da tabela; falha: desce um nível
+9101  destroy                       # chance da tabela; falha: destrói
+9102  fixed 100 0 3                 # chance própria 100 %, só nos níveis 0 a 3 (os dois níveis são opcionais)
+9104  levels 100 90 80 70 60 50 40 30 20   # nove chances, uma por nível 0 a 8
 ```
 
 Os testes usam só dados inventados como estes.
 
 ## Por confirmar
 
-- Os vnums dos pergaminhos e as regras exatas dos pergaminhos de tipo 3 (o client avisa que destrói e fala de
-  "percentagem de bónus") e 5 (o client não pergunta): só `blessing` e `safe` estão implementados, com a regra
-  acima, deduzida do que o client avisa. Linhas com outro tipo são ignoradas.
-- Se um pergaminho cobra yang e usa a mesma probabilidade da tabela (aqui: sim, igual ao ferreiro).
-- O custo do original pode ter ajustes (bónus de desconto); aqui o custo é o da tabela.
-- Que o `UpgradeId` e o `UpgradeSet` do `item_proto` que lemos são o vnum refinado e o conjunto de refinação.
-- A descida da bênção usa o vnum anterior se o anterior aponta para este (a cadeia +0 a +9 tem vnums seguidos).
-- A lista de ferreiros (20044 e 20045 vêm só dos nomes no ficheiro de nomes de NPCs).
-- Roubo de falhas: o sorteio usa o `Random` da entidade (`SecureRandom` em produção).
-- Nada disto foi experimentado com o client gráfico, só com o client headless.
+- Os vnums dos pergaminhos de cada tipo e os seus números: vêm do ficheiro de configuração, que não temos.
+- Se o `UpgradeId`/`UpgradeSet` do nosso carregador do `item_proto` está nas posições certas (a ordem dos campos
+  coincide com a do original, mas só foi testado com protos inventados).
+- A lista de ferreiros foi lida da enumeração do original; o NPC de cada região depende dos dados do mapa.
+- A descida da bênção quando a cadeia de vnums não é seguida.
+- Nada foi experimentado com o client gráfico, só com o client headless.

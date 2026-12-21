@@ -11,17 +11,26 @@ internal readonly record struct RefineMaterialCost(uint Vnum, uint Count);
 /// <summary>What one refine set asks for: yang, materials and the chance in % that it works</summary>
 internal sealed record RefineRow(uint Cost, int Probability, RefineMaterialCost[] Materials);
 
-/// <summary>What a refine scroll changes (the number is the type the client is told)</summary>
+/// <summary>What a refine scroll does (the rules are in <see cref="Refine"/>)</summary>
 public enum RefineScrollKind : byte
 {
     None = 0,
 
-    /// <summary>A failure takes the item one level down instead of destroying it</summary>
-    Blessing = 2,
+    /// <summary>The chance of the table; a failure takes the item one level down (it stays if there is none)</summary>
+    Blessing = 1,
 
-    /// <summary>A failure leaves the item as it was (the client asks no confirmation for this type)</summary>
-    Safe = 5,
+    /// <summary>The chance of the table; a failure destroys the item</summary>
+    Destroy = 2,
+
+    /// <summary>A chance of its own, the same at every level (optionally only between two levels); a failure takes the item one level down</summary>
+    Fixed = 3,
+
+    /// <summary>A chance of its own for each level 0 to 8; a failure takes the item one level down</summary>
+    Levels = 4,
 }
+
+/// <summary>One refine scroll of <c>refine_scrolls.txt</c>; <paramref name="Chances"/> is empty (the table's), one (fixed) or one per level</summary>
+internal sealed record RefineScroll(RefineScrollKind Kind, int[] Chances, int MinLevel = 0, int MaxLevel = 9);
 
 /// <summary>
 /// The refine tables, read from the optional files <c>refine_proto.txt</c> and <c>refine_scrolls.txt</c> in the data
@@ -30,7 +39,8 @@ public enum RefineScrollKind : byte
 /// <list type="bullet">
 /// <item><c>refine_proto.txt</c>: one refine set per line, by whitespace: <c>set cost prob [vnum count]...</c> with up
 /// to 5 materials, the set being the <c>refine_set</c> of the item proto, <c>prob</c> 1 to 100.</item>
-/// <item><c>refine_scrolls.txt</c>: one scroll per line: <c>vnum kind</c>, the kind <c>blessing</c> or <c>safe</c>.</item>
+/// <item><c>refine_scrolls.txt</c>: one scroll per line: <c>vnum kind [numbers]</c> with the kind <c>blessing</c>,
+/// <c>destroy</c>, <c>fixed chance [minLevel maxLevel]</c> or <c>levels c0 c1 ... c8</c> (nine chances).</item>
 /// </list>
 /// <c>#</c> starts a comment; a line that does not fit is skipped and logged; of a set or a scroll given twice the
 /// last line counts.
@@ -44,17 +54,23 @@ internal sealed class RefineTables(ILogger<RefineTables> logger, IFileProvider f
         new Microsoft.Extensions.FileProviders.NullFileProvider());
 
     public IReadOnlyDictionary<ushort, RefineRow> Rows { get; internal set; } = new Dictionary<ushort, RefineRow>();
-    /// <summary>The NPCs that refine what is given to them: the blacksmith of the Ulthar data and its weapon and armour smiths</summary>
-    public ISet<uint> Blacksmiths { get; } = new HashSet<uint> { 20016, 20044, 20045 };
+    /// <summary>The NPCs that refine what is given to them: the blacksmiths of the Ulthar data: general, weapons, armour, accessories and the second general one</summary>
+    public ISet<uint> Blacksmiths { get; } = new HashSet<uint> { 20016, 20044, 20045, 20046, 20091 };
 
-    public IReadOnlyDictionary<uint, RefineScrollKind> Scrolls { get; internal set; } =
-        new Dictionary<uint, RefineScrollKind>();
+    public IReadOnlyDictionary<uint, RefineScroll> Scrolls { get; internal set; } =
+        new Dictionary<uint, RefineScroll>();
 
     public async Task LoadAsync(CancellationToken token = default)
     {
         if (await ReadAsync("refine_proto.txt", token) is { } rows)
         {
             Rows = ParseRows(rows, Skipped("refine_proto.txt"));
+        }
+
+        if (Rows.Count == 0)
+        {
+            logger.LogWarning("Item refining is OFF: refine_proto.txt is missing or has no valid row, so the " +
+                              "blacksmith and the scrolls refuse every item (docs/design/melhoria-de-itens.md)");
         }
 
         if (await ReadAsync("refine_scrolls.txt", token) is { } scrolls)
@@ -71,7 +87,7 @@ internal sealed class RefineTables(ILogger<RefineTables> logger, IFileProvider f
         var file = files.GetFileInfo(name);
         if (!file.Exists)
         {
-            logger.LogWarning("{Path} does not exist, nothing to refine from it", file.PhysicalPath ?? name);
+            logger.LogWarning("{Path} does not exist", file.PhysicalPath ?? name);
             return null;
         }
 
@@ -120,23 +136,50 @@ internal sealed class RefineTables(ILogger<RefineTables> logger, IFileProvider f
         return rows;
     }
 
-    internal static Dictionary<uint, RefineScrollKind> ParseScrolls(string text, Action<int, string>? skipped = null)
+    internal static Dictionary<uint, RefineScroll> ParseScrolls(string text, Action<int, string>? skipped = null)
     {
-        var scrolls = new Dictionary<uint, RefineScrollKind>();
+        var scrolls = new Dictionary<uint, RefineScroll>();
         foreach (var (number, cells, raw) in Lines(text))
         {
-            if (cells.Length != 2 || !uint.TryParse(cells[0], CultureInfo.InvariantCulture, out var vnum) ||
-                !Enum.TryParse<RefineScrollKind>(cells[1], true, out var kind) ||
-                !Enum.IsDefined(kind) || kind == RefineScrollKind.None)
+            if (cells.Length < 2 || !uint.TryParse(cells[0], CultureInfo.InvariantCulture, out var vnum) ||
+                ParseScroll(cells[1].ToLowerInvariant(), cells[2..]) is not { } scroll)
             {
                 skipped?.Invoke(number, raw);
                 continue;
             }
 
-            scrolls[vnum] = kind;
+            scrolls[vnum] = scroll;
         }
 
         return scrolls;
+    }
+
+    private static RefineScroll? ParseScroll(string kind, string[] args)
+    {
+        var numbers = new List<int>();
+        foreach (var arg in args)
+        {
+            if (!int.TryParse(arg, CultureInfo.InvariantCulture, out var n)) return null;
+            numbers.Add(n);
+        }
+
+        static bool Chance(int n) => n is >= 1 and <= 100;
+        switch (kind)
+        {
+            case "blessing" when numbers.Count == 0:
+                return new RefineScroll(RefineScrollKind.Blessing, []);
+            case "destroy" when numbers.Count == 0:
+                return new RefineScroll(RefineScrollKind.Destroy, []);
+            case "fixed" when numbers.Count is 1 or 3 && Chance(numbers[0]) &&
+                              (numbers.Count == 1 || (numbers[1] >= 0 && numbers[2] >= numbers[1])):
+                return numbers.Count == 1
+                    ? new RefineScroll(RefineScrollKind.Fixed, [numbers[0]])
+                    : new RefineScroll(RefineScrollKind.Fixed, [numbers[0]], numbers[1], numbers[2]);
+            case "levels" when numbers.Count == 9 && numbers.All(Chance):
+                return new RefineScroll(RefineScrollKind.Levels, [.. numbers]);
+            default:
+                return null;
+        }
     }
 
     private static IEnumerable<(int Number, string[] Cells, string Raw)> Lines(string text)

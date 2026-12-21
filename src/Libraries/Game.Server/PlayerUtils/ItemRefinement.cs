@@ -41,6 +41,35 @@ internal static class Refine
         return proto.UpgradeId != 0 && tables.Rows.TryGetValue(proto.UpgradeSet, out var row) ? row : null;
     }
 
+    /// <summary>The level of the item: the number after the last + of its name (0 without one), as the client shows it</summary>
+    public static int Level(ItemData proto)
+    {
+        ArgumentNullException.ThrowIfNull(proto);
+        var plus = proto.Name.LastIndexOf('+');
+        return plus >= 0 && int.TryParse(proto.Name.AsSpan(plus + 1), out var level) && level >= 0 ? level : 0;
+    }
+
+    /// <summary>The real chance in %: the table's, or the scroll's own (fixed, or by level 0 to 8)</summary>
+    public static int Chance(RefineScroll? scroll, int tableChance, int level) => scroll?.Kind switch
+    {
+        RefineScrollKind.Fixed => scroll.Chances[0],
+        RefineScrollKind.Levels => scroll.Chances[Math.Clamp(level, 0, scroll.Chances.Length - 1)],
+        _ => tableChance,
+    };
+
+    /// <summary>Whether the scroll works at this level (only a fixed one can be limited to some levels)</summary>
+    public static bool Allows(RefineScroll? scroll, int level) =>
+        scroll is not { Kind: RefineScrollKind.Fixed } || level >= scroll.MinLevel && level <= scroll.MaxLevel;
+
+    /// <summary>What the client is told, to warn the player: 0 blacksmith, 2 the item may go down, 3 may be destroyed, 5 no warning</summary>
+    public static byte ClientType(RefineScroll? scroll) => scroll?.Kind switch
+    {
+        null => NORMAL,
+        RefineScrollKind.Destroy => 3,
+        RefineScrollKind.Fixed => 5,
+        _ => 2,
+    };
+
     /// <summary>Works when the draw (1 to 100) is not above the chance</summary>
     public static bool Succeeds(int roll, int probability) => roll <= probability;
 
@@ -48,9 +77,8 @@ internal static class Refine
     public static RefineOutcome Decide(RefineScrollKind? scroll, bool success, bool hasLowerLevel) =>
         success ? RefineOutcome.Upgraded : scroll switch
         {
-            RefineScrollKind.Blessing => hasLowerLevel ? RefineOutcome.Downgraded : RefineOutcome.Unchanged,
-            RefineScrollKind.Safe => RefineOutcome.Unchanged,
-            _ => RefineOutcome.Destroyed,
+            null or RefineScrollKind.Destroy => RefineOutcome.Destroyed,
+            _ => hasLowerLevel ? RefineOutcome.Downgraded : RefineOutcome.Unchanged,
         };
 
     /// <summary>The vnum one level down (the previous vnum, if its next one is this item), or 0</summary>
@@ -81,11 +109,11 @@ internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
 
     /// <summary>What the player was shown: the same numbers must hold at the confirmation</summary>
     private sealed record Offer(ItemInstance Item, ItemInstance? Scroll, IEntity? Npc, byte Type, byte Cell,
-        uint ResultVnum, RefineRow Row)
+        uint ResultVnum, RefineRow Row, int Chance)
     {
         public bool Same(Offer other) =>
-            ResultVnum == other.ResultVnum && Row.Cost == other.Row.Cost &&
-            Row.Probability == other.Row.Probability && Row.Materials.SequenceEqual(other.Row.Materials);
+            ResultVnum == other.ResultVnum && Row.Cost == other.Row.Cost && Chance == other.Chance &&
+            Row.Materials.SequenceEqual(other.Row.Materials);
     }
 
     public bool IsOpen => _offer is not null;
@@ -117,7 +145,7 @@ internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
         {
             Type = offer!.Type, Position = offer.Cell, SourceVnum = item.ItemId, ResultVnum = offer.ResultVnum,
             MaterialCount = (byte)offer.Row.Materials.Length, Cost = (int)Math.Min(offer.Row.Cost, int.MaxValue),
-            Probability = offer.Row.Probability,
+            Probability = offer.Chance,
         };
         for (var i = 0; i < offer.Row.Materials.Length; i++)
         {
@@ -176,8 +204,8 @@ internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
             return;
         }
 
-        var success = Refine.Succeeds(player.RollInclusive(1, 100), now.Row.Probability);
-        RefineScrollKind? kind = shown.Scroll is null ? null : tables.Scrolls[shown.Scroll.ItemId];
+        var success = Refine.Succeeds(player.RollInclusive(1, 100), now.Chance);
+        RefineScrollKind? kind = shown.Scroll is null ? null : tables.Scrolls[shown.Scroll.ItemId].Kind;
         var lower = Refine.LowerVnum(items, proto);
         var outcome = Refine.Decide(kind, success, lower != 0);
         var (vnum, destroy) = outcome switch
@@ -219,6 +247,21 @@ internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
             return "";
         }
 
+        if (tables.Rows.Count == 0)
+        {
+            return "A melhoria de itens está desligada neste servidor.";
+        }
+
+        if (player.Trade is not null || player.SashWindow.IsOpen || player.WarpTo is not null)
+        {
+            return "Não podes melhorar itens durante uma troca, com a janela da faixa aberta ou a mudar de mapa.";
+        }
+
+        if (player.PendingTrades > 0)
+        {
+            return "A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.";
+        }
+
         if (npc is not null && (npc.Map != player.Map || player.DistanceTo(npc) > MAX_DISTANCE))
         {
             return "O ferreiro está longe demais.";
@@ -254,8 +297,15 @@ internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
             return "Este item não pode ser melhorado aqui.";
         }
 
-        var type = scroll is null ? Refine.NORMAL : (byte)tables.Scrolls[scroll.ItemId];
-        offer = new Offer(item, scroll, npc, type, (byte)item.Position, proto.UpgradeId, row);
+        var rule = scroll is null ? null : tables.Scrolls[scroll.ItemId];
+        var level = Refine.Level(proto);
+        if (!Refine.Allows(rule, level))
+        {
+            return "Este pergaminho não funciona neste nível de melhoria.";
+        }
+
+        offer = new Offer(item, scroll, npc, Refine.ClientType(rule), (byte)item.Position, proto.UpgradeId, row,
+            Refine.Chance(rule, row.Probability, level));
         return null;
     }
 

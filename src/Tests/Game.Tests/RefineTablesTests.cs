@@ -32,17 +32,28 @@ public class RefineTablesTests
     }
 
     [Fact]
-    public void ParseScrolls_ByKindName_SkipsTheRest()
+    public void ParseScrolls_ByKind_SkipsTheRest()
     {
         var skipped = new List<int>();
-        var scrolls = RefineTables.ParseScrolls("9100 blessing\n9101 SAFE\n9102 hyuniron\n9103\n9104 7\n",
-            (line, _) => skipped.Add(line));
+        var scrolls = RefineTables.ParseScrolls("""
+            9100 blessing
+            9101 DESTROY
+            9102 fixed 100 0 3
+            9103 fixed 80
+            9104 levels 100 90 80 70 60 50 40 30 20
+            9105 levels 1 2 3
+            9106 fixed 0
+            9107 fixed 100 5 2
+            9108 blessing 5
+            9109 hyuniron
+            9110
+            """, (line, _) => skipped.Add(line));
 
-        scrolls.Should().BeEquivalentTo(new Dictionary<uint, RefineScrollKind>
-        {
-            [9100] = RefineScrollKind.Blessing, [9101] = RefineScrollKind.Safe,
-        });
-        skipped.Should().Equal(3, 4, 5);
+        scrolls.Keys.Should().BeEquivalentTo(new uint[] { 9100, 9101, 9102, 9103, 9104 });
+        scrolls[9102].Chances.Should().Equal(100);
+        (scrolls[9102].MinLevel, scrolls[9102].MaxLevel).Should().Be((0, 3));
+        scrolls[9104].Chances.Should().HaveCount(9);
+        skipped.Should().Equal(6, 7, 8, 9, 10, 11);
     }
 
     [Fact]
@@ -53,6 +64,31 @@ public class RefineTablesTests
         await tables.LoadAsync(TestContext.Current.CancellationToken);
 
         (tables.Rows, tables.Scrolls).Should().BeEquivalentTo((new Dictionary<ushort, RefineRow>(),
-            new Dictionary<uint, RefineScrollKind>()));
+            new Dictionary<uint, RefineScroll>()));
+    }
+
+    /// <summary>A server without the files starts and says in the log, clearly, that refining is off</summary>
+    [Fact]
+    public async Task Load_WithoutFiles_LogsThatRefiningIsOff()
+    {
+        var logger = new CollectingLogger();
+        var tables = new RefineTables(logger, new NullFileProvider());
+
+        await tables.LoadAsync(TestContext.Current.CancellationToken);
+
+        logger.Warnings.Should().Contain(x => x.Contains("refining is OFF", StringComparison.Ordinal));
+    }
+
+    private sealed class CollectingLogger : Microsoft.Extensions.Logging.ILogger<RefineTables>
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
     }
 }

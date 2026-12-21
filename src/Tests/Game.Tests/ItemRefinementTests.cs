@@ -24,7 +24,7 @@ namespace Game.Tests;
 /// </summary>
 public partial class ItemDropPersistenceTests
 {
-    private const uint REFINE_0 = 5000, REFINE_3 = 5003, MAT_A = 9001, MAT_B = 9002, BLESSING = 9100, SAFE_SCROLL = 9101;
+    private const uint REFINE_0 = 5000, REFINE_3 = 5003, MAT_A = 9001, MAT_B = 9002, BLESSING = 9100, DESTROY_SCROLL = 9101, FIXED_SCROLL = 9102, LEVELS_SCROLL = 9103;
     private const ushort REFINE_SET = 7;
     private const uint REFINE_COST = 10_000;
     private static readonly RefineRequestHandler RefineHandler = new();
@@ -48,9 +48,11 @@ public partial class ItemDropPersistenceTests
         {
             [REFINE_SET] = new(REFINE_COST, probability, [new(MAT_A, 3), new(MAT_B, 1)]),
         };
-        tables.Scrolls = new Dictionary<uint, RefineScrollKind>
+        tables.Scrolls = new Dictionary<uint, RefineScroll>
         {
-            [BLESSING] = RefineScrollKind.Blessing, [SAFE_SCROLL] = RefineScrollKind.Safe,
+            [BLESSING] = new(RefineScrollKind.Blessing, []), [DESTROY_SCROLL] = new(RefineScrollKind.Destroy, []),
+            [FIXED_SCROLL] = new(RefineScrollKind.Fixed, [100], 0, 1),
+            [LEVELS_SCROLL] = new(RefineScrollKind.Levels, [100, 90, 80, 70, 60, 50, 40, 30, 20]),
         };
         _smith = Substitute.For<IEntity>();
         _smith.PositionX.Returns(100);
@@ -86,8 +88,10 @@ public partial class ItemDropPersistenceTests
     [InlineData(RefineScrollKind.Blessing, true, false, RefineOutcome.Upgraded)]
     [InlineData(RefineScrollKind.Blessing, false, true, RefineOutcome.Downgraded)]
     [InlineData(RefineScrollKind.Blessing, false, false, RefineOutcome.Unchanged)] // +0: nothing below
-    [InlineData(RefineScrollKind.Safe, false, true, RefineOutcome.Unchanged)]
-    [InlineData(RefineScrollKind.Safe, true, true, RefineOutcome.Upgraded)]
+    [InlineData(RefineScrollKind.Destroy, false, true, RefineOutcome.Destroyed)]
+    [InlineData(RefineScrollKind.Destroy, true, true, RefineOutcome.Upgraded)]
+    [InlineData(RefineScrollKind.Fixed, false, true, RefineOutcome.Downgraded)]
+    [InlineData(RefineScrollKind.Levels, false, false, RefineOutcome.Unchanged)]
     public void Refine_Decide_Table(RefineScrollKind? scroll, bool success, bool lower, RefineOutcome expected) =>
         Refine.Decide(scroll, success, lower).Should().Be(expected);
 
@@ -134,7 +138,10 @@ public partial class ItemDropPersistenceTests
     public async Task Offer_NoRowInTheTable_Refused()
     {
         RefineSetup();
-        _services.GetRequiredService<RefineTables>().Rows = new Dictionary<ushort, RefineRow>();
+        _services.GetRequiredService<RefineTables>().Rows = new Dictionary<ushort, RefineRow>
+        {
+            [99] = new(1, 50, []),
+        };
         var sword = await GiveCountAsync(REFINE_0, 1);
 
         _player.Refinement.OpenAtNpc(_player, _smith, sword);
@@ -264,23 +271,126 @@ public partial class ItemDropPersistenceTests
     }
 
     [Fact]
-    public async Task Confirm_SafeScroll_FailureKeepsTheItem_SuccessUpgrades()
+    public async Task Confirm_DestroyScroll_FailureDestroysTheItem_ScrollUsed()
+    {
+        RefineSetup();
+        var sword = await GiveCountAsync(REFINE_0 + 1, 1);
+        await GiveCountAsync(DESTROY_SCROLL, 1);
+        await GiveCountAsync(MAT_A, 3);
+        await GiveCountAsync(MAT_B, 1);
+        _player.RollInclusive = (_, max) => max;
+        var scroll = _player.Inventory.Items.Single(x => x.ItemId == DESTROY_SCROLL);
+        _player.Refinement.OpenWithScroll(_player, scroll, sword);
+        RefineOffers().Single().Type.Should().Be(3);
+
+        await ConfirmAsync(sword, type: 3);
+
+        (_player.Inventory.Items.Any(x => ReferenceEquals(x, sword)), Total(DESTROY_SCROLL)).Should().Be((false, 0u));
+        (await RowExistsAsync(sword)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Offer_FixedScroll_ShowsItsOwnChance_AndOnlyWorksInItsLevels()
+    {
+        RefineSetup(probability: 10);
+        var scroll = await GiveCountAsync(FIXED_SCROLL, 2);
+        var low = await GiveCountAsync(REFINE_0 + 1, 1);
+        var high = await GiveCountAsync(REFINE_0 + 2, 1); // outside 0 to 1
+
+        _player.Refinement.OpenWithScroll(_player, scroll, high);
+        RefineOffers().Should().BeEmpty();
+        Said().Should().ContainSingle(x => x.Contains("nível de melhoria"));
+
+        _player.Refinement.OpenWithScroll(_player, scroll, low);
+        var offer = RefineOffers().Single();
+        (offer.Probability, offer.Type).Should().Be((100, (byte)5));
+        await GiveCountAsync(MAT_A, 3);
+        await GiveCountAsync(MAT_B, 1);
+        _player.RollInclusive = (_, max) => max; // 100 still works at 100 %
+        await ConfirmAsync(low, type: 5);
+        low.ItemId.Should().Be(REFINE_0 + 2);
+    }
+
+    [Fact]
+    public async Task Offer_LevelsScroll_ChanceByTheLevelOfTheItem()
+    {
+        RefineSetup(probability: 5);
+        var scroll = await GiveCountAsync(LEVELS_SCROLL, 3);
+        var level2 = await GiveCountAsync(REFINE_0 + 2, 1);
+
+        _player.Refinement.OpenWithScroll(_player, scroll, level2);
+
+        RefineOffers().Single().Probability.Should().Be(80);
+    }
+
+    [Theory]
+    [InlineData("Sword+0", 0)]
+    [InlineData("Sword+7", 7)]
+    [InlineData("Sword", 0)]
+    [InlineData("A+B+12", 12)]
+    [InlineData("Sword+x", 0)]
+    public void Refine_Level_IsTheNumberAfterThePlus(string name, int level) =>
+        Refine.Level(new ItemData { Name = name }).Should().Be(level);
+
+    // ---- trades and the other windows (docs/design/trocas.md) ----
+
+    [Fact]
+    public async Task Offer_ItemInTheTradeWindow_Refused_AndSoIsAnyOfferWhileTrading()
+    {
+        RefineSetup();
+        await GetReadyToTradeAsync();
+        var sword = await HoldAsync(_player, REFINE_0);
+        var other = await HoldAsync(_player, REFINE_0);
+        await StartTradeAsync();
+        await OfferAsync(_player, sword, 0);
+        _player.IsHeld(sword).Should().BeTrue();
+
+        _player.Refinement.OpenAtNpc(_player, _smith, sword);
+        _player.Refinement.OpenAtNpc(_player, _smith, other);
+
+        RefineOffers().Should().BeEmpty();
+        ChatsOf(_connection).Where(x => x.Contains("durante uma troca")).Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Confirm_TheTradeOpenedAfterTheOffer_Refused_NothingChanges()
+    {
+        RefineSetup();
+        await GetReadyToTradeAsync(gold: 100_000);
+        _smith.Map.Returns(_player.Map);
+        var sword = await HoldAsync(_player, REFINE_0);
+        await HoldAsync(_player, MAT_A, 3);
+        await HoldAsync(_player, MAT_B);
+        _player.RollInclusive = (min, _) => min;
+        _player.Refinement.OpenAtNpc(_player, _smith, sword);
+        await StartTradeAsync();
+
+        await ConfirmAsync(sword);
+
+        (sword.ItemId, Total(MAT_A), _player.GetPoint(EPoint.GOLD)).Should().Be((REFINE_0, 3u, 100_000u));
+        Said().Should().Contain(x => x.Contains("durante uma troca"));
+    }
+
+    [Fact]
+    public async Task Confirm_TradeStillBeingSaved_OrMaterialStillHeld_Refused()
     {
         RefineSetup();
         var sword = await GiveCountAsync(REFINE_0, 1);
-        var scroll = await GiveCountAsync(SAFE_SCROLL, 2);
-        await GiveCountAsync(MAT_A, 6);
-        await GiveCountAsync(MAT_B, 2);
-        _player.RollInclusive = (_, max) => max;
-        _player.Refinement.OpenWithScroll(_player, scroll, sword);
-        await ConfirmAsync(sword, type: 5);
-        sword.ItemId.Should().Be(REFINE_0);
-
+        var a = await GiveCountAsync(MAT_A, 3); // as if it came from a trade still being written: marked
+        await GiveCountAsync(MAT_B, 1);
         _player.RollInclusive = (min, _) => min;
-        _player.Refinement.OpenWithScroll(_player, scroll, sword);
-        await ConfirmAsync(sword, type: 5);
+        _player.Refinement.OpenAtNpc(_player, _smith, sword);
+        _player.Bag.Mark(a);
+        await ConfirmAsync(sword);
+        sword.ItemId.Should().Be(REFINE_0);
+        Said().Should().Contain(x => x.StartsWith("Faltam materiais", StringComparison.Ordinal));
+        _player.Bag.Unmark(a);
 
-        (sword.ItemId, Total(SAFE_SCROLL), Total(MAT_A), _player.GetPoint(EPoint.GOLD)).Should().Be((REFINE_0 + 1, 0u, 0u, 80_000u));
+        _player.PendingTrades = 1;
+        _player.Refinement.OpenAtNpc(_player, _smith, sword);
+        RefineOffers().Should().ContainSingle(); // only the first offer: the second was refused
+        Said().Should().Contain(x => x.Contains("ainda está a ser guardada"));
+        _player.PendingTrades = 0;
     }
 
     [Fact]
@@ -437,7 +547,7 @@ public partial class ItemDropPersistenceTests
             foreach (var s in steps)
             {
                 await SweepAsync();
-                var scrollVnum = s.Kind switch { 1 => BLESSING, 2 => SAFE_SCROLL, _ => 0u };
+                var scrollVnum = s.Kind switch { 1 => BLESSING, 2 => DESTROY_SCROLL, _ => 0u };
                 var sword = await GiveCountAsync(REFINE_0 + (uint)s.Level, 1);
                 var scroll = scrollVnum != 0 && s.Scrolls > 0 ? await GiveCountAsync(scrollVnum, (byte)s.Scrolls) : null;
                 if (s.MatA > 0) await GiveCountAsync(MAT_A, (byte)s.MatA);
@@ -454,7 +564,7 @@ public partial class ItemDropPersistenceTests
 
                 if (scroll is null) _player.Refinement.OpenAtNpc(_player, _smith, sword);
                 else _player.Refinement.OpenWithScroll(_player, scroll, sword);
-                await ConfirmAsync(sword, scroll is null ? (byte)0 : (byte)(s.Kind == 1 ? 2 : 5));
+                await ConfirmAsync(sword, scroll is null ? (byte)0 : (byte)(s.Kind == 1 ? 2 : 3));
 
                 var enough = s.Rich && s.MatA >= 3 && s.MatB >= 1;
                 var success = s.Roll <= 60;
@@ -463,7 +573,7 @@ public partial class ItemDropPersistenceTests
                 var expectedA = enough ? before.A - 3 : before.A;
                 var expectedB = enough ? before.B - 1 : before.B;
                 var expectedScroll = enough && scroll is not null ? before.S - 1 : before.S;
-                var itemGone = enough && !success && scroll is null;
+                var itemGone = enough && !success && (scroll is null || s.Kind == 2);
                 var expectedLevel = !enough ? before.Level
                     : success ? before.Level + 1
                     : scroll is not null && s.Kind == 1 && lowered ? before.Level - 1

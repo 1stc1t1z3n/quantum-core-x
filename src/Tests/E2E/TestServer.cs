@@ -141,6 +141,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
 
+    /// <summary>Starts without <c>refine_proto.txt</c>: item refining is off (F2-03)</summary>
+    internal bool WithoutRefineData { get; init; }
+
     /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
     internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
@@ -167,7 +170,7 @@ public sealed class TestServer : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "mob_drop_item.txt"), MobDropItems);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "item_attr.txt"), ItemAttr);
-        await File.WriteAllTextAsync(Path.Combine(_dataDir, "refine_proto.txt"), RefineProto);
+        if (!WithoutRefineData) await File.WriteAllTextAsync(Path.Combine(_dataDir, "refine_proto.txt"), RefineProto);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "skilltable.txt"), SkillTable);
         foreach (var proto in new[] { "item_proto", "mob_proto" })
         {
