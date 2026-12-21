@@ -300,6 +300,7 @@ public sealed class TestServer : IAsyncLifetime
             // SyncAsync's lines come faster than anyone types: a limit no test reaches, so the check still runs
             opts.Chat.FloodLinesPerWindow = 10_000;
             opts.Chat.WhispersPerBurst = 10_000;
+            opts.Chat.CommandsPerWindow = 10_000;
             GameSettings(opts);
         });
         builder.Logging.AddProvider(_logs);

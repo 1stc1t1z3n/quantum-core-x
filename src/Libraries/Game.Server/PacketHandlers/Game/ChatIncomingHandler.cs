@@ -50,6 +50,7 @@ public class ChatIncomingHandler : IGamePacketHandler<ChatIncoming>
         var text = PlayerText.Clean(ctx.Packet.Message);
         if (ctx.Packet.MessageType == ChatMessageType.NORMAL && text.StartsWith('/'))
         {
+            if ((ctx.Connection.Player as PlayerEntity)?.AllowCommand() == false) return;
             await _commandManager.HandleAsync(ctx.Connection, text);
             return;
         }
