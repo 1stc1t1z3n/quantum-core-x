@@ -65,7 +65,7 @@ de meses e anti-cheat fraco (a maior parte corre o mesmo source C++ antigo).
 
 ### Fase 0 — Fundações (2 semanas)
 - Merge do upstream a compilar, testes verdes, CI ativo no fork.
-- Client headless + primeiros 8 cenários E2E (`TESTES-HEADLESS.md`).
+- Client headless + primeiros 8 cenários E2E (`HEADLESS-TESTS.md`).
 - Teste de carga com linha de base medida antes de mexer no núcleo.
 
 ### Fase 1 — Núcleo multiplayer (4 a 6 semanas)

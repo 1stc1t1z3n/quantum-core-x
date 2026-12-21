@@ -1,6 +1,6 @@
 # ADR-006 — Manifesto assinado de atualizações e de chaves
 
-Estado: **proposto** (dezembro 2026). Item S2-28. Continua o [ADR-005](ADR-005-cifra-negociada.md): o manifesto é a origem das
+Estado: **proposto** (dezembro 2026). Item S2-28. Continua o [ADR-005](ADR-005-negotiated-cipher.md): o manifesto é a origem das
 chaves públicas de cada reino e do modo exigido, e de uma lista de ficheiros para atualizações. Não há servidor HTTP nosso.
 
 ## Decisão

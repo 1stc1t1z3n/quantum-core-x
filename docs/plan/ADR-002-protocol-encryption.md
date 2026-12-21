@@ -191,7 +191,7 @@ mesmo patch, com a versão do client incrementada.
    - limite de tentativas por IP e por conta, contando também os `TokenLogin` inválidos (hoje cada
      um só fecha a ligação).
 3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. *(O
-   [ADR-005](ADR-005-cifra-negociada.md), proposto, substitui esta exigência se o client distribuído conhecer a
+   [ADR-005](ADR-005-negotiated-cipher.md), proposto, substitui esta exigência se o client distribuído conhecer a
    cifra nova; a opção B volta a valer se se quiser aceitar um client que não a conhece.)* É a
    única que protege a password sem mexer no client nem aumentar o risco legal. A dependência nova
    (BouncyCastle ou equivalente) fica aprovada por esta ADR se o spike confirmar os 14 algoritmos.

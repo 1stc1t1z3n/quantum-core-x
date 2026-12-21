@@ -5,8 +5,8 @@ para servidores privados que seja **mais rápido, mais estável e mais fácil de
 do que os servidores C++ derivados do source original, com foco em jogadores lusófonos,
 sensação old-school e PvP exigente.
 
-Lê primeiro: `docs/plan/ROADMAP.md`, `docs/plan/BACKLOG.md`, `docs/plan/ADR-001-modelo-de-execucao.md`
-e `docs/plan/TESTES-HEADLESS.md`.
+Lê primeiro: `docs/plan/ROADMAP.md`, `docs/plan/BACKLOG.md`, `docs/plan/ADR-001-execution-model.md`
+e `docs/plan/HEADLESS-TESTS.md`.
 
 ## Comandos
 
@@ -36,7 +36,7 @@ Se `dotnet test --solution` não for aceite pela versão do SDK, usa `dotnet tes
 5. **Sem alocações no caminho quente** (tick, broadcast, serialização): usa pools, `Span`,
    buffers reutilizados. Os benchmarks em `Game.Benchmarks` não podem regredir mais de 5 %.
 6. **Testes obrigatórios:** cada correção de bug traz um teste que falhava antes; cada
-   funcionalidade de jogo traz um cenário E2E headless (`docs/plan/TESTES-HEADLESS.md`).
+   funcionalidade de jogo traz um cenário E2E headless (`docs/plan/HEADLESS-TESTS.md`).
 7. **Estilo do upstream:** sufixo `Async` em métodos assíncronos, `ArgumentNullException.ThrowIfNull`
    em APIs públicas, pacotes em `src/Libraries/QuantumCore.Protocol/Packets` (namespace `QuantumCore.API.Packets`),
    helpers de envio em `CorePluginAPI/Extensions/PlayerExtensions.cs`.

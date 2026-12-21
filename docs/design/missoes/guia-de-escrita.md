@@ -104,7 +104,7 @@ ou faz os passos fora de ordem.
 
 **O servidor valida.** Distância ao NPC, itens e contagens, quem conta para o kill, limites.
 
-**Cenário E2E.** O teste headless que prova a missão, em passos (`docs/plan/TESTES-HEADLESS.md`).
+**Cenário E2E.** O teste headless que prova a missão, em passos (`docs/plan/HEADLESS-TESTS.md`).
 ```
 
 Regras para as recompensas:

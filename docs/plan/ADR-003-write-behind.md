@@ -1,7 +1,7 @@
 # ADR-003 — Persistência write-behind
 
 Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do plano de migração do ADR-001.
-A sessão, a saída e o warp que usam esta fila estão no [ADR-004](ADR-004-sessao-e-gravacao.md).
+A sessão, a saída e o warp que usam esta fila estão no [ADR-004](ADR-004-session-and-saving.md).
 
 ## Contexto
 

@@ -1,7 +1,7 @@
 # ADR-005 — Cifra negociada: ECDH P-256, ECDSA e AES-GCM
 
 Estado: **proposto** (dezembro 2026). Item S2-27; toca nos S2-12, S2-13, S2-14, S2-28 e S2-35. Continua o
-[ADR-002](ADR-002-encriptacao-protocolo.md): o contexto (o protocolo original não protege os dados em trânsito, a
+[ADR-002](ADR-002-protocol-encryption.md): o contexto (o protocolo original não protege os dados em trânsito, a
 password e o token passam em claro) está lá e não se repete. Esta é a opção "D" do ADR-002 reduzida ao que interessa: uma
 cifra moderna e autenticada, **opcional e negociada**, para os clients que a conhecem.
 
@@ -74,7 +74,7 @@ Um ECDH sem chave conhecida não protege de um atacante ativo, por isso o servid
 - **O client conhece as chaves pelo manifesto assinado do S2-28** (lista de `fingerprint` + chave pública por serviço e reino, flag
   "cifra obrigatória"), assinado por uma chave raiz offline que o client traz de origem. O manifesto tem um **número de versão
   que só sobe** (o client guarda o maior visto e recusa um mais antigo) e **validade curta**, para que retirar uma chave valha
-  também para quem tem um manifesto antigo ainda dentro do prazo. O formato fica no S2-28 ([ADR-006](ADR-006-manifesto-assinado.md)); até lá a lista de chaves do client
+  também para quem tem um manifesto antigo ainda dentro do prazo. O formato fica no S2-28 ([ADR-006](ADR-006-signed-manifest.md)); até lá a lista de chaves do client
   headless vem da configuração do teste.
 - **Memória do reino (client):** um client que já falou com a cifra com um reino guarda-o e **recusa um servidor desse reino
   que responda sem ela** (nem em `Optional`): sem isto, quem se põe no meio tira a cifra a um client que a sabe usar. Não está
@@ -223,7 +223,7 @@ Três PRs, cada um com os seus testes (regra 6).
    `len` no máximo e máximo + 1, etiqueta cortada, contador em limite - 1 e no limite (limite injetado pequeno), duas ligações
    sem chaves partilhadas, S2-35 sobre os pacotes decifrados, os números do benchmark com a cifra ligada.
 
-A parte do manifesto (lista de chaves, flag, versão que só sobe, validade, recusa de um manifesto expirado ou mais antigo) é do S2-28, definida no [ADR-006](ADR-006-manifesto-assinado.md).
+A parte do manifesto (lista de chaves, flag, versão que só sobe, validade, recusa de um manifesto expirado ou mais antigo) é do S2-28, definida no [ADR-006](ADR-006-signed-manifest.md).
 
 ## Por fazer (parte 3)
 

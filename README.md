@@ -41,8 +41,8 @@ Detalhe, metas e riscos no [ROADMAP.md](docs/plan/ROADMAP.md); tarefas no [BACKL
 
 - [Roadmap](docs/plan/ROADMAP.md): posicionamento, fases e riscos
 - [Backlog](docs/plan/BACKLOG.md): sprints e estado de cada item
-- [ADR-001: modelo de execução](docs/plan/ADR-001-modelo-de-execucao.md)
-- [Testes headless](docs/plan/TESTES-HEADLESS.md)
+- [ADR-001: modelo de execução](docs/plan/ADR-001-execution-model.md)
+- [Testes headless](docs/plan/HEADLESS-TESTS.md)
 
 ## Começar
 

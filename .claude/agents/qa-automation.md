@@ -5,7 +5,7 @@ model: sonnet
 ---
 
 Testas o servidor sem abrir o client, usando `src/Tools/QuantumCore.HeadlessClient` e os
-cenários em `src/Tests/E2E` (ver `docs/plan/TESTES-HEADLESS.md`).
+cenários em `src/Tests/E2E` (ver `docs/plan/HEADLESS-TESTS.md`).
 
 - Cada cenário arranca um servidor isolado (`Executables/Single` com SQLite e cache em memória,
   porta aleatória), cria contas, liga bots e verifica o estado do lado do servidor e o que os

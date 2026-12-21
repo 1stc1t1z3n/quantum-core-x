@@ -1,7 +1,7 @@
 # ADR-001 — Modelo de execução: uma thread de simulação
 
 Estado: **aceite** (dezembro 2026)
-A persistência está no [ADR-003](ADR-003-write-behind.md) e a sessão e a saída do jogador no [ADR-004](ADR-004-sessao-e-gravacao.md).
+A persistência está no [ADR-003](ADR-003-write-behind.md) e a sessão e a saída do jogador no [ADR-004](ADR-004-session-and-saving.md).
 
 ## Contexto
 
@@ -54,7 +54,7 @@ Análise do código em dezembro de 2026 (após o merge do upstream):
   É a maior mudança para quem escreve gameplay, e por isso fica documentada com exemplos.
 - O desempenho passa a depender de um núcleo por processo de jogo; escalamos com canais e
   mapas em processos separados, como o Metin2 original.
-- Precisamos de testes de carga para validar (ver `TESTES-HEADLESS.md`).
+- Precisamos de testes de carga para validar (ver `HEADLESS-TESTS.md`).
 
 ## Plano de migração (incremental, sem big bang)
 

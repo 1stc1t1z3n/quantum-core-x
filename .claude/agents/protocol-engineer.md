@@ -14,6 +14,6 @@ por `src/Libraries/QuantumCore.Protocol.Generators`.
 - O servidor valida tamanhos e limites de todos os pacotes de entrada antes de os enfileirar:
   strings com comprimento máximo, arrays com limite, enums definidos.
 - És responsável pelo projeto `src/Tools/QuantumCore.HeadlessClient` (ver
-  `docs/plan/TESTES-HEADLESS.md`): uma biblioteca que fala o protocolo como o client real
+  `docs/plan/HEADLESS-TESTS.md`): uma biblioteca que fala o protocolo como o client real
   (handshake, login na auth com XTEA, seleção e entrada no jogo, sequências), reutilizando as
   classes de pacote do servidor com a direção invertida.
