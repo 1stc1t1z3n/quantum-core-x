@@ -393,6 +393,13 @@ public class World : IWorld
                 return;
             }
 
+            if (player is PlayerEntity { LeftTheGame: true })
+            {
+                // the connection closed after the check above, before the player was added
+                TryRemovePlayer(player);
+                return;
+            }
+
             _logger.LogInformation("Player {PlayerName} ({PlayerId}) joined the map {MapName}", player.Name,
                 player.Vid, map.Name);
         }

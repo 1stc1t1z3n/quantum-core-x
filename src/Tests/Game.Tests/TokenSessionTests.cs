@@ -313,6 +313,21 @@ public sealed class TokenSessionTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ConnectionAfterAWarp_OnlyAnswersPingsAsync()
+    {
+        // the session continues on the connection that reconnected
+        var core = Substitute.For<IServerBase>();
+        var connection = await NewConnectionAsync(core: core);
+        connection.WarpPending = true;
+
+        await connection.ReceiveAsync(new SelectCharacter { Slot = 0 });
+        await connection.ReceiveAsync(new Pong());
+
+        await core.Received(1).CallListenerAsync(connection, Arg.Any<Pong>());
+        await core.ReceivedWithAnyArgs(1).CallListenerAsync(default!, default!);
+    }
+
+    [Fact]
     public async Task NormalLogin_LeaveAndComeBackWithNewKey_WorksAsync()
     {
         await IssueTokenAsync(KEY);
@@ -585,6 +600,7 @@ public sealed class TokenSessionTests : IAsyncLifetime
         }
 
         public Task EndAsync(bool expected) => OnCloseAsync(expected);
+        public Task ReceiveAsync(IPacketSerializable packet) => OnReceiveAsync(packet);
         public void FinishHandshake() => OnHandshakeFinished();
     }
 }

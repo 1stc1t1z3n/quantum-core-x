@@ -270,9 +270,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     internal bool DebugDamage { get; set; }
 
     /// <summary>
-    /// Tick only: the logout (World.DespawnPlayerAsync) began. This entity never enters the world again (a new login
-    /// makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no connection.
-    /// Volatile: WarpAsync reads it between its awaits, off the tick.
+    /// The connection closed or the logout (World.DespawnPlayerAsync) began. This entity never enters the world again
+    /// (a new login makes a new one), so an EnterGame still waiting for the cache does not spawn a player with no
+    /// connection. Written by the connection's close and by the tick, read by both and by WarpAsync: volatile.
     /// </summary>
     internal bool LeftTheGame { get => _leftTheGame; set => _leftTheGame = value; }
     private volatile bool _leftTheGame;
