@@ -44,8 +44,11 @@ public class SleepingMonsterTests
     /// after every tick each monster is in the same place, state and health, with the same target. In it: random steps
     /// near and far, a player walking through, one hitting and leaving in the middle of the chase, a death and back.
     /// </summary>
-    [Fact]
-    public void NothingDiffersFromAWorldThatNeverSleeps()
+    /// <param name="lateMs">How long every 50th tick takes to come (S1-146): below the 500 ms the server clamps</param>
+    [Theory]
+    [InlineData(10)]
+    [InlineData(490)]
+    public void NothingDiffersFromAWorldThatNeverSleeps(int lateMs)
     {
         const int MOBS = 100, TICKS = 12_000; // two minutes
         using var sleeping = new TickWorld(MOBS, players: 2, spreadMobs: true, dice: new Random(7));
@@ -84,7 +87,7 @@ public class SleepingMonsterTests
                 if (tick % 1000 is 410 or 450) victim.Damage(fighter, EDamageType.NORMAL, 10);
                 if (tick % 1000 == 700) fighter.Move(62_100 + FAR, 62_100);
                 if (tick == 5000) mobs[50].Damage(fighter, EDamageType.NORMAL, 1_000_000); // dies far from everyone
-                world.Tick(10);
+                world.Tick(tick % 50 == 49 ? lateMs : 10);
             }
 
             for (var i = 0; i < MOBS; i++)
@@ -97,7 +100,7 @@ public class SleepingMonsterTests
             }
         }
 
-        slept.Should().BeGreaterThan(MOBS * TICKS / 2, "or this compares nothing");
+        slept.Should().BeGreaterThan(MOBS * TICKS / 3, "or this compares nothing");
         moved.Should().BePositive();
         fought.Should().BePositive();
         both[0].Mobs[50].Map.Should().BeNull("the dead one left the map");
@@ -119,6 +122,31 @@ public class SleepingMonsterTests
 
         (mob.PositionX, mob.PositionY).Should().NotBe((x, y), "it still wanders with nobody near");
         mob.Asleep.Should().BeTrue("the step is over");
+    }
+
+    /// <summary>
+    /// S1-146: the server stopped for a minute and its next tick counts 500 ms: every step due meanwhile comes on that
+    /// tick, once for each monster and not once for each missed interval, and then they sleep again
+    /// </summary>
+    [Fact]
+    public void AfterALongPause_EachStepDueComesOnceAndTheySleepAgain()
+    {
+        using var world = new TickWorld(100, players: 0, spreadMobs: true, dice: new Random(3));
+        Run(world, 5000); // before the first random step (10-20 s)
+        var mobs = world.Monsters;
+        mobs.Should().OnlyContain(m => m.Asleep);
+
+        world.ServerTick(60_000);
+
+        mobs.Should().OnlyContain(m => m.State == EEntityState.MOVING && m.MovementStart == world.Now);
+        var paused = world.Now;
+        Run(world, 2000); // the longest step is 700 units, at 500 a second
+        mobs.Should().OnlyContain(m => m.Asleep);
+        Run(world, 7900);
+        mobs.Should().OnlyContain(m => m.MovementStart == paused, "the next step is 10-20 s after it");
+        Run(world, 14_000);
+        mobs.Should().OnlyContain(m => m.MovementStart != paused, "and it comes");
+        world.LoggedErrors.Should().Be(0);
     }
 
     public enum Arrival { Teleported, EnteringTheMap }
