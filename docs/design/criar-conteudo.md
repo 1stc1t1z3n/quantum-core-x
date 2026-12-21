@@ -72,7 +72,7 @@ Lido no código, sem executar. Cada ponto precisa de um teste que falhe antes da
 | **Plugins.** Há interfaces, mas nada carrega um plugin | `src/CorePluginAPI/PluginTypes/`: `IServiceCollectionPlugin` e outras sem utilizadores |
 | **Drop `Kill`.** O sorteio devolve quase sempre um índice fora da lista, o que lança a meio da morte. **Não usar até à correção** | `Drops/MonsterDropContainer.cs`, `GetOneIndex` |
 | **Drop `Limit`.** O monstro do grupo é ignorado: cai de qualquer monstro para quem tenha o nível | `ParserService.ParseMobGroup`; `Extensions/DropExtensions.cs` |
-| **Probabilidade em `group_group.txt`.** A comparação está ao contrário: 30 % faz nascer 70 % das vezes | `World/Map.cs`, `SpawnGroup` |
+| **Probabilidade em `group_group.txt`.** A comparação está ao contrário: 30 % faz nascer 70 % das vezes | `World/Map.cs`, `SpawnGroup`. O original sorteia de forma uniforme e ignora o peso (nota do balanço no BACKLOG): o CT-07 escolhe qual dos dois seguir |
 | **Colunas do `regen.txt`.** Probabilidade, máximo e a marca de agressivo são lidos e ignorados | `World/SpawnPoint.cs`; `ParserService.GetSpawnFromLine` |
 | **Grupos do metin.** Usa os campos de velocidade como gama de grupos (`short`) e deixa o último de fora | `StoneBehaviour.Init` |
 
@@ -117,7 +117,7 @@ content/
     mob_drop_item.txt      formatos que já existem
     group.txt
     shops.tsv, shop_items.tsv
-    refine_proto.txt       quando a melhoria de itens (S2-39) entrar
+    refine_proto.txt       melhoria de itens (S2-39)
     maps/<mapa>/...
 ```
 
@@ -341,6 +341,8 @@ mas quem manda é o servidor. **Falta confirmar como o client trata as portas.**
 com o estado das missões (QM-03): uma missão interna `dungeon` com flags por dungeon. Evita uma tabela nova.
 O prémio é **uma unidade de escrita por jogador**. Uma unidade para o grupo inteiro perdia o prémio de todos se a
 base de dados recusasse o de um.
+Na mesma unidade da entrada grava-se uma marca de entrada em curso, apagada com o prémio ou com a saída; ao
+carregar o personagem, uma marca sem lugar devolve a entrada e põe-no na saída.
 
 **Mochila cheia.** O prémio fica marcado como por levantar e recolhe-se no NPC. Nunca se perde nem se dá duas vezes.
 
@@ -467,7 +469,8 @@ O mesmo que um monstro, mais:
 
 - 2 ou 3 fases no máximo, cada uma com uma coisa nova que se percebe sem ler;
 - cada ataque forte é anunciado antes;
-- o que acontece se fugirem todos: volta ao sítio e recupera a vida. **Falta:** hoje nenhum monstro regenera;
+- o que acontece se fugirem todos: volta ao sítio e recupera a vida. **Falta:** hoje nenhum monstro regenera (CT-10);
+  até lá o chefe volta com a vida cheia, reposta no regresso ao sítio (DG-06);
 - quem tem direito ao prémio: na dungeon, cada membro; em mapa aberto, ver BAL-05.
 
 Testes: cada limiar dispara uma vez, mesmo com um golpe enorme; o relógio de fúria; morte a meio de uma fase;
@@ -601,7 +604,7 @@ Depois dela: uma dungeon à volta do nível 75, que é onde falta conteúdo (BAL
 ### 6.4 Ordem
 
 ```
-CT-07, CT-08            independentes: podem começar já
+CT-07, CT-08            independentes: já em curso, fora deste plano
 CT-01 → CT-02 → CT-03 → CT-04, CT-05, CT-06, CT-11
 DG-01 → DG-02 → DG-03 → DG-04, DG-07
               → DG-05 → DG-06, DG-08, DG-09
@@ -609,8 +612,8 @@ tudo isto → DG-10, DG-11 → DG-12
 fora da prova: CT-06, CT-09, CT-10, CT-12, DG-13
 ```
 
-De fora do plano mas necessários: QM-03 (em curso), QM-08 e QM-11. A melhoria de itens (S2-39) está em curso; sem
-ela, a espada nova fica no +0.
+De fora do plano mas necessários: QM-03 (em curso), QM-08 e QM-11. A melhoria de itens (S2-39) já está no `main` (PR #237): a
+espada nova usa os conjuntos de `refine_proto.txt`.
 
 São **25 tarefas** (9 S, 14 M, 2 L). A primeira prova precisa de **20** (8 S, 12 M).
 
