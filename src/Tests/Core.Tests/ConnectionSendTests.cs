@@ -173,6 +173,22 @@ public class ConnectionSendTests
         (await test.ReadAsync(2 * good.GetSize())).Should().Equal([.. Bytes(good), .. Bytes(good)]);
     }
 
+    [Fact]
+    public async Task APacketWithoutASize_LosesOnlyItself_AndDoesNotThrowAsync()
+    {
+        // the size is read by who sends: thrown there, it could take the rest of the tick along
+        await using var test = await Pair.StartAsync();
+        test.Connection.Ticking = true;
+        var good = new CharacterMoveOut { Vid = 1 };
+
+        test.Connection.Send(good);
+        test.Connection.Invoking(x => x.Send(new ChatOutcoming { Message = null! })).Should().NotThrow();
+        test.Connection.Send(good);
+        test.Connection.EndTick();
+
+        (await test.ReadAsync(2 * good.GetSize())).Should().Equal([.. Bytes(good), .. Bytes(good)]);
+    }
+
     private static byte[] Bytes(IPacketSerializable packet)
     {
         var bytes = new byte[packet.GetSize()];

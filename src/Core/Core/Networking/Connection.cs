@@ -313,7 +313,18 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     {
         if (IsClosed || Volatile.Read(ref _tooSlow) == 1) return;
 
-        int size = packet.GetSize();
+        int size;
+        try
+        {
+            size = packet.GetSize();
+        }
+        catch (Exception e)
+        {
+            // a packet without its text or its list: only it is lost, not the rest of the tick that sends it
+            _logger.LogError(e, "Failed to serialize {Type}", typeof(T));
+            return;
+        }
+
         if (FlushesWithTheTick())
         {
             _tickBytes += size; // counted once, when the tick ends: an atomic add per packet costs the tick more than the queue itself
