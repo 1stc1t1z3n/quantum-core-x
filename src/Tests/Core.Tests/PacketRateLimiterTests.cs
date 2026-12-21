@@ -256,8 +256,7 @@ public class PacketRateLimiterTests
         for (var i = 0; i < 40; i++) await test.SendAsync(new Pong());
         await TestServerWait.UntilAsync(() => test.Unread == 0, "the packets read");
 
-        // the phase (2 bytes) and the handshake (13 bytes) came first
-        (await test.ReadToEndAsync()).Should().Be(15 + last);
+        (await test.ReadToEndAsync()).Should().Be(last);
         test.Connection.Handled.Should().Be(0, "the connection is closed");
     }
 
@@ -298,6 +297,7 @@ public class PacketRateLimiterTests
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly TcpClient _client = new();
         private readonly Channel<object> _packets = Channel.CreateUnbounded<object>();
+        private long _startWrites;
 
         private LimitedConnection(HostingOptions options)
         {
@@ -319,6 +319,9 @@ public class PacketRateLimiterTests
             test.Socket = accepted.Client;
             test.Connection.Init(accepted);
             await test.Connection.StartAsync(ct);
+            // the phase (2 bytes) and the handshake (13 bytes): sent on another thread, and never if a test closes first
+            await test._client.GetStream().ReadExactlyAsync(new byte[15], ct).AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
+            test._startWrites = test.Connection.SocketWrites;
             return test;
         }
 
@@ -332,7 +335,7 @@ public class PacketRateLimiterTests
         /// <summary>A write is on its way that the client, which does not read, does not let end</summary>
         public async Task WriterWaitsAsync()
         {
-            await TestServerWait.UntilAsync(() => Connection.SocketWrites > 0, "the writer started");
+            await TestServerWait.UntilAsync(() => Connection.SocketWrites > _startWrites, "the writer started");
             await Task.Delay(50, TestContext.Current.CancellationToken);
             Socket.SafeHandle.IsClosed.Should().BeFalse("the writer waits for the client");
         }
