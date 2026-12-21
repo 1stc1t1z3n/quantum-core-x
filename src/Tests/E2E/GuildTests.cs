@@ -64,6 +64,8 @@ public sealed class GuildTests(TestServer server) : IClassFixture<TestServer>
         // too late: the invite is gone, the answer is ignored
         await Task.Delay(GuildConstants.INVITE_TIMEOUT + TimeSpan.FromMilliseconds(500), ct);
         await memberBot.SendAsync(new GuildInviteResponse { GuildId = guild.Id, WantsToJoin = true }, ct);
+        // handled before the next invite, which goes on another connection: or it would answer that one, in time
+        await memberBot.SyncAsync(ct);
 
         // a new invite, answered in time, puts the player in the guild
         await leaderBot.SendAsync(new GuildInviteIncoming { InvitedPlayerId = member.Vid }, ct);
