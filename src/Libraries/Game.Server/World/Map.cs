@@ -310,6 +310,12 @@ public class Map : IMap, IMovementTerrain
         // Clear our temporary lists
         _nearby.Clear();
         _remove.Clear();
+
+        // the aggressive ones in view, which only see what enters their view, notice the player coming close
+        foreach (var e in entity.NearbyEntities)
+        {
+            if (e is MonsterEntity monster) monster.LookAt(entity);
+        }
     }
 
     /// <summary>

@@ -347,6 +347,9 @@ public class MonsterEntity : Entity
         }
     }
 
+    /// <summary>A player moved or came back to life in its view: a monster standing still would not notice</summary>
+    internal void LookAt(IEntity player) => (_behaviour as SimpleBehaviour)?.LookAt(player);
+
     protected override void OnNewNearbyEntity(IEntity entity)
     {
         _behaviour?.OnNewNearbyEntity(entity);

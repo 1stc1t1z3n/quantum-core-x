@@ -68,6 +68,8 @@ public class SimpleBehaviour : IBehaviour
     private const long RETURN_TIMEOUT_MS = 15000;
     private const double RETURN_DISTANCE = 5000; // return to spawn if last attack >50m away
     private const double GIVE_UP_DISTANCE = 4000; // stop chase if target >40m away
+    // mob_proto AggressiveSight, when it is 0 (the original's default is that of most mobs)
+    private const int DEFAULT_AGGRESSIVE_SIGHT = 2000;
 
     private const long CHANGE_ATTACK_POSITION_TIME_NEAR_MS = 10000;
     private const long CHANGE_ATTACK_POSITION_TIME_FAR_MS = 1000;
@@ -189,6 +191,7 @@ public class SimpleBehaviour : IBehaviour
     internal ServerTimestamp? SleepUntil(TickContext ctx)
     {
         if (Target is not null || _fleeTarget is not null || _damageMap.Count > 0) return null;
+        if (IsAggressive && FindAggroTarget() is not null) return null; // the next Update takes it
         _asleepSince = ctx.Timestamp;
         return ctx.Advance(_nextMovementIn);
     }
@@ -313,6 +316,14 @@ public class SimpleBehaviour : IBehaviour
                 MoveToRandomLocation(ctx.Timestamp);
                 CalculateNextMovement();
             }
+        }
+
+        // the end of every update that runs, as a monster that is not asleep (Map.UpdateView does it for the ones
+        // that are): the player that came near, or the monster that walked to it. A target it just gave up on is
+        // farther than the sight and is not taken again at once
+        if (Target is null && IsAggressive)
+        {
+            Target = FindAggroTarget();
         }
     }
 
@@ -537,12 +548,42 @@ public class SimpleBehaviour : IBehaviour
         }
     }
 
-    public void OnNewNearbyEntity(IEntity entity)
+    /// <summary>
+    /// The first living player of its view inside the aggressive sight of the mob_proto, when it has nobody to fight.
+    /// The sight stays under the distance a chase is given up at, or it would take the target back and give it up
+    /// again on every tick.
+    /// </summary>
+    private IEntity? FindAggroTarget()
     {
-        if (IsAggressive && entity is IPlayerEntity && Target is null)
+        if (_entity is null || _proto is null || Target is not null || _fleeTarget is not null) return null;
+
+        foreach (var candidate in _entity.NearbyEntities)
         {
-            // TODO: respect stealth/invisibility affects, aggressive sight radius gating before locking
-            Target = entity;
+            if (IsInAggressiveSight(candidate)) return candidate;
+        }
+
+        return null;
+    }
+
+    private bool IsInAggressiveSight(IEntity entity)
+    {
+        if (_entity is null || _proto is null || entity is not IPlayerEntity || entity.Dead) return false;
+
+        // TODO: respect stealth/invisibility affects
+        var sight = Math.Min(_proto.AggressiveSight == 0 ? DEFAULT_AGGRESSIVE_SIGHT : _proto.AggressiveSight,
+            GIVE_UP_DISTANCE - 1);
+        long dx = entity.PositionX - _entity.PositionX, dy = entity.PositionY - _entity.PositionY;
+        return dx * dx + dy * dy <= sight * sight;
+    }
+
+    public void OnNewNearbyEntity(IEntity entity) => LookAt(entity);
+
+    /// <summary>A player appeared or moved in its view</summary>
+    internal void LookAt(IEntity player)
+    {
+        if (IsAggressive && Target is null && _fleeTarget is null && IsInAggressiveSight(player))
+        {
+            Target = player;
         }
     }
 }
