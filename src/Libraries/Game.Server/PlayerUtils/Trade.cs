@@ -320,6 +320,8 @@ internal sealed class Trade
         return item.PlayerId == player.Player.Id && item.Window == WindowType.INVENTORY &&
                item.Position == offer.Position && item.Position < player.Inventory.Size &&
                ReferenceEquals(player.Inventory.GetItem((ushort)item.Position), item) && !player.IsExpired(item) &&
+               !player.Bag.IsBusy(item) && // a write in flight (use, place, drop...) is not decided yet
+               
                item.ItemId == offer.Vnum && item.Count == offer.Count && item.Count > 0 &&
                item.Sockets.AsSpan().SequenceEqual(offer.Sockets) &&
                item.Attributes.AsSpan().SequenceEqual(offer.Attributes) && Tradable(item, out _);
