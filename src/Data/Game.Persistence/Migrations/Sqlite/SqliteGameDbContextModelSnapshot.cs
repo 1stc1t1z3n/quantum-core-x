@@ -15,7 +15,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221220629_AddGmCommandLog";
+    public override string LastMigrationId => "20261221225500_AddMovementLog";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -364,6 +364,58 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PlayerId");
 
                 b.ToTable("Items");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.ItemMovement", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("Count")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Events")
+                    .HasColumnType("INTEGER");
+
+                b.Property<uint?>("FromPlayerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("ItemId")
+                    .HasColumnType("TEXT");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("TEXT");
+
+                b.Property<uint?>("PreviousVnum")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("TEXT");
+
+                b.Property<uint?>("ToPlayerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<uint>("Vnum")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("FromPlayerId", "At");
+
+                b.HasIndex("ItemId", "Id");
+
+                b.HasIndex("ToPlayerId", "At");
+
+                b.ToTable("ItemMovements");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PermAuth", b =>
@@ -724,6 +776,42 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("PlayerSkills");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.YangMovement", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("BalanceAfter")
+                    .HasColumnType("INTEGER");
+
+                b.Property<long>("Delta")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Events")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("TEXT");
+
+                b.Property<uint>("PlayerId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("PlayerId", "At");
+
+                b.ToTable("YangMovements");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.Guilds.Guild", b =>

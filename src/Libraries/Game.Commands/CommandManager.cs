@@ -200,6 +200,10 @@ internal class CommandManager : ICommandManager, ILoadable
         {
             if (_commandHandlers.TryGetValue(command, out var commandCache))
             {
+                // what a GM command gives or takes is a GmCommand movement; the commands every player may use say so apart
+                using var move = QuantumCore.API.Core.Models.MoveScope.Begin(commandCache.BypassPerm
+                    ? QuantumCore.API.Core.Models.MoveReason.PlayerCommand
+                    : QuantumCore.API.Core.Models.MoveReason.GmCommand);
                 if (!CanUseCommand(connection.Player, command))
                 {
                     Finish(Begin(connection, commandCache, argsWithoutCommand, null), GmCommandResult.REFUSED, "permission");

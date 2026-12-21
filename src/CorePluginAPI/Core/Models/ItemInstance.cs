@@ -17,6 +17,9 @@ public class ItemInstance
     public uint Position { get; set; }
     public byte Count { get; set; }
 
+    /// <summary>Only in memory: the stack this item was split from when it was dropped in part (for the movement log)</summary>
+    public Guid SplitFrom { get; set; }
+
 #pragma warning disable CA1819 // do not return arrays - fixed slots, as the item packets
     /// <summary>Always <see cref="SOCKET_COUNT"/> long</summary>
     public int[] Sockets { get; set; } = new int[SOCKET_COUNT];

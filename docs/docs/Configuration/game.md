@@ -118,3 +118,18 @@ Starting stats and HP/SP growth per job. The list must have exactly 4 entries, o
 |`job:N:HpPerHt`, `SpPerIq`|`uint`|`40`, `20`|`false`|`40`|Max HP per HT, max SP per IQ|
 |`job:N:HpPerLevelMin`, `HpPerLevelMax`|`uint`|`36`, `44`|`false`|`36`|HP gained per level: drawn once at each level-up (inclusive range) and saved on the character|
 |`job:N:SpPerLevelMin`, `SpPerLevelMax`|`uint`|`18`, `22`|`false`|`18`|SP gained per level, drawn and saved like the HP|
+
+## Movements
+
+Section: `Movements`
+
+The log of item and yang movements (what moved, why, from whom to whom; see `docs/design/item-history.md`). The lines are written in the transaction of the change itself and only ever added, so the tables grow all the time: decide the retention before the first public test.
+
+|Key|Type|Default|Required|Examples|Notes|
+|---|---|---|---|---|---|
+|`Movements:RetentionDays`|`int`|`0`|`false`|`90`|Lines older than this many days are deleted. `0` keeps everything and the purge does nothing|
+|`Movements:BatchSize`|`int`|`2000`|`false`|`5000`|Lines deleted per statement, so the tables are never locked for long|
+|`Movements:Interval`|`TimeSpan`|`01:00:00`|`false`|`00:30:00`|Time between two runs of the purge and of the size check|
+|`Movements:WarnRows`|`long`|`50000000`|`false`|`10000000`|The server logs a warning, at start and at every interval, when the item or yang table holds more lines than this (counted as the span of the ids, never with a `COUNT`). `0` turns the warning off. It does not delete anything|
+
+The totals of consumables and of yang picked up (one line per player and minute) are always on; their window is not a setting.

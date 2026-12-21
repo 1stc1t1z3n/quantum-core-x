@@ -16,7 +16,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221220649_AddGmCommandLog";
+    public override string LastMigrationId => "20261221225502_AddMovementLog";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -375,6 +375,98 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PlayerId");
 
                 b.ToTable("Items");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.ItemMovement", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(id);
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<int>("Count")
+                    .HasColumnType("int");
+
+                b.Property<int>("Events")
+                    .HasColumnType("int");
+
+                b.Property<uint?>("FromPlayerId")
+                    .HasColumnType("int unsigned");
+
+                b.Property<Guid>("ItemId")
+                    .HasColumnType("char(36)");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("char(36)");
+
+                b.Property<uint?>("PreviousVnum")
+                    .HasColumnType("int unsigned");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("smallint");
+
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("char(36)");
+
+                b.Property<uint?>("ToPlayerId")
+                    .HasColumnType("int unsigned");
+
+                b.Property<uint>("Vnum")
+                    .HasColumnType("int unsigned");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("FromPlayerId", "At");
+
+                b.HasIndex("ItemId", "Id");
+
+                b.HasIndex("ToPlayerId", "At");
+
+                b.ToTable("ItemMovements");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.YangMovement", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(id);
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<long>("BalanceAfter")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("Delta")
+                    .HasColumnType("bigint");
+
+                b.Property<int>("Events")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("char(36)");
+
+                b.Property<uint>("PlayerId")
+                    .HasColumnType("int unsigned");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("smallint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("PlayerId", "At");
+
+                b.ToTable("YangMovements");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PermAuth", b =>

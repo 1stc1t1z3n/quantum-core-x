@@ -358,6 +358,12 @@ internal sealed class Trade
     /// </summary>
     private void Complete()
     {
+        using var reason = MoveScope.Begin(MoveReason.Trade); // the lines of both sides share one operation
+        CompleteInScope();
+    }
+
+    private void CompleteInScope()
+    {
         var (a, b) = (_first, _second);
         if ((Refusal(a) ?? Refusal(b)) is { } why)
         {

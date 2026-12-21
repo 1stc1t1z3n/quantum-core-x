@@ -30,6 +30,7 @@ public partial class PlayerEntity
     {
         ArgumentNullException.ThrowIfNull(uses);
         ArgumentNullException.ThrowIfNull(target);
+        using var move = MoveScope.Begin(destroy ? MoveReason.UpgradeFailed : MoveReason.UpgradeSuccess);
         foreach (var (item, _) in uses) Bag.Mark(item);
         Bag.Mark(target);
         try

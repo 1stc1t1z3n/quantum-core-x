@@ -469,3 +469,15 @@ bytes de cada pacote também não.
   - `LeaderId` passou a `init`;
   - `MemberIds` foi substituído por `Members`, do tipo `IReadOnlyList<PartyMember>`;
   - ganhou `MaxMembers = 8`.
+
+## Item and yang movement log (S2-48)
+
+Nothing that existed stops compiling: `MoveScope` and `MoveReason` (`QuantumCore.API.Core.Models`) are new. A plugin that
+gives, takes or changes items or yang outside the server's own flows (shop, trade, quest, GM command, refine...) should
+open `using var _ = MoveScope.Begin(MoveReason.X);` where the flow starts; without it the change is still written, but
+with reason 0 (`Unspecified`) and a warning in the log. The commands of a plugin already run in a scope: `GmCommand`, or
+`PlayerCommand` for those marked `[CommandNoPermission]`.
+
+Additions of the same item, not breaking: `MoveReason.PlayerCommand`, `MoveScope.BeginWithLines` (a reason that is usually
+written as a total, but with one line per change and the item id) and `ItemInstance.SplitFrom` (in memory only).
+See `docs/design/item-history.md`.

@@ -29,7 +29,7 @@ namespace QuantumCore.Game.Persistence;
 /// (here or in another core) writes nothing of it. A unit with a refused change is refused whole.
 /// Stopping the host drains the queue (<see cref="StopAsync"/>); disposing without stopping does not.
 /// </summary>
-public sealed class WriteBehindQueue : IHostedService, IDisposable
+public sealed partial class WriteBehindQueue : IHostedService, IDisposable
 {
     internal const int MAX_BATCH = 256;
     private const int PENDING_WARNING = 10_000;
@@ -208,7 +208,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     public Task SavePlayerCommittedAsync(PlayerData player, PlayerSession? session = null)
     {
         ArgumentNullException.ThrowIfNull(player);
-        return EnqueueCommittedAsync(new Op(default, player.Clone(), null, null, null, WriterOf(player.Id, session)));
+        return EnqueueCommittedAsync(new Op(default, player.Clone(), null, null, null, WriterOf(player.Id, session),
+            MoveScope.Current));
     }
 
     private static ItemOp ItemSave(ItemInstance item)
@@ -224,10 +225,11 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
         // Copies the slots: the item may change again before the batch is written
         return new ItemOp(false, item.Id, item.PlayerId, item.ItemId, item.Window, item.Position, item.Count,
-            [.. item.Sockets], [.. item.Attributes]);
+            [.. item.Sockets], [.. item.Attributes], MoveScope.Current);
     }
 
-    private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0, [], []);
+    private static ItemOp ItemDelete(Guid id, uint playerId) =>
+        new(true, id, playerId, 0, default, 0, 0, [], [], MoveScope.Current);
 
     private async Task EnqueueCommittedAsync(Op op, bool alone = false)
     {
@@ -269,7 +271,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             return;
         }
 
-        Enqueue(new Op(default, player.Clone(), null, null, null, writer));
+        Enqueue(new Op(default, player.Clone(), null, null, null, writer, MoveScope.Current));
     }
 
     /// <summary>
@@ -398,8 +400,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             ops.Add(new Op(ItemSave(item), null, null, null, null, WriterOf(item.PlayerId, session)));
         }
 
-        ops.Add(new Op(default, first.Clone(), null, null, null, WriterOf(first.Id, firstSession)));
-        ops.Add(new Op(default, second.Clone(), null, null, null, WriterOf(second.Id, secondSession)));
+        ops.Add(new Op(default, first.Clone(), null, null, null, WriterOf(first.Id, firstSession), MoveScope.Current));
+        ops.Add(new Op(default, second.Clone(), null, null, null, WriterOf(second.Id, secondSession), MoveScope.Current));
         return EnqueueCommittedAsync(new Op(default, null, null, ops.ToArray(), null), alone: true);
     }
 
@@ -513,6 +515,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 _batch.Clear();
                 _flushes.Clear();
             }
+
+            await DrainAggregatesAsync(); // stopping: the channel is complete and empty
         }
         catch (Exception) when (token.IsCancellationRequested)
         {
@@ -932,6 +936,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             _playerIds.Clear();
             _playerIds.AddRange(players.Keys);
 
+            var movedAt = DateTime.UtcNow;
+            await LoadPriorItemsAsync(db, token);
+            if (LogMovements) LogItemMovements(db, movedAt);
+
             if (_deleteIds.Count > 0)
             {
                 await db.Items.Where(x => _deleteIds.Contains(x.Id)).ExecuteDeleteAsync(token);
@@ -939,8 +947,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
             if (_saveIds.Count > 0)
             {
-                var existing = (await db.Items.Where(x => _saveIds.Contains(x.Id)).Select(x => x.Id)
-                    .ToListAsync(token)).ToHashSet();
+                var existing = _priorItems; // read before the deletes: the saved ids are not among them
                 var now = DateTime.UtcNow;
                 foreach (var id in _saveIds)
                 {
@@ -973,7 +980,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                         CreatedAt = now,
                         UpdatedAt = now,
                     };
-                    if (existing.Contains(id))
+                    if (existing.ContainsKey(id))
                     {
                         var entry = db.Items.Attach(entity);
                         entry.State = EntityState.Modified;
@@ -991,10 +998,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             if (_playerIds.Count > 0)
             {
                 var entities = await db.Players.Where(x => _playerIds.Contains(x.Id)).ToListAsync(token);
+                _priorGold.Clear();
+                foreach (var entity in entities) _priorGold[entity.Id] = entity.Gold;
                 foreach (var entity in entities)
                 {
                     DbPlayerRepository.CopyTo(players[entity.Id], entity);
                 }
+                if (LogMovements) LogYangMovements(db, movedAt);
             }
 
             if (affects.Count > 0)
@@ -1076,10 +1086,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 await WriteQuestsAsync(db, _changes.Quests, token);
             }
 
+            if (LogMovements) EmitAggregates(db, movedAt);
+
             // A new context per batch: a failed batch leaves no Added entity behind for the next one
             await db.SaveChangesAsync(token);
             _commitStarted = true;
             await tx.CommitAsync(CancellationToken.None); // once committing, commit: the counters follow it
+            CommitAggregates();
         }
 
         if (cache is not null)
@@ -1256,7 +1269,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         uint Position,
         byte Count,
         int[] Sockets,
-        ItemAttribute[] Attributes);
+        ItemAttribute[] Attributes,
+        MoveTag? Tag = null);
 
     /// <summary>All the affects of a player, replacing the saved ones</summary>
     private sealed record AffectsOp(uint PlayerId, AffectData[] Rows, PlayerSession? Session);
@@ -1275,6 +1289,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private sealed class Changes
     {
         public readonly Dictionary<Guid, ItemOp> Items = new();
+        public readonly List<ItemOp> ItemSeq = new(); // every item change, in order: the movement log needs each step
+        public readonly List<(PlayerData Data, MoveTag? Tag)> PlayerSeq = new();
         public readonly Dictionary<uint, PlayerData> Players = new();
         public readonly Dictionary<uint, AffectData[]> Affects = new();
         public readonly Dictionary<(uint, ESkill), Skill> Skills = new();
@@ -1293,6 +1309,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         public void Clear()
         {
             Items.Clear();
+            ItemSeq.Clear();
+            PlayerSeq.Clear();
             Players.Clear();
             Affects.Clear();
             Skills.Clear();
@@ -1334,11 +1352,13 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             {
                 Sessions.Add(KeyOf(op.Row as PlayerSession, op.Player.Id));
                 Players[op.Player.Id] = op.Player;
+                PlayerSeq.Add((op.Player, op.Tag));
             }
             else
             {
                 Sessions.Add(KeyOf(op.Row as PlayerSession, op.Item.PlayerId));
                 Items[op.Item.Id] = op.Item;
+                ItemSeq.Add(op.Item);
             }
         }
     }
@@ -1355,5 +1375,6 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         TaskCompletionSource? Flush,
         Op[]? Unit,
         TaskCompletionSource? Done,
-        object? Row = null);
+        object? Row = null,
+        MoveTag? Tag = null);
 }
