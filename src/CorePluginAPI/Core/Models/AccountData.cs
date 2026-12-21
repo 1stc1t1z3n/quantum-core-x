@@ -12,4 +12,10 @@ public class AccountData
     public string DeleteCode { get; set; } = "";
     public AccountStatusData AccountStatus { get; set; } = null!;
     public DateTime? LastLogin { get; set; }
+
+    /// <summary>False for an account made on the site until the email is confirmed: it does not enter the game</summary>
+    public bool EmailConfirmed { get; set; } = true;
+
+    /// <summary>When the account is deleted, if its owner asked: it does not enter the game meanwhile</summary>
+    public DateTime? DeletionDueAt { get; set; }
 }

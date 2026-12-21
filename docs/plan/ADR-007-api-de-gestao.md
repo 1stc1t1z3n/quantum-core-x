@@ -21,7 +21,7 @@ existem; o histórico de itens (S2-48) entra quando estiver no `main`.
   sem parar (`Site`/`SiteNext`). O mesmo valor em dois âmbitos recusa o arranque. Credencial certa no âmbito errado: 403.
   Sem credencial ou errada: 401.
 - Limites: corpo máximo (16 KiB nos comandos, 1 KiB no resto, 4 KiB nas palavras-passe), resposta máxima 1 MiB, pedidos por
-  minuto por credencial, uma ligação lenta não prende o serviço (tempos limite de cabeçalhos e de corpo).
+  minuto por âmbito de credencial (`Management:RequestsPerMinute:Site|Read|Command`; por omissão 6000, 600 e 120), uma ligação lenta não prende o serviço (tempos limite de cabeçalhos e de corpo).
 
 ### 2. Leitura
 
@@ -35,41 +35,60 @@ pessoais, o email. Pesquisa e paginação no servidor, com tamanho de página li
 por /64), com o endereço do jogador que o Site manda (só se acredita nele porque vem com a credencial do Site). Responde
 `certa`, `errada` ou `tentativas-a-mais`, igual para nomes que não existem, e calcula sempre o hash.
 
-### 4. Comandos (segunda parte)
+### 4. Comandos assinados
 
-`POST /gestao/v1/comandos`, corpo JSON e assinatura em `X-Qcx-Signature` (ECDSA P-256, r ‖ s, sobre SHA-256 de
-`"QCX-COMMAND-1" ‖ 0x00 ‖ bytes exatos do corpo`). O servidor verifica **antes de ler**, aceita duas chaves públicas, recusa campos
-desconhecidos ou repetidos. Confere: validade pelo **seu** relógio (no máximo 5 minutos no futuro), reino e canal (o destinatário),
-lista fechada de tipos (`kick-character`, `send-notice`, `sanction-account`, `lift-sanction`), a permissão que cada tipo pede,
-limites por autor e por tipo por hora, e recusa agir sobre contas com permissões de GM (a regra do `RankedSanctions`).
+`POST /gestao/v1/comandos` (credencial `comandos`), corpo JSON e assinatura em `X-Qcx-Signature` (ECDSA P-256, r ‖ s, sobre SHA-256 de
+`"QCX-COMMAND-1" ‖ 0x00 ‖ bytes exatos do corpo`). As chaves públicas (no máximo duas, para trocar) estão em
+`Management:Commands:PublicKeys`; sem nenhuma a rota não existe. O servidor verifica **antes de ler**, recusa campos desconhecidos ou
+repetidos (400) e uma assinatura inválida com 403 e sem recibo. Depois decide outra vez, sem se fiar no Admin: validade pelo **seu**
+relógio (no máximo 5 minutos no futuro), reino, lista fechada de tipos (`kick-character`, `send-notice`, `sanction-account`,
+`lift-sanction`), a permissão que cada tipo aceita, o motivo (até 500), limite por hora **por autor e por tipo**
+(`Management:Commands:MaxPerHour`, 30), e recusa agir sobre contas com permissões de GM (as de um grupo de permissões: a regra do
+`RankedSanctions`). Cada comando assinado, recusado ou não, deixa uma linha em `management_commands` (base do jogo, 90 dias).
 
-- **Idempotência e reinício:** o `id`, o estado e o efeito gravam-se na **mesma unidade** da fila de escrita (`BeginUnit`), numa
-  tabela `management_commands` da base do jogo (guardada 90 dias, com a sequência e o hash da auditoria). O mesmo `id` com o mesmo
-  conteúdo devolve o recibo; com outro conteúdo, recusa. Um comando aceite que não chegou ao commit antes de uma queda fica
-  **recusado** no arranque, nunca aplicado depois. `WriteOutcomeUnknownException` deixa o recibo em `aceite` até se confirmar.
-- **Execução:** o handler HTTP só põe o comando numa **fila limitada**; o tick esvazia-a. Cheia: 503 e recibo recusado, sem
-  efeito. "Aplicado" só depois do commit (expulsar: depois de a saída do personagem estar gravada; sancionar: sanção primeiro, sessão
-  depois; aviso: depois de o tick o entregar).
-- **Estados:** pedido → aceite → aplicado | recusado; "desconhecido" é a resposta ao `GET .../comandos/{id}` de um `id` nunca
-  visto. Um estado final não recua. A resposta espera até 5 s: 200 com o recibo final ou 202 com `aceite`.
-- **Vários canais:** o comando vai a qualquer core; quem não tem o jogador publica-o no cache partilhado e o core que o tem executa e
-  grava o resultado na mesma tabela; quem recebeu consulta-a. Um jogador que muda de core a meio é encontrado pela chave
-  `account:core:` ou, falhando, o comando fica `aceite` até expirar e passa a recusado.
-- Cada comando, recusado ou não, deixa registo no log do GM (S2-49) com o autor do pedido.
+- **Recibo e repetição.** O `id` é a chave da linha. O mesmo `id` com o mesmo conteúdo (sem validade nem linha de auditoria) devolve o
+  recibo guardado, também depois de um reinício, porque a decisão lê da base e não da memória. Com outro conteúdo devolve um recibo
+  "recusado" e a linha guardada fica como estava. Um estado final nunca muda (`UPDATE ... WHERE estado = aceite`).
+- **Recibo e efeito não cabem numa só unidade.** O recibo está na base do jogo e a sanção na do login. Por isso o `id` do comando vai
+  para a sanção, numa coluna única (`CommandId`, e `RevokeCommandId` para levantar), e `ISanctionService.ApplyAsync`/`LiftAsync`
+  aceitam-no e são idempotentes: o mesmo `id` devolve a mesma sanção. Isto muda a API dos plugins (ver `QUEBRAS-API.md`).
+  O recibo grava-se **antes** do efeito ("aceite") e passa a "aplicado" **depois** de o efeito estar na base; não passa pela fila de
+  escrita do tick porque nenhum dos efeitos é do mundo.
+- **Reinício a meio.** No arranque (e de 10 em 10 segundos, se o login ainda não responde), um comando de sanção ou de levantar que ficou
+  "aceite" **resolve-se perguntando ao login por esse `id`**: se a sanção existe fica "aplicado"; se não existe, nunca aconteceu e fica
+  "recusado". Nunca se recusa às cegas. Chamadas que falham por o login não responder repetem-se (são idempotentes) e, esgotadas as
+  tentativas, ficam "aceite" até esta resolução. Um **aviso** não deixa efeito na base: se o servidor cair entre o mostrar e o gravar do
+  recibo, o recibo fica "recusado" (interrompido) mesmo que o aviso tenha sido mostrado. O mesmo para expulsar.
+- **Execução.** O handler HTTP regista e põe o trabalho numa **fila limitada** (`Management:Commands:QueueSize`, 256); cheia, o comando
+  fica recusado com recibo e a resposta é 503. Um só trabalhador executa por ordem. O que toca no mundo (mostrar o aviso) vai para a fila
+  do tick, que leva **no máximo `Management:Commands:MaxPerTick` por tick** (4). Chamadas de rede e de base de dados nunca correm no tick.
+- **Estados.** pedido (do lado do Admin) → aceite → aplicado | recusado. "Desconhecido" é a resposta 404 ao `GET /comandos/{id}` de um
+  `id` nunca visto. A resposta espera até 5 s: 200 com o recibo final ou 202 com `aceite`.
+- **Expulsar em qualquer core.** Resolve o personagem para a conta na base do jogo; a chave partilhada `account:token:{conta}` diz se
+  está no jogo; publica-se `account:drop-connection` (já existente, de dentro do cluster), o core que tem a sessão fecha-a e grava o
+  personagem, e o recibo só passa a "aplicado" quando a chave desaparece, o que acontece depois de gravar. Se o jogador muda de core
+  durante o comando, a chave segue-o e o comando espera por ela, esteja onde estiver. Se não sair em 15 s, "recusado".
+- **Aviso em todos os canais.** O core que recebeu mostra-o pelo tick e publica no cache partilhado **só o corpo e a assinatura exatos**; cada
+  core volta a verificar assinatura, validade, reino e canal, e ignora um `id` que já mostrou. Nada vindo do cache vale sem a assinatura.
+- **Sancionar:** o login grava a sanção (com o `id`) e só depois larga a sessão em todos os cores. O motivo do pedido é interno; o que o
+  jogador lê vem no comando. Levantar confirma primeiro que a sanção é daquela conta.
 
-### 5. Conta do jogador
+### 5. Conta do jogador (credencial `site`)
 
-Registo, confirmação de email, mudança de palavra-passe, pedido e cancelamento de apagar conta: pertencem ao serviço de login e à
-tabela de contas (novas colunas e migração). **Fora da primeira entrega.**
+Registo, confirmar email, mudar palavra-passe, pedir e desistir de apagar, e a verificação da palavra-passe. Pertencem ao login:
+`accounts` ganha `EmailConfirmed` (as contas que já existem ficam confirmadas) e `DeletionDueAt`. Regras provisórias, ainda do dono do projeto:
+conta nova do site nasce por confirmar e **não entra no jogo** até confirmar (o Site identifica-a na mesma); passadas 24 horas sem
+confirmar o nome e o email ficam livres; pedir para apagar fecha a entrada no jogo logo e dá 30 dias (repetir não adia, desistir reabre);
+bcrypt com custo 12; no máximo 5 registos por hora por endereço (IPv6 por /64); 30 mudanças de palavra-passe por minuto, todas registadas.
+Mudar a palavra-passe apaga o token de login ainda por usar.
 
 ## Entrega em partes
 
-1. **Leitura e base** (este ADR e o código que o acompanha): servidor interno, credenciais, limites, `GET /estado`, `/saude`,
-   `/personagens/{id}`, `/contas/{id}`, `/contas/{id}/sancoes`, `/sancoes`, `/jogadores`, `/contas/procurar-email`,
-   `/comandos-gm`, `POST /contas/verificar`.
-2. **Comandos:** assinatura, tabela de recibos, fila para o tick, os quatro tipos, limites por autor, vários canais.
-3. **Conta do jogador** (registo, email, palavra-passe, apagar), acessos (`/contas/{id}/acessos`), movimentos de itens (S2-48), dados
-   pessoais e rankings.
+1. **Leitura e base:** servidor interno, credenciais, limites por âmbito (o do Site muito maior), `/estado`, `/saude`, `/personagens/{id}`,
+   `/contas/{id}`, sanções, `/jogadores`, `/contas/procurar-email`, `/comandos-gm` (página por instante e `id`), `/contas/verificar`.
+2. **Comandos e conta do jogador** (este): assinatura, recibos, fila, os quatro tipos, limites, registo e o resto da conta.
+3. **Fica para depois:** acessos, dados pessoais, rankings, movimentos de itens (S2-48), apagar de facto a conta ao fim dos 30 dias
+   (é preciso apagar também os personagens na base do jogo) e o resumo (HMAC) do email de uma conta sancionada que se apaga.
 
 ## Alternativas
 
@@ -80,5 +99,5 @@ tabela de contas (novas colunas e migração). **Fora da primeira entrega.**
 
 ## Em aberto
 
-- A conta à espera de ser apagada entra no jogo durante os 30 dias? O que se guarda de uma conta sancionada que é apagada?
-- Uma conta com o email por confirmar entra no jogo?
+- Apagar de facto a conta ao fim dos 30 dias e o que guardar de uma conta sancionada que se apaga, para apagar e recriar não fugir à sanção.
+- A lista de personagens da conta (para o dono) é do jogo; o login devolve-a vazia e a web junta as duas.

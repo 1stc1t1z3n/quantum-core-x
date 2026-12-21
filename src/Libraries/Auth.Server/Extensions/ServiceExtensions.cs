@@ -20,6 +20,7 @@ public static class ServiceExtensions
         services.AddAuthDatabase();
         services.AddManagement();
         services.AddSingleton<IManagementModule, AuthManagementModule>();
+        services.AddSingleton<IManagementModule, AuthSiteAccountsModule>();
         services.AddSingleton(provider => new DeleteCodeAttempts(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IDeleteCodeChecker, DeleteCodeVerifier>();
         services.AddQuantumCoreCaching();

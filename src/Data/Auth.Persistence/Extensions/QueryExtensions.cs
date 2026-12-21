@@ -18,6 +18,8 @@ public static class QueryExtensions
             UpdatedAt = x.UpdatedAt,
             DeleteCode = x.DeleteCode,
             LastLogin = x.LastLogin,
+            EmailConfirmed = x.EmailConfirmed,
+            DeletionDueAt = x.DeletionDueAt,
             AccountStatus = new AccountStatusData
             {
                 Id = x.AccountStatus.Id,

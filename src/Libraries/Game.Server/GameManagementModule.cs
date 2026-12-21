@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Management;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.Game.Persistence;
@@ -31,8 +32,8 @@ public sealed record ManagedCharacter(uint Id, Guid AccountId, string Name, int 
 public sealed record ManagedGmCommand(long Id, DateTime AtUtc, string Author, string Command, string? Target, string Result);
 
 /// <summary>The part of the management API (ADR-007) that belongs to the game: status, health, character sheets, the GM command log</summary>
-public sealed class GameManagementModule(IConfiguration configuration, TickStats tickStats, IOptions<GameOptions>? game = null,
-    TimeProvider? time = null) : IManagementModule
+public sealed class GameManagementModule(IConfiguration configuration, TickStats tickStats, ManagementCommandService commands,
+    IOptions<GameOptions>? game = null, TimeProvider? time = null) : IManagementModule
 {
     /// <summary>The time one tick may take: a second divided by the tick rate</summary>
     private readonly double _tickLimitMs = 1000.0 / (game?.Value ?? new GameOptions()).TickRate;
@@ -47,6 +48,11 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
         routes.Get("/saude", ManagementScope.Read, call => Task.FromResult(Health(call)));
         routes.Get("/personagens/{id:long}", ManagementScope.Read, CharacterAsync);
         routes.Get("/comandos-gm", ManagementScope.Read, GmCommandsAsync);
+        if (!commands.Enabled) return; // without a public key there is no command route
+        routes.Post("/comandos", ManagementScope.Command, SendCommandAsync, ManagementOptions.MaxBodyBytes);
+        routes.Get("/comandos/{id:guid}", ManagementScope.Read, async call =>
+            await commands.ReceiptAsync(Guid.Parse((string)call.Http.Request.RouteValues["id"]!), call.Token) is { } receipt
+                ? Results.Json(receipt, ManagementJson.Strict) : Results.NotFound());
     }
 
     private int Online() => tickStats.Online.Count;
@@ -64,6 +70,41 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
         var p99 = tickStats.P99();
         return Results.Json(new ManagedHealth(_time.GetUtcNow().UtcDateTime, online, p99, _tickLimitMs, queue?.Pending ?? 0, queue?.Refused ?? 0,
             [new ManagedChannelHealth(_channel, p99 is null ? "offline" : "online", online, p99, null, null)]), ManagementJson.Strict);
+    }
+
+    /// <summary>Without a valid signature: 403 and no receipt. With one, the server decides again and answers with the receipt</summary>
+    private async Task<IResult> SendCommandAsync(ManagementCall call)
+    {
+        var http = call.Http;
+        if (!http.Request.Headers.TryGetValue("X-Qcx-Signature", out var header) || header.ToString() is not { Length: <= 128 } text) return Results.StatusCode(403);
+        byte[] signature;
+        try
+        {
+            signature = Convert.FromBase64String(text);
+        }
+        catch (FormatException)
+        {
+            return Results.StatusCode(403);
+        }
+
+        byte[] body;
+        try
+        {
+            using var buffer = new MemoryStream();
+            await http.Request.Body.CopyToAsync(buffer, call.Token);
+            body = buffer.ToArray();
+        }
+        catch (BadHttpRequestException)
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+
+        var (signed, request) = commands.Open(body, signature);
+        if (!signed) return Results.StatusCode(403);
+        if (request is null) return Results.BadRequest();
+        var result = await commands.SubmitAsync(request, body, signature, call.Token);
+        var status = result.Status == 200 && result.Receipt is { IsFinal: false } ? 202 : result.Status;
+        return Results.Json(result.Receipt, ManagementJson.Strict, statusCode: status);
     }
 
     private async Task<IResult> CharacterAsync(ManagementCall call)

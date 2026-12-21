@@ -16,6 +16,16 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+
+## API de gestão (ADR-007): `ISanctionService` e `AccountData`
+
+- `ISanctionService.ApplyAsync` e `LiftAsync` ganharam o parâmetro opcional `Guid? commandId`, **antes** do `CancellationToken` (que continua
+  a ser o último). O mesmo `commandId` devolve a mesma sanção, ou `true` outra vez, sem repetir o efeito. Quem passa o token por posição
+  tem de o passar por nome (`token: ct`).
+- Membro novo na interface: `ISanctionService.FindByCommandAsync(Guid commandId, CancellationToken)`, que devolve a sanção dada ou levantada
+  por esse comando, ou nulo. Quem implementa a interface tem de o acrescentar.
+- `AccountData` ganhou `EmailConfirmed` (por omissão `true`) e `DeletionDueAt`.
+
 ## Estado persistente das missões (QM-03)
 
 `QuestState` passa a `sealed`: um plugin que a estendia deixa de compilar. Deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,

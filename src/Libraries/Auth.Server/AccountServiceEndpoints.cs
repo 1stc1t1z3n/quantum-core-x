@@ -72,10 +72,10 @@ public static class AccountServiceEndpoints
 
         static bool Text(string? value, int max) => !string.IsNullOrWhiteSpace(value) && value.Length <= max;
         Map<ApplySanctionRequest, SanctionData>(SanctionCalls.Apply, small,
-            (r, s, t) => s.ApplyAsync(r.AccountId, r.Kind, r.Reason, r.Author, r.EndsAt, t),
+            (r, s, t) => s.ApplyAsync(r.AccountId, r.Kind, r.Reason, r.Author, r.EndsAt, r.CommandId, t),
             r => r.AccountId != Guid.Empty && Text(r.Reason, 255) && Text(r.Author, 64) && Enum.IsDefined(r.Kind));
         Map<LiftSanctionRequest, SanctionValue<bool>>(SanctionCalls.Lift, small,
-            async (r, s, t) => new(await s.LiftAsync(r.SanctionId, r.Author, r.Reason, t)),
+            async (r, s, t) => new(await s.LiftAsync(r.SanctionId, r.Author, r.Reason, r.CommandId, t)),
             r => Text(r.Author, 64) && (r.Reason is null || r.Reason.Length <= 255));
         Map<LiftAllSanctionsRequest, SanctionValue<int>>(SanctionCalls.LiftAll, small,
             async (r, s, t) => new(await s.LiftAllAsync(r.AccountId, r.Author, r.Reason, r.Kind, t)),
@@ -89,6 +89,8 @@ public static class AccountServiceEndpoints
             r => r.AccountIds is { Count: <= SanctionCalls.MaxAccounts });
         Map<SanctionAccountRequest, IReadOnlyList<SanctionData>>(SanctionCalls.History, small,
             (r, s, t) => s.HistoryAsync(r.AccountId, t), r => r.AccountId != Guid.Empty);
+        Map<FindByCommandRequest, SanctionValue<SanctionData>>(SanctionCalls.FindByCommand, small,
+            async (r, s, t) => new(await s.FindByCommandAsync(r.CommandId, t)), r => r.CommandId != Guid.Empty);
         Map<FindAccountRequest, SanctionValue<Guid?>>(SanctionCalls.FindAccount, small,
             async (r, s, t) => new(await s.FindAccountAsync(r.Username, t)), r => Text(r.Username, 64));
     }

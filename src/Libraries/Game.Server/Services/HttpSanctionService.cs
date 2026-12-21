@@ -24,14 +24,18 @@ public sealed class HttpSanctionService(HttpClient http, IConfiguration configur
     }
 
     public Task<SanctionData> ApplyAsync(Guid accountId, SanctionKind kind, string reason, string author,
-        DateTime? endsAt = null, CancellationToken token = default) =>
+        DateTime? endsAt = null, Guid? commandId = null, CancellationToken token = default) =>
         PostAsync<ApplySanctionRequest, SanctionData>(SanctionCalls.Apply,
-            new ApplySanctionRequest(accountId, kind, reason, author, endsAt), token);
+            new ApplySanctionRequest(accountId, kind, reason, author, endsAt, commandId), token);
+
+    public async Task<SanctionData?> FindByCommandAsync(Guid commandId, CancellationToken token = default) =>
+        (await PostAsync<FindByCommandRequest, SanctionValue<SanctionData>>(SanctionCalls.FindByCommand,
+            new FindByCommandRequest(commandId), token)).Value;
 
     public async Task<bool> LiftAsync(Guid sanctionId, string author, string? reason = null,
-        CancellationToken token = default) =>
+        Guid? commandId = null, CancellationToken token = default) =>
         (await PostAsync<LiftSanctionRequest, SanctionValue<bool>>(SanctionCalls.Lift,
-            new LiftSanctionRequest(sanctionId, author, reason), token)).Value;
+            new LiftSanctionRequest(sanctionId, author, reason, commandId), token)).Value;
 
     public async Task<int> LiftAllAsync(Guid accountId, string author, string? reason = null,
         SanctionKind? kind = null, CancellationToken token = default) =>

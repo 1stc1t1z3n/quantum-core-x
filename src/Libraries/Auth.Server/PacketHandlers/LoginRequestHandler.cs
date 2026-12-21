@@ -136,6 +136,13 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
             status = LoginFailedBecause.LOCKED.AsString(EnumFormat.EnumMemberValue)!;
         }
 
+        // An account made on the site enters the game only after its email is confirmed, and one whose owner asked to delete it does not
+        // enter while it waits (ADR-007): the same message as a locked account
+        if (string.IsNullOrWhiteSpace(status) && (!account.EmailConfirmed || account.DeletionDueAt is not null))
+        {
+            status = LoginFailedBecause.LOCKED.AsString(EnumFormat.EnumMemberValue)!;
+        }
+
         // Check if the account is already logged in
         var isAlreadyLoggedIn = await CheckExistingConnectionOfAsync(account);
         if (isAlreadyLoggedIn)

@@ -120,7 +120,7 @@ public sealed class SanctionRankTests : IAsyncLifetime
         await _ranked.LiftAllAsync(Account(author), "GM", Account(target));
 
         await _inner.Received(1).ApplyAsync(Account(target), SanctionKind.SUSPEND, "x", "GM", null,
-            Arg.Any<CancellationToken>());
+            Arg.Any<Guid?>(), Arg.Any<CancellationToken>());
         await _inner.Received(1).LiftAllAsync(Account(target), "GM", null, null, Arg.Any<CancellationToken>());
     }
 

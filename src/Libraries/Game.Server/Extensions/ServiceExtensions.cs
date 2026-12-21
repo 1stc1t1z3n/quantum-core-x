@@ -72,6 +72,10 @@ public static class ServiceExtensions
         });
         services.AddGameDatabase();
         services.AddSingleton<TickStats>();
+        services.AddSingleton(provider => new Management.ManagementTickQueue(
+            int.TryParse(provider.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["Management:Commands:MaxPerTick"], out var n) && n > 0 ? n : 4));
+        services.AddSingleton<Management.ManagementCommandService>();
+        services.AddHostedService(provider => provider.GetRequiredService<Management.ManagementCommandService>());
         services.AddManagement();
         services.AddSingleton<IManagementModule, GameManagementModule>();
         services.AddGameCaching();

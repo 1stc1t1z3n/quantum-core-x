@@ -42,11 +42,17 @@ public interface ISanctionService
     /// fails the exception comes out and nobody is dropped. <paramref name="endsAt"/> null lasts until it is lifted.
     /// Who may sanction whom (the permissions are in the game) is not decided here: see the game's RankedSanctions.
     /// </summary>
+    /// <param name="commandId">The management command that asks for it (ADR-007): the same id never gives a second sanction, it returns the first</param>
     Task<SanctionData> ApplyAsync(Guid accountId, SanctionKind kind, string reason, string author,
-        DateTime? endsAt = null, CancellationToken token = default);
+        DateTime? endsAt = null, Guid? commandId = null, CancellationToken token = default);
 
     /// <summary>Lifts one sanction; false when it does not exist or is already lifted</summary>
-    Task<bool> LiftAsync(Guid sanctionId, string author, string? reason = null, CancellationToken token = default);
+    /// <param name="commandId">The management command that asks for it: repeating it with the same id answers true again</param>
+    Task<bool> LiftAsync(Guid sanctionId, string author, string? reason = null, Guid? commandId = null,
+        CancellationToken token = default);
+
+    /// <summary>The sanction that a management command gave or lifted, or null if the command left no trace (it never got there)</summary>
+    Task<SanctionData?> FindByCommandAsync(Guid commandId, CancellationToken token = default);
 
     /// <summary>Lifts every sanction of the account that is in force now (of <paramref name="kind"/>, or all kinds); returns how many</summary>
     Task<int> LiftAllAsync(Guid accountId, string author, string? reason = null, SanctionKind? kind = null,

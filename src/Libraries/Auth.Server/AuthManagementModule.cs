@@ -25,7 +25,7 @@ public sealed record ManagedAccountPage(IReadOnlyList<ManagedAccountHit> Hits, i
 
 public sealed record VerifyPasswordRequest(string UserName, string Password, string? PlayerAddress);
 
-public sealed record VerifyPasswordResponse(string Outcome, Guid? AccountId = null, string? UserName = null, bool? EmailConfirmed = null);
+public sealed record VerifyPasswordResponse(string Outcome, Guid? AccountId = null, string? UserName = null, bool? LoginAllowed = null, bool? EmailConfirmed = null);
 
 public sealed record FindEmailRequest(string Email);
 
@@ -57,14 +57,14 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
             return Results.BadRequest();
         var limits = call.Services.GetRequiredService<IOptionsMonitor<HostingOptions>>().Get(HostingOptions.MODE_AUTH);
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
-        var accounts = call.Services.GetRequiredService<IAccountRepository>();
+        var accounts = call.Services.GetRequiredService<AuthDbContext>();
 
         var ipKey = address is null ? null : LoginFailures.IpKey(address);
         if (ipKey is not null && limits.MaxLoginFailuresPerIp > 0 &&
             await LoginFailures.FailuresAsync(shared, ipKey, limits.MaxLoginFailuresPerIp) >= limits.MaxLoginFailuresPerIp)
             return Reply("tentativas-a-mais");
 
-        var account = await accounts.FindByNameAsync(body.UserName);
+        var account = await accounts.Accounts.AsNoTracking().Include(a => a.AccountStatus).FirstOrDefaultAsync(a => a.Username == body.UserName, call.Token);
         var hash = account?.Password ?? DummyHash;
         var accountKey = account is null ? null : LoginFailures.AccountKey(account.Id);
         if (accountKey is not null && limits.MaxLoginFailuresPerAccount > 0 &&
@@ -89,10 +89,13 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         }
 
         if (limits.MaxLoginFailuresPerAccount > 0) await shared.DelAsync(accountKey!);
-        return Reply("certa", account!.Id, account.Username, false);
+        // an account that is sanctioned, unconfirmed or waiting to be deleted identifies itself all the same: it can appeal, confirm or give up
+        var blocked = await call.Services.GetRequiredService<ISanctionService>().GetLoginBlockAsync(account!.Id, call.Token) is not null;
+        var allowed = account.AccountStatus.AllowLogin && !blocked && account.EmailConfirmed && account.DeletionDueAt is null;
+        return Reply("certa", account.Id, account.Username, allowed, account.EmailConfirmed);
 
-        static IResult Reply(string outcome, Guid? id = null, string? name = null, bool? confirmed = null) =>
-            Results.Json(new VerifyPasswordResponse(outcome, id, name, confirmed), ManagementJson.Strict);
+        static IResult Reply(string outcome, Guid? id = null, string? name = null, bool? allowed = null, bool? confirmed = null) =>
+            Results.Json(new VerifyPasswordResponse(outcome, id, name, allowed, confirmed), ManagementJson.Strict);
     }
 
     private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword("not-a-password");
