@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using AwesomeAssertions;
 using Game.Tests.Extensions;
 using Microsoft.Extensions.Configuration;

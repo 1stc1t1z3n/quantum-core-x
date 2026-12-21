@@ -1,4 +1,4 @@
-﻿using AwesomeAssertions;
+using AwesomeAssertions;
 using CsCheck;
 using Game.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
