@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using QuantumCore.API;
 
 namespace QuantumCore.Core.Networking;
@@ -18,6 +20,14 @@ public static class LoginFailures
     }
 
     public static string AccountKey(Guid account) => $"login:failed:account:{account}";
+
+    /// <summary>The key of a name without an account: counted like one, so both get the same answers</summary>
+    public static string NameKey(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(name.Trim().ToUpperInvariant()));
+        return AccountKey(new Guid(hash.AsSpan(0, 16)));
+    }
 
     /// <summary>The failures under <paramref name="key"/>; 0 without reading when <paramref name="limit"/> is 0 (no limit)</summary>
     public static async ValueTask<int> FailuresAsync(IRedisStore store, string key, int limit)

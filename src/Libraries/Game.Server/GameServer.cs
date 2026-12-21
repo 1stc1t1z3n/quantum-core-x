@@ -67,14 +67,13 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
     }
 
-    private long _onlinePublishedAt = -1_000_000;
+    private ServerTimestamp? _onlinePublishedAt;
 
     /// <summary>Tick thread: once a second, the players in the game for the management API (which never walks the connections itself)</summary>
     private void PublishOnline(ServerTimestamp now)
     {
-        var at = Environment.TickCount64;
-        if (at - _onlinePublishedAt < 1000) return;
-        _onlinePublishedAt = at;
+        if (_onlinePublishedAt is { } last && Clock.ElapsedBetween(last, now) < TimeSpan.FromSeconds(1)) return;
+        _onlinePublishedAt = now;
         var ids = new List<uint>();
         foreach (var connection in base.Connections.Values)
         {
@@ -82,7 +81,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         }
 
         ids.Sort();
-        _tickStats!.PublishOnline(new OnlineSnapshot(DateTime.UtcNow, [.. ids]));
+        _tickStats!.PublishOnline(new OnlineSnapshot(Clock.TimeProvider.GetUtcNow().UtcDateTime, [.. ids]));
     }
 
     private void Update(TickContext ctx)

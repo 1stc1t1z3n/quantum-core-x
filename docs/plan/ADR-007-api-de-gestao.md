@@ -21,7 +21,7 @@ existem; o histórico de itens (S2-48) entra quando estiver no `main`.
   sem parar (`Site`/`SiteNext`). O mesmo valor em dois âmbitos recusa o arranque. Credencial certa no âmbito errado: 403.
   Sem credencial ou errada: 401.
 - Limites: corpo máximo (16 KiB nos comandos, 1 KiB no resto, 4 KiB nas palavras-passe), resposta máxima 1 MiB, pedidos por
-  minuto por credencial, uma ligação lenta não prende o serviço (tempos limite de cabeçalhos e de corpo).
+  minuto **por âmbito** (as duas credenciais de um âmbito partilham o contador; o do site é mais alto), uma ligação lenta não prende o serviço (tempos limite de cabeçalhos e de corpo).
 
 ### 2. Leitura
 
@@ -33,7 +33,8 @@ pessoais, o email. Pesquisa e paginação no servidor, com tamanho de página li
 
 `POST /contas/verificar` (âmbito `site`) usa **os mesmos contadores** do login (`LoginFailures`, por conta e por endereço, em IPv6
 por /64), com o endereço do jogador que o Site manda (só se acredita nele porque vem com a credencial do Site). Responde
-`certa`, `errada` ou `tentativas-a-mais`, igual para nomes que não existem, e calcula sempre o hash.
+`certa`, `errada` ou `tentativas-a-mais`, igual para nomes que não existem (também se contam), e calcula sempre o hash, no máximo
+num quarto dos núcleos ao mesmo tempo (acima disso, 429). O endereço tem de poder ser de um jogador: o da própria máquina é recusado.
 
 ### 4. Comandos (segunda parte)
 
@@ -47,13 +48,18 @@ limites por autor e por tipo por hora, e recusa agir sobre contas com permissõe
   tabela `management_commands` da base do jogo (guardada 90 dias, com a sequência e o hash da auditoria). O mesmo `id` com o mesmo
   conteúdo devolve o recibo; com outro conteúdo, recusa. Um comando aceite que não chegou ao commit antes de uma queda fica
   **recusado** no arranque, nunca aplicado depois. `WriteOutcomeUnknownException` deixa o recibo em `aceite` até se confirmar.
-- **Execução:** o handler HTTP só põe o comando numa **fila limitada**; o tick esvazia-a. Cheia: 503 e recibo recusado, sem
+- **Sanções, em duas bases:** o recibo é da base do jogo e a sanção da do login, por isso não cabem numa unidade. O `id` do
+  comando vai até à sanção, numa coluna única, e `ISanctionService` é idempotente por ele. No arranque, um comando de sanção que
+  ficou em `aceite` resolve-se **perguntando ao login por esse `id`**, nunca recusando às cegas.
+- **Aviso:** não tem efeito na base. Se o servidor cair entre mostrá-lo e gravar o recibo, o recibo fica recusado com o aviso já
+  mostrado; aceita-se.
+- **Execução:** o handler HTTP só põe o comando numa **fila limitada**; o tick tira no máximo N por tick (configurável). Cheia: 503 e recibo recusado, sem
   efeito. "Aplicado" só depois do commit (expulsar: depois de a saída do personagem estar gravada; sancionar: sanção primeiro, sessão
   depois; aviso: depois de o tick o entregar).
 - **Estados:** pedido → aceite → aplicado | recusado; "desconhecido" é a resposta ao `GET .../comandos/{id}` de um `id` nunca
   visto. Um estado final não recua. A resposta espera até 5 s: 200 com o recibo final ou 202 com `aceite`.
-- **Vários canais:** o comando vai a qualquer core; quem não tem o jogador publica-o no cache partilhado e o core que o tem executa e
-  grava o resultado na mesma tabela; quem recebeu consulta-a. Um jogador que muda de core a meio é encontrado pela chave
+- **Vários canais:** o comando vai a qualquer core; quem não tem o jogador passa pelo cache partilhado **o corpo e a assinatura
+  exatos**, nunca um comando já aprovado; o core que o tem volta a verificar assinatura e validade, executa e grava o resultado na mesma tabela; quem recebeu consulta-a. Um jogador que muda de core a meio é encontrado pela chave
   `account:core:` ou, falhando, o comando fica `aceite` até expirar e passa a recusado.
 - Cada comando, recusado ou não, deixa registo no log do GM (S2-49) com o autor do pedido.
 
