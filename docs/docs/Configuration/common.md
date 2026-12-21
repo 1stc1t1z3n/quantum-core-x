@@ -42,6 +42,65 @@ Section: `Hosting`
 |`Hosting:MaxLoginFailuresPerAccount`|`int`|`30`|`false`|`30`, `0`|wrong passwords for one account, from any IP, before the auth answers `BLOCK` to its logins until `LoginLockout` passes without another. Well above `MaxLoginFailuresPerIp`, so one IP alone cannot lock someone else's account (it takes at least three). While locked, an IP without failures still has its password checked: the owner gets in from a clean IP, and a wrong guess from it counts there, so that IP is refused from then on (without `MaxLoginFailuresPerIp` every IP is refused). The right password clears the count. `0`: no limit; cannot be negative|
 |`Hosting:LoginLockout`|`TimeSpan`|`00:05:00`|`false`|`00:15:00`|a login lock ends this long after the last failure that counted (logins refused while locked do not count). Above `0`: the start fails otherwise, as with a negative `MaxLoginFailures*`|
 
+### Cipher (ADR-005)
+
+A negotiated cipher for the connection of the auth and of the game server: an ephemeral ECDH key agreement signed with the
+server's ECDSA P-256 key, then AES-256-GCM records. Off by default: with it off nothing changes, and a request for the
+cipher is closed like an unknown header.
+
+**The original client does not speak it.** With `Required`, the original client cannot connect (only clients that
+ask for the cipher, such as our own and the headless one, get in). Use `Optional` while the original client is in use.
+
+Section: `Hosting:Cipher` (the base for both servers), over which `Hosting:auth:Cipher` and `Hosting:game:Cipher` set what
+differs. Auth and game can have their own key and mode, also in the `Single` executable. A section that nothing reads
+(`Hosting:Other:Cipher`, `Cipher` outside `Hosting`), an unknown key, or a `Mode` that is not one of the names (a number
+too) stops the start: the cipher never stays off by a typo.
+
+|Key|Type|Default|Required|Examples|Notes|
+|---|---|---|---|---|---|
+|`Mode`|`Off`, `Optional`, `Required`|`Off`|`false`|`Optional`|`Optional`: a client that asks gets the cipher, the others talk in the clear. `Required`: before the cipher is on only the handshake, the phase, the ping, the request and `StateCheck` go through; anything else closes the connection|
+|`Realm`|`string`||with `Optional`/`Required`|`pt-main`|up to 255 characters; the signature binds it, so a client of another realm refuses this server|
+|`KeyFile`|`string`||with `Optional`/`Required`|`/run/secrets/qcx-game.pem`|path of the PKCS#8 PEM private key (ECDSA P-256). Read once at the start; the start fails with a message that says what is wrong with the file, never what is in it|
+|`MaxConcurrentHandshakes`|`int`|`0`|`false`|`4`|key agreements at once; the others wait their turn. `0`: cores / 4, at least 2|
+|`PerIpBurst`, `PerIpPerSecond`|`int`, `double`|`100`, `20`|`false`||handshakes an IP address (IPv6: a /64) can start in a burst, and what it gets back per second|
+|`GlobalBurst`, `GlobalPerSecond`|`int`, `double`|`2000`, `500`|`false`||the same for all addresses together (about one core)|
+|`ReservedFraction`|`double`|`0.25`|`false`|`0.25`|part of the global bucket kept for addresses that used little of their own|
+|`CheapCost`|`double`|`0.1`|`false`|`0.1`|what a request refused before any key is made costs, against 1 for a whole handshake|
+|`MaxTrackedAddresses`|`int`|`100000`|`false`||addresses the limiter keeps a bucket for|
+
+**Generate the key** (on the machine of the server, outside the repository and outside the image):
+
+```bash
+umask 077
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out qcx-game.pem
+openssl pkey -in qcx-game.pem -pubout -out qcx-game.pub.pem   # the public key goes to the clients
+```
+
+Use one key for the auth and another for the game server. Permissions: readable by the account of the service only
+(`chmod 600`, owner the service account); mount it as a secret. The key is never committed (the CI refuses files with
+a private key) and never logged: only a short fingerprint of its public key is.
+
+**Order to turn it on, and to move between modes.** The mode is part of what the server signs, and a client takes it from the
+manifest of its realm. So:
+
+1. publish the public keys and the mode in the manifest the clients use;
+2. set `Optional` on the servers;
+3. when the clients that matter have the manifest, set `Required`.
+
+To go from `Optional` to `Required` (or back) always publish the manifest with the new mode **first** and change the option
+after, or the clients that have the old one refuse the server. To change the key, put the new file in `KeyFile` and publish its
+public key before.
+
+Example (`appsettings.json`):
+
+```json
+"Hosting": {
+  "Cipher": { "Mode": "Optional", "Realm": "pt-main" },
+  "auth": { "Cipher": { "KeyFile": "/run/secrets/qcx-auth.pem" } },
+  "game": { "Cipher": { "KeyFile": "/run/secrets/qcx-game.pem" } }
+}
+```
+
 ### Packet limits
 
 Every connection, auth and game, counts the packets it receives in a fixed window of one second, before any
