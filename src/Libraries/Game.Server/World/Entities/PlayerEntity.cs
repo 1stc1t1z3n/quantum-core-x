@@ -1608,6 +1608,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Shop?.Close(this);
 
         Dead = false;
+        PositionChanged = true; // the aggressive monsters near look at it again (Map.UpdateView)
 
         if (town && TryGetTownCoordinates(Player.Empire, Map!, out var coordinates))
         {

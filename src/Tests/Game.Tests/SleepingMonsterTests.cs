@@ -131,7 +131,7 @@ public class SleepingMonsterTests
     {
         var (world, mob, player) = Asleep(aggressive: true);
         using var _w = world;
-        var near = mob.PositionX + 3000;
+        var near = mob.PositionX + 1500; // inside the aggressive sight (2000)
         switch (arrival)
         {
             case Arrival.Teleported:
@@ -154,27 +154,25 @@ public class SleepingMonsterTests
     }
 
     /// <summary>
-    /// A player walking comes into view at 10 000, past the 4000 where a chase is given up: the monster wakes, sees it
-    /// is too far and goes back to sleep, as it did before S2-02 without the sleep
+    /// A player walking comes into view at 10 000, far past the aggressive sight: the monster wakes for nothing (it has
+    /// no one to look at) and stays where it is, instead of going back to the spawn for a target it never had
     /// </summary>
     [Fact]
-    public void APlayerWalksIntoView_ItWakes()
+    public void APlayerWalksIntoView_ItHasNoTargetYet()
     {
         var (world, mob, player) = Asleep(aggressive: true);
         using var _w = world;
+        var (x, y) = (mob.PositionX, mob.PositionY);
 
-        var x = mob.PositionX + 10_050;
-        for (; mob.NearbyEntities.Count == 0 && x > mob.PositionX; x -= 5)
+        for (var px = mob.PositionX + 10_050; mob.NearbyEntities.Count == 0; px -= 5)
         {
-            player.Move(x, mob.PositionY);
+            player.Move(px, mob.PositionY);
             world.Tick(10);
         }
 
-        mob.Target.Should().Be(player);
-        mob.Asleep.Should().BeFalse();
-        world.Tick(10);
-        mob.Target.Should().BeNull("too far to chase");
-        mob.Asleep.Should().BeTrue();
+        mob.Target.Should().BeNull();
+        mob.State.Should().Be(EEntityState.IDLE);
+        (mob.PositionX, mob.PositionY).Should().Be((x, y));
     }
 
     [Fact]
