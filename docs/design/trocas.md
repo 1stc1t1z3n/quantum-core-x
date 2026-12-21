@@ -27,13 +27,14 @@ Janela e casas, distância, sem passo de pedido, yang que substitui o valor, `Ac
 - Antes de contar um aceite, as duas sessões têm de ser as atuais e a fila de escrita tem de estar a aceitar.
 - O que chega por uma troca não se larga, vende, usa nem dá, e o yang recebido não se atira ao chão, até a base de dados decidir a unidade; assim uma unidade recusada nunca deixa a mesma coisa duas vezes.
 - O registo tem uma linha por item trocado (id, vnum, quantidade, de quem para quem) e uma de resumo.
-- Não se fuga a posição da mochila ao outro jogador ao tirar um item.
+- Não se revela a posição da mochila ao outro jogador ao tirar um item.
 
 ## Mensagens
 
 - `Este item não pode ser trocado.` / `Este item está em uso e não pode ser trocado agora.`
 - `O item não cabe nesse lugar da janela de troca.`
 - `Não podes trocar agora.` / `{nome} não pode trocar agora.` / `Estás demasiado longe para trocar.`
+- `{nome} já está a trocar com outra pessoa.` / `Não tens esse yang.`
 - `Espera um segundo antes de abrir outra troca.`
 - `A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.` (ao largar yang)
 - `{nome} ficaria com demasiado yang.`

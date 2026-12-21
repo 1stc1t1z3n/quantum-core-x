@@ -113,6 +113,7 @@ internal sealed class Trade
         if (other.Trade is not null)
         {
             me.Connection.Send(Reply(ExchangeEvent.Already, false));
+            me.SendChatInfo($"{other.Name} já está a trocar com outra pessoa."); // the client shows nothing for it
             return;
         }
 
@@ -211,6 +212,7 @@ internal sealed class Trade
         if (gold > who.Player.Gold)
         {
             who.Connection.Send(Reply(ExchangeEvent.LessGold, false));
+            who.SendChatInfo("Não tens esse yang.");
             return;
         }
 
@@ -393,7 +395,20 @@ internal sealed class Trade
         foreach (var move in moves) ((Inventory)move.To.Inventory).Mark(move.Item);
         a.Player.PendingTrades++;
         b.Player.PendingTrades++;
-        Notify(moves, a, b);
+        try
+        {
+            Notify(moves, a, b);
+            LogDone(moves, a, b);
+            End($"Troca concluída com {b.Player.Name}.", $"Troca concluída com {a.Player.Name}.");
+        }
+        finally
+        {
+            _ = ObserveAsync(unit, moves, a.Player, b.Player); // whatever happens above, the marks are released
+        }
+    }
+
+    private void LogDone(List<Move> moves, Side a, Side b)
+    {
         if (_logger.IsEnabled(LogLevel.Information))
         {
             foreach (var move in moves)
@@ -407,9 +422,6 @@ internal sealed class Trade
                 a.Player.Name, a.Player.Player.Id, a.Offers.Count, a.Gold, b.Player.Name, b.Player.Player.Id,
                 b.Offers.Count, b.Gold);
         }
-
-        End($"Troca concluída com {b.Player.Name}.", $"Troca concluída com {a.Player.Name}.");
-        _ = ObserveAsync(unit, moves, a.Player, b.Player);
     }
 
     private sealed class Move(ItemInstance item, PlayerEntity from, PlayerEntity to, uint oldPosition)

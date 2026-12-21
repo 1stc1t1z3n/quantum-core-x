@@ -372,6 +372,7 @@ public partial class ItemDropPersistenceTests
 
         await SendAsync(_player, ExchangeAction.GoldAdd, 1_001);
         RepliesOf(_connection).Should().Contain(r => r.Event == ExchangeEvent.LessGold);
+        ChatsOf(_connection).Should().Contain("Não tens esse yang.");
         await SendAsync(_player, ExchangeAction.GoldAdd, 0);
         await SendAsync(_player, ExchangeAction.GoldAdd, uint.MaxValue);
         await SendAsync(_player, ExchangeAction.GoldAdd, 500); // the other would hold 2 000 000 000
@@ -574,6 +575,7 @@ public partial class ItemDropPersistenceTests
 
         await SendAsync(third, ExchangeAction.Start, _player.Vid); // busy: told so, nothing else
         RepliesOf(thirdConnection).Should().ContainSingle(r => r.Event == ExchangeEvent.Already);
+        ChatsOf(thirdConnection).Should().ContainSingle(m => m.EndsWith("já está a trocar com outra pessoa."));
         third.Trade.Should().BeNull();
         await SendAsync(_player, ExchangeAction.Start, third.Vid); // already trading
         _player.Trade!.Should().BeSameAs(_other.Trade);
