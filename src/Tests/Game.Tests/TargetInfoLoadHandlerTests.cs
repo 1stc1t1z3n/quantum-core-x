@@ -83,7 +83,7 @@ public sealed class TargetInfoLoadHandlerTests : IAsyncDisposable
 
     [Theory]
     [InlineData(EEntityType.MONSTER)]
-    [InlineData(EEntityType.METIN_STONE)]
+    [InlineData(EEntityType.STONE)]
     public async Task VisibleMonsterOrMetin_GetsOnePacketPerDropAsync(EEntityType type)
     {
         var mob = Spawn(type);

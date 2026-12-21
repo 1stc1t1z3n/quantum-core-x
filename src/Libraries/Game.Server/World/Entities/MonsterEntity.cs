@@ -23,7 +23,7 @@ public class MonsterEntity : Entity
     private readonly ILogger _logger;
     private readonly BattleSettings? _battle;
     public override EEntityType Type => EEntityType.MONSTER;
-    public override bool IsStone => Proto.Type == EEntityType.METIN_STONE;
+    public override bool IsStone => Proto.Type == EEntityType.STONE;
     public override bool IsBoss => Rank >= EMonsterLevel.BOSS;
     public override ERaceFlags? MonsterRace => (ERaceFlags)Proto.RaceFlag;
     public override int GetMobDamageRate() => _battle?.MobDamageRate ?? 100;
@@ -101,7 +101,7 @@ public class MonsterEntity : Entity
         {
             _npcTranslations = serviceProvider.GetRequiredService<INpcTranslationManager>();
         }
-        else if (Proto.Type == EEntityType.METIN_STONE)
+        else if (Proto.Type == EEntityType.STONE)
         {
             _behaviour = ActivatorUtilities.CreateInstance<StoneBehaviour>(serviceProvider);
         }

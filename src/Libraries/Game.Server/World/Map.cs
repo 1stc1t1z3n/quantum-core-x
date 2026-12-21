@@ -391,7 +391,7 @@ public class Map : IMap, IMovementTerrain
 
         var ignoreAttrCheck =
             (EEntityType)monster.Proto.Type is EEntityType.NPC or EEntityType.WARP
-            or EEntityType.GOTO or EEntityType.METIN_STONE; // TODO: mining ore
+            or EEntityType.GOTO or EEntityType.STONE; // TODO: mining ore
 
         var foundValidPositionAttr = ignoreAttrCheck;
 
