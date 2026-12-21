@@ -81,8 +81,8 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
         }
 
         player.SendChatInfo(await player.InsertStoneAsync(source, target, socket)
-            ? "The stone was put in the socket."
-            : "The stone broke.");
+            ? "A pedra foi colocada na ranhura."
+            : "A pedra partiu-se.");
     }
 
     private async Task UseBonusItemAsync(PlayerEntity player, ItemInstance item, ItemData proto,
@@ -97,13 +97,13 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
 
         if (targetProto.IsType(EItemType.COSTUME) || ItemBonuses.AttributeSet(targetProto) < 0)
         {
-            player.SendChatInfo("The bonuses of this item cannot be changed.");
+            player.SendChatInfo("Os bónus deste item não podem ser alterados.");
             return;
         }
 
         if (UpToLevel40.Contains(item.ItemId) && !UpToLevel40Target(targetProto))
         {
-            player.SendChatInfo("This item only works on weapons and body armour up to level 40.");
+            player.SendChatInfo("Este item só funciona em armas e armaduras até ao nível 40.");
             return;
         }
 
@@ -114,7 +114,7 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             case ADD_RARE:
                 if (!ItemBonuses.AddRare(tables.Rare, targetProto, bonuses, player.RollInclusive))
                 {
-                    player.SendChatInfo("No more rare bonuses can be added to this item.");
+                    player.SendChatInfo("Já não se podem juntar mais bónus raros a este item.");
                     return;
                 }
 
@@ -123,7 +123,7 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             case CHANGE_RARE:
                 if (!ItemBonuses.ChangeRare(tables.Rare, targetProto, bonuses, player.RollInclusive))
                 {
-                    player.SendChatInfo("This item has no rare bonus to change.");
+                    player.SendChatInfo("Este item não tem nenhum bónus raro para mudar.");
                     return;
                 }
 
@@ -132,7 +132,7 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
             case USE_CHANGE_ATTRIBUTE:
                 if (count == 0)
                 {
-                    player.SendChatInfo("This item has no bonus to change.");
+                    player.SendChatInfo("Este item não tem nenhum bónus para mudar.");
                     return;
                 }
 
@@ -142,23 +142,23 @@ internal class ItemUseToItemHandler(IItemManager itemManager, ItemAttributeTable
                 message = "The bonuses were changed.";
                 break;
             case USE_ADD_ATTRIBUTE when count >= 4:
-                player.SendChatInfo("No more bonuses can be added with this item.");
+                player.SendChatInfo("Já não se podem juntar mais bónus com este item.");
                 return;
             case USE_ADD_ATTRIBUTE2 when count != 4:
                 player.SendChatInfo(count < 4
-                    ? "Add bonuses with the other item first."
-                    : "No more bonuses can be added with this item.");
+                    ? "Junta primeiro bónus com o outro item."
+                    : "Já não se podem juntar mais bónus com este item.");
                 return;
             default: // add, add2: the chance falls with the bonuses already there
                 if (player.RollInclusive(1, 100) <= ItemBonuses.AddPercent[count])
                 {
                     ItemBonuses.Add(tables.Normal, targetProto, bonuses, player.RollInclusive);
-                    message = "A bonus was added.";
+                    message = "Foi juntado um bónus.";
                 }
                 else
                 {
                     bonuses = target.Attributes; // used up, nothing added
-                    message = "Adding the bonus failed.";
+                    message = "Não foi possível juntar o bónus.";
                 }
 
                 break;

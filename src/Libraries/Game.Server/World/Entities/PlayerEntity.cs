@@ -191,8 +191,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 #pragma warning restore CA2213
     private volatile bool _disposeRequested;
     private int _scopeDisposed;
-    private const int HEALTH_REGEN_INTERVAL = 3 * 1000;
-    private const int MANA_REGEN_INTERVAL = 3 * 1000;
+    private static readonly TimeSpan HealthRegenInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan ManaRegenInterval = TimeSpan.FromSeconds(3);
     private const long COMBAT_REGEN_PAUSE_MS = 10_000; // no HP regen for 10s after taking damage
     private const int PICKUP_MAX_DISTANCE = 300; // same as the original (CItem::DistanceValid)
 
@@ -749,10 +749,23 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _questManager.InitializePlayer(this, questStates is null ? null : await questStates.GetAsync(Player.Id));
     }
 
+    internal static readonly TimeSpan SafeZoneNoticeInterval = TimeSpan.FromSeconds(3);
+    private TimeSpan? _lastSafeZoneNotice;
+
+    /// <summary>Tells this player that hitting another is not allowed here, once per <see cref="SafeZoneNoticeInterval"/></summary>
+    internal void NoticeSafeZone()
+    {
+        var now = HitClock;
+        if (_lastSafeZoneNotice is { } last && now - last < SafeZoneNoticeInterval) return;
+        _lastSafeZoneNotice = now;
+        this.SendChatInfo("Zona segura: aqui não podes atacar outros jogadores.");
+    }
+
     public override int Damage(IEntity attacker, EDamageType damageType, int damage)
     {
         // every hit on a player ends here (melee, range, and later skills and area), so the duel check lives here
-        if (attacker is IPlayerEntity hitter && !_pvp.CanAttack(hitter, this))
+        // the zone first: a refused hit must not keep a duel alive
+        if (attacker is IPlayerEntity hitter && (InSafeZone(attacker, this) || !_pvp.CanAttack(hitter, this)))
         {
             return -1;
         }
@@ -779,7 +792,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (!AlignmentRules.IsMurder(killer.Empire == Empire, duel, Alignment)) return;
         if (AlignmentRules.Spared(RollInclusive(1, 100), killer.Alignment))
         {
-            killer.SendChatInfo("Luck was with you: your rank did not fall.");
+            killer.SendChatInfo("Tiveste sorte: a tua graduação não desceu.");
             return;
         }
 
@@ -859,6 +872,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // no core has a map there: it does not exist, or the core of that map has not registered yet. Either way
             // there is nowhere to send the player: it stays where it is, and nothing of it changes
             _logger.LogWarning("Warp of {Name} to {X}|{Y} refused: no core has a map there (yet)", Name, x, y);
+            this.SendChatInfo("Não é possível viajar para esse local neste momento.");
             return;
         }
 
@@ -1389,7 +1403,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         var victim = Map?.GetEntity(vid);
         if (victim is null || victim == this || victim.Dead) return;
-        if (this.PositionIsAttr(EMapAttributes.NON_PVP) || victim.PositionIsAttr(EMapAttributes.NON_PVP)) return;
+        if (InSafeZone(this, victim)) return;
         if (victim is IPlayerEntity other && !pvp.CanAttack(this, other)) return;
 
         var equipment = Inventory.EquipmentWindow;
@@ -1788,7 +1802,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (Player.Level >= PlayerSkills.MINIMUM_LEVEL && (byte)Player.SkillGroup == 0)
         {
-            this.SendChatInfo("You can now choose your skill path! Open the Skill window (K) and pick Group 1 or Group 2.");
+            this.SendChatInfo("Já podes escolher o teu caminho de habilidades! Abre a janela de Habilidades (K) e escolhe o Grupo 1 ou o Grupo 2.");
         }
 
         // todo: animation (I think this actually is a quest sent by the server on character login and not an actual packet at this stage)
@@ -1876,13 +1890,13 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastHealthRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) > TimeSpan.FromMilliseconds(HEALTH_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastHealthRegenTime.Value) >= HealthRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Health = Math.Min((int)maxHp, Health + 15 + (int)(maxHp * factor));
                 hpOrSpChanged = true;
 
-                _lastHealthRegenTime = ctx.Timestamp;
+                _lastHealthRegenTime = RegenDue(ctx, _lastHealthRegenTime.Value, HealthRegenInterval);
             }
         }
 
@@ -1894,13 +1908,13 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
                 // start counting interval only from first viable reset
                 _lastManaRegenTime = ctx.Timestamp;
             }
-            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) > TimeSpan.FromMilliseconds(MANA_REGEN_INTERVAL))
+            else if (ctx.ElapsedSince(_lastManaRegenTime.Value) >= ManaRegenInterval)
             {
                 var factor = State == EEntityState.IDLE ? 0.05 : 0.01;
                 Mana = Math.Min((int)maxSp, Mana + 15 + (int)(maxSp * factor));
                 hpOrSpChanged = true;
 
-                _lastManaRegenTime = ctx.Timestamp;
+                _lastManaRegenTime = RegenDue(ctx, _lastManaRegenTime.Value, ManaRegenInterval);
             }
         }
 
@@ -1949,6 +1963,16 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             SpRecovery -= step;
             changed = true;
         }
+    }
+
+    /// <summary>
+    /// Where the next interval counts from: when this one was due, not the tick that noticed it, or every interval
+    /// would last up to a tick more, whatever the tick rate. After a pause of a whole interval it starts over: no burst
+    /// </summary>
+    private static ServerTimestamp RegenDue(TickContext ctx, ServerTimestamp last, TimeSpan interval)
+    {
+        var due = ctx.Clock.Advance(last, interval);
+        return ctx.ElapsedSince(due) < interval ? due : ctx.Timestamp;
     }
 
     /// <summary>
@@ -2829,7 +2853,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // to end.
         if (!string.IsNullOrEmpty(groundItem.OwnerName) && !string.Equals(groundItem.OwnerName, Name))
         {
-            this.SendChatInfo("This item is not yours");
+            this.SendChatInfo("Este item não é teu.");
             return;
         }
 
@@ -2886,12 +2910,12 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (!placed) // TODO
         {
             groundItem.ReleaseClaim();
-            this.SendChatInfo("No inventory space left");
+            this.SendChatInfo("Não tens espaço no inventário.");
             return;
         }
 
-        var itemName = _itemManager.GetItem(item.ItemId)?.TranslatedName ?? "Unknown";
-        this.SendChatInfo($"You picked up {groundItem.Amount}x {itemName}");
+        var itemName = _itemManager.GetItem(item.ItemId)?.TranslatedName ?? "Desconhecido";
+        this.SendChatInfo($"Apanhaste {groundItem.Amount}x {itemName}.");
 
         this.SendItem(item);
         Map.DespawnEntity(groundItem);
@@ -2909,7 +2933,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         if (_dropsInWindow >= MAX_DROPS_PER_SECOND)
         {
-            this.SendChatInfo("You cannot drop items that fast");
+            this.SendChatInfo("Estás a largar itens depressa demais.");
             return false;
         }
 

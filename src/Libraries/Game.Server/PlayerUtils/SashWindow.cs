@@ -41,7 +41,7 @@ internal sealed class SashWindow(IItemManager items)
     {
         if (IsOpen)
         {
-            player.SendChatInfo("The sash window is already open.");
+            player.SendChatInfo("A janela da faixa já está aberta.");
             return;
         }
 
@@ -146,7 +146,7 @@ internal sealed class SashWindow(IItemManager items)
         var price = Sash.CombinePrice(grade);
         if (player.GetPoint(EPoint.GOLD) < price)
         {
-            player.SendChatInfo("You don't have enough gold.");
+            player.SendChatInfo("Não tens yang suficiente.");
             return;
         }
 
@@ -166,11 +166,11 @@ internal sealed class SashWindow(IItemManager items)
         if (success)
         {
             _materials[0] = null;
-            player.SendChatInfo(grade == 4 ? $"New absorption rate: {sockets[0]}%" : "Success.");
+            player.SendChatInfo(grade == 4 ? $"Nova taxa de absorção: {sockets[0]}%" : "Com sucesso.");
         }
         else
         {
-            player.SendChatInfo(grade == 4 ? $"New absorption rate: {Sash.Absorption(sash, proto)}%" : "Failed.");
+            player.SendChatInfo(grade == 4 ? $"Nova taxa de absorção: {Sash.Absorption(sash, proto)}%" : "Falhou.");
         }
 
         var reply = Reply(SashEvent.Refined);
@@ -192,7 +192,7 @@ internal sealed class SashWindow(IItemManager items)
 
         await player.UseOneOnAsync(other, sash, sockets, bonuses); // free, as the original
         Clear();
-        player.SendChatInfo("Success.");
+        player.SendChatInfo("Com sucesso.");
         var reply = Reply(SashEvent.Refined);
         (reply.Slot, reply.MaxAbsorption) = (ANY_SLOT, ABSORBED);
         player.Connection.Send(reply);
@@ -211,7 +211,7 @@ internal sealed class SashWindow(IItemManager items)
 
         if (slot == 1 && !_combination)
         {
-            return Sash.CanBeAbsorbed(proto) ? null : "You can absorb only the bonuses of weapons and body armours.";
+            return Sash.CanBeAbsorbed(proto) ? null : "Só podes absorver os bónus de armas e armaduras.";
         }
 
         if (!Sash.IsSash(proto))
@@ -224,15 +224,15 @@ internal sealed class SashWindow(IItemManager items)
             if (slot == 1 && items.GetItem(_materials[0]!.ItemId) is { } first &&
                 Sash.Grade(first) != Sash.Grade(proto))
             {
-                return "You can combine only sashes of the same grade.";
+                return "Só podes juntar faixas do mesmo grau.";
             }
 
             return Sash.Absorption(item, proto) >= Sash.MAX_ABSORPTION
-                ? "This sash already has the highest absorption."
+                ? "Esta faixa já tem a absorção máxima."
                 : null;
         }
 
-        return item.Sockets[Sash.ABSORBED_SOCKET] != 0 ? "This sash has already absorbed an item." : null;
+        return item.Sockets[Sash.ABSORBED_SOCKET] != 0 ? "Esta faixa já absorveu um item." : null;
     }
 
     /// <summary>The result the window shows once both items are in: vnum and absorption range</summary>

@@ -89,7 +89,7 @@ public sealed partial class ManagementServer(
 
             var minute = _time.GetUtcNow().ToUnixTimeSeconds() / 60;
             var window = windows.AddOrUpdate(scope.Value, (minute, 1), (_, old) => old.Minute == minute ? (minute, old.Count + 1) : (minute, 1));
-            if (window.Count > options.RequestsPerMinute)
+            if (window.Count > options.RequestsPerMinute[scope.Value])
             {
                 http.Response.StatusCode = StatusCodes.Status429TooManyRequests;
                 return;

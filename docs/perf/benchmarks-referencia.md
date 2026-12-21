@@ -25,6 +25,7 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 - `WorldUpdateBenchmark.World_Tick`: um tick do `World.Update`, que chama o `Map.Update` (spawns, IA e movimento dos mobs, atualização das entidades). Com jogadores no meio dos mobs, cobre também o broadcast dos movimentos às ligações próximas. O mundo vem de `Tests/Shared/TickWorld.cs`, partilhado com o teste de guarda. O servidor e as ligações são fakes escritos à mão (`FakeServer`, `FakeConnection`), que não alocam: a ligação descarta o pacote, por isso não há socket nem serialização.
 - `FarMonstersBenchmark.FarMonsters_Tick` (S2-02): um tick de 10 ms (100 Hz) com 10 jogadores juntos e os monstros espalhados pelo mapa, quase todos sem ninguém por perto. 4000 é o mapa real mais cheio; 70 000 é um processo com todos os mapas; 0 é o custo dos jogadores.
 - `PlayerMoveBenchmark.Player_Move`: um jogador a andar no meio de 10 ou 50 outros. Mede o `CharacterMoveHandler` (validação e broadcast a todos os jogadores à vista) e o tick a seguir (o `Map.Update` volta a ver quem está à vista do jogador que se mexeu).
+- `EventSystemBenchmark.Events_Tick` (S1-148): um tick dos eventos temporizados (pings, affects, itens no chão, renascimentos) com 1000 ou 20 000 pendentes, nenhum ou 1 % a vencer por tick.
 - `PacketSerializationBenchmark`: serialização de `CharacterMoveOut` (custo por pacote do broadcast) e de `ShopOpen` (o maior pacote: 40 itens com 7 bónus cada), e desserialização de `CharacterMove` a partir de um stream (o caminho de leitura).
 
 ## Resultados
@@ -69,6 +70,19 @@ Antes e depois de os monstros parados dormirem entre passos (branch `perf/monstr
 | 0          | 180 / 183 ns | 184 / 182 ns | - | - |
 | 4000       | 53,4 / 42,9 µs | 24,4 / 25,5 µs | 102 B | 2 B |
 | 70000      | 2,45 / 2,67 ms | 1,26 / 1,16 ms | 1839 B | 66 B |
+
+### EventSystemBenchmark
+
+S1-148 (branch `perf/regen-e-ritmo`, 2026-12-21, mesma máquina, `--job short`, uma corrida com a máquina carregada a ~55 % de CPU: indicativo). Um tick do `EventSystem.Update` com N eventos pendentes; `_duePercent` 1: um em cada cem corre em cada tick (cada um de segundo a segundo a 100 Hz).
+
+| _events | _duePercent | Mean | Allocated |
+|-------- |------------ |-----:|----------:|
+| 1000 | 0 | 1,42 µs | - |
+| 1000 | 1 | 1,95 µs | - |
+| 20000 | 0 | 33,8 µs | - |
+| 20000 | 1 | 39,9 µs | - |
+
+O custo é o de visitar todos os eventos em cada tick (~1,7 ns cada); os que correm somam pouco. 20 000 é o pior caso de todos os grupos de monstros de todos os mapas mortos ao mesmo tempo.
 
 ## Notas
 

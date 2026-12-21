@@ -92,15 +92,18 @@ public sealed class ManagementApiTests
         using var site = Client(port, Site);
         using var read = Client(port, Read);
 
+        // the tick publishes the players about once a second
+        await TestServer.WaitUntilAsync(async () =>
+            (await site.GetFromJsonAsync<JsonElement>("/gestao/v1/estado", ct)).GetProperty("playersOnline").GetInt32() == 1,
+            "the tick published the player", ct);
         var status = await site.GetFromJsonAsync<JsonElement>("/gestao/v1/estado", ct);
-        status.GetProperty("playersOnline").GetInt32().Should().Be(1);
         status.GetProperty("channels")[0].GetProperty("players").GetInt32().Should().Be(1);
 
         await TestServer.WaitUntilAsync(async () =>
             (await read.GetFromJsonAsync<JsonElement>("/gestao/v1/saude", ct)).GetProperty("tickP99Ms").ValueKind == JsonValueKind.Number,
             "the first ticks were measured", ct);
         var health = await read.GetFromJsonAsync<JsonElement>("/gestao/v1/saude", ct);
-        health.GetProperty("tickLimitMs").GetDouble().Should().BeGreaterThan(0);
+        health.GetProperty("tickLimitMs").GetDouble().Should().Be(1000.0 / new QuantumCore.Game.Extensions.GameOptions().TickRate);
         health.GetProperty("writeQueueLength").GetInt64().Should().BeGreaterThanOrEqualTo(0);
     }
 
@@ -116,10 +119,15 @@ public sealed class ManagementApiTests
         await server.GiveItemAsync(player, TestServer.Sword);
         using var read = Client(port, Read);
 
+        await TestServer.WaitUntilAsync(async () =>
+            (await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/personagens/{player.Player.Id}", ct)).GetProperty("online").GetBoolean(),
+            "the tick published the player", ct);
         var text = await read.GetStringAsync($"/gestao/v1/personagens/{player.Player.Id}", ct);
         var sheet = JsonDocument.Parse(text).RootElement;
         sheet.GetProperty("name").GetString().Should().Be("Gestao2");
         sheet.GetProperty("online").GetBoolean().Should().BeTrue();
+        sheet.GetProperty("source").GetString().Should().Be("database"); // read from the database, seconds behind the game
+        sheet.GetProperty("readAtUtc").GetDateTime().Should().BeAfter(DateTime.UtcNow.AddMinutes(-1));
         sheet.GetProperty("items").EnumerateArray().Should().Contain(i => i.GetProperty("vnum").GetUInt32() == TestServer.Sword);
         text.Should().NotContainEquivalentOf("password").And.NotContainEquivalentOf("deleteCode").And.NotContain("$2");
         (await read.GetAsync("/gestao/v1/personagens/4000000", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -195,6 +203,55 @@ public sealed class ManagementApiTests
         text.Should().Contain("ge***@e2e.test").And.NotContain("gestao4@e2e.test").And.NotContainEquivalentOf("password");
         (await read.GetAsync($"/gestao/v1/contas/{Guid.NewGuid()}", ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await read.GetFromJsonAsync<JsonElement>($"/gestao/v1/contas/{id}/sancoes", ct)).GetArrayLength().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task TheGmLog_PagesBy_TimeAndId_SoEntriesOfTheSameInstantAreNotLostAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (server, port) = await StartAsync();
+        await using var _ = server;
+        var at = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<QuantumCore.Game.Persistence.GameDbContext>();
+            for (var i = 0; i < 5; i++)
+                db.GmCommandLog.Add(new QuantumCore.Game.Persistence.Entities.GmCommandLogEntry { OccurredAt = at, PlayerName = "gm", Command = "c" + i, Arguments = "" });
+            await db.SaveChangesAsync(ct);
+        }
+
+        using var read = Client(port, Read);
+        var seen = new List<string>();
+        string query = "?max=2";
+        for (var page = 0; page < 5; page++)
+        {
+            var rows = await read.GetFromJsonAsync<JsonElement>("/gestao/v1/comandos-gm" + query, ct);
+            if (rows.GetArrayLength() == 0) break;
+            seen.AddRange(rows.EnumerateArray().Select(r => r.GetProperty("command").GetString()!));
+            var last = rows[rows.GetArrayLength() - 1];
+            query = $"?max=2&antes-de={Uri.EscapeDataString(last.GetProperty("atUtc").GetDateTime().ToString("O"))}&antes-de-id={last.GetProperty("id").GetInt64()}";
+        }
+
+        seen.Should().BeEquivalentTo(["c0", "c1", "c2", "c3", "c4"]).And.OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public async Task TheRateLimit_IsPerScope_AndTheSiteHasMoreByDefaultAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var port = FreePort();
+        var config = Config(port);
+        config["Management:RequestsPerMinute:Read"] = "3";
+        await using var server = new TestServer { Configuration = config };
+        await server.InitializeAsync();
+        using var read = Client(port, Read);
+        using var site = Client(port, Site);
+        for (var i = 0; i < 3; i++) (await read.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await read.GetAsync("/gestao/v1/saude", ct)).StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        (await site.GetAsync("/gestao/v1/estado", ct)).StatusCode.Should().Be(HttpStatusCode.OK); // another scope, its own count
+        var limits = ManagementOptions.Read(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Management:Address"] = "http://127.0.0.1:1" }).Build())!
+            .RequestsPerMinute;
+        limits[ManagementScope.Site].Should().BeGreaterThan(limits[ManagementScope.Read]);
     }
 
     [Fact]
