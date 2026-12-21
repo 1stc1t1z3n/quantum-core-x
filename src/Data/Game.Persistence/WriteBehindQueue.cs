@@ -272,8 +272,8 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     /// <summary>
     /// Replaces the player's quick slots with a copy of <paramref name="slots"/> (a null one is empty) and completes
-    /// when it is committed; throws if it was refused. Not part of an open <see cref="BeginUnit"/>: a bar the
-    /// database refuses must not take the character with it, so it is queued after it, in the same batch when it can.
+    /// when it is committed; throws if it was refused. Call it outside a <see cref="BeginUnit"/>, once the character
+    /// is committed: inside one it joins the unit, and a bar the database refuses would take the character with it.
     /// </summary>
     public Task SaveQuickSlotsCommittedAsync(uint playerId, IReadOnlyList<QuickSlotData?> slots)
     {

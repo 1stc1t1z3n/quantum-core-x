@@ -315,9 +315,14 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         _player.Player.Gold = 4321;
         _player.QuickSlotBar.Add(0, new QuickSlotData { Type = 1, Position = 3 });
         await FailOnAsync("INSERT PlayerQuickSlots");
+        _world.GetMapHost(Arg.Any<int>(), Arg.Any<int>()).Returns(new CoreHost(IPAddress.Loopback, 13001));
 
-        await _player.OnDespawnAsync();
+        // the warp goes on although the database refuses the bar (without _exiting the connection closes)
+        _player.Teleport(500, 500);
+        await Warps.DoneAsync(_player);
 
+        _connection.DidNotReceive().Close(Arg.Any<bool>());
+        _connection.Received(1).Send(Arg.Any<Warp>());
         (await DbGoldAsync()).Should().Be(4321);
         (await _db.PlayerSkills.AsNoTracking()
             .SingleAsync(x => x.PlayerId == PLAYER_ID && x.SkillId == (uint)ESkill.LEADERSHIP, ct)).Level.Should().Be(7);
