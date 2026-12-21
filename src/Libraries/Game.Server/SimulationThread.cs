@@ -24,6 +24,16 @@ internal sealed class SimulationThread
     /// </summary>
     public ConcurrentQueue<Action> Posted { get; } = new();
 
+    /// <summary>S2-01: the connections this tick sent something to, once each (tick thread only)</summary>
+    public List<GameConnection> Unsent { get; } = [];
+
+    /// <summary>S2-01: at the end of the tick, one write per connection with all it got; the writes are off the tick</summary>
+    public void SendUnsent()
+    {
+        foreach (var connection in Unsent) connection.SendTick();
+        Unsent.Clear();
+    }
+
     /// <summary>The tick is running: the work that belongs to it is queued for it</summary>
     public bool IsRunning => Volatile.Read(ref _id) != 0;
 

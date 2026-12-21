@@ -579,15 +579,16 @@ public sealed class TokenSessionTests : IAsyncLifetime
     }
 #pragma warning restore CA2012
 
-    private sealed class TestGameConnection(
+    internal sealed class TestGameConnection(
         IServerBase server,
         TcpClient client,
         ILogger<GameConnection> logger,
         IWorld world,
         IPacketReader packetReader,
         ICacheManager cacheManager,
-        EventSystem events)
-        : GameConnection(server, client, logger, world, packetReader, cacheManager, events, DefaultHosting())
+        EventSystem events,
+        IServiceProvider? services = null)
+        : GameConnection(server, client, logger, world, packetReader, cacheManager, events, DefaultHosting(), services)
     {
         internal static IOptionsMonitor<HostingOptions> DefaultHosting()
         {
