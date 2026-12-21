@@ -42,8 +42,9 @@ public interface IGuildManager
     /// Adds experience a member gives to the guild, with the level ups it makes, in one transaction that reads the
     /// guild as the donations before it left it. The guild takes what fits up to its maximum level.
     /// </summary>
-    /// <returns>The experience taken (0 if the player is in no guild or nothing fits); the caller charges only that</returns>
-    Task<uint> AddExperienceAsync(uint spenderId, uint amount, CancellationToken token = default);
+    /// <returns>The experience taken (0 if the player is not in guild <paramref name="guildId"/> or nothing fits); the caller charges only that</returns>
+    /// <exception cref="QuantumCore.Game.Persistence.WriteOutcomeUnknownException">The commit failed: not known whether it was written</exception>
+    Task<uint> AddExperienceAsync(uint spenderId, uint guildId, uint amount, CancellationToken token = default);
 
     /// <summary>Keeps the invite for <see cref="GuildConstants.INVITE_TIMEOUT"/>, as the original's invite event</summary>
     /// <returns><c>false</c> if this guild already has a live invite for the player (nothing changed)</returns>

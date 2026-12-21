@@ -5,8 +5,11 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.Game;
+using QuantumCore.Game.Extensions;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.Game.Persistence;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace E2E;
@@ -26,14 +29,72 @@ public sealed class GuildDonationTests
         public Task LoadAsync(CancellationToken token = default) => Task.CompletedTask;
     }
 
-    private static TestServer NewServer() => new()
+    /// <summary>The guild's side of a donation as the test wants it: it fails, or takes less than it was given</summary>
+    private sealed class Guilds(QuantumCore.Game.Persistence.GameDbContext db, IGuildExperienceManager table,
+        TimeProvider time, IOptions<GameOptions> options, Func<uint, Task<uint>>? donate)
+        : GuildManager(db, table, time, options)
+    {
+        public override Task<uint> AddExperienceAsync(uint spenderId, uint guildId, uint amount,
+            CancellationToken token = default) =>
+            donate is null ? base.AddExperienceAsync(spenderId, guildId, amount, token) : donate(amount);
+    }
+
+    private static TestServer NewServer(Func<uint, Task<uint>>? donate = null) => new()
     {
         ReplaceServices = services =>
         {
             services.RemoveAll<IGuildExperienceManager>();
             services.AddSingleton<IGuildExperienceManager, SmallTable>();
+            if (donate is null) return;
+            services.RemoveAll<IGuildManager>();
+            services.AddScoped<IGuildManager>(sp => ActivatorUtilities.CreateInstance<Guilds>(sp, donate));
         }
     };
+
+    /// <summary>A donation of 200 of 250 to a guild whose side is <paramref name="donate"/>, until <paramref name="done"/></summary>
+    private static async Task<(uint Memory, uint Stored)> DonateAsync(Func<uint, Task<uint>> donate,
+        Func<uint, uint, string, bool> done, CancellationToken ct)
+    {
+        await using var server = NewServer(donate);
+        await server.InitializeAsync();
+        var (bot, _) = await server.EnterGameAsync("doa3", "Doador3", ct);
+        await using var _ = bot;
+        var (_, _, stored) = await GuildOfAsync(server, "Doador3", "Falhas", 1, 0, 250, ct);
+        var player = server.Player("Doador3");
+
+        await bot.SendAsync(new GuildExperienceInvestPacket { Amount = 200 }, ct);
+
+        await TestServer.WaitUntilAsync(async () => done(player.Player.Experience, await stored(),
+            string.Join('\n', server.Logs)), "the donation ended", ct);
+        return (player.Player.Experience, await stored());
+    }
+
+    [Fact]
+    public async Task Donation_WhenTheGuildFailsBeforeItsCommit_TheExperienceIsGivenBackAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (memory, stored) = await DonateAsync(_ => throw new TimeoutException("deadlock"),
+            (m, s, _) => m == 250 && s == 250, ct);
+        (memory, stored).Should().Be((250u, 250u));
+    }
+
+    [Fact]
+    public async Task Donation_WhenTheCommitOfTheGuildIsNotKnown_TheExperienceIsNotGivenBackAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (memory, stored) = await DonateAsync(
+            _ => throw new WriteOutcomeUnknownException("the connection was lost"),
+            (_, _, logs) => logs.Contains("may or may not have been written"), ct);
+        (memory, stored).Should().Be((50u, 50u));
+    }
+
+    [Fact]
+    public async Task Donation_WhenTheGuildTakesLess_OnlyTheDifferenceIsGivenBackAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (memory, stored) = await DonateAsync(_ => Task.FromResult(100u), (m, s, _) => m == 150 && s == 150, ct);
+        (memory, stored).Should().Be((150u, 150u));
+    }
 
     private static async Task<(uint GuildId, Func<Task<(byte Level, uint Experience)>> Guild, Func<Task<uint>> Stored)>
         GuildOfAsync(TestServer server, string name, string guildName, byte level, uint guildExperience,

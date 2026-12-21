@@ -25,7 +25,7 @@ public class GuildTests(TestDatabases databases)
     public async Task AddExperience_CleanAsync()
     {
         var gm = await SetupGuildAsync();
-        await gm.AddExperienceAsync(1, 600_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 600_000, TestContext.Current.CancellationToken);
         var guild = await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
@@ -56,8 +56,8 @@ public class GuildTests(TestDatabases databases)
     public async Task AddExperience_ExistingAsync()
     {
         var gm = await SetupGuildAsync();
-        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
-        await gm.AddExperienceAsync(1, 600_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 300_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 600_000, TestContext.Current.CancellationToken);
         var guild = await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
@@ -88,8 +88,8 @@ public class GuildTests(TestDatabases databases)
     public async Task AddExperience_Existing_AddPerfectAsync()
     {
         var gm = await SetupGuildAsync();
-        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
-        await gm.AddExperienceAsync(1, 300_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 300_000, TestContext.Current.CancellationToken);
+        await gm.AddExperienceAsync(1, 1, 300_000, TestContext.Current.CancellationToken);
         var guild = await gm.GetGuildForPlayerAsync(1, TestContext.Current.CancellationToken);
         guild.Should().BeEquivalentTo(new GuildData
         {
@@ -161,7 +161,7 @@ public class GuildTests(TestDatabases databases)
             {
                 using var scope = services.CreateScope();
                 await ActivatorUtilities.CreateInstance<GuildManager>(scope.ServiceProvider)
-                    .AddExperienceAsync(player, 1_000, ct);
+                    .AddExperienceAsync(player, guildId, 1_000, ct);
             }
         }
 
@@ -181,12 +181,12 @@ public class GuildTests(TestDatabases databases)
         var gm = await SetupGuildAsync();
 
         // level 1 needs 600 000, level 2 1 800 000, and level 3 is the last: 2 400 000 take it there
-        (await gm.AddExperienceAsync(1, 3_000_000, ct)).Should().Be(2_400_000);
+        (await gm.AddExperienceAsync(1, 1, 3_000_000, ct)).Should().Be(2_400_000);
         var guild = (await gm.GetGuildForPlayerAsync(1, ct))!;
         (guild.Level, guild.Experience, guild.MaxMemberCount).Should().Be((3, 0u, (ushort)36));
         guild.Members.Single().SpentExperience.Should().Be(2_400_000);
 
-        (await gm.AddExperienceAsync(1, 100, ct)).Should().Be(0);
+        (await gm.AddExperienceAsync(1, 1, 100, ct)).Should().Be(0);
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public class GuildTests(TestDatabases databases)
         var gm = await SetupGuildAsync();
         await gm.RemoveMemberAsync(1, ct);
 
-        (await gm.AddExperienceAsync(1, 100, ct)).Should().Be(0);
+        (await gm.AddExperienceAsync(1, 1, 100, ct)).Should().Be(0);
     }
 
     [Fact]

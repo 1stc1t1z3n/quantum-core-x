@@ -18,8 +18,9 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 
 ## Doação de experiência à guilda
 
-`IGuildManager.AddExperienceAsync` devolve agora `Task<uint>` (a experiência que a guilda tomou) em vez de
-`Task<GuildData>`. A guilda toma só o que cabe até ao nível máximo e o chamador cobra só isso; um jogador sem guilda
+`IGuildManager.AddExperienceAsync(spenderId, guildId, amount)` recebe agora o id da guilda e devolve `Task<uint>` (a
+experiência que a guilda tomou) em vez de `Task<GuildData>`. Se a transação falhar ao confirmar lança
+`WriteOutcomeUnknownException`. A guilda toma só o que cabe até ao nível máximo e o chamador cobra só isso; um jogador sem guilda
 dá 0. Para os dados da guilda a seguir, usa `GetGuildByIdAsync`. A leitura e a escrita são uma transação, por isso
 duas doações ao mesmo tempo somam as duas.
 

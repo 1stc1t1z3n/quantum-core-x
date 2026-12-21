@@ -268,14 +268,9 @@ public class GuildManager : IGuildManager
             .ExecuteUpdateAsync(x => x.SetProperty(p => p.IsLeader, toggle), token) == 1;
     }
 
-    public async Task<uint> AddExperienceAsync(uint spenderId, uint amount, CancellationToken token = default)
+    public virtual async Task<uint> AddExperienceAsync(uint spenderId, uint guildId, uint amount,
+        CancellationToken token = default)
     {
-        // The guild id is read outside the transaction: MySQL takes its snapshot at the first read of a transaction,
-        // which must come after the lock below
-        var guildId = await _db.GuildMembers.Where(x => x.PlayerId == spenderId).Select(x => (uint?)x.GuildId)
-            .FirstOrDefaultAsync(token);
-        if (guildId is null) return 0;
-
         // The guild row is locked first (a no-op update), so two donations at once are added one after the other and
         // each reads what the other left. Level and experience are read from the row, not from what the scope tracked.
         await using var transaction = await _db.Database.BeginTransactionAsync(token);
@@ -289,7 +284,7 @@ public class GuildManager : IGuildManager
         if (used == 0) return 0;
 
         var maxMembers = level == guild.Level ? guild.MaxMemberCount : _experienceManager.GetMaxPlayers(level);
-        // the spender may have left the guild since the first read: then nothing is added
+        // the spender may have left this guild: then nothing is added
         var spent = await _db.GuildMembers.Where(x => x.PlayerId == spenderId && x.GuildId == guildId)
             .ExecuteUpdateAsync(x => x.SetProperty(m => m.SpentExperience, m => m.SpentExperience + used), token);
         if (spent == 0) return 0;
@@ -298,7 +293,16 @@ public class GuildManager : IGuildManager
             .SetProperty(g => g.Level, level)
             .SetProperty(g => g.Experience, experience)
             .SetProperty(g => g.MaxMemberCount, maxMembers), token);
-        await transaction.CommitAsync(token);
+        try
+        {
+            await transaction.CommitAsync(token);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // the commit may have landed: the caller must not give back what it charged
+            throw new WriteOutcomeUnknownException("The guild's experience may or may not have been written", e);
+        }
+
         return used;
     }
 

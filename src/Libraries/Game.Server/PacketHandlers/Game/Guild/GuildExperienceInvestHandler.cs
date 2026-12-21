@@ -1,4 +1,5 @@
-﻿using QuantumCore.API;
+﻿using Microsoft.Extensions.Logging;
+using QuantumCore.API;
 using QuantumCore.API.Game.Guild;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Packets.Guild;
@@ -13,9 +14,12 @@ public class GuildExperienceInvestHandler : IGamePacketHandler<GuildExperienceIn
 {
     private readonly IGuildManager _guildManager;
     private readonly IGuildExperienceManager _experienceManager;
+    private readonly ILogger<GuildExperienceInvestHandler> _logger;
 
-    public GuildExperienceInvestHandler(IGuildManager guildManager, IGuildExperienceManager experienceManager)
+    public GuildExperienceInvestHandler(IGuildManager guildManager, IGuildExperienceManager experienceManager,
+        ILogger<GuildExperienceInvestHandler> logger)
     {
+        _logger = logger;
         _guildManager = guildManager;
         _experienceManager = experienceManager;
     }
@@ -70,10 +74,26 @@ public class GuildExperienceInvestHandler : IGamePacketHandler<GuildExperienceIn
             return; // refused or stopped: the session is ending and the guild got nothing
         }
 
-        var taken = await _guildManager.AddExperienceAsync(player.Player.Id, amount, token);
+        uint taken;
+        try
+        {
+            taken = await _guildManager.AddExperienceAsync(player.Player.Id, guildId, amount, token);
+        }
+        catch (WriteOutcomeUnknownException)
+        {
+            // the guild may have it: giving it back could make the experience twice
+            _logger.LogError("Guild experience of player {PlayerId} may or may not have been written", player.Player.Id);
+            return;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogError(e, "The guild did not take the experience of player {PlayerId}", player.Player.Id);
+            taken = 0; // failed before its commit: nothing was written, so it is given back
+        }
+
         if (taken < amount)
         {
-            // left the guild meanwhile, or another donation filled the level: not charged
+            // left the guild meanwhile, another donation filled the level, or the guild failed: not charged
             player.SetPoint(EPoint.EXPERIENCE, player.Player.Experience + (amount - taken));
             player.SendPoints();
             await player.SavePlayerCommittedAsync();
@@ -81,9 +101,10 @@ public class GuildExperienceInvestHandler : IGamePacketHandler<GuildExperienceIn
 
         if (taken == 0) return;
         guild = await _guildManager.GetGuildByIdAsync(guildId, token);
-        foreach (var p in player.Map!.World.GetGuildMembers(guildId))
+        if (guild is null || player.Map is not { } map) return;
+        foreach (var p in map.World.GetGuildMembers(guildId))
         {
-            p.Connection.SendGuildInfo(guild!);
+            p.Connection.SendGuildInfo(guild);
         }
     }
 }
