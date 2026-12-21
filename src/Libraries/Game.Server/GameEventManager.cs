@@ -147,9 +147,11 @@ public static class GameEventManager
     /// inside QuestAnswerHandler on the same loop (the quest keeps the waiting state, per player). Awaiting the
     /// whole event in the handler would wait for an answer that this loop itself has to read (a deadlock).
     /// </summary>
-    // ponytail: an event that awaits real I/O resumes on the thread pool, beside the connection's next packets;
-    // ADR-001 step 1 (handlers in the tick) runs these continuations in the tick instead. Until then a quest that
-    // consumes a given item checks and takes it in one step, with no await in between (TakeItemAsync).
+    // ponytail: since ADR-001 step 3 a packet handler of a player in the game runs on the tick, under its
+    // synchronization context, and an event it starts resumes there after an await (a database or cache call lets the
+    // tick go meanwhile). Only a handler that runs off the tick (no tick running, or the player not in the world yet)
+    // resumes on the thread pool, beside the connection's next packets; a quest that consumes a given item still
+    // checks and takes it in one step, with no await in between (TakeItemAsync).
     internal static void RunWithoutWaiting(Task npcEvent, ILogger logger)
     {
         if (npcEvent.IsCompletedSuccessfully || npcEvent.IsCanceled)

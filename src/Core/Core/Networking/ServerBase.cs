@@ -29,8 +29,12 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     private readonly string _serverMode;
     protected IServiceScope Scope { get; }
 
-    // Packet type -> bit per EPhase in which its handler runs / is ignored (PacketPhaseAttribute), built at startup
-    private readonly FrozenDictionary<Type, (ulong Accepted, ulong Ignored)> _phases;
+    // Packet type -> bit per EPhase in which its handler runs / is ignored (PacketPhaseAttribute), the handler's
+    // type for the log and what hands the packet to it. Packets without a handler are not in it. Built at startup
+    private readonly FrozenDictionary<Type, Route> _routes;
+    private readonly bool _knownMode;
+
+    private sealed record Route(ulong Accepted, ulong Ignored, Type HandlerType, PacketDispatcher Dispatcher);
     private long _outOfPhaseCount;
     private long _outOfPhaseLastLog;
     private long _noHandlerCount;
@@ -78,18 +82,21 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         Listener = new TcpListener(IpAddress, Port);
         _perIp = new ConnectionLimiter(hostingOptions.MaxConnectionsPerIp);
         _ = hostingOptions.PacketLimits.HeaderLimits(); // S2-35: a bad header key fails the start, not each connection
-        _phases = packetManager.Packets
+        _knownMode = mode is HostingOptions.MODE_GAME or HostingOptions.MODE_AUTH;
+        _routes = packetManager.Packets
             .Where(x => x.PacketHandlerType is not null)
-            .ToFrozenDictionary(x => x.PacketType, GetPhases);
+            .ToFrozenDictionary(x => x.PacketType, x => GetRoute(x, mode, _knownMode));
     }
 
-    private static (ulong Accepted, ulong Ignored) GetPhases(PacketInfo info)
+    private static Route GetRoute(PacketInfo info, string mode, bool knownMode)
     {
         // A plugin that replaces e.g. TokenLoginHandler without [PacketPhase] keeps the phases of the replaced one
         var attribute = info.PacketHandlerType!.GetCustomAttribute<PacketPhaseAttribute>() ??
                         info.ReplacedHandlerTypes.Select(x => x.GetCustomAttribute<PacketPhaseAttribute>())
                             .LastOrDefault(x => x is not null);
-        return (Mask(attribute?.Phases ?? [EPhase.GAME]), Mask(attribute?.IgnoredIn ?? []));
+        var dispatcher = knownMode ? PacketDispatcher.Create(mode, info.PacketType, info.PacketHandlerType!) : null!;
+        return new Route(Mask(attribute?.Phases ?? [EPhase.GAME]), Mask(attribute?.IgnoredIn ?? []),
+            info.PacketHandlerType!, dispatcher);
 
         static ulong Mask(EPhase[] phases) => phases.Aggregate(0UL, (mask, phase) => mask | (1UL << (int)phase));
     }
@@ -172,7 +179,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(packet);
-        if (!PacketManager.TryGetPacketInfo(packet, out var details) || details.PacketHandlerType is null)
+        if (!_routes.TryGetValue(packet.GetType(), out var route))
         {
             var count = Interlocked.Increment(ref _noHandlerCount);
             if (ShouldLog(ref _noHandlerLastLog))
@@ -185,38 +192,24 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         }
 
         var phaseBit = 1UL << (int)connection.Phase;
-        var phases = _phases.GetValueOrDefault(details.PacketType);
-        if ((phases.Accepted & phaseBit) == 0)
+        if ((route.Accepted & phaseBit) == 0)
         {
-            if ((phases.Ignored & phaseBit) == 0)
+            if ((route.Ignored & phaseBit) == 0)
             {
-                RejectOutOfPhase(connection, details.PacketType);
+                RejectOutOfPhase(connection, packet.GetType());
             }
 
             return;
         }
 
-        object context;
-        if (_serverMode == HostingOptions.MODE_GAME)
-        {
-            context = GetGameContextPacket(connection, packet, details.PacketType);
-        }
-        else if (_serverMode == HostingOptions.MODE_AUTH)
-        {
-            context = GetAuthContextPacket(connection, packet, details.PacketType);
-        }
-        else
+        if (!_knownMode)
         {
             throw new ArgumentException("Unknown server mode");
         }
 
         try
         {
-            await using var scope = _serviceProvider.CreateAsyncScope();
-
-            var packetHandler = ActivatorUtilities.CreateInstance(scope.ServiceProvider, details.PacketHandlerType);
-            var handlerExecuteMethod = details.PacketHandlerType.GetMethod("ExecuteAsync")!;
-            await (Task) handlerExecuteMethod.Invoke(packetHandler, [context, new CancellationToken()])!;
+            await route.Dispatcher.DispatchAsync(_serviceProvider, connection, packet);
         }
         catch (Exception e)
         {
@@ -226,7 +219,7 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
             if (ShouldLog(ref _handlerErrorLastLog))
             {
                 _logger.LogError(e, "Handler {HandlerType} failed on connection {ConnectionId} ({Count} since start)",
-                    details.PacketHandlerType.Name, connection.Id, count);
+                    route.HandlerType.Name, connection.Id, count);
             }
         }
     }
@@ -259,34 +252,6 @@ public abstract class ServerBase<T> : BackgroundService, IServerBase
         var now = Environment.TickCount64;
         var last = Interlocked.Read(ref lastLog);
         return now - last >= 1000 && Interlocked.CompareExchange(ref lastLog, now, last) == last;
-    }
-
-    private static object GetGameContextPacket(IConnection connection, object packet, Type packetType)
-    {
-        // TODO caching
-        var contextPacketProperty = typeof(GamePacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(GamePacketContext<>.Packet))!;
-        var contextConnectionProperty = typeof(GamePacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(GamePacketContext<>.Connection))!;
-
-        var context = Activator.CreateInstance(typeof(GamePacketContext<>).MakeGenericType(packetType))!;
-        contextPacketProperty.SetValue(context, packet);
-        contextConnectionProperty.SetValue(context, connection);
-        return context;
-    }
-
-    private static object GetAuthContextPacket(IConnection connection, object packet, Type packetType)
-    {
-        // TODO caching
-        var contextPacketProperty = typeof(AuthPacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(AuthPacketContext<>.Packet))!;
-        var contextConnectionProperty = typeof(AuthPacketContext<>).MakeGenericType(packetType)
-            .GetProperty(nameof(AuthPacketContext<>.Connection))!;
-
-        var context = Activator.CreateInstance(typeof(AuthPacketContext<>).MakeGenericType(packetType))!;
-        contextPacketProperty.SetValue(context, packet);
-        contextConnectionProperty.SetValue(context, connection);
-        return context;
     }
 
     public void CallConnectionListener(IConnection connection)
