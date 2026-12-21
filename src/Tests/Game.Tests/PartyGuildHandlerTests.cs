@@ -593,7 +593,7 @@ public class PartyGuildHandlerTests
             TestContext.Current.CancellationToken);
 
         player.Connection.Received(1)
-            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] This message cannot be deleted."));
+            .Send(Arg.Is<ChatOutcoming>(c => c.Message == "[Guild] Esta mensagem não pode ser apagada."));
         player.Connection.DidNotReceive().Send(Arg.Any<GuildNewsPacket>());
     }
 

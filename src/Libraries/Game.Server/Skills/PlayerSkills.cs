@@ -302,7 +302,7 @@ public class PlayerSkills : IPlayerSkills
 
         if (!IsLearnableSkill(skillId))
         {
-            _player.SendChatInfo("You cannot learn this skill.");
+            _player.SendChatInfo("Não podes aprender esta habilidade.");
             return;
         }
 
@@ -334,7 +334,7 @@ public class PlayerSkills : IPlayerSkills
             var prerequisiteSkillLevel = (ESkillLevel)proto.PrerequisiteSkillLevel;
             if (skill.MasterType == ESkillMasterType.NORMAL && GetSkillLevel(proto.Id) < prerequisiteSkillLevel)
             {
-                _player.SendChatInfo("You need to learn the prerequisite skill first.");
+                _player.SendChatInfo("Primeiro tens de aprender a habilidade anterior.");
                 return;
             }
         }
@@ -697,13 +697,13 @@ public class PlayerSkills : IPlayerSkills
 
         if (!IsLearnableSkill(skillId))
         {
-            _player.SendChatInfo("You cannot learn this skill.");
+            _player.SendChatInfo("Não podes aprender esta habilidade.");
             return false;
         }
 
         if (_player.GetPoint(EPoint.EXPERIENCE) < _skillsOptions.SkillBookNeededExperience)
         {
-            _player.SendChatInfo("Not enough experience.");
+            _player.SendChatInfo("Não tens experiência suficiente.");
             return false;
         }
 
@@ -718,7 +718,7 @@ public class PlayerSkills : IPlayerSkills
         {
             if (skill.MasterType != ESkillMasterType.MASTER)
             {
-                _player.SendChatInfo("You cannot learn this skill.");
+                _player.SendChatInfo("Não podes aprender esta habilidade.");
                 return false;
             }
         }
@@ -729,7 +729,7 @@ public class PlayerSkills : IPlayerSkills
         if (currentTime < skill.NextReadTime && !_player.HasAffect(AFFECT_SKILL_NO_BOOK_DELAY))
         {
             _player.SendChatInfo(
-                $"You cannot read this skill book yet. {skill.NextReadTime - currentTime} seconds to wait.");
+                $"Ainda não podes ler este livro de habilidade. Espera {skill.NextReadTime - currentTime} segundos.");
             return false;
         }
 
@@ -763,7 +763,7 @@ public class PlayerSkills : IPlayerSkills
         if ((now ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) < skill.NextReadTime)
         {
             if (!UseUp(AFFECT_SKILL_NO_BOOK_DELAY)) return false;
-            _player.SendChatInfo("The scroll lets you read the book without waiting.");
+            _player.SendChatInfo("O pergaminho deixa-te ler o livro sem esperar.");
         }
 
         _player.AddPoint(EPoint.EXPERIENCE, -_skillsOptions.SkillBookNeededExperience);
@@ -792,13 +792,13 @@ public class PlayerSkills : IPlayerSkills
 
         if (previousLevel != skill.Level)
         {
-            _player.SendChatInfo($"You have learned the skill.");
+            _player.SendChatInfo("Aprendeste a habilidade.");
         }
         else
         {
             _player.SendChatInfo(readSuccess
-                ? $"You have learned the skill book. {skill.ReadsRequired} books left."
-                : "Failed to read the skill book.");
+                ? $"Aprendeste o livro de habilidade. Faltam {skill.ReadsRequired} livros."
+                : "Não conseguiste ler o livro de habilidade.");
         }
 
         return true;

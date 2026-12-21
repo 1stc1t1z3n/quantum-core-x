@@ -1480,7 +1480,7 @@ public class CommandTests : IAsyncLifetime
         LeadershipLevel.Should().Be(lucky ? ESkillLevel.NORMAL01 : ESkillLevel.UNLEARNED,
             "below M1 every read that succeeds levels up");
         var failed = ((MockedGameConnection)_connection).SentMessages.OfType<ChatOutcoming>()
-            .Any(m => m.Message == "Failed to read the skill book.");
+            .Any(m => m.Message == "Não conseguiste ler o livro de habilidade.");
         failed.Should().Be(!lucky);
     }
 
@@ -1569,7 +1569,7 @@ public class CommandTests : IAsyncLifetime
         LeadershipLevel.Should().Be(noDelay ? ESkillLevel.NORMAL02 : ESkillLevel.NORMAL01);
         HasBookAffect(PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY).Should().BeFalse();
         ((MockedGameConnection)_connection).SentMessages.OfType<ChatOutcoming>()
-            .Any(m => m.Message.StartsWith("You cannot read this skill book yet", StringComparison.Ordinal))
+            .Any(m => m.Message.StartsWith("Ainda não podes ler este livro de habilidade", StringComparison.Ordinal))
             .Should().Be(!noDelay);
     }
 

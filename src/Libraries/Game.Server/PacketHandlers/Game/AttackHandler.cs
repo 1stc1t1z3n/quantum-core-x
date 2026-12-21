@@ -53,7 +53,8 @@ public class AttackHandler : IGamePacketHandler<Attack>
             return;
         }
 
-        if (entity is IPlayerEntity victim && !pvp.CanAttack(attacker, victim))
+        // the zone first: a refused hit must not keep a duel alive
+        if (entity is IPlayerEntity victim && (Entity.InSafeZone(attacker, victim) || !pvp.CanAttack(attacker, victim)))
         {
             // PlayerEntity.Damage refuses the hit anyway; this only keeps a refused hit out of the attack broadcast
             return;

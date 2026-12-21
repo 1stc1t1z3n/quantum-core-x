@@ -19,19 +19,19 @@ public class GuildRenameRankHandler : IGamePacketHandler<GuildRenameRank>
     {
         if (ctx.Connection.Player!.Player.GuildId is null)
         {
-            ctx.Connection.Player.SendChatInfo("You are not part of any guild.");
+            ctx.Connection.Player.SendChatInfo("[Guild] Não pertences a nenhuma guild.");
             return;
         }
 
         if (!await _guildManager.IsLeaderAsync(ctx.Connection.Player.Player.Id, token))
         {
-            ctx.Connection.Player.SendChatInfo("You don't have permission to rename a rank.");
+            ctx.Connection.Player.SendChatInfo("[Guild] Não tens permissão para mudar o nome de um cargo.");
             return;
         }
 
         if (ctx.Packet.Position == GuildConstants.LEADER_RANK_POSITION)
         {
-            ctx.Connection.Player.SendChatInfo("You cannot rename the guild leader rank.");
+            ctx.Connection.Player.SendChatInfo("[Guild] Não podes mudar o nome do cargo de líder da guild.");
             return;
         }
 
