@@ -1894,11 +1894,6 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
-    /// Past the end of its duration: it only leaves through the expiry (<see cref="CheckExpiry"/>). Moving, using,
-    /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
-    /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
-    /// </summary>
-    /// <summary>
     /// Expired (<see cref="IsExpired"/>), in the sash window, in the trade window or with a write in flight (<see cref="Inventory.Mark"/>):
     /// it stays where it is
     /// </summary>
@@ -1908,6 +1903,11 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     internal Inventory Bag => (Inventory)Inventory;
 
+    /// <summary>
+    /// Past the end of its duration: it only leaves through the expiry (<see cref="CheckExpiry"/>). Moving, using,
+    /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
+    /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
+    /// </summary>
     internal bool IsExpired(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
