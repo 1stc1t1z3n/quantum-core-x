@@ -10,6 +10,7 @@ using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.QuickBar;
+using QuantumCore.Core.Networking;
 using QuantumCore.Game;
 using QuantumCore.Game.Packets.General;
 using QuantumCore.Game.Persistence;
@@ -270,6 +271,33 @@ public sealed class WarpSaveTests
             .Should().BeFalse();
 
         int Pings() => bot.PacketLog.Count(x => !x.Sent && x.Packet is Ping);
+    }
+
+    // No core has a map at the destination: there is nowhere to send the player, so it stays where it is, in the
+    // world, and what is saved is the position it has
+    [Fact]
+    public async Task AWarpToAPlaceWithoutAMap_IsRefused_ThePlayerStaysAndTheSavedPositionIsKeptAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = new TestServer();
+        await server.InitializeAsync();
+        var (bot, character) = await server.EnterGameAsync("semdestino", "SemDestino", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("SemDestino");
+        var connection = (Connection)player.Connection;
+        var (startX, startY) = (player.PositionX, player.PositionY);
+
+        await server.OnTheTickAsync(() => player.Teleport(TestServer.StartX + 5_000_000, TestServer.StartY));
+        for (var i = 0; i < 20; i++) await server.OnTheTickAsync(() => { }); // the ticks a warp needs to leave
+
+        server.World.GetPlayer("SemDestino").Should().BeSameAs(player, "the player is still in the world");
+        player.WarpTo.Should().BeNull();
+        bot.PacketLog.Should().NotContain(x => !x.Sent && x.Packet is Warp);
+
+        await bot.DisposeAsync();
+        await connection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);
+        await server.Services.GetRequiredService<WriteBehindQueue>().FlushAsync();
+        (await SavedPositionAsync(server, character.Id)).Should().Be((startX, startY));
     }
 
     private static async Task<(int, int)> SavedPositionAsync(TestServer server, uint id)
