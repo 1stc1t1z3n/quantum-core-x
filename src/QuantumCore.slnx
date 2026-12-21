@@ -34,6 +34,7 @@
     <Folder Name="/Tools/">
         <Project Path="Tools/QuantumCore.HeadlessClient/QuantumCore.HeadlessClient.csproj" />
         <Project Path="Tools/QuantumCore.LoadTest/QuantumCore.LoadTest.csproj" />
+        <Project Path="Tools/QuantumCore.Manifest/QuantumCore.Manifest.csproj" />
     </Folder>
     <Project Path="Core/Core.csproj" />
     <Project Path="CorePluginAPI/CorePluginAPI.csproj" />

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using QuantumCore.Networking.Manifest;
 
 namespace QuantumCore.HeadlessClient;
 
@@ -11,4 +12,13 @@ namespace QuantumCore.HeadlessClient;
 /// does not talk without the cipher. In <c>Optional</c> mode it is not set</param>
 /// <param name="AuthKey">Public key of the auth server</param>
 /// <param name="GameKey">Public key of the game server</param>
-public sealed record CipherClientOptions(string Realm, bool Required, ECDsa AuthKey, ECDsa GameKey);
+public sealed record CipherClientOptions(string Realm, bool Required, ECDsa AuthKey, ECDsa GameKey)
+{
+    /// <summary>The keys and the mode of a realm of a manifest that <see cref="ManifestSigning.TryOpen"/> has verified (ADR-006)</summary>
+    public static CipherClientOptions FromManifest(ReleaseManifest manifest, string realm)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        var r = manifest.FindRealm(realm) ?? throw new ArgumentException("The manifest has no such realm", nameof(realm));
+        return new CipherClientOptions(r.Id, r.CipherRequired, r.Auth.ImportKey(), r.Game.ImportKey());
+    }
+}
