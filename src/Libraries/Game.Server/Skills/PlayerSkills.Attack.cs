@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using Microsoft.Extensions.Logging;
+using QuantumCore.API.Packets;
+using QuantumCore.Game.World;
 using QuantumCore.API.Core.Models;
 using QuantumCore.Game.Persistence;
 using QuantumCore.API.Extensions;
@@ -436,13 +439,66 @@ public partial class PlayerSkills
             }
         }
 
-        // a blow that throws its victim sideways stuns the one it was aimed at (one that cannot move is not thrown)
-        // ponytail: the slide itself (200 units away from the user) is not done: no server-side push yet
-        if (main && (flags & (ESkillFlags.CRUSH | ESkillFlags.CRUSH_LONG)) != 0 && !victim.IsStunned &&
-            !(victim is MonsterEntity { Proto.AiFlag: var ai } && (ai & EAiFlags.NO_MOVE) != 0) &&
-            !victim.IsImmune(Entity.ImmuneStun))
+        // a dispel: the buffs of the victim go
+        if ((flags & ESkillFlags.REMOVE_GOOD_AFFECT) != 0 && program.Point2 is { } dispel &&
+            dispel.TryEvaluate(variables, random, out var dispelPercent) && random.Next(1, 101) <= dispelPercent)
+        {
+            victim.RemoveGoodAffects();
+        }
+
+        // a blow that throws its victim sideways: each victim slides, the one it was aimed at is stunned too (one
+        // that cannot move is not thrown)
+        if ((flags & (ESkillFlags.CRUSH | ESkillFlags.CRUSH_LONG)) == 0 ||
+            victim is MonsterEntity { Proto.AiFlag: var ai } && (ai & EAiFlags.NO_MOVE) != 0)
+        {
+            return;
+        }
+
+        Slide(victim, (flags & ESkillFlags.CRUSH_LONG) != 0);
+        if (main && !victim.IsStunned && !victim.IsImmune(Entity.ImmuneStun))
         {
             victim.StartStun(TimeSpan.FromSeconds(options.CrushStunSeconds));
+        }
+    }
+
+    /// <summary>
+    /// Throws <paramref name="victim"/> away from the user, <see cref="SkillsOptions.CrushSlideLength"/> units (twice
+    /// as far for a long one) or as far as the ground allows, and tells everyone who sees it. The slide is the server's,
+    /// not the client's: a victim never ends up inside a wall or off the map.
+    /// </summary>
+    private void Slide(Entity victim, bool longOne)
+    {
+        if (victim.Map is not Map map) return;
+        double dx = victim.PositionX - _player.PositionX, dy = victim.PositionY - _player.PositionY;
+        var length = Math.Sqrt(dx * dx + dy * dy);
+        if (length < 1)
+        {
+            dx = 1;
+            dy = 0;
+            length = 1;
+        }
+
+        var slide = _skillsOptions.CrushSlideLength * (longOne ? _skillsOptions.CrushLongMultiplier : 1);
+        for (var step = 4; step > 0; step--) // the whole slide, or three quarters, half, a quarter
+        {
+            var reach = slide * step / 4;
+            var x = victim.PositionX + (int)(dx / length * reach);
+            var y = victim.PositionY + (int)(dy / length * reach);
+            if (!map.IsPositionInside(x, y) || !((IMovementTerrain)map).IsWalkable(x, y)) continue;
+
+            victim.Sync(x, y);
+            var data = new byte[12];
+            BinaryPrimitives.WriteUInt32LittleEndian(data, victim.Vid);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), x);
+            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), y);
+            var packet = new SyncPositionOut { Data = data };
+            foreach (var viewer in _player.NearbyEntities)
+            {
+                if (viewer is PlayerEntity player) player.Connection.Send(packet);
+            }
+
+            _player.Connection.Send(packet);
+            return;
         }
     }
 

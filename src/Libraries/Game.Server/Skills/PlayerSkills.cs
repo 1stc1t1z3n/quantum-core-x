@@ -564,6 +564,15 @@ public partial class PlayerSkills : IPlayerSkills
             !_player.AcceptSkillTarget(proto, target))
             return false;
 
+        // A buff or a heal that is not for its user alone goes to the party member it was aimed at (anyone else is
+        // refused, the client can ask for any target); aimed at nothing, a monster or oneself it is for its user
+        var recipient = _player;
+        if ((proto.Flags & (ESkillFlags.SELF_ONLY | DamageFlags)) == 0 && target is PlayerEntity ally && ally != _player)
+        {
+            if (ally.Dead || _player.Party is null || _player.Party != ally.Party) return false;
+            recipient = ally;
+        }
+
         var vars = BuildVariables(SkillFormula.ClassSkillK(level, proto.MaxLevel));
         // The client always asks for the grand master version; it only changes something from G1 up
         var grandMaster = skill.MasterType >= ESkillMasterType.GRAND_MASTER;
@@ -584,6 +593,17 @@ public partial class PlayerSkills : IPlayerSkills
              || !TryEvaluate(string.IsNullOrEmpty(proto.DurationPoly2) ? proto.DurationPoly : proto.DurationPoly2,
                  vars, out duration2)))
             return false;
+
+        // a heal: the point it works on is HP or SP, not an apply, and nothing lasts
+        var healsHp = (proto.Flags & DamageFlags) == 0 && proto.PointOn.Equals("HP", StringComparison.OrdinalIgnoreCase);
+        var healsSp = (proto.Flags & DamageFlags) == 0 && proto.PointOn.Equals("SP", StringComparison.OrdinalIgnoreCase);
+        var heal = 0;
+        if ((healsHp || healsSp) && !TryEvaluate(grandMaster && !string.IsNullOrEmpty(proto.MasterBonusPoly)
+                ? proto.MasterBonusPoly
+                : proto.PointPoly, vars, out heal))
+        {
+            return false;
+        }
 
         var isBuff = (proto.Flags & ESkillFlags.ATTACK) == 0 &&
                      (proto.PointOnType != EApplyType.NONE || proto.PointOnType2 != EApplyType.NONE);
@@ -611,10 +631,18 @@ public partial class PlayerSkills : IPlayerSkills
             _player.Mana -= cost;
         }
 
+        // the SP the affect takes each second is the user's: only on itself
         if (proto.PointOnType != EApplyType.NONE)
-            _player.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration, drain);
+            recipient.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration,
+                recipient == _player ? drain : 0);
         if (proto.PointOnType2 != EApplyType.NONE)
-            _player.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
+            recipient.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
+        if (heal > 0) GiveBack(recipient, healsHp, heal);
+        if ((proto.Flags & ESkillFlags.REMOVE_BAD_AFFECT) != 0 && SkillProgram.For(proto).Point2 is { } chance &&
+            chance.TryEvaluate(vars, _player.Random, out var percent) && _player.Random.Next(1, 101) <= percent)
+        {
+            recipient.RemoveBadStatus();
+        }
 
         var cooldownMs = 0;
         if (cooldown > 0)
@@ -631,6 +659,22 @@ public partial class PlayerSkills : IPlayerSkills
         OpenCast(skillId, proto, level, grandMaster, cooldownMs, target?.Vid ?? 0);
         return true;
     }
+
+    private static void GiveBack(PlayerEntity recipient, bool hp, int amount)
+    {
+        if (hp) recipient.Health = Math.Min(recipient.GetPoint(EPoint.MAX_HP), recipient.Health + amount);
+        else recipient.Mana = Math.Min(recipient.GetPoint(EPoint.MAX_SP), recipient.Mana + amount);
+        recipient.SendPoints();
+    }
+
+    /// <summary>
+    /// The affects of the buffs a dispel takes off (the ones that help the one who has them): the skills' own, not
+    /// the system's
+    /// </summary>
+    internal static bool IsGoodAffect(uint type) => type <= byte.MaxValue && (ESkill)(byte)type is ESkill.BERSERKER_FURY
+        or ESkill.AURA_OF_THE_SWORD or ESkill.STRONG_BODY or ESkill.STEALTH or ESkill.FEATHER_WALK
+        or ESkill.ENCHANTED_BLADE or ESkill.FEAR or ESkill.ENCHANTED_ARMOR or ESkill.DARK_PROTECTION or ESkill.BLESSING
+        or ESkill.REFLECT or ESkill.DRAGON_AID or ESkill.SWIFTNESS or ESkill.ATTACK_UP;
 
     /// <summary>
     /// Cooldown after cast speed (100 = normal): above 100 it shrinks in proportion (200 halves it),

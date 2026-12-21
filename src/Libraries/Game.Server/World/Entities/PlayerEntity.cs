@@ -3625,6 +3625,20 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private protected override bool SlowsTheSpeed => false;
 
+    private protected override void OnBadStatusRemoved()
+    {
+        foreach (var type in (ReadOnlySpan<uint>)[AFFECT_POISON, AFFECT_FIRE, AFFECT_STUN, AFFECT_SLOW]) RemoveAffects(type);
+    }
+
+    internal override void RemoveGoodAffects()
+    {
+        for (var i = _activeAffects.Count - 1; i >= 0; i--)
+        {
+            var affect = _activeAffects[i];
+            if (!affect.IsPassive && PlayerSkills.IsGoodAffect(affect.Type)) RemoveAffect(affect);
+        }
+    }
+
     /// <summary>The client draws poison, fire, stun and slow from the affects, so each also goes on as one</summary>
     private protected override void OnStatusStarted(EDamageType? dot, int seconds, bool stun = false, bool slow = false,
         int slowPercent = 0)

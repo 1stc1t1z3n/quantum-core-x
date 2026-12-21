@@ -1,0 +1,144 @@
+using AwesomeAssertions;
+using QuantumCore.API.Game.Types;
+using QuantumCore.API.Game.Types.Combat;
+using QuantumCore.Game.Skills;
+using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Items;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.API.Game.Types.Skills;
+using QuantumCore.API.Game.World;
+using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Party;
+using QuantumCore.Game.World.Entities;
+using QuantumCore.HeadlessClient;
+using Xunit;
+
+namespace E2E;
+
+/// <summary>Heals and buffs on other players, dispel, and the slide of a blow that throws its victim</summary>
+public sealed class SkillSupportTests(TestServer server) : IClassFixture<TestServer>, IAsyncLifetime
+{
+    private readonly List<MonsterEntity> _spawned = [];
+
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
+
+    public async ValueTask DisposeAsync() =>
+        await server.OnTheTickAsync(() =>
+        {
+            foreach (var dog in _spawned) dog.Map?.DespawnEntity(dog);
+        });
+
+    private async Task<(HeadlessClient Bot, PlayerEntity Player)> ShamanAsync(string name, CancellationToken ct)
+    {
+        var (bot, _) = await server.EnterGameAsync(name.ToLowerInvariant(), name, ct, EPlayerClassGendered.SHAMAN_MALE);
+        var player = (PlayerEntity)server.Player(name);
+        await server.OnTheTickAsync(() =>
+        {
+            player.SetPoint(EPoint.LEVEL, 30);
+            player.Skills.SetSkillGroup(ESkillGroup.BRANCH_B);
+            player.Skills.SetLevel(ESkill.CURE, ESkillLevel.NORMAL17);
+            player.Skills.SetLevel(ESkill.SWIFTNESS, ESkillLevel.NORMAL17);
+        });
+        return (bot, player);
+    }
+
+    private static async Task PartyAsync(HeadlessClient leader, PlayerEntity lead, HeadlessClient guest,
+        PlayerEntity member, CancellationToken ct)
+    {
+        await leader.SendAsync(new PartyInviteRequest { Vid = member.Vid }, ct);
+        await guest.WaitForAsync<PartyInvite>(p => p.LeaderVid == lead.Vid, HeadlessClient.DefaultTimeout, ct);
+        await guest.SendAsync(new PartyInviteAnswer { LeaderVid = lead.Vid, Accept = 1 }, ct);
+        await leader.WaitForAsync<PartyLink>(p => p.Pid == member.Player.Id, HeadlessClient.DefaultTimeout, ct);
+    }
+
+    [Fact]
+    public async Task Buff_AimedAtAPartyMember_GoesToThem_AndNotToAStrangerAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (healer, healerPlayer) = await ShamanAsync("Curandeiro", ct);
+        await using var _ = healer;
+        var (friend, friendPlayer) = await ShamanAsync("Amigo", ct);
+        await using var __ = friend;
+        var (stranger, strangerPlayer) = await ShamanAsync("Estranho", ct);
+        await using var ___ = stranger;
+        await PartyAsync(healer, healerPlayer, friend, friendPlayer, ct);
+
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)strangerPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+        strangerPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("not in the party: refused");
+        healerPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("and not given to the user instead");
+
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)friendPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+        friendPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeTrue();
+        healerPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Cure_OnAPartyMember_HealsAndTakesThePoisonOffAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (healer, healerPlayer) = await ShamanAsync("Cura", ct);
+        await using var _ = healer;
+        var (friend, friendPlayer) = await ShamanAsync("Ferido", ct);
+        await using var __ = friend;
+        await PartyAsync(healer, healerPlayer, friend, friendPlayer, ct);
+        long before = 0;
+        await server.OnTheTickAsync(() =>
+        {
+            friendPlayer.Health = 100;
+            before = friendPlayer.Health;
+            friendPlayer.StartDamageOverTime(EDamageType.POISON, healerPlayer, 1, 30, TimeSpan.FromSeconds(30));
+        });
+        friendPlayer.IsPoisoned.Should().BeTrue();
+
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.CURE, TargetVid = (int)friendPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+
+        friendPlayer.IsPoisoned.Should().BeFalse();
+        friendPlayer.HasAffect(209).Should().BeFalse("the client's poison affect goes too");
+        friendPlayer.Health.Should().BeGreaterThan(before, "50 HP back");
+    }
+
+    [Fact]
+    public async Task Dispel_TakesTheBuffsOfAPlayerAndLeavesTheOthersAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, player) = await ShamanAsync("Alvo", ct);
+        await using var _ = bot;
+        await server.OnTheTickAsync(() =>
+        {
+            player.AddAffect((uint)ESkill.SWIFTNESS, EApplyType.MOV_SPEED, 20, 0, 600, 0);
+            player.AddAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS, EApplyType.NONE, 0, 0, 600, 0, evenIfZero: true);
+            player.RemoveGoodAffects();
+        });
+        player.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse();
+        player.HasAffect(PlayerSkills.AFFECT_SKILL_BOOK_BONUS).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Crush_ThrowsTheVictimAwayAndStunsTheOneAimedAtAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("derrubador", "Derrubador", ct, EPlayerClassGendered.WARRIOR_MALE);
+        await using var __ = bot;
+        var player = (PlayerEntity)server.Player("Derrubador");
+        await server.OnTheTickAsync(() =>
+        {
+            player.SetPoint(EPoint.LEVEL, 30);
+            player.Skills.SetSkillGroup(ESkillGroup.BRANCH_B);
+            player.Skills.SetLevel(ESkill.BASH, ESkillLevel.NORMAL17);
+        });
+        var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
+        _spawned.Add(dog);
+        await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+        var from = dog.PositionX;
+
+        await bot.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.BASH, TargetVid = (int)dog.Vid }, ct);
+        await bot.SendAsync(new Attack { Vid = dog.Vid, SkillMotion = ESkill.BASH }, ct);
+        await bot.SyncAsync(ct);
+
+        dog.PositionX.Should().BeGreaterThan(from + 100, "thrown away from the player, 200 units unless the ground stops it");
+        dog.IsStunned.Should().BeTrue();
+    }
+}
