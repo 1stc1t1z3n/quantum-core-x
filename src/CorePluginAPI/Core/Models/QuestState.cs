@@ -213,7 +213,7 @@ public sealed class QuestState
 
     /// <summary>A copy of what is to be saved</summary>
     public QuestStateData ToData(IReadOnlyList<string>? replaces = null) =>
-        new(QuestId, Name, [.. _flags.OrderBy(x => x.Key, StringComparer.Ordinal)], replaces);
+        new(QuestId, Name, [.. _flags], replaces); // one copy of at most 64 pairs per change; the order is the dictionary's
 }
 
 /// <summary>A quest passed a limit of <see cref="QuestState"/> (too many flags): a bug of the quest</summary>

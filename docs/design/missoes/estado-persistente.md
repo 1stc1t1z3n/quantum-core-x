@@ -16,7 +16,7 @@ public sealed class RecemChegado(QuestState state, IPlayerEntity player) : Quest
 
     // o passo, os itens, o yang e a experiência da recompensa: tudo ou nada, uma só vez
     var r = await CompleteAsync("entregar", "feito",
-        new QuestReward(Gold: 1000, Experience: 1000, Items: [espada]));
+        new QuestReward(Gold: 1000, Experience: 1000, Items: [new QuestRewardItem(espadaVnum)]));
 }
 ```
 
@@ -53,16 +53,29 @@ public sealed class RecemChegado(QuestState state, IPlayerEntity player) : Quest
   próximo login lê a base.
 - Sessão do personagem (ADR-004): a gravação leva o número de sessão como as outras, por isso uma sessão antiga ou um
   personagem apagado são recusados sem escrever.
+## A recompensa: um só passo, sem `await` a meio
 
-## A recompensa não se entrega duas vezes
+`CompleteAsync` faz tudo o que decide e tudo o que muda num só passo síncrono, como o fim de uma troca:
 
-1. `CompleteAsync` verifica o estado e passa-o a `to` **antes** do primeiro `await`. Duas respostas ao mesmo
-   diálogo, ou dois diálogos, que cheguem enquanto a primeira espera pelo inventário ou pela cache, veem o estado
-   novo e recebem `WrongState`. O jogador tem um só diálogo de cada vez (QM-02) e a segunda resposta ao mesmo
-   `[NEXT]` já era ignorada; isto fecha o resto.
-2. Os itens são marcados como retidos (como na loja) até a unidade ser decidida.
-3. Se os itens não cabem, os que já entraram são retirados dentro da mesma unidade (a inserção e o apagar anulam-se
-   na fila), o estado volta e devolve `NoSpace`. Yang a mais do que um jogador pode ter: `TooMuchGold`, sem tocar em nada.
+1. Recusa antes de tocar em nada: o jogador não pode receber (morto, a sair, em warp, sessão antiga ou fila parada:
+   `Unavailable`), já há outra recompensa à espera da base (`Busy`, por isso um passo encadeado espera pela sua vez),
+   a missão não está em `from` (`WrongState`), o yang passava o máximo (`TooMuchGold`) ou algum item não cabe na mochila
+   (`NoSpace`, medido a colocar em memória, o maior primeiro, e a tirar tudo se falhar). Nada foi tocado: não há nada
+   a desfazer.
+2. Só então muda o estado, entram os itens, soma o yang e a experiência e põe **uma** unidade na fila (estado, itens,
+   linha do jogador). Duas respostas ao mesmo diálogo veem o estado novo: uma só recebe `Granted`.
+3. Espera pelo commit com os itens retidos (não se largam, vendem, dão nem usam). Só depois o client vê os itens e os
+   pontos. Se a base recusar, é a dead letter normal (a sessão acaba, o client não viu nada) e `CompleteAsync` lança
+   `DeadLetterException`.
+4. A recompensa descreve os itens (`QuestRewardItem(vnum, quantidade)`) e as instâncias criam-se em cada chamada: a
+   mesma `QuestReward` serve para vários jogadores e várias vezes. Sockets e bónus não fazem parte (nenhuma missão
+   precisa deles ainda).
+5. Uma troca aberta não impede: a troca volta a verificar a mochila ao ser aceite. O experiência passa por `AddPoint`, que
+   pode mostrar a subida de nível antes do commit; se a base recusar, a sessão acaba e o login seguinte tem o nível antigo.
+
+`AddFlag` copia as flags da missão (no máximo 64 pares) em cada alteração para a fila. Adiar a cópia para uma vez por
+tick pedia uma lista suja por jogador e um gancho no tick; o custo é do tamanho do `AffectData`. Fica assim até o QM-04
+(eventos de `kill`) mostrar que pesa.
 
 ## O motor atual serve? Sim; o que ficou e o que melhorou
 

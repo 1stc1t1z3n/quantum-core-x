@@ -22,7 +22,7 @@ public sealed class QuestStateTests(TestServer server) : IClassFixture<TestServe
 
     /// <summary>5 clicks finish the quest: the 5th gives yang and a sword, in one step; later clicks give nothing</summary>
     [Quest("e2e_contador")]
-    public sealed class CounterQuest(QuestState state, IPlayerEntity player, IItemManager items)
+    public sealed class CounterQuest(QuestState state, IPlayerEntity player)
         : Quest(state, player)
     {
         public override void Init() => RegisterNpcClickEvent("Contador", TestServer.WildDog, (_, _) => ClickAsync());
@@ -41,8 +41,8 @@ public sealed class QuestStateTests(TestServer server) : IClassFixture<TestServe
             Text($"Contagem {clicks}");
             if (clicks >= 5)
             {
-                var sword = items.CreateItem(items.GetItem(TestServer.Sword)!);
-                var result = await CompleteAsync("hunting", "done", new QuestReward(Reward, 0, [sword]));
+                var result = await CompleteAsync("hunting", "done",
+                    new QuestReward(Reward, 0, [new QuestRewardItem(TestServer.Sword)]));
                 Text($"Resultado {result}");
             }
 

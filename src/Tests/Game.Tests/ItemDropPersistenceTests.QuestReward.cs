@@ -45,7 +45,7 @@ public partial class ItemDropPersistenceTests
     }
 
     private static QuestReward Reward(uint gold, int items = 1) => new(gold, 0,
-        [.. Enumerable.Range(0, items).Select(_ => new ItemInstance { ItemId = VNUM, Count = 1 })]);
+        [.. Enumerable.Range(0, items).Select(_ => new QuestRewardItem(VNUM))]);
 
     private async Task<QuestStateData[]> SavedQuestsAsync()
     {
@@ -147,8 +147,9 @@ public partial class ItemDropPersistenceTests
         var gold = await DbGoldAsync();
         await FailOnAsync(FAIL_INSERT);
 
-        await quest.CompleteStepAsync("open", "done", Reward(1_000));
+        await quest.Awaiting(x => x.CompleteStepAsync("open", "done", Reward(1_000))).Should().ThrowAsync<DeadLetterException>();
         await Queue.FlushAsync();
+        _connection.DidNotReceive().Send(Arg.Any<SetItem>()); // the client saw nothing
 
         Queue.DeadLettered.Should().Be(1);
         (await DbGoldAsync()).Should().Be(gold);
@@ -157,24 +158,110 @@ public partial class ItemDropPersistenceTests
         saved.Should().ContainSingle().Which.State.Should().Be("open");
     }
 
-    /// <summary>The save is only queued: a change of the state, and a whole reward, return while the database is still held</summary>
+    /// <summary>The write is held: the item is held in memory, the client has seen nothing, and no other reward is given</summary>
     [Fact]
-    public async Task Save_IsOnlyQueued_TheTickNeverWaitsForTheDatabaseAsync()
+    public async Task Complete_WhileTheWriteIsHeld_TheItemIsHeldTheClientSawNothingAndAChainedStepWaitsAsync()
     {
         var quest = NewRewardQuest();
         var hold = HoldWrites("INSERT", "PlayerQuests");
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        quest.State.AddFlag("kills", 1); // the write is queued and the consumer stops at the held insert
-        var result = await quest.CompleteStepAsync("open", "done", Reward(10));
+        quest.State.AddFlag("kills", 1); // only queued: the tick does not wait
+        var first = quest.CompleteStepAsync("open", "done", Reward(10));
         clock.Stop();
-
-        result.Should().Be(QuestRewardResult.Granted);
-        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3), "nothing in the tick waits for the write");
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(3));
         await ReachedAsync(hold);
-        (await _db.PlayerQuests.AsNoTracking().CountAsync(x => x.PlayerId == PLAYER_ID, TestContext.Current.CancellationToken)).Should().Be(0, "not committed yet");
+
+        first.IsCompleted.Should().BeFalse("it waits for the database");
+        var item = _player.Inventory.Items.Should().ContainSingle().Subject;
+        _player.IsHeld(item).Should().BeTrue();
+        _connection.DidNotReceive().Send(Arg.Any<SetItem>());
+        (await quest.CompleteStepAsync("done", "next", Reward(5))).Should().Be(QuestRewardResult.Busy);
+        quest.State.Name.Should().Be("done");
+
         hold.Gate.Set();
-        (await SavedQuestsAsync()).Should().ContainSingle().Which.State.Should().Be("done");
+        (await first).Should().Be(QuestRewardResult.Granted);
+        _player.IsHeld(item).Should().BeFalse();
+        _connection.Received(1).Send(Arg.Is<SetItem>(s => s.ItemId == VNUM));
+        (await quest.CompleteStepAsync("done", "next", Reward(5))).Should().Be(QuestRewardResult.Granted);
+        (await SavedQuestsAsync()).Should().ContainSingle().Which.State.Should().Be("next");
+    }
+
+    [Fact]
+    public async Task Complete_TheCacheFails_TheRewardIsStillGivenAndShownAsync()
+    {
+        var quest = NewRewardQuest();
+        _serverCache.FailSet = _ => true;
+        _serverCache.FailDel = _ => true;
+
+        var result = await quest.CompleteStepAsync("open", "done", Reward(10));
+
+        _serverCache.FailSet = null;
+        _serverCache.FailDel = null;
+        result.Should().Be(QuestRewardResult.Granted);
+        _connection.Received(1).Send(Arg.Is<SetItem>(s => s.ItemId == VNUM));
+        (await RowsAsync()).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Complete_DeadOrEndedSession_RefusesBeforeTouchingAnythingAsync()
+    {
+        var quest = NewRewardQuest();
+        await Queue.FlushAsync();
+        _player.Die();
+
+        (await quest.CompleteStepAsync("open", "done", Reward(10))).Should().Be(QuestRewardResult.Unavailable);
+
+        quest.State.Name.Should().Be("open");
+        _player.Inventory.Items.Should().BeEmpty();
+        Queue.Pending.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Complete_SessionEnded_RefusesBeforeTouchingAnythingAsync()
+    {
+        var quest = NewRewardQuest();
+        _player.AbortSession("test");
+
+        (await quest.CompleteStepAsync("open", "done", Reward(10))).Should().Be(QuestRewardResult.Unavailable);
+
+        quest.State.Name.Should().Be("open");
+        _player.Inventory.Items.Should().BeEmpty();
+    }
+
+    /// <summary>The bag has room for the first two of three: none goes in, nothing is queued, the room is still there</summary>
+    [Fact]
+    public async Task Complete_TheLastOfSeveralItemsDoesNotFit_NothingChangesAsync()
+    {
+        var quest = NewRewardQuest();
+        var bag = _player.Bag;
+        await Queue.FlushAsync();
+        for (var i = 0; i < bag.Size - 2; i++) bag.TryPlaceFirstFree(new ItemInstance { ItemId = VNUM, Count = 1 }).Should().BeTrue();
+        var before = _player.Inventory.Items.Count;
+
+        (await quest.CompleteStepAsync("open", "done", Reward(500, items: 3))).Should().Be(QuestRewardResult.NoSpace);
+
+        quest.State.Name.Should().Be("open");
+        _player.Inventory.Items.Count.Should().Be(before);
+        Queue.Pending.Should().Be(0);
+        _connection.DidNotReceive().Send(Arg.Any<SetItem>());
+        bag.TryPlaceFirstFree(new ItemInstance { ItemId = VNUM, Count = 1 }).Should().BeTrue("the room is still free");
+        bag.TryPlaceFirstFree(new ItemInstance { ItemId = VNUM, Count = 1 }).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Complete_TheSameRewardTwice_GivesTwoItemsOfItsOwnAsync()
+    {
+        var reward = Reward(0, items: 1);
+        var quest = NewRewardQuest();
+
+        (await quest.CompleteStepAsync("open", "done", reward)).Should().Be(QuestRewardResult.Granted);
+        quest.State.SetName("open");
+        (await quest.CompleteStepAsync("open", "done", reward)).Should().Be(QuestRewardResult.Granted);
+
+        _player.Inventory.Items.Should().HaveCount(2);
+        _player.Inventory.Items.Select(x => x.Id).Distinct().Should().HaveCount(2);
+        (await RowsAsync()).Should().HaveCount(2);
     }
 
     /// <summary>The player leaves with the step half done and comes back: the counter and the step are where they were</summary>

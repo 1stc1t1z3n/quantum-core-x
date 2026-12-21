@@ -18,7 +18,7 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 
 ## Estado persistente das missões (QM-03)
 
-`QuestState` deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,
+`QuestState` passa a `sealed`: um plugin que a estendia deixa de compilar. Deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,
 `SetFlag`, `AddFlag`...), e o `QuestStateData` é novo. O `QuestState` ganha um construtor `(string questId,
 QuestFlagBudget? budget = null)`; o sem argumentos continua e dá um estado que não se grava. `QuestAttribute` ganha o id
 (`[Quest("sino_01")]`) e `Aliases`; sem id a missão funciona e o estado só vive na sessão. `IQuestManager` ganha

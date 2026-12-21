@@ -353,7 +353,8 @@ public class QuestStatePersistenceTests(TestDatabases databases) : IAsyncLifetim
         for (var p = 0; p < states.Length; p++)
         {
             var expected = states[p].Where(x => !x.IsEmpty)
-                .Select(x => x.ToData()).OrderBy(x => x.QuestId, StringComparer.Ordinal).ToArray();
+                .Select(x => x.ToData()).Select(x => x with { Flags = [.. x.Flags.OrderBy(f => f.Key, StringComparer.Ordinal)] })
+                .OrderBy(x => x.QuestId, StringComparer.Ordinal).ToArray();
             (await SavedAsync(_players[p])).Should().BeEquivalentTo(expected, o => o.WithStrictOrdering(),
                 $"player {p} after the changes were flushed");
         }

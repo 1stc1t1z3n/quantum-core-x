@@ -2530,9 +2530,21 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// Can be in a trade now, and keep being: alive, in the world, not leaving (quit, warp, close), this session the
     /// live one for the database and the queue taking writes. Checked when a trade is accepted and again when it is done.
     /// </summary>
-    internal bool CanKeepTrade =>
-        !Dead && Map is not null && !LeftTheGame && WarpTo is null && !_handedOver && !_exiting && !_deadLettered &&
+    internal bool CanKeepTrade => Map is not null && CanReceiveReward;
+
+    /// <summary>Alive, not leaving, this session the live one and the queue taking writes: what a quest reward needs</summary>
+    internal bool CanReceiveReward =>
+        !Dead && !LeftTheGame && WarpTo is null && !_handedOver && !_exiting && !_deadLettered &&
         !ConnectionClosed && (_writeBehind is null || _writeBehind.Accepting && _writeBehind.IsCurrent(_session));
+
+    /// <summary>A quest reward waits for the database: no other is given meanwhile</summary>
+    internal bool RewardPending { get; set; }
+
+    /// <summary>Queues the row of an item (no I/O): inside <see cref="BeginWriteUnit"/> it goes with the unit</summary>
+    internal void QueueItem(ItemInstance item)
+    {
+        if (!_deadLettered) _writeBehind?.SaveItem(item, _session);
+    }
 
     /// <summary>Can start a trade: <see cref="CanKeepTrade"/> and no shop, dialog or window of an NPC open</summary>
     internal bool CanStartTrade =>
