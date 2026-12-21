@@ -66,12 +66,13 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
 
         var account = await accounts.Accounts.AsNoTracking().Include(a => a.AccountStatus).FirstOrDefaultAsync(a => a.Username == body.UserName, call.Token);
         var hash = account?.Password ?? DummyHash;
-        var accountKey = account is null ? null : LoginFailures.AccountKey(account.Id);
-        if (accountKey is not null && limits.MaxLoginFailuresPerAccount > 0 &&
+        var accountKey = account is null ? LoginFailures.NameKey(body.UserName) : LoginFailures.AccountKey(account.Id);
+        if (limits.MaxLoginFailuresPerAccount > 0 &&
             await LoginFailures.FailuresAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount) >= limits.MaxLoginFailuresPerAccount)
             return Reply("tentativas-a-mais");
 
         bool valid;
+        if (!await Hashing.WaitAsync(HashWait, call.Token)) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         try
         {
             valid = BCrypt.Net.BCrypt.Verify(body.Password, hash) && account is not null; // always hashes, found or not
@@ -80,15 +81,19 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         {
             valid = false;
         }
+        finally
+        {
+            Hashing.Release();
+        }
 
         if (!valid)
         {
             if (ipKey is not null) await LoginFailures.CountAsync(shared, ipKey, limits.MaxLoginFailuresPerIp, limits.LoginLockout);
-            if (accountKey is not null) await LoginFailures.CountAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount, limits.LoginLockout);
+            await LoginFailures.CountAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount, limits.LoginLockout);
             return Reply("errada");
         }
 
-        if (limits.MaxLoginFailuresPerAccount > 0) await shared.DelAsync(accountKey!);
+        if (limits.MaxLoginFailuresPerAccount > 0) await shared.DelAsync(accountKey);
         // an account that is sanctioned, unconfirmed or waiting to be deleted identifies itself all the same: it can appeal, confirm or give up
         var blocked = await call.Services.GetRequiredService<ISanctionService>().GetLoginBlockAsync(account!.Id, call.Token) is not null;
         var allowed = account.AccountStatus.AllowLogin && !blocked && account.EmailConfirmed && account.DeletionDueAt is null;
@@ -100,10 +105,24 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
 
     private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword("not-a-password");
 
-    private static bool TryAddress(string? text, out IPAddress? address)
+    // a hash takes a whole core for a while: the site never gets more than a quarter of them at once
+    internal static readonly SemaphoreSlim Hashing = new(Math.Max(1, Environment.ProcessorCount / 4));
+    internal static readonly TimeSpan HashWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The address of the player, written in full. One that cannot be a player's (this machine, 0.0.0.0) is refused: a
+    /// site that sent its own would count every player's failures under it.
+    /// </summary>
+    internal static bool TryAddress(string? text, out IPAddress? address)
     {
         address = null;
-        return text is null || IPAddress.TryParse(text, out address);
+        if (text is null) return true;
+        if (!IPAddress.TryParse(text, out var parsed)) return false;
+        if (parsed.IsIPv4MappedToIPv6) parsed = parsed.MapToIPv4();
+        else if (parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && parsed.ToString() != text) return false;
+        if (IPAddress.IsLoopback(parsed) || parsed.Equals(IPAddress.Any) || parsed.Equals(IPAddress.IPv6Any)) return false;
+        address = parsed;
+        return true;
     }
 
     private static async Task<IResult> FindByEmailAsync(ManagementCall call)

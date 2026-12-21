@@ -66,16 +66,30 @@ public sealed partial class AuthSiteAccountsModule(TimeProvider? time = null) : 
         email is { Length: >= 5 and <= 100 } && email.Count(c => c == '@') == 1 && !email.StartsWith('@') && !email.EndsWith('@') &&
         email.All(c => c is > ' ' and <= '~') && email[(email.IndexOf('@', StringComparison.Ordinal) + 1)..].Contains('.', StringComparison.Ordinal);
 
+    /// <summary>The hash of a password, or null when too many are being made already (the same few cores as the checks)</summary>
+    private static async Task<string?> HashAsync(string password, CancellationToken token)
+    {
+        if (!await AuthManagementModule.Hashing.WaitAsync(AuthManagementModule.HashWait, token)) return null;
+        try
+        {
+            return BCrypt.Net.BCrypt.HashPassword(password, BcryptCost);
+        }
+        finally
+        {
+            AuthManagementModule.Hashing.Release();
+        }
+    }
+
     private async Task<IResult> RegisterAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<RegisterRequest>(call.Http);
-        if (body is null || !IPAddress.TryParse(body.PlayerAddress ?? "", out var address)) return Results.BadRequest();
+        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress ?? "", out var address) || address is null) return Results.BadRequest();
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
-        // the hash first, always: the time says nothing about the name or the email being taken
-        var hash = BCrypt.Net.BCrypt.HashPassword(PasswordOk(body.Password) ? body.Password : "refused-password", BcryptCost);
-
         var key = "register:" + LoginFailures.IpKey(address); // by address, IPv6 by /64, like the logins
         if (await shared.IncrAsync(key, TimeSpan.FromHours(1)) > RegistrationsPerHourPerAddress) return Reply("tentativas-a-mais");
+        // the hash before the rest, always: the time says nothing about the name or the email being taken
+        if (await HashAsync(PasswordOk(body.Password) ? body.Password : "refused-password", call.Token) is not { } hash)
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         if (!UserNameRule.IsMatch(body.UserName ?? "") || !EmailOk(body.Email) || !PasswordOk(body.Password)) return Reply("recusada");
 
         var db = call.Services.GetRequiredService<AuthDbContext>();
@@ -167,7 +181,7 @@ public sealed partial class AuthSiteAccountsModule(TimeProvider? time = null) : 
         if (await shared.IncrAsync($"management:password-changes:{minute}", TimeSpan.FromMinutes(2)) > PasswordChangesPerMinute)
             return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         var db = call.Services.GetRequiredService<AuthDbContext>();
-        var hash = BCrypt.Net.BCrypt.HashPassword(body.Password, BcryptCost);
+        if (await HashAsync(body.Password, call.Token) is not { } hash) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         var now = _time.GetUtcNow().UtcDateTime;
         if (await db.Accounts.Where(a => a.Id == id).ExecuteUpdateAsync(s => s.SetProperty(a => a.Password, hash).SetProperty(a => a.UpdatedAt, now), call.Token) == 0)
             return Results.NotFound();

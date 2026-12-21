@@ -73,18 +73,7 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
         }
 
         var account = await _accountRepository.FindByNameAsync(ctx.Packet.Username);
-        // Check if account was found
-        if (account is null)
-        {
-            // Hash the password to prevent timing attacks
-            BCrypt.Net.BCrypt.HashPassword(ctx.Packet.Password);
-
-            _logger.LogDebug("Account {Username} not found", ctx.Packet.Username);
-            await FailAsync(ctx, limits, ipKey, null);
-            return;
-        }
-
-        var accountKey = LoginFailures.AccountKey(account.Id);
+        var accountKey = account is null ? LoginFailures.NameKey(ctx.Packet.Username) : LoginFailures.AccountKey(account.Id);
         // A locked account still lets in an IP without failures (when they are counted per IP): its owner gets in
         // from where nobody guessed, and a guess from a new IP counts there, so that IP is refused from then on. A
         // distributed attack keeps one guess per IP per lock, and cannot keep the owner out.
@@ -94,6 +83,17 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
             limits.MaxLoginFailuresPerAccount)
         {
             Refuse(ctx, limits);
+            return;
+        }
+
+        // Check if account was found
+        if (account is null)
+        {
+            // Hash the password to prevent timing attacks
+            BCrypt.Net.BCrypt.HashPassword(ctx.Packet.Password);
+
+            _logger.LogDebug("Account {Username} not found", ctx.Packet.Username);
+            await FailAsync(ctx, limits, ipKey, accountKey);
             return;
         }
 
@@ -178,7 +178,7 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
 
     /// <summary>S2-09: a wrong password or an unknown account, counted on the IP, the account and the connection</summary>
     private async Task FailAsync(AuthPacketContext<LoginRequest> ctx, HostingOptions limits, string ipKey,
-        string? accountKey)
+        string accountKey)
     {
         if (await LoginFailures.CountAsync(_cacheManager.Shared, ipKey, limits.MaxLoginFailuresPerIp,
                 limits.LoginLockout))
@@ -187,7 +187,7 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
                 ctx.Connection.RemoteIpAddress, limits.LoginLockout, limits.MaxLoginFailuresPerIp);
         }
 
-        if (accountKey is not null && await LoginFailures.CountAsync(_cacheManager.Shared, accountKey,
+        if (await LoginFailures.CountAsync(_cacheManager.Shared, accountKey,
                 limits.MaxLoginFailuresPerAccount, limits.LoginLockout))
         {
             _logger.LogWarning("Logins for {Username} refused for {Lockout}: {Limit} wrong passwords",

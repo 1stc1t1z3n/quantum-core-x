@@ -171,6 +171,15 @@ public sealed class ManagementApiTests
         // locked for the account now, even with the right password and from a new address
         (await VerifyAsync("gestao3", TestServer.Password, "198.51.100.77")).Should().Be("tentativas-a-mais");
 
+        // a name without an account gets the same answers, in the same order
+        for (var i = 0; i < 2; i++) (await VerifyAsync("nobody-here", "wrong-" + i, "203.0.113." + (30 + i))).Should().Be("errada");
+        (await VerifyAsync("nobody-here", "whatever", "198.51.100.78")).Should().Be("tentativas-a-mais");
+        foreach (var bad in new[] { "127.0.0.1", "::1", "::ffff:127.0.0.1", "0.0.0.0", "1", "010.0.0.1" })
+        {
+            (await site.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = "x", password = "y", playerAddress = bad }, ct))
+                .StatusCode.Should().Be(HttpStatusCode.BadRequest, bad);
+        }
+
         // the read credential cannot ask the site's question
         (await read.PostAsJsonAsync("/gestao/v1/contas/verificar", new { userName = "x", password = "y" }, ct)).StatusCode
             .Should().Be(HttpStatusCode.Forbidden);

@@ -31,7 +31,7 @@ public class GmCommandLogEntry
 
     internal static void Configure(EntityTypeBuilder<GmCommandLogEntry> builder, DatabaseFacade database)
     {
-        builder.Property(x => x.Result).HasConversion<short>();
+        builder.Property<GmCommandResult>("Result").HasConversion<short>();
         builder.HasIndex(x => x.OccurredAt);
         builder.HasIndex(x => x.PlayerId);
     }

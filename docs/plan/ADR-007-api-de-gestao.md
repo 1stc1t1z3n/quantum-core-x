@@ -33,7 +33,8 @@ pessoais, o email. Pesquisa e paginação no servidor, com tamanho de página li
 
 `POST /contas/verificar` (âmbito `site`) usa **os mesmos contadores** do login (`LoginFailures`, por conta e por endereço, em IPv6
 por /64), com o endereço do jogador que o Site manda (só se acredita nele porque vem com a credencial do Site). Responde
-`certa`, `errada` ou `tentativas-a-mais`, igual para nomes que não existem, e calcula sempre o hash.
+`certa`, `errada` ou `tentativas-a-mais`, igual para nomes que não existem (também se contam), e calcula sempre o hash, no máximo
+num quarto dos núcleos ao mesmo tempo (acima disso, 429). O endereço tem de poder ser de um jogador: o da própria máquina é recusado.
 
 ### 4. Comandos assinados
 
