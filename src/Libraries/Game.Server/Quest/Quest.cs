@@ -267,22 +267,28 @@ public abstract class Quest : IQuest
             placed.Add(item);
         }
 
-        Task commit;
+        Task? commit = null;
         player.RewardPending = true;
-        using (var unit = player.BeginWriteUnit())
-        {
-            State.SetName(to); // queued by the state's own hook: it joins the unit
-            foreach (var item in items) player.QueueItem(item);
-            if (reward.Experience > 0) player.AddPoint(EPoint.EXPERIENCE, (int)Math.Min(reward.Experience, int.MaxValue));
-            player.Player.Gold += reward.Gold; // not SetPoint: the row is queued once, below, with the experience
-            player.SavePlayerSnapshot();
-            commit = unit.CommitAsync();
-        }
-
         foreach (var item in items) bag.Mark(item); // not the player's to drop, sell, give or use until it is decided
         try
         {
+            using (var unit = player.BeginWriteUnit())
+            {
+                // first, as it does the most (a level up): if it throws, the state has not moved
+                if (reward.Experience > 0) player.AddPoint(EPoint.EXPERIENCE, (int)Math.Min(reward.Experience, int.MaxValue));
+                State.SetName(to); // queued by the state's own hook: it joins the unit
+                foreach (var item in items) player.QueueItem(item);
+                player.Player.Gold += reward.Gold; // not SetPoint: the row is queued once, below, with the experience
+                player.SavePlayerSnapshot();
+                commit = unit.CommitAsync();
+            }
+
             await commit;
+        }
+        catch when (commit is null)
+        {
+            foreach (var item in items) bag.RemoveItem(item); // the step did not end: the bag does not keep its items
+            throw;
         }
         finally
         {

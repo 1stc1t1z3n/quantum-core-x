@@ -136,6 +136,28 @@ public partial class ItemDropPersistenceTests
         _player.Inventory.Items.Should().BeEmpty();
     }
 
+    /// <summary>An error inside the step: its items are out of the bag and the player can get another reward</summary>
+    [Fact]
+    public async Task Complete_AnErrorInsideTheStep_LeavesNoItemsAndNothingPendingAsync()
+    {
+        var quest = NewRewardQuest();
+        var broken = true;
+        quest.State.Changed += _ =>
+        {
+            if (broken) throw new InvalidOperationException("simulated error in the step");
+        };
+
+        var complete = () => quest.CompleteStepAsync("open", "done", Reward(500));
+
+        await complete.Should().ThrowAsync<InvalidOperationException>();
+        _player.Inventory.Items.Should().BeEmpty();
+        _player.RewardPending.Should().BeFalse();
+        broken = false;
+        quest.State.SetName("open");
+        (await quest.CompleteStepAsync("open", "done", Reward(500))).Should().Be(QuestRewardResult.Granted);
+        _player.Inventory.Items.Should().ContainSingle();
+    }
+
     /// <summary>The database refuses the item: the step, the item and the yang are all missing after the dead letter</summary>
     [Theory]
     [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
