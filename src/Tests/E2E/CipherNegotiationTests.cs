@@ -1,8 +1,11 @@
 #pragma warning disable CA2000, CA2213 // tests: the keys and streams live as long as the test
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using QuantumCore;
+using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.API.Packets.Skills;
 using QuantumCore.Core.Packets;
@@ -14,7 +17,8 @@ using Xunit;
 namespace E2E;
 
 /// <summary>ADR-005, PR 2: the negotiated cipher end to end, with a server of each mode and keys made for each run</summary>
-public abstract class CipherServerFixture(CipherPolicy mode, TimeSpan? loginTimeout = null) : IAsyncLifetime
+public abstract class CipherServerFixture(CipherPolicy mode, TimeSpan? loginTimeout = null, Action<CipherOptions>? limits = null)
+    : IAsyncLifetime
 {
     public const string Realm = "e2e-realm";
     private readonly string _dir = Directory.CreateTempSubdirectory("qc-cipher-").FullName;
@@ -39,6 +43,7 @@ public abstract class CipherServerFixture(CipherPolicy mode, TimeSpan? loginTime
                 {
                     Mode = mode, Realm = Realm, KeyFile = name == HostingOptions.MODE_AUTH ? auth : game,
                 };
+                limits?.Invoke(opts.Cipher);
                 if (loginTimeout is { } timeout) opts.LoginTimeout = timeout;
             },
         };
@@ -64,6 +69,16 @@ public sealed class OptionalCipherServer : CipherServerFixture
 public sealed class ShortTimeoutCipherServer : CipherServerFixture
 {
     public ShortTimeoutCipherServer() : base(CipherPolicy.Optional, TimeSpan.FromSeconds(1))
+    {
+    }
+}
+
+/// <summary>Six handshakes for an address and almost no refill: the burst is all a test gets</summary>
+public sealed class LimitedCipherServer : CipherServerFixture
+{
+    public const int Burst = 6;
+
+    public LimitedCipherServer() : base(CipherPolicy.Optional, limits: o => { o.PerIpBurst = Burst; o.PerIpPerSecond = 0.001; o.CheapCost = 0.5; })
     {
     }
 }
@@ -297,6 +312,37 @@ public sealed class CipherRequiredTests(RequiredCipherServer fixture) : IClassFi
     }
 
     [Fact]
+    public async Task LoginToTheGame_ThenLeaving_ThenEnteringAgain_StayEncryptedOnBothServersAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var server = fixture.Server;
+        await server.CreateAccountAsync("regressa");
+        Guid accountId = default;
+        for (var entry = 0; entry < 2; entry++)
+        {
+            // the server is Required: it does not let a client without the cipher get past the login, so each entry is encrypted
+            await using (var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "regressa",
+                             TestServer.Password, fixture.Client, cancellationToken: ct))
+            {
+                await bot.CreateOrSelectCharacterAsync("Regressa", QuantumCore.API.Game.Types.Players.EPlayerClassGendered.SURA_MALE, ct);
+                await bot.EnterGameAsync(ct);
+                await bot.WaitForAsync<SkillLevels>(null, HeadlessClient.DefaultTimeout, ct);
+                await bot.ChatAsync("/cifra", ct);
+                await bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("cifra"), HeadlessClient.DefaultTimeout, ct);
+                bot.PacketLog.Should().ContainSingle(e => e.Packet is CipherAccept && e.Connection == "auth");
+                bot.PacketLog.Should().ContainSingle(e => e.Packet is CipherAccept && e.Connection == "game");
+                accountId = server.Player("Regressa").Player.AccountId;
+            }
+
+            // the logout saves the player and ends its session; only then can the account enter again
+            await TestServer.WaitUntilAsync(async () =>
+                server.World.GetPlayer("Regressa") is null &&
+                await server.Services.GetRequiredService<ICacheManager>().Shared.ExistsAsync($"account:token:{accountId}") == 0,
+                "the logout of Regressa ended its session", ct);
+        }
+    }
+
+    [Fact]
     public async Task StateCheck_IsAnsweredInTheClearAsync()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -316,6 +362,47 @@ public sealed class CipherRequiredTests(RequiredCipherServer fixture) : IClassFi
             read.Should().BePositive("the server answers before closing");
             received.AddRange(buffer[..read]);
         }
+    }
+}
+
+public sealed class CipherHandshakeLimitTests(LimitedCipherServer fixture) : IClassFixture<LimitedCipherServer>
+{
+    private static readonly IPAddress Other = IPAddress.Parse("127.0.0.2");
+
+    private async Task<bool> NegotiatesAsync(IPAddress? from, CancellationToken ct)
+    {
+        try
+        {
+            await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Game, fixture.Client, CipherService.Game, ct,
+                from: from);
+            return true;
+        }
+        catch (Exception e) when (e is EndOfStreamException or IOException)
+        {
+            return false; // the server closed the connection without an accept
+        }
+    }
+
+    [Fact]
+    public async Task ManyHandshakesAtOnceFromOneAddress_AreLimited_AndAnotherAddressStillEntersAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // only a client bound to another loopback address can be a second address: that has to work here for the test to say anything
+        using (var probe = new TcpClient(new IPEndPoint(Other, 0)))
+        {
+            await probe.ConnectAsync(fixture.Server.Game, ct);
+            ((IPEndPoint)probe.Client.LocalEndPoint!).Address.Should().Be(Other);
+        }
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => NegotiatesAsync(null, ct)));
+        results.Count(x => x).Should().Be(LimitedCipherServer.Burst, "the address had its burst and nothing back in this time");
+        fixture.Server.Logs.Should().Contain(l => l.Contains("cipher negotiation refused (over the limit of handshakes"));
+
+        // the address is out of handshakes now, whatever it asks for...
+        (await NegotiatesAsync(null, ct)).Should().BeFalse();
+        // ...and another one has its own
+        (await NegotiatesAsync(Other, ct)).Should().BeTrue();
+        (await NegotiatesAsync(null, ct)).Should().BeFalse("the first address stays refused: it was the limit of its address, not a server that stopped answering");
     }
 }
 
@@ -350,9 +437,10 @@ internal sealed class RawCipherClient : IAsyncDisposable
     }
 
     public static async Task<RawCipherClient> ConnectAsync(System.Net.IPEndPoint endpoint, CipherClientOptions options,
-        CipherService service, CancellationToken ct, Func<NetworkStream, Task>? beforeTheHello = null)
+        CipherService service, CancellationToken ct, Func<NetworkStream, Task>? beforeTheHello = null,
+        IPAddress? from = null)
     {
-        var tcp = new TcpClient();
+        var tcp = from is null ? new TcpClient() : new TcpClient(new IPEndPoint(from, 0));
         await tcp.ConnectAsync(endpoint, ct);
         var stream = tcp.GetStream();
         await HandshakeAsync(stream, ct);

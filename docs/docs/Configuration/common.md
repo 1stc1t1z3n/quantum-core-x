@@ -53,8 +53,8 @@ ask for the cipher, such as our own and the headless one, get in). Use `Optional
 
 Section: `Hosting:Cipher` (the base for both servers), over which `Hosting:auth:Cipher` and `Hosting:game:Cipher` set what
 differs. Auth and game can have their own key and mode, also in the `Single` executable. A section that nothing reads
-(`Hosting:Other:Cipher`, `Cipher` outside `Hosting`), an unknown key, or a `Mode` that is not one of the names (a number
-too) stops the start: the cipher never stays off by a typo.
+(`Hosting:Other:Cipher`, `Cipher` outside `Hosting`), an unknown key, or a `Mode` that is not one of the names (a number,
+or two names separated by a comma, too) stops the start: the cipher never stays off by a typo.
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
@@ -64,8 +64,9 @@ too) stops the start: the cipher never stays off by a typo.
 |`MaxConcurrentHandshakes`|`int`|`0`|`false`|`4`|key agreements at once; the others wait their turn. `0`: cores / 4, at least 2|
 |`PerIpBurst`, `PerIpPerSecond`|`int`, `double`|`100`, `20`|`false`||handshakes an IP address (IPv6: a /64) can start in a burst, and what it gets back per second|
 |`GlobalBurst`, `GlobalPerSecond`|`int`, `double`|`2000`, `500`|`false`||the same for all addresses together (about one core)|
-|`ReservedFraction`|`double`|`0.25`|`false`|`0.25`|part of the global bucket kept for addresses that used little of their own|
-|`CheapCost`|`double`|`0.1`|`false`|`0.1`|what a request refused before any key is made costs, against 1 for a whole handshake|
+|`ReservedFraction`|`double`|`0.25`|`false`|`0.25`|part of the global bucket kept for addresses with a full login lately (the auth gave a token, or the game accepted the account); an address that has used less than half of its own bucket can take half of it (all of it while no login is remembered, as after a restart), the others only what is above it|
+|`MaxKnownAddresses`, `KnownValidity`|`int`, `TimeSpan`|`10000`, `00:30:00`|`false`|`5000`, `01:00:00`|how many addresses with a login the limiter remembers, and for how long. At the ceiling the expired are forgotten and a new address is not kept|
+|`CheapCost`|`double`|`0.1`|`false`|`0.1`|what a request refused before any key is made costs, against 1 for a whole handshake. It is taken before the point is read; the rest is taken for a valid request. When the global limit refuses there is one warning a second in the log|
 |`MaxTrackedAddresses`|`int`|`100000`|`false`||addresses the limiter keeps a bucket for|
 
 **Generate the key** (on the machine of the server, outside the repository and outside the image):

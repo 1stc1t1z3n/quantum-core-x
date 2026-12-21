@@ -62,6 +62,9 @@ public sealed class CipherStream : Stream
     /// (or on the client, after the accept)</summary>
     public void EnableWriting() => _writing = true;
 
+    /// <summary>Whether what is written is sealed: the caller's buffers hold what a player said, cleared when they go back to a pool</summary>
+    public bool Sealing => _writing;
+
     /// <summary>
     /// The server's accept: <paramref name="plain"/> (up to and including the accept) and the empty record leave in one
     /// write, and what is written after is sealed.

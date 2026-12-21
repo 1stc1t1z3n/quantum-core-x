@@ -67,7 +67,7 @@ Um ECDH sem chave conhecida não protege de um atacante ativo, por isso o servid
   existente faz `git grep` do cabeçalho PEM de uma chave privada, com exceção explícita para o teste que o escreve de propósito.
   A implementação do PR 2 tem **um `KeyFile` por serviço**; a configuração é `Hosting:Cipher` (base) com `Hosting:auth:Cipher` e
   `Hosting:game:Cipher` por cima, e uma secção que ninguém leia, uma chave desconhecida ou um `Mode` que não seja um dos nomes
-  (número incluído) falha o arranque.
+  (número incluído, ou dois nomes separados por vírgula) falha o arranque.
 - **Rotação:** a desenhada tem `current` (assina) e `next`: o servidor passa a assinar com a `next` quando os clients já a
   conhecem (janela de atualização); a antiga sai do manifesto depois. Até haver manifesto (S2-28) a rotação é trocar o `KeyFile`,
   depois de a chave pública nova estar publicada. Chave comprometida: sai do manifesto e o serviço muda de chave.
@@ -132,13 +132,19 @@ Um ECDH sem chave conhecida não protege de um atacante ativo, por isso o servid
 ### 5. Custo do aperto de mão
 
 Cerca de 2,1 ms de CPU no servidor (ver Medições), antes de qualquer login. Regras, com valores por omissão **configuráveis**:
-1. rejeição barata primeiro (tamanho, versão, flags, prefixo, ponto) e só depois a chave efémera;
+1. rejeição barata primeiro (tamanho, versão, flags, prefixo, ponto) e só depois a chave efémera; a ficha do balde é cobrada
+   **inteira antes** de importar o ponto e, se o pedido for inválido, devolve-se tudo menos a parte barata (um décimo): um pedido
+   fora do orçamento é recusado sem gastar a importação, e pedidos válidos em simultâneo de um só endereço não ficam presos a
+   meio da cobrança (em duas partes, cada um tirava a parte barata e nenhum o resto);
 2. **teto de apertos em simultâneo**: `max(2, núcleos / 4)`; os que passam do teto esperam a sua vez até ao `LoginTimeout`
    (atrasam, não recusam);
 3. **ritmo por IP**: balde de 100, reposição de 20/s (um IP partilhado por muitos jogadores, auth e game incluídos, não fica
    bloqueado até cerca de 50 jogadores; acima disso o client espera e repete); **ritmo global**: balde de 2000, reposição de
-   500/s (cerca de um núcleo), com **25 % reservado** a endereços que usaram menos de metade do seu balde, para que um pico de
-   muitos IPs não deixe de fora quem tem poucos apertos. Acima do ritmo a ligação fecha e o client repete com espera
+   500/s (cerca de um núcleo), com **25 % reservado** a endereços com um **login completo recente** (a auth deu o token, ou o
+   game aceitou a conta; a memória tem teto de 10 000 endereços e validade de 30 minutos, configuráveis), para que um pico de
+   apertos de endereços novos não deixe de fora quem já jogou aqui. Um endereço que usou menos de metade do seu
+   balde pode tirar metade da reserva (toda enquanto não há logins em memória, como depois de um reinício); os outros só tiram
+   acima dela. No pior caso, com o global esgotado por um pico, quem chega pela primeira vez espera a reposição, que são 500 por segundo. Quando o limite global recusa há um aviso no log, no máximo um por segundo. Acima do ritmo a ligação fecha e o client repete com espera
    **crescente e aleatória**;
 4. **as recusas baratas também contam**, a um décimo do custo de um aperto completo.
 - **Conta da entrada de 1000 jogadores depois de um reinício:** são 2000 apertos (auth e game), 2000 × 2,1 ms ≈ 4,2 s de CPU;
@@ -221,10 +227,11 @@ A parte do manifesto (lista de chaves, flag, versão que só sobe, validade, rec
 
 ## Por fazer (parte 3)
 
-- Reservar uma parte do balde global a endereços que tenham tido um login recente, e um aviso (no log, no máximo um por segundo)
-  quando o limite recusa um aperto de mãos.
-- Cobrar a ficha do balde antes de importar o ponto do pedido, e não depois.
-- Limpar o buffer de envio com a cifra ligada ao devolvê-lo ao pool (o de leitura e o dos registos já voltam limpos).
+Feito na parte 3 (S2-27): a reserva do balde global para endereços com login recente, o aviso do limite global, o contador
+de endereços, a ficha cobrada antes do ponto, o buffer de envio limpo ao voltar ao pool com a cifra ligada (a `CipherStream.Sealing`;
+desligada, `clearArray` é falso e nada se paga), o `Mode` com dois nomes que falha o arranque, os benchmarks com a cifra ligada
+(`Game.Benchmarks`, `CipherBenchmark`) e os E2E do limite por endereço e da saída e nova entrada.
+
 - Do client: a memória do reino e a lista de chaves do manifesto (S2-28), que o client headless ainda recebe pela configuração.
 - Rotação com `next`: só depois do manifesto.
 
