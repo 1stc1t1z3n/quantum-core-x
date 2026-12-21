@@ -15,7 +15,7 @@ A sessão, a saída e o warp que usam esta fila estão no [ADR-004](ADR-004-sess
 ## Decisão
 
 1. **O que é gravado:** linhas de `items` (por instância, `Guid`), de `players`, os affects, as skills e a barra
-   rápida (`SaveAffects`, `SaveSkill`, `SaveQuickSlotsCommittedAsync`). Fora: guildas e permissões (ver "Fora").
+   rápida (`SaveAffects`, `SaveSkill`, `SaveQuickSlotsCommittedAsync`) e o estado das missões (`SaveQuestState`, QM-03). Fora: guildas e permissões (ver "Fora").
 2. **Snapshot:** cópia imutável no momento do pedido. Item: `struct` com id, dono, vnum, janela,
    posição e quantidade (sem alocação por operação). Jogador: `PlayerData.Clone()`.
    Sem número de versão: a fila é FIFO com um só consumidor, e a ordem de chegada é a versão.

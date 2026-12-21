@@ -31,6 +31,7 @@ public static class ServiceExtensions
         services.AddScoped<IDbPlayerSkillsRepository, DbPlayerSkillsRepository>();
         services.AddScoped<ICommandPermissionRepository, CommandPermissionRepository>();
         services.AddScoped<IItemRepository, ItemRepository>();
+        services.AddScoped<IQuestStateRepository, QuestStateRepository>();
         services.AddScoped<PlayerSession>(); // the character of the scope that a player entity creates
         // Hosted so the host drains it on shutdown; registered before the servers, so it stops after them
         services.AddSingleton<WriteBehindQueue>();

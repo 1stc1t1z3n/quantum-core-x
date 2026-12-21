@@ -8,6 +8,7 @@ Ficheiros desta pasta:
 - `guia-de-escrita.md`: tom, vocabulário PT-PT, tamanho das falas e o formato de uma spec.
 - `cadeia-01-o-sino-da-aldeia.md`: primeira cadeia de missões original, níveis 1 a 20.
 - `itens-para-o-producer.md`: os itens propostos para o BACKLOG (motor e missões).
+- `estado-persistente.md`: o estado das missões (QM-03): API, limites, gravação e recompensa tudo-ou-nada.
 
 ## 1. O motor que temos
 
@@ -42,8 +43,8 @@ Para escolher o caminho de skills há `PlayerSkills.SetSkillGroup` (o jogador ta
 | Diálogo com páginas e escolhas | **sim** | `Text`/`Next`/`ChoiceAsync`. Falta validar a resposta: uma resposta fora do intervalo rebenta em `events[selected]` e o `QuestAnswer` com valor > 250 (o "continuar" do original) só é tratado se for 254 |
 | Clicar num NPC, entregar-lhe um item | **sim** | Por vnum do NPC. O `ItemGiveHandler` não verifica o alcance nem a contagem e não tira o item: cada quest tem de o fazer à mão |
 | Condições de nível, classe e reino | **sim**, em C# | O `condition` do evento recebe o `IPlayerEntity` (nível, job, reino) |
-| Guardar o estado (passo em que vai, contadores) | **não** | Não há tabela nem cache: `QuestManager` cria um `QuestState` vazio em cada login ("todo load state"). Relogar volta tudo ao início |
-| Flags por jogador | **não** | Idem |
+| Guardar o estado (passo em que vai, contadores) | **sim** (QM-03) | `[Quest("id")]` e `State` (nome e flags), gravados pelo write-behind; ver `estado-persistente.md` |
+| Flags por jogador | **sim** (QM-03) | `State.GetFlag`, `SetFlag`, `AddFlag`: até 64 por missão e 256 por jogador |
 | Flags de servidor (event flags) e por reino | **não** | Sem tabela, sem comando de GM |
 | Kill X de Y | **não** | `MonsterEntity.Die` não avisa ninguém; tem um `todo` para os drops de quest |
 | Drop exclusivo de missão | **não** | O mesmo `todo` |
