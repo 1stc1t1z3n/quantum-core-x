@@ -69,7 +69,7 @@ write, to cross.
 ## Update
 
 The cores all stop and all update at the same time. A new core is not started next to an old one: an old
-core does not come up or carry the session number and its saves are not checked. The changes to the plugin API
+core neither raises nor carries the session number, and its saves are not checked. The changes to the plugin API
 are in `docs/plugins/QUEBRAS-API.md`.
 
 ## Consequences

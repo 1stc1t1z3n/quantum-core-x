@@ -163,7 +163,7 @@ About 2.1 ms of CPU on the server (see Measurements), before any login. Rules, w
 
 ### 7. What becomes unnecessary
 
-- **S2-13 and S2-12: postponed**, with the condition on the relation to ADR-002 above. Option B has no server authentication or
+- **S2-13 and S2-12: postponed**, under the condition stated in "Relation to ADR-002" above. Option B has no server authentication or
   integrity, 80 bits, 14 algorithms and a new dependency. They come back if production has to accept a client that does not know this cipher.
 - **S2-14** (internal TLS) continues, it is another connection. **S2-28** is a prerequisite of `Required` in production: it keeps the list of
   keys per realm, the "cipher mandatory" flag, the version that only goes up and the validity. **S2-35** goes on as it is.
@@ -194,7 +194,7 @@ Machine: AMD Ryzen AI 9 365, 20 threads, Windows 11 (10.0.26300), .NET 11.0.1 (S
 - Cipher handshake: ECDH key generation 648 µs; secret derivation 725 µs; 64-byte HKDF 0.7 µs; ECDSA sign 127 µs,
   verify 106 µs. Full server side (import the client's key, generate the ephemeral, derive, HKDF, sign):
   **≈ 2.1 ms**; client side (generate, derive, HKDF, verify): ≈ 1.6 ms.
-- Reading: at 100 records/s of 512 B, encrypting costs ≈ 20 µs of CPU per second per player (1000 players: ≈ 2 % of one core);
+- Interpretation: at 100 records/s of 512 B, encrypting costs ≈ 20 µs of CPU per second per player (1000 players: ≈ 2 % of one core);
   the cipher handshake is the cost that shows, and only once per connection.
 
 ## Implementation plan

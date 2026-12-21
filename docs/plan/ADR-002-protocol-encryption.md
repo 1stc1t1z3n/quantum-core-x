@@ -34,7 +34,7 @@ Finding of S0-04 (PR #7): our server **encrypts nothing**.
   - **Temporary IPv6 (RFC 8981) in long sessions:** the system changes the source address periodically;
     a warp after the change arrives from another IP. With the listener on IPv4 only (the case today) this does not happen.
   If these cases show up in production, the alternative is to compare only the prefix (/24 on IPv4, /64 on IPv6),
-  which is decided with data on how many `TokenLogin` are refused per IP.
+  which is decided with data on how many `TokenLogin` are refused because of the IP.
 - The logs also expose secrets today, regardless of the cipher (rule 8): the `IN:`/`OUT:` debug logs
   (`PacketReader.cs`, around lines 94-100, and `Connection.cs`, around 172-177)
   serialize the whole packet as JSON, with the `LoginRequest` password and the tokens of `TokenLogin`
@@ -84,7 +84,7 @@ Attack 8 vs 48 bytes, AttackBroadcast 0xDC, HackCheck 255/256, ShopItem price 4/
 ### A. Stay in clear (current state)
 
 Do not start the exchange. By point 5, it does not require recompiling the client. (Compiling the client "without
-encryption" would be worse: it went back to XTEA with a known fixed key, which our server would also
+encryption" would be worse: it would go back to XTEA with a known fixed key, which our server would also
 have to implement for nothing.)
 
 - Cost: zero.
@@ -172,15 +172,13 @@ is only worth it when all three conditions are met:
 **General rule for the protocol divergences** (Attack, AttackBroadcast, HackCheck, ShopItem):
 the reference is the **binary we distribute to players**. As long as there is no client fork,
 that binary is the Ulthar v2 one as it is, and it is decided by the S0-02 traffic capture, never
-by the source nor by what the fork "thinks". Each packet gets the S0-09 byte test fixing the
-captured layout. If one day there is a client fork, the layout change goes into both sides in the
+by the source nor by what the fork "thinks". Each packet gets the S0-09 byte test, which pins the captured layout. If one day there is a client fork, the layout change goes into both sides in the
 same patch, with the client version incremented.
 
 ## Recommendation
 
 1. **Now (development): option A**, documented as insecure. The sequence byte stays
-   unvalidated: validating it required copying the client's table into the repo (rule 9) and it protects
-   nothing against someone using the real client (bots and injectors send through the same path).
+   unvalidated: validating it would require copying the client's table into the repo (rule 9) and would protect nothing against someone using the real client (bots and injectors send through the same path).
 2. **Server mitigations that do not depend on the client** (now):
    - logs without password or token **at every level**: the debug `IN:`/`OUT:` omit or mask
      `LoginRequest`, `TokenLogin` and `LoginSuccess`, the `TokenLoginHandler` Warning stops

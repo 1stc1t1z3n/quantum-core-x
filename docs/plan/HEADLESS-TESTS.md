@@ -51,7 +51,7 @@ Owner: `qa-performance`.
   `--mix` (by default `move=60,attack=25,chat=10,shop=5`):
   - **Walk:** a random step near where it entered.
   - **Fight:** runs to a dog in view and hits it at a player's pace (400 ms between blows). If the
-    dog runs away, it follows it up to three times. When it dies, it does `/restart_here` after 3 s.
+    dog runs away, it follows it up to three times. When the bot dies, it does `/restart_here` after 3 s.
   - **Talk:** one chat, at least `--chat-ms` after the previous one. The minimum is 1 s, and the limit from S2-10 is
     10 messages per second.
   - **Shop:** clicks a dog, buys a sword and closes the shop, at least `--shop-ms` after the last time.

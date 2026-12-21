@@ -57,7 +57,7 @@ months and weak anti-cheat (most run the same old C++ source).
 3. **Old-school in content, modern in experience:** classic progression and demanding PvP,
    with the quality of life that players already expect.
 4. **A shop without power:** only cosmetics and convenience that does not affect combat.
-5. **Our own, open engine:** it changes fast, without depending on leaked, fragile C++ sources.
+5. **Our own, open engine:** it can be changed quickly, without depending on leaked, fragile C++ sources.
 
 **Differentiation principle (decision of the project owner).** This version is improved and modern. Each spec of a classic system says what stays the same and what we do better. The improvements are also technical (speed, security, stability). A performance claim needs measured numbers. The pace of combat and progression does not change without a decision from the owner.
 

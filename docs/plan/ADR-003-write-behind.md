@@ -61,8 +61,8 @@ The session, the exit and the warp that use this queue are in [ADR-004](ADR-004-
      `QuantumCore:Persistence`). The affected players are disconnected (`PlayerDeadLettered`) and nothing else
      from that session is saved, because memory holds the refused change:
      - at the entrance of the queue (`SavePlayer`/`SaveItem`);
-     - in the consumer, which discards what those players already had in the queue (also deleting their items: the
-       delete carries the owner). A unit with one of them is discarded whole and the other players in it go
+     - in the consumer, which discards what those players already had in the queue (including the deletes of their items:
+       a delete carries its owner). A unit with one of them is discarded whole and the other players in it go
        to the dead letter too;
      - in the old session: the `PlayerEntity` turns on a flag and stops saving (`PersistAsync`, snapshots).
      The next login does `FlushAsync` (discards what the old session still had in the queue) and only then
