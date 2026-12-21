@@ -282,7 +282,13 @@ public class Map : IMap, IMovementTerrain
         foreach (var e in entity.NearbyEntities)
         {
             // Remove this entity from our temporary list as they are already in it
-            if (!_nearby.Remove(e))
+            if (_nearby.Remove(e))
+            {
+                // still in view: an aggressive monster, which only sees what enters its view, notices the player
+                // coming close (LookAt only sets its target: nothing here changes the list being walked)
+                if (e is MonsterEntity monster) monster.LookAt(entity);
+            }
+            else
             {
                 // If it wasn't in our temporary list it is no longer in view
                 _remove.Add(e);
@@ -311,11 +317,6 @@ public class Map : IMap, IMovementTerrain
         _nearby.Clear();
         _remove.Clear();
 
-        // the aggressive ones in view, which only see what enters their view, notice the player coming close
-        foreach (var e in entity.NearbyEntities)
-        {
-            if (e is MonsterEntity monster) monster.LookAt(entity);
-        }
     }
 
     /// <summary>

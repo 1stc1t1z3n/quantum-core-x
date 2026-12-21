@@ -17,7 +17,7 @@ using QuantumCore.Game.World.AI;
 
 namespace QuantumCore.Game.World.Entities;
 
-public class MonsterEntity : Entity
+public sealed class MonsterEntity : Entity
 {
     private readonly IDropProvider _dropProvider;
     private readonly ILogger _logger;

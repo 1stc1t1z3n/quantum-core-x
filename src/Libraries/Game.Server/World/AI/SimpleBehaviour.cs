@@ -68,7 +68,7 @@ public class SimpleBehaviour : IBehaviour
     private const long RETURN_TIMEOUT_MS = 15000;
     private const double RETURN_DISTANCE = 5000; // return to spawn if last attack >50m away
     private const double GIVE_UP_DISTANCE = 4000; // stop chase if target >40m away
-    // mob_proto AggressiveSight, when it is 0 (the original's default is that of most mobs)
+    // the sight used when the mob_proto AggressiveSight is 0
     private const int DEFAULT_AGGRESSIVE_SIGHT = 2000;
 
     private const long CHANGE_ATTACK_POSITION_TIME_NEAR_MS = 10000;
