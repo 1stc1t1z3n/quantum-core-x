@@ -33,6 +33,8 @@ public static class ServiceExtensions
     internal static IServiceCollection AddGameOptions(this IServiceCollection services)
     {
         services.AddOptions<GameOptions>().BindConfiguration("Game")
+            .Validate(o => o.TickRate is >= GameOptions.MinTickRate and <= GameOptions.MaxTickRate,
+                $"Game:TickRate must be between {GameOptions.MinTickRate} and {GameOptions.MaxTickRate}")
             .Validate(o => o.Drops.Delta.IsValid,
                 $"Game:Drops:Delta:Boss and Game:Drops:Delta:Normal need {DeltaChances.Size} entries each " +
                 "(level difference -15 to +15), or none for the original tables")

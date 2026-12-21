@@ -293,6 +293,9 @@ public sealed class WarpSaveTests
         server.World.GetPlayer("SemDestino").Should().BeSameAs(player, "the player is still in the world");
         player.WarpTo.Should().BeNull();
         bot.PacketLog.Should().NotContain(x => !x.Sent && x.Packet is Warp);
+        // S1-144: and the player is told, instead of a warp that just does nothing
+        await bot.WaitForAsync<ChatOutcoming>(m => m.MessageType == ChatMessageType.INFO && m.Message.Contains("viajar"),
+            HeadlessClient.DefaultTimeout, ct);
 
         await bot.DisposeAsync();
         await connection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);

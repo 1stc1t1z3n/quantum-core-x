@@ -1,8 +1,9 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using System.Diagnostics.Metrics;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.API.Game.Types;
@@ -10,6 +11,7 @@ using QuantumCore.API.Game.World;
 using QuantumCore.Core.Event;
 using QuantumCore.Core.Networking;
 using QuantumCore.Extensions;
+using QuantumCore.Game.Extensions;
 using QuantumCore.Networking;
 
 namespace QuantumCore.Game;
@@ -40,7 +42,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     // tick thread only: at most one "Tick failed" a second, with the count of the ones it left out
     private long _lastTickErrorLog;
     private int _suppressedTickErrors;
-    private readonly TimeSpan _targetElapsedTime = TimeSpan.FromTicks(100000); // 100hz
+    private readonly TimeSpan _targetElapsedTime; // Game:TickRate
     private readonly TimeSpan _maxElapsedTime = TimeSpan.FromMilliseconds(500);
 
     public new ImmutableArray<IGameConnection> Connections =>
@@ -59,6 +61,8 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         _world = world;
         _events = events;
         _tickStats = tickStats;
+        _targetElapsedTime = TimeSpan.FromSeconds(1) /
+                             (serviceProvider.GetService<IOptions<GameOptions>>()?.Value ?? new GameOptions()).TickRate;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
         Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
     }

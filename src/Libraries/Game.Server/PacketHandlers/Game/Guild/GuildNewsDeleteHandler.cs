@@ -21,7 +21,7 @@ public class GuildNewsDeleteHandler : IGamePacketHandler<GuildNewsDelete>
 
         if (guildId is null)
         {
-            ctx.Connection.Player.SendChatInfo("Not part of any guild");
+            ctx.Connection.Player.SendChatInfo("[Guild] Não pertences a nenhuma guild.");
             return;
         }
 
@@ -30,7 +30,7 @@ public class GuildNewsDeleteHandler : IGamePacketHandler<GuildNewsDelete>
         uint? authorId = await _guildManager.IsLeaderAsync(playerId, token) ? null : playerId;
         if (!await _guildManager.DeleteNewsAsync(guildId.Value, ctx.Packet.Id, authorId, token))
         {
-            ctx.Connection.Player.SendChatInfo("[Guild] This message cannot be deleted.");
+            ctx.Connection.Player.SendChatInfo("[Guild] Esta mensagem não pode ser apagada.");
             return;
         }
 

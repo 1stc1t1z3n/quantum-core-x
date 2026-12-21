@@ -56,8 +56,13 @@ internal sealed partial class TickSleeper : IDisposable
     private const uint INFINITE = 0xFFFFFFFF;
 
     private readonly ILogger _logger;
-    private readonly SafeWaitHandle? _timer;
-    private bool _waitFailureLogged;
+    private SafeWaitHandle? _timer; // null: Thread.Sleep
+
+    internal TickSleeper(ILogger logger, SafeWaitHandle timer)
+    {
+        _logger = logger;
+        _timer = timer;
+    }
 
     public TickSleeper(ILogger logger)
     {
@@ -84,13 +89,13 @@ internal sealed partial class TickSleeper : IDisposable
             if (SetWaitableTimer(_timer, in dueTime, 0, 0, 0, false) && WaitForSingleObject(_timer, INFINITE) == 0)
                 return;
 
-            if (!_waitFailureLogged)
-            {
-                _waitFailureLogged = true;
-                _logger.LogWarning(
-                    "High resolution tick timer failed (Win32 error {Error}): sleeping with Thread.Sleep (~15.6 ms)",
-                    Marshal.GetLastPInvokeError());
-            }
+            // off for good: a timer that failed once would fail (or log) again on every tick
+            var error = Marshal.GetLastPInvokeError();
+            _timer.Dispose();
+            _timer = null;
+            _logger.LogWarning(
+                "High resolution tick timer failed (Win32 error {Error}): sleeping with Thread.Sleep (~15.6 ms) from now on",
+                error);
         }
 
         // round up: waking early only costs another check, but a 0 ms sleep would spin
