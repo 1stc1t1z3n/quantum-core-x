@@ -79,11 +79,12 @@ public static class ServiceExtensions
             .ConfigureCipher(HostingOptions.MODE_GAME)
             .Validate(o => o.LoginLimitsAreValid, HostingOptions.LoginLimitsError)
             .Validate(o => o.MaxQueuedSendBytesIsValid, HostingOptions.MaxQueuedSendBytesError).ValidateOnStart();
-        services.AddHttpClient("", (provider, http) =>
+        // the calls to the auth server: the check of a delete code (Single replaces it with the auth server's own, in process)
+        services.AddHttpClient<IDeleteCodeChecker, HttpDeleteCodeChecker>((provider, http) =>
         {
-            var options = provider.GetRequiredService<IOptions<AuthOptions>>().Value;
-            http.BaseAddress = new Uri(options.BaseUrl);
-        });
+            http.BaseAddress = new Uri(provider.GetRequiredService<IOptions<AuthOptions>>().Value.BaseUrl);
+            http.Timeout = TimeSpan.FromSeconds(5);
+        }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false }); // the credential goes nowhere else
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();

@@ -9,6 +9,9 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var dbPw = builder.AddParameter("db-pw", true);
 var cachePw = builder.AddParameter("cache-pw", true);
+// the credential of the calls between game and auth: generated once and kept by Aspire, the same value for both
+var authCredential = builder.AddParameter("auth-credential",
+    new GenerateParameterDefault { MinLength = 32, Special = false }, secret: true, persist: true);
 
 var mysql = builder.AddMySql("db", dbPw, 8306)
     .WithLifetime(ContainerLifetime.Persistent)
@@ -27,6 +30,9 @@ builder.AddDotnetProject("auth", "../Executables/Auth")
     .WithEnvironment("Cache__Host", valkey.Resource.Host)
     .WithEnvironment("Cache__Port", valkey.Resource.Port)
     .WithEnvironment("Cache__Password", valkey.Resource.PasswordParameter!)
+    .WithEnvironment("Auth__Credential", authCredential)
+    // the HTTP of the auth server (the calls of the game) listens on this machine only
+    .WithEnvironment("ASPNETCORE_URLS", "http://127.0.0.1:5000")
     .WithOtlpExporter();
 
 builder.AddDotnetProject("game", "../Executables/Game")
@@ -40,6 +46,8 @@ builder.AddDotnetProject("game", "../Executables/Game")
     .WithEnvironment("Cache__Host", valkey.Resource.Host)
     .WithEnvironment("Cache__Port", valkey.Resource.Port)
     .WithEnvironment("Cache__Password", valkey.Resource.PasswordParameter!)
+    .WithEnvironment("Auth__Credential", authCredential)
+    .WithEnvironment("Auth__BaseUrl", "http://127.0.0.1:5000")
     .WithOtlpExporter();
 
 builder.Build().Run();
