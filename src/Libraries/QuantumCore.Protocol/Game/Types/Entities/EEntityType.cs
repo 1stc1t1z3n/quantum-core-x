@@ -4,7 +4,7 @@ public enum EEntityType : byte
 {
     MONSTER = 0,
     NPC = 1,
-    METIN_STONE = 2,
+    STONE = 2,
     WARP = 3,
     DOOR = 4,
     BUILDING = 5,

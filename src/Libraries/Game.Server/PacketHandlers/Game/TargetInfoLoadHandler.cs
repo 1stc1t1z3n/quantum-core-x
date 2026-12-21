@@ -49,7 +49,7 @@ public class TargetInfoLoadHandler : IGamePacketHandler<TargetInfoLoad>
         // Unknown or stale VID, players, NPCs and anything out of view: ignore without an error
         if (player.Map?.GetEntity(ctx.Packet.Vid) is not MonsterEntity
             {
-                Proto.Type: EEntityType.MONSTER or EEntityType.METIN_STONE
+                Proto.Type: EEntityType.MONSTER or EEntityType.STONE
             } monster || !player.NearbyEntities.Contains(monster))
         {
             return Task.CompletedTask;
