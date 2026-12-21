@@ -3,7 +3,10 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game.Types.Quest;
 using QuantumCore.API.Game.World;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Packets.Quest;
+using QuantumCore.Game.World;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Quest;
 
@@ -197,6 +200,78 @@ public abstract class Quest : IQuest
 #pragma warning disable VSTHRD003 // avoid awaiting foreign tasks - is ok here
         return await WaitAsync(_currentChoiceTask.Task);
 #pragma warning restore VSTHRD003
+    }
+
+    /// <summary>
+    /// Moves the quest from the state <paramref name="from"/> to <paramref name="to"/> and gives the reward, all or
+    /// nothing. The state moves first and without waiting (<see cref="QuestState.TryTransition"/>), so of two answers to
+    /// the same dialog, or two dialogs, only one gets <see cref="QuestRewardResult.Granted"/>: the reward is never given
+    /// twice. The new state, the items, the yang and the experience reach the database in one write unit (ADR-003):
+    /// after a crash the player has all of it or none. If the items do not fit, the state goes back and nothing is given.
+    /// </summary>
+    // ponytail: an exception from the inventory (the player was dead-lettered, so the session is ending) leaves the state
+    // moved in memory; the next login reads the database, which has none of it.
+    protected async Task<QuestRewardResult> CompleteAsync(string from, string to, QuestReward? reward = null)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+        reward ??= new QuestReward();
+        if (State.Name != from)
+        {
+            return QuestRewardResult.WrongState;
+        }
+
+        if (reward.Gold > 0 && (long)Player.GetPoint(EPoint.GOLD) + reward.Gold >= Shop.MaxGold)
+        {
+            return QuestRewardResult.TooMuchGold;
+        }
+
+        var player = Player as PlayerEntity;
+        using var unit = player?.BeginWriteUnit() ?? default; // before the claim: the new state is part of the unit
+        State.SetName(to); // the claim: before any await
+        var held = new List<ItemInstance>();
+        try
+        {
+            var placed = new List<ItemInstance>();
+            foreach (var item in reward.Items ?? [])
+            {
+                player?.Bag.Mark(item); // not moved, used or taken until the unit is decided
+                held.Add(item);
+                if (!await Player.Inventory.PlaceItemAsync(item))
+                {
+                    foreach (var done in placed)
+                    {
+                        player?.Bag.Unmark(done);
+                        held.Remove(done);
+                        await Player.TakeItemAsync(done, done.Count); // inside the unit: the insert and this delete cancel out
+                    }
+
+                    State.SetName(from);
+                    return QuestRewardResult.NoSpace;
+                }
+
+                placed.Add(item);
+            }
+
+            foreach (var item in placed)
+            {
+                Player.SendItem(item);
+                if (player is not null) await player.ForgetCachedItemAsync(item); // PlaceItemAsync cached it ahead of the commit
+            }
+
+            Player.AddPoint(EPoint.EXPERIENCE, (int)Math.Min(reward.Experience, int.MaxValue));
+            Player.AddPoint(EPoint.GOLD, (int)reward.Gold);
+            player?.SavePlayerSnapshot(); // experience too, in the same unit
+            Player.SendPoints();
+            return QuestRewardResult.Granted;
+        }
+        finally
+        {
+            if (player is not null)
+            {
+                foreach (var item in held) player.Bag.Unmark(item);
+            }
+        }
     }
 
     protected void Done(bool silent = false)

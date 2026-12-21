@@ -16,6 +16,17 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Estado persistente das missões (QM-03)
+
+`QuestState` deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,
+`SetFlag`, `AddFlag`...), e o `QuestStateData` é novo. O `QuestState` ganha um construtor `(string questId,
+QuestFlagBudget? budget = null)`; o sem argumentos continua e dá um estado que não se grava. `QuestAttribute` ganha o id
+(`[Quest("sino_01")]`) e `Aliases`; sem id a missão funciona e o estado só vive na sessão. `IQuestManager` ganha
+`InitializePlayer(IPlayerEntity, IReadOnlyCollection<QuestStateData>?)` com implementação por omissão (quem implementa a
+interface não tem de mudar). `WriteBehindQueue.SaveQuestState` e `IQuestStateRepository` são novos; as tabelas
+`PlayerQuests` e `PlayerQuestFlags` (migração `AddPlayerQuests`) chegam em SQLite, MySQL e PostgreSQL. Ver
+`docs/design/missoes/estado-persistente.md`.
+
 ## Doação de experiência à guilda
 
 `IGuildManager.AddExperienceAsync(spenderId, guildId, amount)` recebe agora o id da guilda e devolve `Task<uint>` (a

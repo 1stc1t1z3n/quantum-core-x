@@ -728,7 +728,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var guildManager = _scope.ServiceProvider.GetRequiredService<IGuildManager>();
         Guild = await guildManager.GetGuildForPlayerAsync(Player.Id);
         Player.GuildId = Guild?.Id;
-        _questManager.InitializePlayer(this);
+        // the states the last session saved (after the flush above); a quest starts from the one under its id
+        var questStates = _scope.ServiceProvider.GetService<IQuestStateRepository>();
+        _questManager.InitializePlayer(this, questStates is null ? null : await questStates.GetAsync(Player.Id));
     }
 
     public override int Damage(IEntity attacker, EDamageType damageType, int damage)
@@ -2459,7 +2461,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// </summary>
     // ponytail: the tick snapshot and a handler's (shop unit) run on different threads until S1-01; a tick
     // snapshot in the middle of a unit can be queued before it.
-    private void SavePlayerSnapshot()
+    internal void SavePlayerSnapshot()
     {
         if (_deadLettered || _handedOver)
         {
@@ -2503,6 +2505,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     internal void SaveSkill(Skill skill)
     {
         if (!_deadLettered) _writeBehind?.SaveSkill(skill, _session);
+    }
+
+    /// <summary>Queues the state of a quest (no I/O): inside <see cref="BeginWriteUnit"/> it goes with the unit</summary>
+    internal void SaveQuestState(QuestStateData state)
+    {
+        if (!_deadLettered) _writeBehind?.SaveQuestState(Player.Id, state, _session);
     }
 
     /// <summary>Changes until the scope is disposed reach the database together (see <see cref="Shop"/>)</summary>
