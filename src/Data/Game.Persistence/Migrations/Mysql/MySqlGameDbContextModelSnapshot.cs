@@ -16,7 +16,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221220649_AddGmCommandLog";
+    public override string LastMigrationId => "20261221224840_AddManagementCommands";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -375,6 +375,78 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PlayerId");
 
                 b.ToTable("Items");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.ManagementCommandEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("char(36)");
+
+                b.Property<string>("AuditHash")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("varchar(128)");
+
+                b.Property<long>("AuditSeq")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("AuthorId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<string>("AuthorName")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<int?>("Channel")
+                    .HasColumnType("int");
+
+                b.Property<string>("ContentHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Detail")
+                    .HasMaxLength(300)
+                    .HasColumnType("varchar(300)");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Permission")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("varchar(500)");
+
+                b.Property<short>("State")
+                    .HasColumnType("smallint");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("varchar(32)");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedAt");
+
+                b.HasIndex("AuthorId", "Type", "CreatedAt");
+
+                b.ToTable("management_commands");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PermAuth", b =>

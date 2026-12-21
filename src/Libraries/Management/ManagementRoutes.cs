@@ -66,6 +66,8 @@ public static class ManagementJson
     /// <summary>The same strict reading as the signed commands: no unknown or repeated members, no depth</summary>
     public static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
     {
+        PropertyNameCaseInsensitive = false,
+        AllowOutOfOrderMetadataProperties = true,
         AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectNullableAnnotations = true,

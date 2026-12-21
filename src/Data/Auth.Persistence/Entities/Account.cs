@@ -26,6 +26,12 @@ public class Account
     public required DateTime UpdatedAt { get; init; }
     [StringLength(7)] public required string DeleteCode { get; init; } = "";
 
+    /// <summary>False for an account made on the site until its owner confirms the email: it does not enter the game before. Older accounts and the ones made in the game are confirmed</summary>
+    public bool EmailConfirmed { get; set; } = true;
+
+    /// <summary>When the account is deleted, if its owner asked: it does not enter the game meanwhile (UTC)</summary>
+    public DateTime? DeletionDueAt { get; set; }
+
     public AccountStatus AccountStatus { get; init; } = null!;
 
     internal static void Configure(EntityTypeBuilder<Account> builder, DatabaseFacade database)
