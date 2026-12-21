@@ -577,10 +577,8 @@ used in shops and trades.
 - Item 80020 "Won" (type 35): the won dropped on the ground.
 
 ### Rules of the original server
-- Inconsistent maximum in the original: the code refuses from 1000, the messages say 999 and the trade
-  quest limits it to 100. **Proposal: maximum of 999.**
-- Exchange at NPC 9005: won → yang from 1 to 19 at a time with no fee (as long as the yang does not go over 2,000,000,
-  000); yang → won from 1 to 19 with a 3 % fee.
+- Inconsistent maximum in the original: the code refuses from 1000, the messages say 999 and the exchange quest limits it to 100. **Proposal: maximum of 999.**
+- Exchange at NPC 9005: won → yang from 1 to 19 at a time with no fee (as long as the yang does not go over 2,000,000,000); yang → won from 1 to 19 with a 3 % fee.
 - Dropping won creates item 80020 with no owner (anyone picks it up), which disappears in 60 s.
 - In a trade, if the receiver goes over the maximum, the won is lost (it is debited and not credited).
 
@@ -614,7 +612,7 @@ affect; the server does not send it.
 - Quest at NPC 20001: item of level ≥ 35 → 0 to 15 fragments 51001 (three tables by level).
 - Crystal 51002: 30 fragments + 1000 yang, guaranteed the first time, 30 % afterwards. On creation, it draws
   the value (1, 3, 5, 7 or 10 %) and the duration (1800 s) from the data in `blend.txt`.
-- Effect: v % more of each type of bonus added on the items equipped on body, head, feet, wrist,
+- Effect: v % more of each type of bonus, summed over the items equipped on body, head, feet, wrist,
   weapon, necklace, earring and shield, rounded down; it follows equipping and unequipping.
 - It does not stack: it refuses if the same affect is already there.
 
@@ -626,7 +624,7 @@ loading of `blend.txt`, affect 531 and the "bonus on bonus" in the engine of #0.
 - **In the original the bonus doubles** after any recomputation of points (applied twice) and
   +v % is left over when the affect ends. With the engine of #0 (full recomputation) it does not happen.
 - Limit the socket value to the values in `blend.txt` (a forged item cannot give 200 %).
-- The quest refuses equipped, locked or traded items.
+- The quest refuses items that are equipped, locked or in a trade.
 
 ### Data
 `blend.txt`, energy quest, `item_proto` (51001, 51002).
@@ -728,8 +726,7 @@ the table is in the client's pack and that the items the server sends show up wi
 ## 11. Gift system (item box)
 
 ### For the player
-A box where the yang and won from sales arrive, and the items of closed shops. A single item or everything is opened and
-collected.
+A box where the yang and won from sales arrive, and the items of closed shops. The player opens it and collects one item or everything.
 
 ### What the client already does and expects
 No binary packets, only chat commands:

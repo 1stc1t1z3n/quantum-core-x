@@ -184,8 +184,7 @@ Bot capabilities that each scenario asks for (for S0-04):
 ### SEC-10 · Brute force on auth
 - **Cheating bot:** 20 consecutive `LoginRequest` with wrong passwords, on the same connection and then on
   new connections.
-- **Expected:** `WRONGPWD` on the first attempts; from N on (e.g. 3 per connection, 10 per account
-  and IP in 5 min) the connection closes and the account/IP is blocked for a few minutes; the password never appears
+- **Expected:** `WRONGPWD` on the first attempts; from N on (e.g. 3 per connection, 10 per account and 10 per IP in 5 min) the connection closes and the account/IP is blocked for a few minutes; the password never appears
   in the log.
 - **Normal bot:** right password on the first try; or wrong once and right afterwards.
 - **Defense:** P-A. **Today: fails until P-A.** `src/Libraries/Auth.Server/PacketHandlers/LoginRequestHandler.cs`,
@@ -286,7 +285,7 @@ Bot capabilities that each scenario asks for (for S0-04):
 - **Defense:** already exists (and P-C makes it explicit). **Today: should pass already.** The handlers in
   `src/Libraries/Game.Server/PacketHandlers/Game/` close when `Player` is null; the guild ones
   (`Guild/GuildInviteHandler.cs` and the others) give `NullReferenceException` (`Player!`) and
-  `CallListenerAsync` closes. With S1-06 the latter stop closing because of the exception, so P-C
+  `CallListenerAsync` closes. With S1-06 the exception no longer closes the connection for the latter, so P-C
   has to come in before or at the same time.
 - **Bot:** raw.
 

@@ -75,10 +75,10 @@ public sealed class RecemChegado(QuestState state, IPlayerEntity player) : Quest
    can show the level-up before the commit; if the database refuses, the session ends and the next login has the old level.
 
 `AddFlag` copies the quest's flags (at most 64 pairs) to the queue on every change. Postponing the copy to once per
-tick needed a dirty list per player and a hook in the tick; the cost is the size of the `AffectData`. It stays like this until QM-04
+tick would need a dirty list per player and a hook in the tick; the cost is the size of the `AffectData`. It stays like this until QM-04
 (`kill` events) shows that it weighs.
 
-## Does the current engine do? Yes; what stayed and what improved
+## Is the current engine good enough? Yes; what stayed and what improved
 
 I did not redo the engine. Quests are C# classes with `Init()`, the dialog (`Text`, `NextAsync`, `ChoiceAsync`) and the NPC
 events per player are right for what comes next (QM-04 links the events to the same per-player instance; QM-05 and

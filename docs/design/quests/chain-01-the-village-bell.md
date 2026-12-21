@@ -11,7 +11,7 @@ the dialog lines and the texts the player reads.
 
 ## The story
 
-In the square of every village of the three realms there is a bronze bell. At the end of the day, the Captain rings it, and the
+In the square of every village of the three kingdoms there is a bronze bell. At the end of the day, the Captain rings it, and the
 wolves of the hills back off: so the old folk say, and the wolves seem to believe it. Three nights ago a
 Metin stone fell in the fields. The crash cracked the clapper and the bell went silent. Since then the wolves come
 closer and angrier.
@@ -469,8 +469,7 @@ class: Guerreiro 11210 Armadura de Ferro+0, Ninja 11410 Quimono Marfim+0, Sura 1
 Tempestade+0, Xamã 11810 Robe Turquesa+0.
 
 **Failure and repetition.** Alone, the stone does not count. If the group breaks up before the stone falls, it does not
-count for anyone. With few people online (closed beta), the `producer` may decide to accept stones
-destroyed alone; it stays as a configuration option, turned off.
+count for anyone. With few people online (closed beta), the `producer` may decide to accept 2 stones destroyed alone; it stays as a configuration option, turned off.
 
 **The server validates.** The group has 2 or more members at the moment of destruction; the distance of each
 member to the stone; each member only counts once.
@@ -553,7 +552,7 @@ Variant: a duel between two characters of the same account does not count.
 | Id | `sino_07` |
 | Level | minimum 16, recommended 16–20 |
 | Prerequisites | M6 done |
-| Teaches | closing the story; server flag (counter per realm) |
+| Teaches | closing the story; server flag (counter per kingdom) |
 | NPCs | 20016 Ferreiro, 20355 Capitão |
 | Repetition | once |
 
@@ -564,7 +563,7 @@ Variant: a duel between two characters of the same account does not count.
 1. Click on the Ferreiro (20016): dialog A. The clapper is not an item: it stays as a flag (`badalo_novo`).
 2. Kill 15× Lobo Alfa Cinza (107). Counter "Lobos Alfa" 0/15.
 3. Click on the Capitão: dialog B, the message to the map, dialog C and reward.
-4. Server flag `sino_tocado_<realm>` plus 1 (QM-09). Opens the daily D1.
+4. Server flag `sino_tocado_<kingdom>` plus 1 (QM-09). Opens the daily D1.
 
 **Dialogs.**
 
@@ -608,7 +607,7 @@ adds without races (on the tick).
 
 **E2E scenario.** Level 16 bot with M6 done → clicks 20016 → kills 15 Lobos Alfa Cinza (`/mob 107`)
 → clicks 20355 → a second bot on the same map receives the message "O sino de … voltou a tocar." →
-reward → the flag `sino_tocado_<realm>` went up 1 → D1 becomes available.
+reward → the flag `sino_tocado_<kingdom>` went up 1 → D1 becomes available.
 
 ---
 

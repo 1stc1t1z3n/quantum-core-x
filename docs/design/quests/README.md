@@ -42,10 +42,10 @@ To choose the skill path there is `PlayerSkills.SetSkillGroup` (the player also 
 |---|---|---|
 | Dialog with pages and choices | **yes** | `Text`/`Next`/`ChoiceAsync`. The answer is not validated: an answer out of range blows up in `events[selected]` and a `QuestAnswer` with a value > 250 (the original's "continue") is only handled if it is 254 |
 | Click an NPC, hand it an item | **yes** | By NPC vnum. The `ItemGiveHandler` does not check range or count and does not take the item: each quest has to do it by hand |
-| Conditions of level, class and realm | **yes**, in C# | The event's `condition` receives the `IPlayerEntity` (level, job, realm) |
+| Conditions of level, class and kingdom | **yes**, in C# | The event's `condition` receives the `IPlayerEntity` (level, job, kingdom) |
 | Save the state (step reached, counters) | **yes** (QM-03) | `[Quest("id")]` and `State` (name and flags), saved by the write queue (write-behind); see `persistent-state.md` |
 | Flags per player | **yes** (QM-03) | `State.GetFlag`, `SetFlag`, `AddFlag`: up to 64 per quest and 256 per player |
-| Server flags (event flags) and per realm | **no** | No table, no GM command |
+| Server flags (event flags) and per kingdom | **no** | No table, no GM command |
 | Kill X of Y | **no** | `MonsterEntity.Die` tells nobody; it has a `todo` for quest drops |
 | Quest-only drop | **no** | The same `todo` |
 | Go to a place | **no** | There is no area event or arrow on the map (`TargetCreate`) |
@@ -123,7 +123,7 @@ detail and the acceptance criteria are in `items-for-the-producer.md`.
 | QM-06 | Quest letters and window: `QuestInfo` (GC 81) and `ScriptButton` (CG 66) | protocol-engineer (packets) and gameplay-engineer (API) | M | QM-03 |
 | QM-07 | Arrows and places: `TargetCreate/Update/Delete` and the "arrived at the place" event | protocol-engineer and gameplay-engineer | M | client confirmation (S0-10) |
 | QM-08 | Timers per player and for the server on the tick; daily quests with a reset at 06:00 Lisbon time | gameplay-engineer | M | S1-60, QM-03 |
-| QM-09 | Server and per-realm flags, with a GM command | gameplay-engineer | S | QM-03 |
+| QM-09 | Server and per-kingdom flags, with a GM command | gameplay-engineer | S | QM-03 |
 | QM-10 | Texts outside the code (one file per quest and per language) and a stable id per quest | gameplay-engineer (tech-lead's decision) | S | — |
 | QM-11 | Headless client and E2E: read `QuestScript`/`QuestInfo`, answer and click letters | protocol-engineer (with qa-automation) | S | QM-06 |
 

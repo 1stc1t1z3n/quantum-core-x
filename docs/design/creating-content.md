@@ -260,7 +260,7 @@ on startup and before publishing. The pipeline only runs with changes in `src/**
 - item that nobody gives, monster that does not spawn, text that nobody uses;
 - bonuses above the ceilings: element 20 (`Game:Battle:ElementApplyCap`), class 30 % (BAL-15), sash 20 %.
 
-The report also shows the **real probability**. In a `Drop` group, "100" in the file is 25 % per death at the same
+The report also shows the **real probability**. In a `Drop` group, "100" in the file is 25 % per kill at the same
 level difference: the value × 10,000 is compared with 4,000,000 (`DropProvider.CalculateDropPercentages`).
 
 ### 3.3 Reload in development
@@ -339,8 +339,7 @@ but the server rules. **To confirm: how the client handles doors.**
 
 **Saving (ADR-003).** The instance's progress is not saved. What is saved, per player, is the day's entry and the reward,
 with the quest state (QM-03): an internal `dungeon` quest with flags per dungeon. It avoids a new table.
-The reward is **one write unit per player**. One unit for the whole group would lose everyone's reward if the
-database refused one.
+The reward is **one write unit per player**. One unit for the whole group would lose everyone's reward if the database refused one player's.
 In the same unit as the entry an in-progress entry mark is saved, deleted with the reward or with the exit; when
 loading the character, a mark without a slot returns the entry and puts them at the exit.
 
@@ -488,7 +487,7 @@ The same as a monster with `Type` stone, plus:
 - soul stone: entry in `Game:Drops:MetinStones`, in id order. The grade's probabilities add up to 100;
 - spawn in `stone.txt`, with an interval.
 
-Tests: up to 10 slots in all, without repeating any; the summoned monsters die with the stone; the soul stone drops with a forced
+Tests: up to 10 waves in all, without repeating any; the summoned monsters die with the stone; the soul stone drops with a forced
 draw; two players at the same time.
 
 - [ ] Total of live monsters per stone below the agreed limit
@@ -592,7 +591,7 @@ A small dungeon, end to end, with **one** new monster and **one** new piece of e
 
 Why this one: low level is played with normal hits, so it does not wait for skill damage or for the new
 art. The monster uses the base's appearance until there is a model. It exercises the whole engine: instance, phase, door, boss,
-reward, limit, drop.
+reward, limit, disconnect/crash.
 
 | ID | Title | Owner | Size | Depends on | Acceptance criteria |
 |---|---|---|---|---|---|

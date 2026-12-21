@@ -43,8 +43,7 @@ stone), **Reino** (Shinsoo, Chunjo, Jinno), **Guild**, **Biólogo**, **Grupo** (
 
 "Quest" and "drop" may appear in design documents and on Discord; in the game, not.
 
-Brazilians read PT-PT without difficulty, as long as terms used only in Portugal are avoided
-unnecessarily ("bué", "fixe", "miúdo" in the sense of child). When there is PT-BR in the future, it is
+Brazilians read PT-PT without difficulty, as long as terms used only in Portugal are not used unnecessarily ("bué", "fixe", "miúdo" in the sense of child). When there is PT-BR in the future, it is
 another text file (see QM-10), not a mix.
 
 ## 3. Length of lines
@@ -82,7 +81,7 @@ Each quest has a section with these fields, in this order. A chain lives in one 
 |---|---|
 | Id | `<stable id, e.g. sino_03>` |
 | Level | minimum and recommended |
-| Prerequisites | earlier quests, class, realm, items |
+| Prerequisites | earlier quests, class, kingdom, items |
 | Teaches | the game system the player learns |
 | NPCs | vnum, name in the client and map |
 | Repetition | once / daily / weekly |

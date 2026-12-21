@@ -57,7 +57,7 @@ The items proposed to the `producer` are in section 6 (BAL-01 to BAL-12).
 |---|---|---|---|
 | **1 h session** | Hunts on a map of their band (groups of 4 to 6 mobs with area skills), breaks metins, sells junk to the NPC, buys potions, raises skills with books | XP (1 to 10 million per hour between 30 and 90 in the dedicated model), 10,000 to 250,000 yang per hour, spirit stones, materials | The next level, the next +4 stone, a rare drop, the guild group |
 | **Day** | 2 to 4 sessions: hunting, a dungeon (Demon Tower, caves), biologist, refining a piece, private shops, a duel or guild war | +7/+9 equipment, switched bonuses (enchanting), a skill grade (M → G), yang from sales | Timers (biologist, dungeons), events (OX, happy hour), the guild |
-| **Weeks** | From 75 to 90: Exile caves; 90+: Dragon Cape and bay; sash, Dragon stones, realm war | Grade 4 sash, Dragon stones, titles, ranking | The 99, PvP (guild wars, arena), the economy of offline shops |
+| **Weeks** | From 75 to 90: Exile caves; 90+: Dragon Cape and bay; sash, Dragon stones, kingdom war | Grade 4 sash, Dragon stones, titles, ranking | The 99, PvP (guild wars, arena), the economy of offline shops |
 
 ### 1.2 On our server today (`main`, 20 Dec 2026)
 
@@ -89,7 +89,7 @@ flowchart LR
   end
   subgraph Semanas["Weeks"]
     R --> E[Final equipment: +9, sash, Dragon stones]
-    E --> PVP[PvP: duels, guild, realms, arena]
+    E --> PVP[PvP: duels, guild, kingdoms, arena]
     PVP -->|ranking, prestige| E
     E -->|new level map| C
   end
@@ -163,8 +163,7 @@ Two profiles:
 | To 105 | 10,225 h | 5,953 h |
 | To 120 | > 240,000 h | > 139,000 h |
 
-First version of this study: 4,650 h and 8,577 h to 99. The script was reading the swapped regen types
-(`g` and `r`); the review of PR #73 fixed that. In the original, `m` is a mob, `g`/`ga` a group from
+First version of this study: 4,650 h and 8,577 h to 99. The script was reading the regen types `g` and `r` the wrong way round; the review of PR #73 fixed that. In the original, `m` is a mob, `g`/`ga` a group from
 `group.txt` (all members) and `r` a group of groups from `group_group.txt` (one group drawn; the
 original draws it uniformly and ignores the weight, `mob_manager.cpp` ~297, which changes the sums by
 about 1.3 %). Commented lines do not count. At levels 1 and 2 no map passes the level filter; there the
@@ -335,7 +334,7 @@ In both cases the victim's critical resistance is subtracted.
 
 **Penetration:** adds the victim's defense to the damage (DEF_GRADE × (100 + DEF_BONUS) / 100), that is, it cancels
 the defense. Soft cap equal to the critical's on skills and raw percentage on normal hits;
-the passive resistance and the victim's penetration resistance are subtracted.
+the victim's resistance passive (skill) and penetration resistance are subtracted.
 
 **Others:** block (normal melee hits only) and dodge (normal ranged hits only) in
 %; melee reflect; Hosin (resistance to normal hits); mana shield (1/3 of the damage to
@@ -503,7 +502,7 @@ When implementing each system:
 ### 5.3 Combat: what to align in the code now
 
 1. Critical of normal hits with the raw percentage, as in the original (hit penetration is already
-   raw in our code, `Entity.cs`; it only lacks the passive penetration resistance). Afterwards, if the
+   raw in our code, `Entity.cs`; it only lacks the penetration resistance passive). Afterwards, if the
    `game-designer` accepts, the soft cap of section 4.4 with a switch
    (`Game:Combat:SoftCapNormalHits`).
 2. `ATTACK_BONUS` and `MAGIC_ATTACK_BONUS` in real percentage (multiply and then divide).
@@ -545,7 +544,7 @@ Provisional ids (BAL-xx). The `producer` assigns the final ones and the sprint.
 | BAL-03 | Sale to NPC like the original: shop price × amount (or amount ÷ price for items counted per unit), ÷ 5, − 3 % | gameplay-engineer | S | Tests: selling a weapon of price 1,000 gives 194; selling a stack of 200 pays for the 200; the S1-42 path (DB failure) stays green |
 | BAL-04 | XP like the original: normal vs boss table, cap of 1/10 of the level, status points only up to 90, XP penalty on death, 0 in consented PvP | gameplay-engineer | S | Tests by table: −10 levels gives 50 % on a normal mob and 30 % on a boss; a kill never gives more than 1/10 of the level; at level 91 there are no new points; dying in `/pvp` does not take XP |
 | BAL-05 | XP split by damage and by party (party bonus by number of members and distribution by level), with the `game-designer`'s spec | gameplay-engineer (with game-designer) | M | Spec in the PR; tests: two attackers at 50/50 damage take half each; a party of 3 of the same level receives the spec's bonus; whoever is not near (outside the field of view) does not receive; E2E scenario with 2 bots in a party |
-| BAL-06 | Combat aligned with the original: raw critical on normal hits (penetration is already raw; the passive penetration resistance is added), `ATTACK_BONUS` in real percentage, hit rate with the attacker's level (written decision); soft cap on hits and magic defense behind options (`Game:Combat`), off by default. Together with S1-39 | gameplay-engineer (with game-designer) | M | Tests by table with values computed by the original formula: 30 % critical gives 30 % on normal hits; +30 % attack raises damage 30 %; with the options on, the cap and the magic reduction give the values of section 4.4 |
+| BAL-06 | Combat aligned with the original: raw critical on normal hits (penetration is already raw; the penetration resistance passive is added), `ATTACK_BONUS` in real percentage, hit rate with the attacker's level (written decision); soft cap on hits and magic defense behind options (`Game:Combat`), off by default. Together with S1-39 | gameplay-engineer (with game-designer) | M | Tests by table with values computed by the original formula: 30 % critical gives 30 % on normal hits; +30 % attack raises damage 30 %; with the options on, the cap and the magic reduction give the values of section 4.4 |
 | BAL-07 | Economy telemetry (table of section 5.4) in `GameServer.Meter`, without allocations on the tick, and inflation and concentration alerts | devops-sre (with gameplay-engineer) | M | The metrics show up in Prometheus/Aspire; a tick benchmark with the metrics does not regress more than 5 %; test: buying, selling and picking up gold moves the right counters; the alerts are documented |
 | BAL-08 | Extract the missing Ulthar v2 data to the resources folder (outside the repo): `shop`, `shop_item`, `refine_proto` and `skill_proto` tables from the MySQL dump (part 002) and the server's drop files from the VM, if they are full there | persistence-engineer | S | Files in `quantum-core-x-recursos/ulthar-sf-v2/extracted/db/` with a note in the resources' `README`; nothing in the repo; the analysis script now reads `refine_proto` and `shop` and the study is updated with the refining and potion costs |
 | BAL-09 | Own drop table (written by us, not copied): books, soul stone, scrolls, materials per map and metin stones from 75 to 105, with the targets of section 5.2, in the formats `DropProvider` reads. Depends on BAL-01 | balance-designer (with gameplay-engineer) | M | The files load without warnings; a simulation of 100,000 kills per band (script or test) stays within ±10 % of the targets per hour; no line copied from the original |

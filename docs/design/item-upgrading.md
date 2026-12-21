@@ -23,7 +23,7 @@ draws, saves and only then shows the result.
 | Original type | Probability | On failure | Here (`refine_scrolls.txt`) |
 |---|---|---|---|
 | blessing | from the table | goes down one level (or stays, if there is no level below) | `blessing` |
-| Hyun iron | from the table | the item should be destroyed | `destroy` |
+| Hyun iron | from the table | the item is supposed to be destroyed | `destroy` |
 | scrolls with their own probability per level (0 to 8) | per level | goes down one level | `levels c0 ... c8` |
 | of Musin and of memory | 100 %, limited to certain levels | (do not fail) | `fixed 100 min max` |
 | of the blue dragon | 80 %, only for stones of level +4 | goes down one level | **not done** (see below) |

@@ -103,7 +103,7 @@ at the maximum level of that piece.
    - The sash absorbs at most 20 % of the bonuses of the weapon or the armor. Examples: 10 % critical
      becomes 2 % and 2000 HP becomes 400. No absorbed bonus reaches half of level 5 of
      a piece.
-2. **Rare critical and piercing in the draw (weight 3).**
+2. **Critical and piercing are seldom drawn (weight 3).**
    - Added up, the items reach 30 % critical (weapon, necklace and shoes at level 5) and 20 % piercing.
    - Level 5 is rare: 1 % on the switch with 76014 and 15 % on the normal switch. A set with 30 %
      critical costs a lot.
