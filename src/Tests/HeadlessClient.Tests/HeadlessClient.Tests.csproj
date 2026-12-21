@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Tools\QuantumCore.HeadlessClient\QuantumCore.HeadlessClient.csproj"/>
+    <ProjectReference Include="..\..\Tools\QuantumCore.Manifest\QuantumCore.Manifest.csproj"/>
   </ItemGroup>
 
 </Project>

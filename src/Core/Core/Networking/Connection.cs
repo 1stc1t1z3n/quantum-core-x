@@ -39,6 +39,9 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     /// <summary>ADR-005: set by the server before the connection starts when its cipher is not Off</summary>
     internal CipherNegotiator? Negotiator { get; set; }
 
+    /// <summary>Where the buffers of the send come from; the tests swap it to see how they are given back</summary>
+    internal ArrayPool<byte> SendPool { get; set; } = ArrayPool<byte>.Shared;
+
     private CipherStream? Cipher => _stream as CipherStream;
     private static long _cipherOffCount;
     private static long _cipherOffLastLog;
@@ -201,6 +204,9 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         // way the connection ended (a write still running finishes with an error and the last one gives them back)
         if (Cipher is { } sealedStream) await sealedStream.DisposeAsync();
     }
+
+    /// <summary>The login of this connection is complete: its address may use the reserve of the cipher's limit for a while</summary>
+    public void NoteLogin() => Negotiator?.NoteLogin(RemoteIpAddress);
 
     internal bool CipherReleased => Cipher?.Released ?? false;
 
@@ -464,7 +470,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
             {
                 served = Volatile.Read(ref _flushes);
                 var closing = IsClosed; // before the queue is emptied: all that was sent before the close is in it
-                var bytes = ArrayPool<byte>.Shared.Rent(Math.Max(Volatile.Read(ref _queuedBytes), 1));
+                var bytes = SendPool.Rent(Math.Max(Volatile.Read(ref _queuedBytes), 1));
                 try
                 {
                     var (length, counted) = SerializeQueued(ref bytes, out cipherNext);
@@ -486,7 +492,8 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 }
                 finally
                 {
-                    ArrayPool<byte>.Shared.Return(bytes);
+                    // with the cipher on, what was sealed in it is plain text of the player: no copy stays in the pool
+                    SendPool.Return(bytes, clearArray: Cipher?.Sealing == true);
                 }
 
                 if (closing && !cipherNext)
@@ -532,9 +539,9 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 int size = packet.GetSize();
                 if (bytes.Length - length < size)
                 {
-                    var bigger = ArrayPool<byte>.Shared.Rent(length + size);
+                    var bigger = SendPool.Rent(length + size);
                     bytes.AsSpan(0, length).CopyTo(bigger);
-                    ArrayPool<byte>.Shared.Return(bytes);
+                    SendPool.Return(bytes, clearArray: Cipher?.Sealing == true);
                     bytes = bigger;
                 }
 

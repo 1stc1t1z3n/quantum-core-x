@@ -106,6 +106,8 @@ ida e volta do chat (p99 826 ms). Do lado da receção, o S1-06 pede um limite d
 (`server-core-engineer` com o `protocol-engineer`, M). Faz parte do shared framework e não traz dependência nova
 ([System.IO.Pipelines](https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines), atualizado 31 mar. 2026).
 
+> Nota (PR #227, dez. 2026): no S2-01 a leitura ficou com uma leitura por lote e um buffer fixo por ligação, sem `PipeReader`; o protótipo do Pipelines ganhou pouco (razão e números no PR).
+
 - Receção: um `PipeReader` por ligação. O framing passa a trabalhar sobre `ReadOnlySequence<byte>`, o que
   resolve pacotes partidos e colados sem copiar. O limite do S1-06 fica em dois sítios: o tamanho máximo de
   pacote, verificado antes de esperar por mais bytes, e o `PauseWriterThreshold`, que trava a leitura do

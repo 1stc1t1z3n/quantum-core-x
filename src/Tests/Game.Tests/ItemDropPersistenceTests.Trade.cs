@@ -868,6 +868,7 @@ public partial class ItemDropPersistenceTests
     private sealed record TRemove(bool First, byte Slot) : TradeOp;
     private sealed record TGold(bool First, uint Amount) : TradeOp;
     private sealed record TAccept(bool First) : TradeOp;
+    private sealed record TBothAccept(bool First) : TradeOp; // one right after the other: loose accepts seldom meet
     private sealed record TCancel(bool First) : TradeOp;
     private sealed record TFar : TradeOp;
     private sealed record TCrash : TradeOp; // the connection of one side closes: the session ends
@@ -880,6 +881,7 @@ public partial class ItemDropPersistenceTests
         (3, Gen.Select(Gen.Bool, Gen.Byte[0, 12], (f, s) => (TradeOp)new TRemove(f, s))),
         (4, Gen.Select(Gen.Bool, Gen.UInt[0, 1_500], (f, a) => (TradeOp)new TGold(f, a))),
         (9, Gen.Bool.Select(x => (TradeOp)new TAccept(x))),
+        (6, Gen.Bool.Select(x => (TradeOp)new TBothAccept(x))),
         (3, Gen.Bool.Select(x => (TradeOp)new TCancel(x))),
         (1, Gen.Const<TradeOp>(new TFar())),
         (1, Gen.Const<TradeOp>(new TCrash())),
@@ -893,6 +895,7 @@ public partial class ItemDropPersistenceTests
         await TradeOps.Array[1, 30].SampleAsync(RunTradesAsync,
             writeLine: TestContext.Current.TestOutputHelper!.WriteLine, iter: 60, threads: 1,
             print: ops => string.Join(" ", ops.Select(x => x.ToString())));
+        TestContext.Current.TestOutputHelper!.WriteLine($"trades done: {_tradesDone}");
         _tradesDone.Should().BeGreaterThan(0, "the sequences have to reach the last step now and then");
     }
 
@@ -947,7 +950,7 @@ public partial class ItemDropPersistenceTests
             foreach (var op in ops)
             {
                 await ApplyTradeOpAsync(op, players, connections, mine);
-                if (op is TAccept && players[0].Trade is null && all.Any(x => x.PlayerId != (all.IndexOf(x) < 6 ? PLAYER_ID : SECOND_PLAYER)))
+                if (op is TAccept or TBothAccept && players[0].Trade is null && all.Any(x => x.PlayerId != (all.IndexOf(x) < 6 ? PLAYER_ID : SECOND_PLAYER)))
                 {
                     _tradesDone++;
                 }
@@ -999,6 +1002,10 @@ public partial class ItemDropPersistenceTests
             case TRemove o: await SendAsync(P(o.First), ExchangeAction.ItemDel, o.Slot); break;
             case TGold o: await SendAsync(P(o.First), ExchangeAction.GoldAdd, o.Amount); break;
             case TAccept o: await SendAsync(P(o.First), ExchangeAction.Accept); break;
+            case TBothAccept o:
+                await SendAsync(P(o.First), ExchangeAction.Accept);
+                await SendAsync(P(!o.First), ExchangeAction.Accept);
+                break;
             case TCancel o: await SendAsync(P(o.First), ExchangeAction.Cancel); break;
             case TFar:
                 players[1].PositionX = 5_000;
