@@ -322,6 +322,70 @@ public class MapTests
     }
 
     [Fact]
+    public void ADisconnectThatFailsAfterAnEntryThatFails_DoesNotStopTheTick()
+    {
+        var player = Substitute.For<IPlayerEntity>();
+        player.Type.Returns(_ => throw new InvalidOperationException("entry"));
+        player.When(x => x.Disconnect()).Do(_ => throw new InvalidOperationException("disconnect"));
+        var next = new Probe(2, EEntityType.PLAYER);
+        _map.SpawnEntity(player);
+        _map.SpawnEntity(next);
+
+        _map.Update(Tick(10));
+
+        _map.Entities.Should().Equal(next);
+        next.Updates.Should().Be(1);
+        player.LastQuadTree.Should().BeNull();
+        ErrorLogs().Should().Be(2, "the entry and the disconnect, each with its own error");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARespawnTimeOfZero_IsOneSecondOnlyAfterAnEntryThatFailedAsync(bool entryFails)
+    {
+        _spawnPoints =
+        [
+            new SpawnPoint { Type = ESpawnPointType.MONSTER, Monster = 101, X = 500, Y = 500, RespawnTime = 0 }
+        ];
+        await _world.LoadAsync(TestContext.Current.CancellationToken);
+        await _world.InitAsync();
+        // in the quad tree next to the monsters: who enters reads its type
+        var neighbour = new Probe(uint.MaxValue) { PositionX = 50_000, PositionY = 50_000 };
+        _map.SpawnEntity(neighbour);
+        TickAll();
+        Monsters().Should().ContainSingle();
+        var vid = _world.GenerateVid(); // every monster made takes the next one
+
+        neighbour.TypeFails = entryFails;
+        _map.DespawnEntity(Monsters().Single());
+        TickAll(); // it leaves
+        for (var i = 0; i < 250; i++) TickAll();
+
+        // the first comes back at once, as always; the ones after an entry that failed, once a second
+        (_world.GenerateVid() - vid - 1).Should().Be(entryFails ? 3u : 1u);
+        Monsters().Should().HaveCount(entryFails ? 0 : 1);
+
+        neighbour.TypeFails = false;
+        for (var i = 0; i < 101; i++) TickAll();
+        var monster = Monsters().Should().ContainSingle().Subject;
+        vid = _world.GenerateVid();
+        _map.DespawnEntity(monster);
+        TickAll();
+        TickAll();
+        (_world.GenerateVid() - vid - 1).Should().Be(1, "the pace is the one of the spawn point again");
+
+        MonsterEntity[] Monsters() => [.. _map.Entities.OfType<MonsterEntity>()];
+
+        void TickAll()
+        {
+            var ctx = Tick(10);
+            _events.Update(ctx);
+            _world.Update(ctx);
+        }
+    }
+
+    [Fact]
     public void AMonsterWhoseEntryFails_LeavesAsAnyOther()
     {
         var broken = new Probe(1) { TypeFails = true };

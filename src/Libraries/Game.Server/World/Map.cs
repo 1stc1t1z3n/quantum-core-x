@@ -157,11 +157,19 @@ public class Map : IMap, IMovementTerrain
                 if (entity is IPlayerEntity player)
                 {
                     // the end of the connection saves the character and takes it out of the world
-                    player.Disconnect();
+                    try
+                    {
+                        player.Disconnect();
+                    }
+                    catch (Exception failed)
+                    {
+                        LogEntityError(failed, entity, "disconnect");
+                    }
                 }
                 else
                 {
                     // as any other that leaves, in the loop below: its group spawns again, its timers stop
+                    if (entity is MonsterEntity { Group: { } group }) group.EntryFailed = true;
                     entity.Map = this;
                     DespawnEntity(entity);
                 }
@@ -502,13 +510,17 @@ public class Map : IMap, IMovementTerrain
         if (group.SpawnPoint is null) return;
 
         var respawnTime = TimeSpan.FromSeconds(group.SpawnPoint.RespawnTime);
+        var retryTime = respawnTime > MinRespawnRetry ? respawnTime : MinRespawnRetry;
+        // an entry that always fails, at a point with no respawn time, would come back and fail on every tick
+        var firstTime = group.EntryFailed ? retryTime : respawnTime;
+        group.EntryFailed = false;
         _events.EnqueueEvent(() =>
         {
             // TODO
             // a try that failed halfway: the ones it did spawn bring the group back when they die
             if (group.Monsters.Count == 0) SpawnGroup(group);
             return TimeSpan.Zero;
-        }, respawnTime, retryAfter: respawnTime > MinRespawnRetry ? respawnTime : MinRespawnRetry);
+        }, firstTime, retryAfter: retryTime);
     }
 
     public bool IsPositionInside(int x, int y)
