@@ -16,7 +16,6 @@ using QuantumCore.Core.Utils;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.World.Entities;
-using System.Runtime.InteropServices;
 
 // using QuantumCore.Core.API;
 
@@ -43,7 +42,9 @@ public class Map : IMap, IMovementTerrain
     public IWorld World => _world;
     public IReadOnlyCollection<IEntity> Entities => _entities;
 
-    private readonly List<IEntity> _entities = new();
+    private readonly List<IEntity> _entities = new(); // in the order they entered: the order of the updates
+    // the same entities by VID, for GetEntity; tick thread only, as the list
+    private readonly Dictionary<uint, IEntity> _entitiesByVid = new();
     private readonly QuadTree _quadTree;
     private readonly List<SpawnPoint> _spawnPoints = new();
 
@@ -178,7 +179,10 @@ public class Map : IMap, IMovementTerrain
 
         while (_pendingRemovals.TryDequeue(out var entity))
         {
+            // ponytail: a scan (microseconds with 4000 entities), and only when one leaves; it keeps the order
             _entities.Remove(entity);
+            if (_entitiesByVid.TryGetValue(entity.Vid, out var known) && known == entity)
+                _entitiesByVid.Remove(entity.Vid);
             if (entity is GroundItem groundItem)
             {
                 _events.CancelEvent(groundItem.DestroyEventId);
@@ -265,6 +269,7 @@ public class Map : IMap, IMovementTerrain
         }
 
         _entities.Add(entity);
+        _entitiesByVid.TryAdd(entity.Vid, entity); // World.GenerateVid never repeats one; if it did, the first stays
         entity.Map = this;
     }
 
@@ -608,17 +613,10 @@ public class Map : IMap, IMovementTerrain
         _pendingRemovals.Enqueue(entity);
     }
 
+    /// <summary>Tick thread only, as everything that reads the world (ADR-001)</summary>
     public IEntity? GetEntity(uint vid)
     {
-        // a loop, not Find: its lambda captured vid, a closure and a delegate on every attack (rule 5). Over the
-        // span, not the list: handlers still call this off the tick (ItemPickup, ClickNpc, shops) while the tick
-        // adds and removes, and the list's enumerator would throw where Find did not
-        // ponytail: a linear scan per attack; a dictionary by vid if the maps grow crowded
-        foreach (var entity in CollectionsMarshal.AsSpan(_entities))
-        {
-            if (entity.Vid == vid) return entity;
-        }
-
-        return null;
+        Simulation?.AssertTick(); // a dictionary read while the tick changes it can miss or throw
+        return _entitiesByVid.GetValueOrDefault(vid);
     }
 }
