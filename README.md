@@ -1,78 +1,78 @@
 # QuantumCore PT
 
-Servidor de Metin2 em C#/.NET 11, fork do [Quantum Core X](https://github.com/MeikelLP/quantum-core-x)
-(QCX). O objetivo é o servidor mais estável e justo da cena, feito para jogadores lusófonos:
-old-school no conteúdo, moderno na experiência, sem rollbacks, sem dupes e com anti-cheat no servidor.
+Metin2 server in C#/.NET 11, a fork of [Quantum Core X](https://github.com/MeikelLP/quantum-core-x)
+(QCX). The goal is the most stable and fair server in the scene, made for Portuguese-speaking players:
+old-school in content, modern in experience, no rollbacks, no dupes and with server-side anti-cheat.
 
 *Metin2 server emulator in modern C#, fork of Quantum Core X focused on stability, server-side
 anti-cheat and Portuguese-speaking players.*
 
-> Metin2 e toda a sua arte, imagens e lore pertencem à [Webzen](http://webzen.com/).
-> Este repositório não contém assets nem source do jogo original.
+> Metin2 and all its art, images and lore belong to [Webzen](http://webzen.com/).
+> This repository contains no assets and no source code of the original game.
 
-## Estado
+## Status
 
-Fase 0 (Fundações). O fork está atualizado com o upstream (dez. 2026); build com `-warnaserror`
-e 240/240 testes verdes, incluindo os testes com Docker (MySQL, PostgreSQL, Redis).
+Phase 0 (Foundations). The fork is up to date with upstream (Dec 2026); the build passes with `-warnaserror`
+and 240/240 tests are green, including the tests that use Docker (MySQL, PostgreSQL, Redis).
 
-O que já existe (herdado do QCX): login/auth, seleção de personagem, mapas e spawns, movimento,
-combate básico, skills e affects, itens/inventário/equipamento, lojas de NPC, drops, guildas,
-quests simples, comandos de GM, métricas (Prometheus/OpenTelemetry), SQLite/MySQL/PostgreSQL,
-Redis/Valkey ou cache em memória, Aspire.
+What already exists (inherited from QCX): login/auth, character selection, maps and spawns, movement,
+basic combat, skills and affects, items/inventory/equipment, NPC shops, drops, guilds,
+simple quests, GM commands, metrics (Prometheus/OpenTelemetry), SQLite/MySQL/PostgreSQL,
+Redis/Valkey or in-memory cache, Aspire.
 
-O que vem a seguir: núcleo multiplayer sem corridas (uma só thread de simulação, persistência
-write-behind), client headless e testes E2E/de carga, depois paridade com o clássico (trocas,
-lojas privadas, melhorar itens, armazém, quests, dungeons).
+What comes next: a multiplayer core without races (a single simulation thread, write-behind
+persistence), a headless client and E2E/load tests, then parity with the classic game (trades,
+private shops, item upgrading, storage, quests, dungeons).
 
 ## Roadmap
 
-| Fase | Objetivo | Duração | Estado |
+| Phase | Goal | Duration | Status |
 |---|---|---|---|
-| 0. Fundações | Merge do upstream verde, CI no fork, client headless, 8 cenários E2E, linha de base de carga | 2 semanas | 🟡 em curso |
-| 1. Núcleo multiplayer | Uma só thread de simulação, fila de entrada por ligação, persistência write-behind, validação de movimento. Meta: 500 bots num canal durante 1 h, tick p99 < 20 ms, 0 dupes | 4–6 semanas | ⚪ |
-| 2. Paridade com o clássico | Trocas e lojas privadas, melhorar itens e bónus, armazém e amigos, motor de quests, dungeons, guerras de guilda e de reinos, cavalos, pesca e mineração | 8–12 semanas | ⚪ |
-| 3. Operação e anti-cheat | Validação de ataque e cooldowns, deteção de bots, painel de GM com auditoria, backups com restauro testado | em paralelo com a 2 | ⚪ |
-| 4. Qualidade de vida | Filtro de pickup, procura de lojas, lojas offline, teleporte, wiki no jogo, arenas e torneios, battle pass sem vantagens de combate | 4–6 semanas | ⚪ |
-| 5. Lançamento | Beta fechado PT (50–100 jogadores), beta aberto, lançamento | — | ⚪ |
+| 0. Foundations | Green upstream merge, CI on the fork, headless client, 8 E2E scenarios, load baseline | 2 weeks | 🟡 in progress |
+| 1. Multiplayer core | A single simulation thread, per-connection input queue, write-behind persistence, movement validation. Target: 500 bots on one channel for 1 h, tick p99 < 20 ms, 0 dupes | 4–6 weeks | ⚪ |
+| 2. Parity with the classic game | Trades and private shops, item upgrading and bonuses, storage and friends, quest engine, dungeons, guild and kingdom wars, horses, fishing and mining | 8–12 weeks | ⚪ |
+| 3. Operation and anti-cheat | Attack validation and cooldowns, bot detection, GM panel with audit, backups with tested restore | in parallel with phase 2 | ⚪ |
+| 4. Quality of life | Pickup filter, shop search, offline shops, teleport, in-game wiki, arenas and tournaments, battle pass without combat advantages | 4–6 weeks | ⚪ |
+| 5. Launch | Closed PT beta (50–100 players), open beta, launch | — | ⚪ |
 
-Detalhe, metas e riscos no [ROADMAP.md](docs/plan/ROADMAP.md); tarefas no [BACKLOG.md](docs/plan/BACKLOG.md).
+Details, targets and risks are in [ROADMAP.md](docs/plan/ROADMAP.md); tasks are in [BACKLOG.md](docs/plan/BACKLOG.md).
 
-## Plano
+## Plan
 
-- [Roadmap](docs/plan/ROADMAP.md): posicionamento, fases e riscos
-- [Backlog](docs/plan/BACKLOG.md): sprints e estado de cada item
-- [ADR-001: modelo de execução](docs/plan/ADR-001-modelo-de-execucao.md)
-- [Testes headless](docs/plan/TESTES-HEADLESS.md)
+- [Roadmap](docs/plan/ROADMAP.md): positioning, phases and risks
+- [Backlog](docs/plan/BACKLOG.md): sprints and the status of each item
+- [ADR-001: execution model](docs/plan/ADR-001-execution-model.md)
+- [Headless tests](docs/plan/HEADLESS-TESTS.md)
 
-## Começar
+## Getting started
 
-Requisitos: [.NET SDK 11](https://dotnet.microsoft.com/download) e, para os testes de
-integração e o Aspire, Docker.
+Requirements: [.NET SDK 11](https://dotnet.microsoft.com/download) and, for the integration
+tests and Aspire, Docker.
 
 ```bash
 cd src
 dotnet build QuantumCore.slnx -warnaserror
 dotnet test QuantumCore.slnx
-dotnet run --project Executables/Single     # auth + game num só processo, cache em memória
+dotnet run --project Executables/Single     # auth + game in one process, in-memory cache
 dotnet run AppHost/apphost.cs               # Aspire: MySQL + Valkey + auth + game
 ```
 
-Guias do upstream: [developer](docs/docs/Getting%20Started/developer.md) ·
-[user](docs/docs/Getting%20Started/user.md) · [documentação do QCX](https://meikellp.github.io/quantum-core-x/).
+Upstream guides: [developer](docs/docs/Getting%20Started/developer.md) ·
+[user](docs/docs/Getting%20Started/user.md) · [QCX documentation](https://meikellp.github.io/quantum-core-x/).
 
-## Contribuir
+## Contributing
 
-Ver [CONTRIBUTING.md](CONTRIBUTING.md). As regras técnicas do fork (uma só thread no estado do
-mundo, nada de I/O no tick, o servidor não confia no client, testes obrigatórios) estão no
-[CLAUDE.md](CLAUDE.md). Melhorias ao núcleo são propostas também ao upstream.
+See [CONTRIBUTING.md](CONTRIBUTING.md). The fork's technical rules (a single thread for the world
+state, no I/O in the tick, the server does not trust the client, mandatory tests) are in
+[CLAUDE.md](CLAUDE.md). Improvements to the core are also proposed to upstream.
 
-## Créditos
+## Credits
 
-- [Quantum Core X](https://github.com/MeikelLP/quantum-core-x) de [MeikelLP](https://github.com/MeikelLP)
-  e [contribuidores](https://github.com/MeikelLP/quantum-core-x#contributors), que por sua vez é
-  fork do [QuantumCore C#](https://gitlab.com/quantum-core/core-dotnet/)
-- Referência: [open-mt2](https://github.com/willianmarquess/open-mt2)
+- [Quantum Core X](https://github.com/MeikelLP/quantum-core-x) by [MeikelLP](https://github.com/MeikelLP)
+  and [contributors](https://github.com/MeikelLP/quantum-core-x#contributors), which is in turn a
+  fork of [QuantumCore C#](https://gitlab.com/quantum-core/core-dotnet/)
+- Reference: [open-mt2](https://github.com/willianmarquess/open-mt2)
 
-## Licença
+## License
 
-[Mozilla Public License 2.0](LICENSE), como o upstream.
+[Mozilla Public License 2.0](LICENSE), same as upstream.
