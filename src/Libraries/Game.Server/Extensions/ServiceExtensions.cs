@@ -18,6 +18,7 @@ using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.Quest;
 using QuantumCore.Game.Services;
 using QuantumCore.Game.Shops;
+using QuantumCore.Management;
 using QuantumCore.Game.PacketHandlers.Game;
 using QuantumCore.Game.World.Entities;
 
@@ -70,6 +71,9 @@ public static class ServiceExtensions
                 .WithScopedLifetime();
         });
         services.AddGameDatabase();
+        services.AddSingleton<TickStats>();
+        services.AddManagement();
+        services.AddSingleton<IManagementModule, GameManagementModule>();
         services.AddGameCaching();
         services.AddGameCommands();
         services.AddQuantumCoreDatabase(HostingOptions.MODE_GAME);

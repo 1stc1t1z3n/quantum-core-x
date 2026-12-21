@@ -35,6 +35,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     private readonly SimulationThread? _simulation;
     private readonly IWorld _world;
     private readonly EventSystem _events;
+    private readonly TickStats? _tickStats;
 
     private ServerTimestamp? _lastTick;
 
@@ -51,7 +52,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketManager packetManager, ILogger<GameServer> logger,
         IServiceProvider serviceProvider, ServerClock clock,
-        ICommandManager commandManager, IWorld world, EventSystem events)
+        ICommandManager commandManager, IWorld world, EventSystem events, TickStats? tickStats = null)
         : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_GAME)
     {
         _logger = logger;
@@ -59,10 +60,28 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         _commandManager = commandManager;
         _world = world;
         _events = events;
+        _tickStats = tickStats;
         _targetElapsedTime = TimeSpan.FromSeconds(1) /
                              (serviceProvider.GetService<IOptions<GameOptions>>()?.Value ?? new GameOptions()).TickRate;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
         Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
+    }
+
+    private ServerTimestamp? _onlinePublishedAt;
+
+    /// <summary>Tick thread: once a second, the players in the game for the management API (which never walks the connections itself)</summary>
+    private void PublishOnline(ServerTimestamp now)
+    {
+        if (_onlinePublishedAt is { } last && Clock.ElapsedBetween(last, now) < TimeSpan.FromSeconds(1)) return;
+        _onlinePublishedAt = now;
+        var ids = new List<uint>();
+        foreach (var connection in base.Connections.Values)
+        {
+            if (connection is IGameConnection { Player: { } player }) ids.Add(player.Player.Id);
+        }
+
+        ids.Sort();
+        _tickStats!.PublishOnline(new OnlineSnapshot(Clock.TimeProvider.GetUtcNow().UtcDateTime, [.. ids]));
     }
 
     private void Update(TickContext ctx)
@@ -178,6 +197,9 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
         _simulation?.SendUnsent(); // also after a failed tick: what it sent before the failure
 
-        _tickDuration.Record(Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds);
+        var tickMs = Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds;
+        _tickDuration.Record(tickMs);
+        _tickStats?.Record(tickMs);
+        if (_tickStats is not null) PublishOnline(start);
     }
 }

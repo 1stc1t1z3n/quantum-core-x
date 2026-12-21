@@ -147,7 +147,7 @@ public class World : IWorld
                     continue;
                 }
 
-                shop.AddItem(item.Item, item.Amount, itemData.BuyPrice);
+                shop.AddItem(item.Item, item.Amount); // the price of the stack, from the item data
             }
 
             GameEventManager.RegisterNpcClickEvent(shop.Name, shopDef.Monster, (player, npcVid) =>

@@ -154,6 +154,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
     internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
+    /// <summary>Extra configuration values, e.g. the management API's address and credentials</summary>
+    internal IReadOnlyDictionary<string, string?> Configuration { get; init; } = new Dictionary<string, string?>();
+
     /// <summary>Applied last to the services, e.g. to put a cache that fails or a save that waits in their place</summary>
     internal Action<IServiceCollection> ReplaceServices { get; init; } = _ => { };
 
@@ -278,6 +281,7 @@ public sealed class TestServer : IAsyncLifetime
         // The appsettings.json of Single (copied to bin) also lists b1 and c1; only the maps in atlasinfo.txt
         // are created, so this server hosts a1 alone. Set here so it does not depend on that file.
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["maps:0"] = MapName });
+        builder.Configuration.AddInMemoryCollection(Configuration);
         builder.Services.Configure<HostingOptions>(HostingOptions.MODE_GAME, opts =>
         {
             opts.Port = gamePort;
