@@ -177,8 +177,8 @@ internal sealed class DropProvider : IDropProvider, ILoadable
             }
             else
             {
-                // We're skipping groups with no data. But if there is data, we throw an exception because it shouldn't occur.
-                if (mobGroup.Data.Count > 0) throw new InvalidOperationException("Invalid group format");
+                // like the original: a kill group of "no kills" (kill_drop 0) is skipped; a malformed one throws in the parser
+                _logger.LogDebug("Skipping drop group {Group}", mobGroup.Name);
             }
         }
 
@@ -538,7 +538,7 @@ internal sealed class DropProvider : IDropProvider, ILoadable
         ArgumentNullException.ThrowIfNull(monster);
         var items = new List<ItemInstance>();
 
-        var levelDrops = this.GetPossibleLevelDropsForPlayer(player);
+        var levelDrops = this.GetPossibleLevelDropsForPlayer(player, monster.Proto.Id);
 
         foreach (var levelDrop in levelDrops)
         {

@@ -233,4 +233,84 @@ public sealed class EconomyDropsTests : IAsyncDisposable
 
         drops.GoldDropPercent(player, mob).Should().Be(expected);
     }
+
+    // Drop groups of mob_drop_item.txt (kill, limit): loaded through the real parser
+
+    private const string KillGroup = "Group\tKill\n{\n\tMob\t101\n\tType\tkill\n\tkill_drop\t1\n\t1\t10\t1\t20\t0\n\t2\t11\t2\t25\t0\n}\n";
+
+    private async Task<DropProvider> LoadedAsync(string mobDropItem, Random dice)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var dir = Directory.CreateTempSubdirectory("qc-drops-").FullName;
+        var path = Path.Combine(dir, "mob_drop_item.txt");
+        await File.WriteAllTextAsync(path, mobDropItem, TestContext.Current.CancellationToken);
+        var files = Substitute.For<IFileProvider>();
+        files.GetFileInfo("mob_drop_item.txt").Returns(
+            new Microsoft.Extensions.FileProviders.Physical.PhysicalFileInfo(new FileInfo(path)));
+        var drops = new DropProvider(NullLogger<DropProvider>.Instance, Options.Create(new GameOptions()), _items,
+            new ParserService(Substitute.For<Microsoft.Extensions.Logging.ILoggerFactory>(), files), files, dice);
+        await drops.LoadAsync(TestContext.Current.CancellationToken);
+        return drops;
+    }
+
+    // A kill group is picked by weight: the lowest draw is the first item, the highest the last. It used to answer an
+    // index counted from the end of the list (out of it), so the kill threw.
+    [Theory]
+    [InlineData(true, 10u, 1)]
+    [InlineData(false, 11u, 2)]
+    public async Task KillGroup_DropsTheItemTheDrawPicks(bool lowestDice, uint item, byte count)
+    {
+        var dice = lowestDice ? FixedRandom.Lowest : FixedRandom.Highest;
+        var drops = await LoadedAsync(KillGroup, dice);
+        var mob = Monster(drops, 1, EMonsterLevel.PAWN);
+
+        var items = drops.CalculateMobDropItemGroupItems(Player(1), mob, 100, 4_000_000);
+
+        var dropped = items.Should().ContainSingle().Which;
+        dropped.ItemId.Should().Be(item);
+        dropped.Count.Should().Be(count);
+    }
+
+    // The original skips a kill group of "no kills" (kill_drop 0); here it stopped the whole load
+    [Fact]
+    public async Task KillGroup_WithZeroKillDrop_IsSkipped_AndTheRestLoads()
+    {
+        var drops = await LoadedAsync(KillGroup.Replace("kill_drop\t1", "kill_drop\t0").Replace("Mob\t101", "Mob\t102") +
+                                      KillGroup, FixedRandom.Lowest);
+
+        drops.GetMonsterDropsForMob(102).Should().BeNull();
+        drops.GetMonsterDropsForMob(101).Should().NotBeNull();
+    }
+
+    // The limit group belongs to its monster: it used to drop from any monster for a player of that level
+    [Theory]
+    [InlineData(101u, 25, 1)] // its monster, the level is enough
+    [InlineData(101u, 19, 0)] // its monster, too low
+    [InlineData(999u, 25, 0)] // another monster
+    public async Task LimitGroup_DropsOnlyFromItsMonster(uint groupMob, byte playerLevel, int expected)
+    {
+        var drops = await LoadedAsync(
+            $"Group\tLimit\n{{\n\tMob\t{groupMob}\n\tType\tlimit\n\tLevel_limit\t20\n\t1\t10\t1\t1\n}}\n",
+            FixedRandom.Lowest);
+        var mob = Monster(drops, 1, EMonsterLevel.PAWN);
+
+        drops.CalculateLevelDropItems(Player(playerLevel), mob, 100, 4_000_000).Length.Should().Be(expected);
+    }
+
+    // A failing drop must not leave the death half done: the monster is dead and the killer has the experience
+    [Fact]
+    public void Kill_WhenTheDropsThrow_TheMonsterStillDies()
+    {
+        var drops = Substitute.For<IDropProvider>();
+        drops.CalculateDropPercentages(Arg.Any<IPlayerEntity>(), Arg.Any<MonsterEntity>())
+            .Returns(_ => throw new InvalidOperationException("broken drop"));
+        var player = Player(1);
+        var mob = Monster(drops, 1, EMonsterLevel.PAWN);
+
+        var kill = () => mob.Damage(player, EDamageType.NORMAL, 100);
+
+        kill.Should().NotThrow();
+        mob.Dead.Should().BeTrue();
+        player.GetPoint(EPoint.EXPERIENCE).Should().BePositive();
+    }
 }

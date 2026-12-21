@@ -34,9 +34,10 @@ public static class DropExtensions
             return dropProvider.GetMonsterDropsForMob(monsterProtoId);
         }
 
-        public ImmutableArray<LevelItemGroup> GetPossibleLevelDropsForPlayer(IPlayerEntity player)
+        public ImmutableArray<LevelItemGroup> GetPossibleLevelDropsForPlayer(IPlayerEntity player,
+            uint monsterProtoId)
         {
-            return [.. dropProvider.LevelDrops.Where(x => x.CanDropFor(player))];
+            return [.. dropProvider.LevelDrops.Where(x => x.MonsterProtoId == monsterProtoId && x.CanDropFor(player))];
         }
     }
 }

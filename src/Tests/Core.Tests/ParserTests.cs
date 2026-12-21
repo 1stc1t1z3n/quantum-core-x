@@ -575,6 +575,7 @@ public class ParserTests
         mobDrops[0].Should().NotBeNull();
         mobDrops[0].Should().BeEquivalentTo(new LevelItemGroup
         {
+            MonsterProtoId = 101,
             LevelLimit = 75,
             Drops =
             [
@@ -626,6 +627,7 @@ public class ParserTests
         mobDrops[0].Should().NotBeNull();
         mobDrops[0].Should().BeEquivalentTo(new LevelItemGroup
         {
+            MonsterProtoId = 101,
             LevelLimit = 75,
             Drops =
             [
@@ -635,6 +637,7 @@ public class ParserTests
         mobDrops[1].Should().NotBeNull();
         mobDrops[1].Should().BeEquivalentTo(new LevelItemGroup
         {
+            MonsterProtoId = 102,
             LevelLimit = 75,
             Drops =
             [
@@ -674,6 +677,7 @@ public class ParserTests
         mobDrops[0].Should().NotBeNull();
         mobDrops[0].Should().BeEquivalentTo(new LevelItemGroup()
         {
+            MonsterProtoId = 101,
             LevelLimit = 75,
             Drops =
             [
@@ -728,6 +732,7 @@ public class ParserTests
         mobDrops[0].Should().NotBeNull();
         mobDrops[0].Should().BeEquivalentTo(new LevelItemGroup()
         {
+            MonsterProtoId = 101,
             LevelLimit = 75,
             Drops =
             [
@@ -738,6 +743,7 @@ public class ParserTests
         mobDrops[1].Should().NotBeNull();
         mobDrops[1].Should().BeEquivalentTo(new LevelItemGroup()
         {
+            MonsterProtoId = 102,
             LevelLimit = 75,
             Drops =
             [
@@ -923,7 +929,7 @@ public class ParserTests
         {
             MonsterProtoId = 101,
             MinKillCount = 75,
-            Probabilities = [20, 25],
+            Probabilities = [20, 45],
             Drops =
             [
                 new MonsterItemGroup.Drop { ItemProtoId = 10, Amount = 1, Chance = 30 },
@@ -1015,7 +1021,7 @@ public class ParserTests
         {
             MonsterProtoId = 101,
             MinKillCount = 75,
-            Probabilities = [20, 25],
+            Probabilities = [20, 45],
             Drops =
             [
                 new MonsterItemGroup.Drop { ItemProtoId = 10, Amount = 1, Chance = 30 },
@@ -1027,7 +1033,7 @@ public class ParserTests
         {
             MonsterProtoId = 102,
             MinKillCount = 75,
-            Probabilities = [20, 25],
+            Probabilities = [20, 45],
             Drops =
             [
                 new MonsterItemGroup.Drop { ItemProtoId = 11, Amount = 2, Chance = 30 },
@@ -1220,5 +1226,60 @@ public class ParserTests
         result[3].MaxLevel.Should().Be(15);
         result[3].ItemProtoId.Should().Be(12);
         result[3].Chance.Should().BeApproximately(0.16f * 10000, CHANCE_ALLOWED_APPROXIMATION);
+    }
+
+    // The kill drop picks by weight: the parser keeps the running sum and a draw 1..sum picks the first entry at or
+    // past it. It used to draw below the entry count and return an index counted from the end (out of the list).
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(20, 0)]
+    [InlineData(21, 1)]
+    [InlineData(45, 1)]
+    [InlineData(46, 2)]
+    [InlineData(50, 2)]
+    public void KillGroup_GetOneIndex_PicksByTheSumOfTheWeights(int draw, int expected)
+    {
+        var group = new MonsterItemGroup { MonsterProtoId = 101, MinKillCount = 1 };
+        group.AddDrop(10, 1, 20, 0);
+        group.AddDrop(11, 1, 25, 0);
+        group.AddDrop(12, 1, 5, 0);
+        var dice = new FixedRandomForDrops(draw);
+
+        group.GetOneIndex(dice).Should().Be(expected);
+        group.GetDrop(dice)!.ItemProtoId.Should().Be(10u + (uint)expected);
+    }
+
+    [Fact]
+    public void KillGroup_GetOneIndex_FollowsTheWeights_AndStaysInTheList()
+    {
+        var group = new MonsterItemGroup { MonsterProtoId = 101, MinKillCount = 1 };
+        group.AddDrop(10, 1, 1, 0);
+        group.AddDrop(11, 1, 3, 0);
+        var dice = new Random(12345);
+        var seen = new int[2];
+        for (var i = 0; i < 40_000; i++) seen[group.GetOneIndex(dice)]++;
+
+        seen[0].Should().BeInRange(9_500, 10_500); // 1 of 4
+        seen[1].Should().BeInRange(29_500, 30_500);
+    }
+
+    [Fact]
+    public void MobDropGroup_Limit_KeepsTheMonster()
+    {
+        var input = new ParserService.DataFileGroup
+        {
+            Name = "Abc",
+            Fields = { { "Mob", "101" }, { "Type", "limit" }, { "Level_limit", "20" } },
+            Data = { new List<string>() { "1", "10", "1", "0.09" } }
+        };
+
+        var group = _parserService.ParseMobGroup(input, Substitute.For<IItemManager>());
+
+        group.Should().BeOfType<LevelItemGroup>().Which.MonsterProtoId.Should().Be(101u);
+    }
+
+    private sealed class FixedRandomForDrops(int draw) : Random
+    {
+        public override int Next(int minValue, int maxValue) => Math.Clamp(draw, minValue, maxValue - 1);
     }
 }

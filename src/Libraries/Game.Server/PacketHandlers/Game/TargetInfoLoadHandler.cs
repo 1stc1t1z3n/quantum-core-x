@@ -106,7 +106,7 @@ public class TargetInfoLoadHandler : IGamePacketHandler<TargetInfoLoad>
             yield return (drop.ItemProtoId, ToCount(drop.Amount));
         }
 
-        foreach (var drop in _dropProvider.GetPossibleLevelDropsForPlayer(player).SelectMany(x => x.Drops))
+        foreach (var drop in _dropProvider.GetPossibleLevelDropsForPlayer(player, monster.Proto.Id).SelectMany(x => x.Drops))
         {
             yield return (drop.ItemProtoId, ToCount(drop.Amount));
         }
