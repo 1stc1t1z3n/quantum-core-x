@@ -23,6 +23,14 @@ vai para a janela de troca. O pacote CG 0x1B (`ExchangeRequest`) e o GC 0x2A (`E
 definidos. `PlayerEntity.IsHeld` passa a incluir os itens com uma escrita em curso (usar, largar, vender, colocar):
 um plugin que mova ou apague itens por fora desses fluxos deve perguntar `IsHeld` primeiro.
 
+## Headers 0xF6 e 0xF7 reservados à cifra (ADR-005)
+
+Os headers `0xF6` (`CipherHello`, client para servidor) e `0xF7` (`CipherAccept`, servidor para client) pertencem à
+negociação da cifra da ligação e estão registados nos servidores auth e game. Um plugin que registe um pacote com um
+destes headers deixa de o receber: o servidor trata-os antes de qualquer handler (com a cifra `Off`, o `0xF6` fecha a
+ligação como um header desconhecido). Se o teu plugin usa um deles, muda o header. Não há alteração de assinaturas no
+`CorePluginAPI`.
+
 ## Doação de experiência à guilda
 
 `IGuildManager.AddExperienceAsync(spenderId, guildId, amount)` recebe agora o id da guilda e devolve `Task<uint>` (a

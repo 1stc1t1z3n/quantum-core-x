@@ -20,6 +20,10 @@ public static class CipherSigning
             throw new ArgumentException("Not a CipherHello", nameof(hello));
         if (acceptSigned.Length != CipherConstants.AcceptSignedSize)
             throw new ArgumentException("Not the signed part of a CipherAccept", nameof(acceptSigned));
+        if (service is not (CipherService.Auth or CipherService.Game))
+            throw new ArgumentOutOfRangeException(nameof(service));
+        if (mode is not (CipherServerMode.Optional or CipherServerMode.Required))
+            throw new ArgumentOutOfRangeException(nameof(mode));
         var realmBytes = Encoding.UTF8.GetBytes(realm);
         if (realmBytes.Length > ushort.MaxValue) throw new ArgumentException("Realm too long", nameof(realm));
 
@@ -42,9 +46,6 @@ public static class CipherSigning
         packet.Serialize(bytes);
         return bytes;
     }
-
-    /// <summary>The wire bytes of a hello</summary>
-    public static byte[] HelloBytes(CipherHello hello) => Wire(hello);
 
     /// <summary>The first 75 bytes of the wire form of an accept (the signature is not in them)</summary>
     public static byte[] AcceptSignedBytes(CipherAccept accept) => Wire(accept)[..CipherConstants.AcceptSignedSize];
