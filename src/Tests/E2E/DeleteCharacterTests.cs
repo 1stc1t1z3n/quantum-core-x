@@ -26,7 +26,9 @@ public sealed class DeleteCharacterTests(TestServer server) : IClassFixture<Test
         await server.CreateAccountAsync(username);
         await using var loading = await HeadlessClient.ConnectAsync(server.Auth, server.Game, username,
             TestServer.Password, cancellationToken: ct);
-        return (await loading.CreateOrSelectCharacterAsync(name, EPlayerClassGendered.SURA_MALE, ct)).Id;
+        var id = (await loading.CreateOrSelectCharacterAsync(name, EPlayerClassGendered.SURA_MALE, ct)).Id;
+        await SingleSessionTests.WaitUntilCreatedAsync(server, id, ct); // LOADING comes before the entity
+        return id;
     }
 
     // The connection that selected the character closes while it is loading: the entity of the selection is freed, so

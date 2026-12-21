@@ -224,9 +224,14 @@ public sealed class SingleSessionTests
             };
     }
 
-    private static Task WaitUntilFreedAsync(TestServer server, uint playerId, CancellationToken ct) =>
+    internal static Task WaitUntilFreedAsync(TestServer server, uint playerId, CancellationToken ct) =>
         TestServer.WaitUntilAsync(() => Task.FromResult(!server.Services.GetRequiredService<WriteBehindQueue>()
             .IsInPlay(playerId)), "the entity of the selection is freed", ct);
+
+    /// <summary>LOADING reaches the client before the entity exists: only then does the character have a session</summary>
+    internal static Task WaitUntilCreatedAsync(TestServer server, uint playerId, CancellationToken ct) =>
+        TestServer.WaitUntilAsync(() => Task.FromResult(server.Services.GetRequiredService<WriteBehindQueue>()
+            .IsInPlay(playerId)), "the entity of the selection is created", ct);
 
     // The connection closes while the selection waits for its session number: the close found no player to free, so
     // the selection frees the entity it creates after it
@@ -278,12 +283,19 @@ public sealed class SingleSessionTests
     {
         var ct = TestContext.Current.CancellationToken;
         var armed = 0;
+        var loading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var server = new TestServer
         {
             ReplaceServices = services => CloseSaveTests.Decorate<IGuildManager>(services, method =>
-                method == nameof(IGuildManager.GetGuildForPlayerAsync) && Volatile.Read(ref armed) == 1
-                    ? Task.FromException(new IOException("the database is down"))
-                    : Task.CompletedTask),
+            {
+                if (method != nameof(IGuildManager.GetGuildForPlayerAsync) || Volatile.Read(ref armed) == 0)
+                {
+                    return Task.CompletedTask;
+                }
+
+                loading.TrySetResult();
+                return Task.FromException(new IOException("the database is down"));
+            }),
         };
         await server.InitializeAsync();
         await server.CreateAccountAsync("falha");
@@ -292,6 +304,9 @@ public sealed class SingleSessionTests
         Volatile.Write(ref armed, 1);
 
         var character = await bot.CreateOrSelectCharacterAsync("Falha", EPlayerClassGendered.SURA_MALE, ct); // LOADING
+        await loading.Task.WaitAsync(TestServer.ConditionTimeout, ct); // the load is at its last step, and fails
+        await TestServer.WaitUntilAsync(() => Task.FromResult(
+            server.Logs.Any(x => x.Contains("Handler SelectGameCharacterHandler failed"))), "the selection failed", ct);
         await WaitUntilFreedAsync(server, character.Id, ct);
     }
 
@@ -306,6 +321,7 @@ public sealed class SingleSessionTests
         await using var bot = await HeadlessClient.ConnectAsync(server.Auth, server.Game, "recusa",
             TestServer.Password, cancellationToken: ct);
         var character = await bot.CreateOrSelectCharacterAsync("Recusa", EPlayerClassGendered.SURA_MALE, ct);
+        await WaitUntilCreatedAsync(server, character.Id, ct);
         var standIn = System.Reflection.DispatchProxy.Create<IPlayerEntity, NamedPlayer>(); // holds the name in the world
         var players = (Dictionary<string, IPlayerEntity>)typeof(QuantumCore.Game.World.World)
             .GetField("_players", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
