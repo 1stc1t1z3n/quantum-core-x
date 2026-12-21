@@ -23,6 +23,7 @@ O `ShortRun` dá margens de erro largas (veja a coluna `Error`). Para comparar c
 ## O que cada benchmark cobre
 
 - `WorldUpdateBenchmark.World_Tick`: um tick do `World.Update`, que chama o `Map.Update` (spawns, IA e movimento dos mobs, atualização das entidades). Com jogadores no meio dos mobs, cobre também o broadcast dos movimentos às ligações próximas. O mundo vem de `Tests/Shared/TickWorld.cs`, partilhado com o teste de guarda. O servidor e as ligações são fakes escritos à mão (`FakeServer`, `FakeConnection`), que não alocam: a ligação descarta o pacote, por isso não há socket nem serialização.
+- `FarMonstersBenchmark.FarMonsters_Tick` (S2-02): um tick de 10 ms (100 Hz) com 10 jogadores juntos e os monstros espalhados pelo mapa, quase todos sem ninguém por perto. 4000 é o mapa real mais cheio; 70 000 é um processo com todos os mapas; 0 é o custo dos jogadores.
 - `PlayerMoveBenchmark.Player_Move`: um jogador a andar no meio de 10 ou 50 outros. Mede o `CharacterMoveHandler` (validação e broadcast a todos os jogadores à vista) e o tick a seguir (o `Map.Update` volta a ver quem está à vista do jogador que se mexeu).
 - `PacketSerializationBenchmark`: serialização de `CharacterMoveOut` (custo por pacote do broadcast) e de `ShopOpen` (o maior pacote: 40 itens com 7 bónus cada), e desserialização de `CharacterMove` a partir de um stream (o caminho de leitura).
 
@@ -58,6 +59,16 @@ Corrida à parte, no branch `perf/nearby-sem-boxing` (2026-12-20, mesma máquina
 |------------ |-------------- |---------:|---------:|---------:|-------:|----------:|
 | Player_Move | 10            | 516.6 ns | 821.6 ns | 45.03 ns | 0.0048 |      40 B |
 | Player_Move | 50            | 4,238 ns | 2,562 ns | 140.4 ns |      - |      40 B |
+
+### FarMonstersBenchmark
+
+Antes e depois de os monstros parados dormirem entre passos (branch `perf/monstros-perto`, 2026-12-21, mesma máquina, `--job medium --iterationTime 250`, duas corridas de cada, intercaladas).
+
+| _mobAmount | Antes | Depois | Alocado antes | Alocado depois |
+|----------- |------:|-------:|--------------:|---------------:|
+| 0          | 180 / 183 ns | 184 / 182 ns | - | - |
+| 4000       | 53,4 / 42,9 µs | 24,4 / 25,5 µs | 102 B | 2 B |
+| 70000      | 2,45 / 2,67 ms | 1,26 / 1,16 ms | 1839 B | 66 B |
 
 ## Notas
 

@@ -27,6 +27,7 @@ public class SimpleBehaviour : IBehaviour
     private MonsterData? _proto;
     private IEntity? _entity;
     private TimeSpan _nextMovementIn;
+    private ServerTimestamp? _asleepSince;
 
     private int _spawnX;
     private int _spawnY;
@@ -37,7 +38,17 @@ public class SimpleBehaviour : IBehaviour
     private ServerTimestamp? _lastAttackTime;
     private ServerTimestamp? _lastChangeAttackPositionTime;
 
-    public IEntity? Target { get; set; }
+    public IEntity? Target
+    {
+        get => _target;
+        set
+        {
+            _target = value;
+            (_entity as MonsterEntity)?.Wake();
+        }
+    }
+
+    private IEntity? _target;
     private readonly Dictionary<uint, uint> _damageMap = new();
 
     public bool IsAggressive { get; set; }
@@ -170,11 +181,29 @@ public class SimpleBehaviour : IBehaviour
             ctx.Timestamp);
     }
 
+    /// <summary>
+    /// S2-02: when an idle monster has something to do again, if nothing happens to it before: its next random step.
+    /// Null while it is in a fight, runs away or still remembers who hit it. The next <see cref="Update"/> counts the
+    /// time in between, so the step comes when it would have come with an update on every tick.
+    /// </summary>
+    internal ServerTimestamp? SleepUntil(TickContext ctx)
+    {
+        if (Target is not null || _fleeTarget is not null || _damageMap.Count > 0) return null;
+        _asleepSince = ctx.Timestamp;
+        return ctx.Advance(_nextMovementIn);
+    }
+
     public void Update(TickContext ctx)
     {
         if (_entity is null || _proto is null)
         {
             return;
+        }
+
+        if (_asleepSince is { } since)
+        {
+            _nextMovementIn -= ctx.ElapsedSince(since) - ctx.Delta; // this tick's own is counted below, as always
+            _asleepSince = null;
         }
 
         // Coward flee takes priority over normal combat
@@ -475,7 +504,7 @@ public class SimpleBehaviour : IBehaviour
         {
             _fleeTarget = attacker;
             _fleeUntil = (_entity.Map as Map)!.Clock.Now;
-            Target = null;
+            Target = null; // which also wakes it, to run
             return;
         }
 
