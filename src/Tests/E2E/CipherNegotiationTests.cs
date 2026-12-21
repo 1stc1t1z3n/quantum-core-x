@@ -130,23 +130,27 @@ public sealed class CipherOptionalTests(OptionalCipherServer fixture) : IClassFi
     public async Task ARecordThatIsAlteredClosesTheConnection_AndNothingReachesTheHandlersAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Auth, fixture.Client, CipherService.Auth, ct);
-        // a valid record first: the connection is up; then one with a bit changed
-        await wire.SendRecordAsync([0xFE], false, ct); // a Pong
-        await wire.SendRecordAsync([0xFE], true, ct);
-        (await wire.ClosedAsync(ct)).Should().BeTrue();
-        fixture.Server.Logs.Should().Contain(l => l.Contains("cipher negotiation refused"));
+        await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Game, fixture.Client, CipherService.Game, ct);
+        // a valid record first, which is answered: only the changed bit can close the connection
+        await wire.SendRecordAsync([StateCheck], false, ct);
+        (await wire.ReadRecordAsync(ct))[0].Should().Be(StateCheckReply);
+        await wire.SendRecordAsync([StateCheck], true, ct);
+        (await wire.ClosedWithoutAReplyAsync(ct)).Should().BeTrue();
     }
 
     [Fact]
     public async Task ARepeatedRecordClosesTheConnectionAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Auth, fixture.Client, CipherService.Auth, ct);
-        var record = await wire.SendRecordAsync([0xFE], false, ct);
+        await using var wire = await RawCipherClient.ConnectAsync(fixture.Server.Game, fixture.Client, CipherService.Game, ct);
+        var record = await wire.SendRecordAsync([StateCheck], false, ct);
+        (await wire.ReadRecordAsync(ct))[0].Should().Be(StateCheckReply);
         await wire.SendBytesAsync(record, ct); // the same bytes again
-        (await wire.ClosedAsync(ct)).Should().BeTrue();
+        (await wire.ClosedWithoutAReplyAsync(ct)).Should().BeTrue();
     }
+
+    private const byte StateCheck = 0xCE;
+    private const byte StateCheckReply = 0xD2;
 
     [Fact]
     public async Task ARequestBeforeTheHandshake_ClosesTheConnectionAsync()
@@ -190,7 +194,8 @@ public sealed class CipherOptionalTests(OptionalCipherServer fixture) : IClassFi
                 reply[0].Should().Be(0xD2);
             });
         // the keys came, and a record opens
-        await wire.SendRecordAsync([0xFE], false, ct);
+        await wire.SendRecordAsync([StateCheck], false, ct);
+        (await wire.ReadRecordAsync(ct))[0].Should().Be(StateCheckReply);
     }
 
     [Fact]
@@ -403,6 +408,41 @@ internal sealed class RawCipherClient : IAsyncDisposable
     }
 
     public async Task SendBytesAsync(byte[] bytes, CancellationToken ct) => await _stream.WriteAsync(bytes, ct);
+
+    /// <summary>What is in the next record of the server</summary>
+    public async Task<byte[]> ReadRecordAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var head = new byte[CipherConstants.LengthSize];
+        await _stream.ReadExactlyAsync(head, timeout.Token);
+        CipherSession.TryReadLength(head, _session.NextMayBeEmpty, out var length).Should().BeTrue();
+        var record = new byte[length + CipherConstants.RecordOverhead];
+        head.CopyTo(record, 0);
+        await _stream.ReadExactlyAsync(record.AsMemory(head.Length), timeout.Token);
+        var plain = new byte[length];
+        _session.TryOpen(record, plain, out _).Should().BeTrue();
+        return plain;
+    }
+
+    /// <summary>True when the server closes the connection and sends nothing more before it</summary>
+    public async Task<bool> ClosedWithoutAReplyAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4)); // before the first Ping (5 s)
+        try
+        {
+            return await _stream.ReadAsync(new byte[1], timeout.Token) == 0;
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
 
     public Task<bool> ClosedAsync(CancellationToken ct) => DrainAsync(_stream, ct);
 
