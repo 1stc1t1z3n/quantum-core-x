@@ -31,43 +31,4 @@ public class DbPlayerSkillsRepository : IDbPlayerSkillsRepository
             .SelectPlayerSkill()
             .ToArrayAsync();
     }
-
-    public async Task SavePlayerSkillAsync(Skill skill)
-    {
-        ArgumentNullException.ThrowIfNull(skill);
-        var existingSkill = await _db.PlayerSkills
-            .Where(x => x.PlayerId == skill.PlayerId && x.SkillId == (uint)skill.SkillId)
-            .FirstOrDefaultAsync();
-
-        if (existingSkill is not null)
-        {
-            existingSkill.Level = (byte)skill.Level;
-            existingSkill.MasterType = skill.MasterType;
-            existingSkill.NextReadTime = skill.NextReadTime;
-            existingSkill.UpdatedAt = DateTime.UtcNow;
-            existingSkill.ReadsRequired = skill.ReadsRequired;
-            existingSkill.GrandMasterReads = skill.GrandMasterReads;
-            _db.PlayerSkills.Update(existingSkill);
-            await _db.SaveChangesAsync();
-            return;
-        }
-
-        var entity = new PlayerSkill
-        {
-            Id = Guid.NewGuid(),
-            PlayerId = skill.PlayerId,
-            SkillId = (uint)skill.SkillId,
-            MasterType = skill.MasterType,
-            Level = (byte)skill.Level,
-            NextReadTime = skill.NextReadTime,
-            ReadsRequired = skill.ReadsRequired,
-            GrandMasterReads = skill.GrandMasterReads,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow
-        };
-#pragma warning disable VSTHRD103 // use async overload - no because efcore
-        _db.PlayerSkills.Add(entity);
-#pragma warning restore VSTHRD103
-        await _db.SaveChangesAsync();
-    }
 }

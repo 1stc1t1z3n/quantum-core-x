@@ -70,8 +70,7 @@ public sealed class WarpSaveTests
     {
         var ct = TestContext.Current.CancellationToken;
         var gate = new SaveGate();
-        await using var server = await gate.StartServerAsync<IDbPlayerSkillsRepository>(
-            nameof(IDbPlayerSkillsRepository.SavePlayerSkillAsync));
+        await using var server = await gate.StartServerAsync();
         var (bot, character) = await server.EnterGameAsync("viagem", "Viagem", ct);
         await using var _ = bot;
         var player = (PlayerEntity)server.Player("Viagem");
@@ -198,32 +197,6 @@ public sealed class WarpSaveTests
 
         await connection.Closing.WaitAsync(TestServer.ConditionTimeout, ct);
         await ShouldBeFreeAsync(server, connection);
-    }
-
-    [Fact]
-    public async Task Warp_WhenOnlyTheQuickSlotsFail_GoesOnAsync()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var down = false;
-        await using var server = new TestServer
-        {
-            // the first step of saving the quick slots; the other users of it go on without the cache
-            ReplaceServices = services => CloseSaveTests.Decorate<IRedisStore>(services, method =>
-                Volatile.Read(ref down) && method == nameof(IRedisStore.DelAsync)
-                    ? throw new IOException("the cache is down")
-                    : Task.CompletedTask)
-        };
-        await server.InitializeAsync();
-        var (bot, character) = await server.EnterGameAsync("semslots", "SemSlots", ct);
-        await using var _ = bot;
-
-        Volatile.Write(ref down, true);
-        server.Player("SemSlots").Teleport(X, Y);
-        await bot.WaitForAsync<Warp>(null, TestServer.ConditionTimeout, ct);
-        Volatile.Write(ref down, false);
-
-        server.Logs.Should().Contain(x => x.Contains("Saving the quick slots of SemSlots failed", StringComparison.Ordinal));
-        (await SavedPositionAsync(server, character.Id)).Should().Be((X, Y));
     }
 
     [Fact]

@@ -664,8 +664,9 @@ public sealed partial class WriteBehindPropertyTests : IAsyncLifetime
         player.Dispose();
     }
 
-    // Review of #181: the logout save while the book's unit is being refused. Its flush waits for that unit; the
-    // skills, written directly (not filtered by the dead letter), saved the refused read from memory
+    // Review of #181: the logout save while the book's unit is being refused. The skills were written directly
+    // (not filtered by the dead letter) and saved the refused read from memory; now they are queued behind that
+    // unit, which is dead-lettered, so the logout save is discarded with it
     [Fact]
     public async Task SkillBookRefused_DuringTheLogoutSave_TheReadIsNotSaved()
     {

@@ -142,11 +142,11 @@ public class PlayerSkills : IPlayerSkills
         }
     }
 
-    public async Task PersistAsync()
+    public void Save()
     {
         foreach (var skill in _skills.Values)
         {
-            await _repository.SavePlayerSkillAsync(skill);
+            _player.SaveSkill(skill);
         }
     }
 

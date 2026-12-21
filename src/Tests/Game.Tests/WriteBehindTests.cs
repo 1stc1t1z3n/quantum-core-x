@@ -13,6 +13,8 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Extensions;
+using QuantumCore.API.Game.Skills;
+using QuantumCore.API.Game.Types.Skills;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Extensions;
@@ -314,6 +316,89 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
         _queue.SavePlayer(buyer);
         await _queue.FlushAsync();
         (await GoldAsync(_players[1])).Should().Be(7);
+    }
+
+    // The skill row was copied without GrandMasterReads: a read only reached the database at the logout save
+    [Fact]
+    public async Task SaveSkill_CopiesEveryField_TheGrandMasterReadsAreWrittenWithoutALogoutAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var skill = new Skill
+        {
+            PlayerId = _players[0], SkillId = ESkill.LEADERSHIP, MasterType = ESkillMasterType.GRAND_MASTER,
+            Level = ESkillLevel.GRAND_MASTER_G1, NextReadTime = 77, ReadsRequired = 4, GrandMasterReads = 9,
+        };
+        _queue.SaveSkill(skill);
+        skill.GrandMasterReads = 10; // after the call: the queue holds a copy
+        await _queue.FlushAsync();
+        skill.GrandMasterReads = 11;
+        _queue.SaveSkill(skill); // the row exists now: the update path
+
+        await _queue.FlushAsync();
+
+        var row = await _db.PlayerSkills.AsNoTracking().SingleAsync(x => x.PlayerId == _players[0], ct);
+        (row.GrandMasterReads, row.NextReadTime, row.ReadsRequired, row.Level, row.MasterType).Should()
+            .Be((11u, 77, 4u, (byte)ESkillLevel.GRAND_MASTER_G1, ESkillMasterType.GRAND_MASTER));
+    }
+
+    // Two changes of the same skill and of the same slot in one batch: the last one wins
+    [Theory] // S1-43 follow-up: on the three providers
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task SkillsAndQuickSlots_ChangedTwiceInARow_TheLastWinsAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var skill = new Skill { PlayerId = _players[0], SkillId = ESkill.LEADERSHIP, Level = ESkillLevel.NORMAL17 };
+        var slots = new QuickSlotData?[8];
+        Task last = Task.CompletedTask;
+        for (var i = 1; i <= 20; i++)
+        {
+            skill.Level = (ESkillLevel)i;
+            _queue.SaveSkill(skill);
+            slots[0] = new QuickSlotData { Type = 1, Position = (byte)i };
+            slots[7] = i == 20 ? null : new QuickSlotData { Type = 2, Position = (byte)i };
+            last = _queue.SaveQuickSlotsCommittedAsync(_players[0], slots);
+        }
+
+        await last;
+
+        (await _db.PlayerSkills.AsNoTracking().SingleAsync(x => x.PlayerId == _players[0], ct)).Level.Should().Be(20);
+        (await _db.PlayerQuickSlots.AsNoTracking().Where(x => x.PlayerId == _players[0]).ToListAsync(ct))
+            .Select(x => (x.Slot, x.Type, x.Value)).Should().Equal([((byte)0, (byte)1, (byte)20)]);
+    }
+
+    // Skills, quick bar and character queued in this order are written in this order: a refusal of the character
+    // keeps what came before it, and the bar the database refuses leaves the character (queued before it) written
+    [Fact]
+    public async Task SkillsBarAndCharacter_AreWrittenInOrder_ARefusalKeepsWhatCameBeforeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
+        var player = await _db.Players.AsNoTracking().SelectPlayerData().FirstAsync(x => x.Id == _players[0], ct);
+        _writeFailures.On("UPDATE", "Players");
+        _queue.SaveSkill(new Skill { PlayerId = _players[0], SkillId = ESkill.LEADERSHIP, Level = (ESkillLevel)5 });
+        var bar = _queue.SaveQuickSlotsCommittedAsync(_players[0], [new QuickSlotData { Type = 1, Position = 3 }]);
+        player.Gold = 1234;
+        var character = _queue.SavePlayerCommittedAsync(player);
+
+        await bar;
+        await character.Awaiting(x => x).Should().ThrowAsync<DeadLetterException>();
+
+        (await _db.PlayerSkills.AsNoTracking().SingleAsync(x => x.PlayerId == _players[0], ct)).Level.Should().Be(5);
+        (await _db.PlayerQuickSlots.AsNoTracking().CountAsync(x => x.PlayerId == _players[0], ct)).Should().Be(1);
+        (await GoldAsync(_players[0])).Should().NotBe(1234);
+        _writeFailures.Stop();
+
+        _queue.ForgetDeadLetter(_players[0]);
+        _writeFailures.On("INSERT", "PlayerQuickSlots");
+        player.Gold = 4321;
+        var saved = _queue.SavePlayerCommittedAsync(player);
+        var refused = _queue.SaveQuickSlotsCommittedAsync(_players[0], [new QuickSlotData { Type = 1, Position = 9 }]);
+        await saved;
+        await refused.Awaiting(x => x).Should().ThrowAsync<DeadLetterException>();
+
+        (await GoldAsync(_players[0])).Should().Be(4321, "the character was written before the bar the database refused");
+        (await _db.PlayerQuickSlots.AsNoTracking().SingleAsync(x => x.PlayerId == _players[0], ct)).Value
+            .Should().Be(3, "the refused bar was rolled back: the saved one stays");
     }
 
     private Task<uint> GoldAsync(uint playerId) => _db.Players.AsNoTracking().Where(x => x.Id == playerId)
