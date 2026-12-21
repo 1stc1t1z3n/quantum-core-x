@@ -3,6 +3,7 @@ using QuantumCore.API.PluginTypes;
 using QuantumCore.Auth.Persistence.Extensions;
 using QuantumCore.Caching.Extensions;
 using QuantumCore.Extensions;
+using QuantumCore.Management;
 
 namespace QuantumCore.Auth.Extensions;
 
@@ -17,6 +18,8 @@ public static class ServiceExtensions
             .Validate(o => o.MaxQueuedSendBytesIsValid, HostingOptions.MaxQueuedSendBytesError)
             .Validate(o => o.MinClientVersionIsValid, HostingOptions.MinClientVersionError).ValidateOnStart();
         services.AddAuthDatabase();
+        services.AddManagement();
+        services.AddSingleton<IManagementModule, AuthManagementModule>();
         services.AddSingleton(provider => new DeleteCodeAttempts(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IDeleteCodeChecker, DeleteCodeVerifier>();
         services.AddQuantumCoreCaching();

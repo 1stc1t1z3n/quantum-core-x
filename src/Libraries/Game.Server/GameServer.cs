@@ -33,6 +33,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     private readonly SimulationThread? _simulation;
     private readonly IWorld _world;
     private readonly EventSystem _events;
+    private readonly TickStats? _tickStats;
 
     private ServerTimestamp? _lastTick;
 
@@ -49,7 +50,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketManager packetManager, ILogger<GameServer> logger,
         IServiceProvider serviceProvider, ServerClock clock,
-        ICommandManager commandManager, IWorld world, EventSystem events)
+        ICommandManager commandManager, IWorld world, EventSystem events, TickStats? tickStats = null)
         : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_GAME)
     {
         _logger = logger;
@@ -57,6 +58,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         _commandManager = commandManager;
         _world = world;
         _events = events;
+        _tickStats = tickStats;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
         Meter.CreateObservableGauge("Events", () => _events.Count, description: "Currently queued events");
     }
@@ -174,6 +176,8 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
         _simulation?.SendUnsent(); // also after a failed tick: what it sent before the failure
 
-        _tickDuration.Record(Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds);
+        var tickMs = Clock.ElapsedBetween(start, Clock.Now).TotalMilliseconds;
+        _tickDuration.Record(tickMs);
+        _tickStats?.Record(tickMs);
     }
 }

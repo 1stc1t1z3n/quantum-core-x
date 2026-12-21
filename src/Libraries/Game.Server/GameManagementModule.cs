@@ -1,0 +1,113 @@
+﻿using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API;
+using QuantumCore.API.Game.Types.Players;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Management;
+
+namespace QuantumCore.Game;
+
+public sealed record ManagedChannel(string Name, bool Online, int Players);
+
+public sealed record ManagedStatus(string Realm, bool Online, int PlayersOnline, IReadOnlyList<ManagedChannel> Channels);
+
+public sealed record ManagedChannelHealth(string Name, string State, int? Players, double? TickP99Ms, int? Entities, DateTime? StartedAtUtc);
+
+/// <summary>Null is "not applicable or not known", never zero</summary>
+public sealed record ManagedHealth(DateTime ReadAtUtc, int PlayersOnline, double? TickP99Ms, double TickLimitMs, long WriteQueueLength,
+    long RefusedWrites, IReadOnlyList<ManagedChannelHealth> Channels);
+
+public sealed record ManagedItem(Guid Id, uint Vnum, string Name, int Count, string Window, uint Position,
+    IReadOnlyList<string> Bonuses, IReadOnlyList<string> Sockets);
+
+public sealed record ManagedCharacter(uint Id, Guid AccountId, string Name, int Level, string Class, long Yang, string? Guild, bool Online,
+    string? Channel, DateTime ReadAtUtc, IReadOnlyList<ManagedItem> Items);
+
+public sealed record ManagedGmCommand(DateTime AtUtc, string Author, string Command, string? Target, string Result);
+
+/// <summary>The part of the management API (ADR-007) that belongs to the game: status, health, character sheets, the GM command log</summary>
+public sealed class GameManagementModule(IConfiguration configuration, TickStats tickStats, TimeProvider? time = null) : IManagementModule
+{
+    private const double TickLimitMs = 10; // 100 Hz
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly string _channel = configuration["Management:ChannelName"] is { Length: > 0 and <= 32 } name ? name : "game";
+    private readonly string _realm = configuration["Management:Realm"] is { Length: > 0 and <= 32 } realm ? realm : "reino";
+
+    public void Map(ManagementRoutes routes)
+    {
+        ArgumentNullException.ThrowIfNull(routes);
+        routes.Get("/estado", ManagementScope.Site, call => Task.FromResult(Status(call)));
+        routes.Get("/saude", ManagementScope.Read, call => Task.FromResult(Health(call)));
+        routes.Get("/personagens/{id:long}", ManagementScope.Read, CharacterAsync);
+        routes.Get("/comandos-gm", ManagementScope.Read, GmCommandsAsync);
+    }
+
+    private static int Online(ManagementCall call) =>
+        call.Services.GetService<API.IGameServer>()?.Connections.Count(c => c.Player is not null) ?? 0;
+
+    private IResult Status(ManagementCall call)
+    {
+        var online = Online(call);
+        return Results.Json(new ManagedStatus(_realm, true, online, [new ManagedChannel(_channel, true, online)]), ManagementJson.Strict);
+    }
+
+    private IResult Health(ManagementCall call)
+    {
+        var queue = call.Services.GetService<WriteBehindQueue>();
+        var online = Online(call);
+        var p99 = tickStats.P99();
+        return Results.Json(new ManagedHealth(_time.GetUtcNow().UtcDateTime, online, p99, TickLimitMs, queue?.Pending ?? 0, queue?.Refused ?? 0,
+            [new ManagedChannelHealth(_channel, p99 is null ? "offline" : "online", online, p99, null, null)]), ManagementJson.Strict);
+    }
+
+    private async Task<IResult> CharacterAsync(ManagementCall call)
+    {
+        if (!uint.TryParse((string)call.Http.Request.RouteValues["id"]!, out var id)) return Results.NotFound();
+        var db = call.Services.GetRequiredService<GameDbContext>();
+        var p = await db.Players.AsNoTracking().Where(x => x.Id == id)
+            .Select(x => new { x.Id, x.AccountId, x.Name, x.Level, x.PlayerClass, x.Gold, Guild = x.Guild == null ? null : x.Guild.Name })
+            .FirstOrDefaultAsync(call.Token);
+        if (p is null) return Results.NotFound();
+        var items = await db.Items.AsNoTracking().Where(i => i.PlayerId == id).OrderBy(i => i.Window).ThenBy(i => i.Position).ToListAsync(call.Token);
+        var itemManager = call.Services.GetService<IItemManager>();
+        var connection = call.Services.GetService<API.IGameServer>()?.Connections.FirstOrDefault(c => c.Player?.Player.Id == id);
+        var cls = Enum.IsDefined((EPlayerClass)p.PlayerClass) ? ((EPlayerClass)p.PlayerClass).ToString().ToLowerInvariant() : "?";
+        return Results.Json(new ManagedCharacter(p.Id, p.AccountId, p.Name, p.Level, cls, p.Gold, p.Guild, connection is not null,
+            connection is null ? null : _channel, _time.GetUtcNow().UtcDateTime,
+            [.. items.Select(i => new ManagedItem(i.Id, i.ItemId, itemManager?.GetItem(i.ItemId)?.Name ?? "", i.Count,
+                i.Window switch { 1 => "inventory", 2 => "equipment", var w => $"window-{w}" }, i.Position, Bonuses(i), Sockets(i)))]),
+            ManagementJson.Strict);
+    }
+
+    private static List<string> Bonuses(Item i)
+    {
+        (byte Type, short Value)[] all = [(i.AttrType0, i.AttrValue0), (i.AttrType1, i.AttrValue1), (i.AttrType2, i.AttrValue2),
+            (i.AttrType3, i.AttrValue3), (i.AttrType4, i.AttrValue4), (i.AttrType5, i.AttrValue5), (i.AttrType6, i.AttrValue6)];
+        return [.. all.Where(a => a.Type != 0).Select(a => $"{a.Type}: {a.Value}")];
+    }
+
+    private static List<string> Sockets(Item i) => [.. new[] { i.Socket0, i.Socket1, i.Socket2 }.Where(s => s != 0).Select(s => s.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+
+    private async Task<IResult> GmCommandsAsync(ManagementCall call)
+    {
+        var q = call.Http.Request.Query;
+        DateTime? before = null;
+        if (q.ContainsKey("antes-de"))
+        {
+            if (!DateTime.TryParse(q["antes-de"], System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
+                return Results.BadRequest();
+            before = parsed;
+        }
+
+        var max = Math.Clamp(int.TryParse(q["max"], out var n) ? n : 100, 1, 200);
+        var db = call.Services.GetRequiredService<GameDbContext>();
+        var rows = await db.GmCommandLog.AsNoTracking().Where(e => before == null || e.OccurredAt < before).OrderByDescending(e => e.OccurredAt)
+            .Take(max).ToListAsync(call.Token);
+        return Results.Json(rows.Select(e => new ManagedGmCommand(DateTime.SpecifyKind(e.OccurredAt, DateTimeKind.Utc), e.PlayerName, e.Command,
+            e.Target, e.Result.ToString().ToLowerInvariant())), ManagementJson.Strict);
+    }
+}
