@@ -1482,7 +1482,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // ponytail: the original then wears the next stack of the same arrows from the inventory; here the player does
     internal void UseArrow(ItemInstance arrows)
     {
-        using var move = MoveScope.Begin(MoveReason.Used);
+        using var move = MoveScope.BeginNow(MoveReason.Used); // one per shot: it must not allocate
         if (--arrows.Count > 0)
         {
             _writeBehind?.SaveItem(arrows, _session);

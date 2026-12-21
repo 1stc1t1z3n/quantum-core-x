@@ -87,8 +87,21 @@ public static class MoveScope
         [MoveReason.YangPickedUp] = new MoveTag(MoveReason.YangPickedUp, Guid.Empty, true),
     };
 
+    [ThreadStatic] private static MoveTag? _now;
+
     /// <summary>The tag of the flow that calls (null: none was opened)</summary>
-    public static MoveTag? Current => Tag.Value;
+    public static MoveTag? Current => _now ?? Tag.Value;
+
+    /// <summary>
+    /// Like <see cref="Begin(MoveReason)"/> for a flow with no await inside (the compiler refuses one: a ref struct):
+    /// for the hot paths, because the totals reasons then allocate nothing (an AsyncLocal does at every change).
+    /// </summary>
+    public static NowScope BeginNow(MoveReason reason)
+    {
+        var previous = _now;
+        _now = Shared.TryGetValue(reason, out var shared) ? shared : new MoveTag(reason, Guid.NewGuid(), false);
+        return new NowScope(previous);
+    }
 
     /// <summary>Like <see cref="Begin"/>, but keeps the scope of the flow that called when there is one (a helper used by many flows)</summary>
     public static Scope BeginIfNone(MoveReason reason) => Tag.Value is { } current ? new Scope(current) : Begin(reason);
@@ -116,6 +129,12 @@ public static class MoveScope
         var previous = Tag.Value;
         Tag.Value = new MoveTag(reason, Guid.NewGuid(), false, relatedItemId);
         return new Scope(previous);
+    }
+
+    public readonly ref struct NowScope(MoveTag? previous)
+    {
+        private readonly MoveTag? _previous = previous;
+        public void Dispose() => _now = _previous;
     }
 
     public readonly record struct Scope(MoveTag? Previous) : IDisposable
