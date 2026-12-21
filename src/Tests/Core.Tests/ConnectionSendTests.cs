@@ -129,6 +129,26 @@ public class ConnectionSendTests
         test.Connection.SocketClosed.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(true)] // the Dispose cancels the read loop, which closes
+    [InlineData(false)]
+    public async Task ACloseAfterTheDispose_StillRunsOnCloseAsync(bool started)
+    {
+        // OnCloseAsync saves the player: the disposed timer of the last packets must not skip it
+        await using var test = await Pair.StartAsync();
+        if (started)
+        {
+            await test.Connection.StartAsync(TestContext.Current.CancellationToken);
+            await test.ReadAsync(15); // the phase and the handshake: the loop runs
+        }
+
+        test.Connection.Dispose();
+        if (!started) test.Connection.Close();
+
+        await test.Connection.Closing.WaitAsync(Limit, TestContext.Current.CancellationToken);
+        test.Connection.Closes.Should().Be(1);
+    }
+
     [Fact]
     public async Task APacketThatFailsToSerialize_LosesOnlyItselfAsync()
     {

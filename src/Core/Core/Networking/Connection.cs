@@ -209,7 +209,15 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         }
         else
         {
-            _cts?.CancelAfter(LastSendTimeout);
+            try
+            {
+                _cts?.CancelAfter(LastSendTimeout);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Dispose came first and closed the socket: the logout below still has to run
+            }
+
             Flush();
         }
 
