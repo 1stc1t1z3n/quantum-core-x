@@ -49,6 +49,15 @@ public abstract partial class Entity
     /// <summary>Any status running: the one flag the many entities with none are asked each tick</summary>
     internal bool StatusActive { get; private set; }
 
+    /// <summary>On the list of the map's entities with a status (kept by <see cref="Map"/>)</summary>
+    internal bool StatusListed { get; set; }
+
+    private void StatusStarted()
+    {
+        StatusActive = true;
+        (Map as QuantumCore.Game.World.Map)?.WatchStatus(this);
+    }
+
     private bool HasStatus => _poison.Left > 0 || _fire.Left > 0 || _stunLeft > TimeSpan.Zero ||
                               _slowLeft > TimeSpan.Zero;
 
@@ -64,7 +73,7 @@ public abstract partial class Entity
         ref var dot = ref (type == EDamageType.POISON ? ref _poison : ref _fire);
         if (dot.Left > 0 || ticks <= 0 || Dead) return false;
 
-        StatusActive = true;
+        StatusStarted();
         dot = new DamageOverTime { Left = ticks, Amount = amount, Wait = TimeSpan.Zero, Interval = interval, Source = source };
         if (type == EDamageType.POISON && this is not PlayerEntity) PoisonedBefore = true;
         OnStatusStarted(type, (int)Math.Ceiling((ticks - 1) * interval.TotalSeconds) + 1);
@@ -75,7 +84,7 @@ public abstract partial class Entity
     internal void StartStun(TimeSpan duration)
     {
         if (duration <= _stunLeft || Dead) return;
-        StatusActive = true;
+        StatusStarted();
         _stunLeft = duration;
         Stop();
         OnStatusStarted(null, (int)Math.Ceiling(duration.TotalSeconds), stun: true);
@@ -85,7 +94,7 @@ public abstract partial class Entity
     internal void StartSlow(TimeSpan duration, int percent)
     {
         if (IsSlowed || Dead) return;
-        StatusActive = true;
+        StatusStarted();
         _slowLeft = duration;
         if (SlowsTheSpeed)
         {

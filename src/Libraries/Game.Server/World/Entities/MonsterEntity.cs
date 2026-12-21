@@ -121,7 +121,6 @@ public sealed class MonsterEntity : Entity
 
     public override void Update(TickContext ctx)
     {
-        if (StatusActive) UpdateStatus(ctx); // poison and fire hurt a monster that is asleep too
 
         // most monsters of a map: standing idle, nobody to fight. All they do is wait for their next random step
         if (ctx.Timestamp < _asleepUntil) return;

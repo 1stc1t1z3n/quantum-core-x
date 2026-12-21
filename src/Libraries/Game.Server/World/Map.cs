@@ -45,6 +45,12 @@ public class Map : IMap, IMovementTerrain
     private readonly List<IEntity> _entities = new(); // in the order they entered: the order of the updates
     // the same entities by VID, for GetEntity; tick thread only, as the list
     private readonly Dictionary<uint, IEntity> _entitiesByVid = new();
+
+    /// <summary>
+    /// The entities with a status (poison, fire, stun, slow) to count down: the tick walks only these, not the
+    /// thousands that have none. They enter with their first status and leave with the last, at death or on leaving.
+    /// </summary>
+    private readonly List<Entity> _withStatus = new();
     private readonly QuadTree _quadTree;
     private readonly List<SpawnPoint> _spawnPoints = new();
 
@@ -181,6 +187,12 @@ public class Map : IMap, IMovementTerrain
         {
             // ponytail: a scan (microseconds with 4000 entities), and only when one leaves; it keeps the order
             _entities.Remove(entity);
+            if (entity is Entity { StatusListed: true } withStatus)
+            {
+                _withStatus.Remove(withStatus);
+                withStatus.StatusListed = false;
+            }
+
             if (_entitiesByVid.TryGetValue(entity.Vid, out var known) && known == entity)
                 _entitiesByVid.Remove(entity.Vid);
             if (entity is GroundItem groundItem)
@@ -225,6 +237,26 @@ public class Map : IMap, IMovementTerrain
             _quadTree.Remove(entity);
         }
 
+        // backwards: one that is done leaves by taking the place of the last, without skipping any
+        for (var i = _withStatus.Count - 1; i >= 0; i--)
+        {
+            var entity = _withStatus[i];
+            try
+            {
+                if (entity.StatusActive) entity.UpdateStatus(ctx);
+            }
+            catch (Exception e)
+            {
+                LogEntityError(e, entity, "status");
+                entity.ClearStatus(); // or it fails again every tick
+            }
+
+            if (entity.StatusActive) continue;
+            _withStatus[i] = _withStatus[^1];
+            _withStatus.RemoveAt(_withStatus.Count - 1);
+            entity.StatusListed = false;
+        }
+
         foreach (var entity in _entities)
         {
             var step = "update";
@@ -248,6 +280,14 @@ public class Map : IMap, IMovementTerrain
         }
     }
 
+    /// <summary>An entity of this map got its first status: the tick counts it down from now on</summary>
+    internal void WatchStatus(Entity entity)
+    {
+        if (entity.StatusListed) return;
+        entity.StatusListed = true;
+        _withStatus.Add(entity);
+    }
+
     private void Enter(IEntity entity)
     {
         if (!_quadTree.Insert(entity)) return;
@@ -269,6 +309,7 @@ public class Map : IMap, IMovementTerrain
         }
 
         _entities.Add(entity);
+        if (entity is Entity { StatusActive: true } burning) WatchStatus(burning); // a status put on before it entered
         _entitiesByVid.TryAdd(entity.Vid, entity); // World.GenerateVid never repeats one; if it did, the first stays
         entity.Map = this;
     }
