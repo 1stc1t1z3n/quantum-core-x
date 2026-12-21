@@ -223,11 +223,6 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
                 });
             foreach (var type in usedUp) entity.RemoveAffects(type); // already saved without them, with the book
         }
-        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype is Potions.USE_POTION or Potions.USE_POTION_NODELAY &&
-                 player is PlayerEntity potion)
-        {
-            await DrinkAsync(potion, item, itemProto);
-        }
         else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype == USE_AFFECT && player is PlayerEntity user &&
                  (uint)itemProto.Values[0] is PlayerSkills.AFFECT_SKILL_BOOK_BONUS or PlayerSkills.AFFECT_SKILL_NO_BOOK_DELAY)
         {
@@ -281,6 +276,12 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
             // The original's quest on 50513.use: a dialog, then the grand master read, which uses one stone up.
             // Not awaited: the dialog waits for answers this packet loop has to read (GameEventManager)
             GameEventManager.RunWithoutWaiting(training.UseSoulStoneAsync(item), _logger);
+        }
+        else if (itemProto.IsType(EItemType.USE) && itemProto.Subtype is Potions.USE_POTION or Potions.USE_POTION_NODELAY &&
+                 player is PlayerEntity potion)
+        {
+            // last: subtype 0 is also what an item with a rule of its own (above, by its id) can have
+            await DrinkAsync(potion, item, itemProto);
         }
     }
 
