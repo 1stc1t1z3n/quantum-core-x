@@ -1,220 +1,220 @@
-# ADR-002 — Encriptação do protocolo e adaptação do client
+# ADR-002 — Protocol encryption and client adaptation
 
-Estado: **proposto** (19 dez. 2026)
+Status: **proposed** (19 Dec 2026)
 
-## Contexto
+## Context
 
-Achado do S0-04 (PR #7): o nosso servidor **não encripta nada**.
+Finding of S0-04 (PR #7): our server **encrypts nothing**.
 
-- Não faz a troca de chaves do `_IMPROVED_PACKET_ENCRYPTION_` do Ulthar v2 (GC/CG 0xFB, GC 0xFA).
-- As chaves XTEA do `LoginRequest.EncryptKey` e do `TokenLogin.Xteakeys` são lidas e ignoradas.
-- O byte de sequência dos pacotes CG é lido e descartado sem validação (`PacketReader`).
-- Resultado: a password (no `LoginRequest`) e o token de login (no `TokenLogin`) passam em claro.
-  Em repouso a password está protegida (BCrypt), mas quem estiver no caminho (Wi-Fi público, ISP,
-  máquina comprometida na rede) lê as duas coisas.
-- Antes do S1-13 o token só expirava em 30 s **até ao primeiro uso**: o `TokenLoginHandler` tirava-lhe
-  o TTL (`PersistAsync`) e o `PongHandler` renovava-o, e quem capturasse um `TokenLogin` em claro abria
-  outra ligação **enquanto a vítima estivesse online**. **Desde o S1-13** o token é de uso único: o
-  `TokenLoginHandler` apaga-o ao aceitar (`DelAsync`, só quem apaga fica com a sessão) e o fim da
-  sessão, em qualquer fase, apaga `account:token`. Para não partir as transições entre cores, o
-  `Warp` volta a emitir a mesma chave (30 s, uso único) **antes** de mandar o pacote
-  (`SessionKeys.ReissueSessionKeyForWarpAsync`). Desde o S1-21 o token também fica ligado ao IP do
-  socket que fez login na auth (IPv4 mapeado em IPv6 normalizado; sem cabeçalhos de proxy, que o client
-  não envia), e o `Warp` reemite-o com o IP da mesma ligação: um `TokenLogin` de outro IP é recusado
-  antes de a chave ser consumida. Quem estiver atrás do mesmo NAT que a vítima continua a poder usar
-  uma chave capturada dentro dos 30 s do login ou de um warp; isso só a opção B fecha.
-  Casos em que o IP do client muda legitimamente e o `TokenLogin` é recusado (o jogador volta a fazer
-  login pela auth):
-  - **NAT hairpin entre cores:** se a auth ou um core forem alcançados por um endereço público e outro
-    core pela rede local (o mesmo router com e sem hairpin), o servidor vê o IP público numa ligação e o
-    privado na outra. Os cores e a auth devem ser anunciados todos pelo mesmo caminho (`AdvertisedIpAddress`).
-  - **CGNAT sem pooling "paired":** o operador pode dar um IP público diferente a cada ligação TCP do
-    mesmo client (auth, jogo, warp). A RFC 6888 recomenda o pooling "paired" (o mesmo IP externo para o
-    mesmo IP interno), mas nem todos os operadores o fazem.
-  - **IPv6 temporário (RFC 8981) em sessões longas:** o sistema troca o endereço de origem periodicamente;
-    um warp depois da troca chega de outro IP. Com o listener só em IPv4 (o caso de hoje) não acontece.
-  Se estes casos aparecerem em produção, a alternativa é comparar só o prefixo (/24 em IPv4, /64 em IPv6),
-  que se decide com dados de quantos `TokenLogin` são recusados por IP.
-- Os logs também expõem segredos, hoje, independentemente da cifra (regra 8): os logs de debug
-  `IN:`/`OUT:` (`PacketReader.cs`, cerca das linhas 94-100, e `Connection.cs`, cerca das 172-177)
-  serializam o pacote inteiro em JSON, com a password do `LoginRequest` e os tokens do `TokenLogin`
-  e do `LoginSuccess` (mudar o `ToString()` não chega, estes logs não o usam); e o Warning em
-  `TokenLoginHandler.cs` (cerca da linha 64) regista o token **válido** da conta (`validSession`),
-  ativo no nível por omissão. Corrigido no S1-13: os pacotes com segredos implementam
-  `ISensitivePacket` e os `IN:`/`OUT:` só mostram o tipo; o dump de header desconhecido só mostra o
-  tamanho; os Warnings do `TokenLoginHandler` já não têm chaves.
+- It does not do the key exchange of the Ulthar v2 `_IMPROVED_PACKET_ENCRYPTION_` (GC/CG 0xFB, GC 0xFA).
+- The XTEA keys of `LoginRequest.EncryptKey` and `TokenLogin.Xteakeys` are read and ignored.
+- The sequence byte of the CG packets is read and discarded without validation (`PacketReader`).
+- Result: the password (in `LoginRequest`) and the login token (in `TokenLogin`) travel in clear.
+  At rest the password is protected (BCrypt), but anyone on the path (public Wi-Fi, ISP,
+  a compromised machine on the network) reads both.
+- Before S1-13 the token only expired after 30 s **until its first use**: `TokenLoginHandler` removed its
+  TTL (`PersistAsync`) and `PongHandler` renewed it, and whoever captured a clear `TokenLogin` opened
+  another connection **while the victim was online**. **Since S1-13** the token is single-use: the
+  `TokenLoginHandler` deletes it on accepting (`DelAsync`, only the one that deletes gets the session) and the end of the
+  session, in any phase, deletes `account:token`. So as not to break the transitions between cores,
+  `Warp` issues the same key again (30 s, single-use) **before** sending the packet
+  (`SessionKeys.ReissueSessionKeyForWarpAsync`). Since S1-21 the token is also bound to the IP of the
+  socket that logged in on auth (IPv4 mapped to IPv6 normalized; no proxy headers, which the client
+  does not send), and `Warp` reissues it with the IP of the same connection: a `TokenLogin` from another IP is refused
+  before the key is consumed. Whoever is behind the same NAT as the victim can still use
+  a key captured within the 30 s of the login or of a warp; only option B closes that.
+  Cases where the client's IP legitimately changes and the `TokenLogin` is refused (the player logs
+  in again through auth):
+  - **NAT hairpin between cores:** if auth or one core is reached by a public address and another
+    core by the local network (the same router with and without hairpin), the server sees the public IP on one connection and the
+    private one on the other. The cores and auth must all be advertised through the same path (`AdvertisedIpAddress`).
+  - **CGNAT without "paired" pooling:** the operator may give a different public IP to each TCP connection of the
+    same client (auth, game, warp). RFC 6888 recommends "paired" pooling (the same external IP for the
+    same internal IP), but not all operators do it.
+  - **Temporary IPv6 (RFC 8981) in long sessions:** the system changes the source address periodically;
+    a warp after the change arrives from another IP. With the listener on IPv4 only (the case today) this does not happen.
+  If these cases show up in production, the alternative is to compare only the prefix (/24 on IPv4, /64 on IPv6),
+  which is decided with data on how many `TokenLogin` are refused per IP.
+- The logs also expose secrets today, regardless of the cipher (rule 8): the `IN:`/`OUT:` debug logs
+  (`PacketReader.cs`, around lines 94-100, and `Connection.cs`, around 172-177)
+  serialize the whole packet as JSON, with the `LoginRequest` password and the tokens of `TokenLogin`
+  and `LoginSuccess` (changing `ToString()` is not enough, these logs do not use it); and the Warning in
+  `TokenLoginHandler.cs` (around line 64) records the account's **valid** token (`validSession`),
+  active at the default level. Fixed in S1-13: packets with secrets implement
+  `ISensitivePacket` and the `IN:`/`OUT:` logs only show the type; the unknown-header dump only shows the
+  size; the `TokenLoginHandler` Warnings no longer carry keys.
 
-O que o client do Ulthar v2 faz (lido no source extraído fora do repo, `quantum-core-x-recursos`;
-aqui só se descreve, regra 9):
+What the Ulthar v2 client does (read in the extracted source outside the repo, `quantum-core-x-recursos`;
+here it is only described, rule 9):
 
-1. Com a encriptação melhorada compilada, o client **não usa XTEA**: o caminho antigo (chave fixa
-   no client, chaves XTEA geradas no login) fica desligado. Os campos XTEA do login seguem por
-   compatibilidade de layout, mas não servem para nada.
-2. Quem inicia a troca é o **servidor**: depois de um handshake válido, o servidor original, em vez
-   de passar à fase de login/auth, envia um pacote GC 0xFB com dois comprimentos de 16 bits e até
-   256 bytes de dados (as suas chaves públicas). O client gera as suas, calcula o segredo e responde
-   com um CG 0xFB do mesmo formato (sem byte de sequência). O servidor envia GC 0xFA (4 bytes, em
-   claro), liga a cifra e só depois muda de fase; o client liga a cifra ao receber o 0xFA.
-3. A troca é Diffie-Hellman "unificado" (um par estático e um efémero de cada lado, ambos gerados
-   por ligação) sobre o grupo MODP de 1024 bits com subgrupo de 160 bits do RFC 5114 (secção 2.1):
-   cerca de 80 bits de segurança. **Não há autenticação do servidor**: nada no client fixa a chave
-   pública do servidor.
-4. Do segredo partilhado saem as chaves, os IV e a escolha do algoritmo, um por sentido, entre 14
-   entradas (Twofish por omissão, RC6, MARS, Serpent, CAST-256, IDEA, 3DES de duas chaves,
-   Camellia, SEED, RC5, Blowfish, TEA, SHACAL-2), todos em modo CTR, **sem MAC** (sem integridade).
-   A biblioteca no client é o Crypto++.
-5. **Se o servidor nunca enviar 0xFB, a cifra nunca liga** e o client fala em claro. Ou seja, pela
-   leitura do source, o binário do Ulthar v2 deve funcionar com o nosso servidor tal como está.
-   Isto corrige a suposição do PR #7 ("o client espera a troca de chaves"): falta confirmar com o
-   binário real no S0-02.
-   Nota para o S0-02: o CG 0xFC (`TIME_SYNC`, que o original aceita em todas as fases depois do
-   handshake) não está registado no nosso servidor, por isso hoje um 0xFC é header desconhecido e a
-   ligação fecha. A captura deve dizer se o binário do Ulthar v2 o manda; se sim, regista-se com
-   `[PacketPhase]` em todas as fases, como o handshake.
-6. O byte de sequência vem de uma tabela fixa de 32 768 bytes embutida no client e no servidor
-   originais, e é ligado pelo root Python (`net.SetPacketSequenceMode`). O servidor original fecha
-   a ligação se o byte não bater com a posição esperada da tabela.
+1. With the improved encryption compiled in, the client **does not use XTEA**: the old path (a fixed key
+   in the client, XTEA keys generated at login) is turned off. The XTEA fields of the login stay
+   for layout compatibility, but serve no purpose.
+2. The one who starts the exchange is the **server**: after a valid handshake, the original server, instead
+   of moving to the login/auth phase, sends a GC 0xFB packet with two 16-bit lengths and up to
+   256 bytes of data (its public keys). The client generates its own, computes the secret and replies
+   with a CG 0xFB of the same format (no sequence byte). The server sends GC 0xFA (4 bytes, in
+   clear), turns the cipher on and only then changes phase; the client turns the cipher on when it receives 0xFA.
+3. The exchange is a "unified" Diffie-Hellman (one static and one ephemeral pair on each side, both generated
+   per connection) over the 1024-bit MODP group with a 160-bit subgroup of RFC 5114 (section 2.1):
+   about 80 bits of security. **There is no server authentication**: nothing in the client pins the server's
+   public key.
+4. From the shared secret come the keys, the IVs and the choice of algorithm, one per direction, among 14
+   entries (Twofish by default, RC6, MARS, Serpent, CAST-256, IDEA, two-key 3DES,
+   Camellia, SEED, RC5, Blowfish, TEA, SHACAL-2), all in CTR mode, **with no MAC** (no integrity).
+   The library in the client is Crypto++.
+5. **If the server never sends 0xFB, the cipher never turns on** and the client speaks in clear. That is, from
+   reading the source, the Ulthar v2 binary should work with our server as it is.
+   This corrects the assumption of PR #7 ("the client expects the key exchange"): it still has to be confirmed with the
+   real binary in S0-02.
+   Note for S0-02: CG 0xFC (`TIME_SYNC`, which the original accepts in every phase after the
+   handshake) is not registered in our server, so today a 0xFC is an unknown header and the
+   connection closes. The capture should say whether the Ulthar v2 binary sends it; if so, it is registered with
+   `[PacketPhase]` in all phases, like the handshake.
+6. The sequence byte comes from a fixed 32,768-byte table embedded in the original client and server,
+   and is turned on by the Python root (`net.SetPacketSequenceMode`). The original server closes
+   the connection if the byte does not match the table's expected position.
 
-Ao mesmo tempo, o Hélder pôs em cima da mesa **alterar o client para se adaptar ao nosso servidor**,
-o que também resolveria as divergências de protocolo em disputa (`docs/qa/validacao-ulthar-v2.md`):
-Attack 8 vs 48 bytes, AttackBroadcast 0xDC, HackCheck 255/256, preço do ShopItem 4/8 bytes.
+At the same time, Hélder put on the table **changing the client to adapt to our server**,
+which would also resolve the protocol divergences in dispute (`docs/qa/validacao-ulthar-v2.md`):
+Attack 8 vs 48 bytes, AttackBroadcast 0xDC, HackCheck 255/256, ShopItem price 4/8 bytes.
 
-## Opções
+## Options
 
-### A. Ficar em claro (estado atual)
+### A. Stay in clear (current state)
 
-Não iniciar a troca. Pelo ponto 5, não exige recompilar o client. (Compilar o client "sem
-encriptação" seria pior: voltava ao XTEA com uma chave fixa conhecida, que o nosso servidor também
-teria de implementar para nada.)
+Do not start the exchange. By point 5, it does not require recompiling the client. (Compiling the client "without
+encryption" would be worse: it went back to XTEA with a known fixed key, which our server would also
+have to implement for nothing.)
 
-- Custo: zero.
-- Risco: password e token legíveis por quem estiver no caminho. Inaceitável num servidor aberto
-  à internet; aceitável em desenvolvimento, LAN e testes E2E **só com contas de teste** (na LAN,
-  Wi-Fi partilhado incluído, quem estiver na mesma rede lê a password).
+- Cost: zero.
+- Risk: password and token readable by anyone on the path. Unacceptable on a server open
+  to the internet; acceptable in development, LAN and E2E tests **only with test accounts** (on the LAN,
+  shared Wi-Fi included, anyone on the same network reads the password).
 
-### B. Implementar no servidor a troca de chaves e a cifra que o client Ulthar v2 espera
+### B. Implement on the server the key exchange and the cipher that the Ulthar v2 client expects
 
-Pacotes 0xFB/0xFA, DH unificado com o grupo do RFC 5114 (`System.Numerics.BigInteger.ModPow`
-chega), derivação de chaves/IV/algoritmo como descrito acima, cifra CTR por sentido em cada ligação.
+Packets 0xFB/0xFA, unified DH with the RFC 5114 group (`System.Numerics.BigInteger.ModPow`
+is enough), derivation of keys/IV/algorithm as described above, a CTR cipher per direction on each connection.
 
-- Custo: L. A parte difícil são os 14 algoritmos: o .NET só traz AES e 3DES; o resto exige uma
-  dependência nova (BouncyCastle cobre a maioria, MARS e os detalhes de alguns parâmetros por omissão
-  do Crypto++, como as rondas do RC5 e a variante do TEA, ficam por confirmar). Cada sentido
-  sorteia o seu algoritmo e a entrada por omissão também é Twofish: se faltar um algoritmo que não
-  seja o Twofish, falham cerca de 14 % das ligações (perto de 1 em 7); se faltar o Twofish, cerca
-  de 27 %. Ou seja, é preciso ter os 14.
-- Layout por modo: com a cifra ligada, o client passa a mandar o byte de sequência também no Pong
-  (0xFE), que hoje não tem `Sequence`. O pacote tem de ser lido conforme o estado da cifra, senão a
-  ligação dessincroniza.
-- Testes: vetores reais da troca capturados contra o servidor original na VM (caixa preta, sem
-  copiar código) e ida e volta com o client headless, que passa a implementar o lado do client.
-- Desempenho: CTR é barato; com o envio em lote do ADR-001 (passo 3) é uma cifra por `WriteAsync`.
-- Ganho: protege a password e o token contra quem só escuta, que é a ameaça realista. Compatível
-  com o binário do Ulthar v2 sem o alterar.
-- Limites: sem autenticação do servidor, um atacante ativo no caminho faz man-in-the-middle; sem
-  MAC, o tráfego cifrado pode ser alterado às cegas; sem KDF, as chaves e os IV saem diretamente dos
-  bytes do segredo partilhado, e a escolha do algoritmo depende de dois desses bytes; 80 bits de
-  segurança. É ofuscação forte, não segurança moderna.
+- Cost: L. The hard part is the 14 algorithms: .NET only ships AES and 3DES; the rest needs a
+  new dependency (BouncyCastle covers most; MARS and the details of some Crypto++ default parameters,
+  such as the RC5 rounds and the TEA variant, are still to be confirmed). Each direction
+  draws its own algorithm and the default entry is also Twofish: if an algorithm other than
+  Twofish is missing, about 14 % of the connections fail (close to 1 in 7); if Twofish is missing, about
+  27 %. That is, all 14 are needed.
+- Layout per mode: with the cipher on, the client also starts sending the sequence byte in the Pong
+  (0xFE), which today has no `Sequence`. The packet has to be read according to the cipher state, otherwise the
+  connection loses sync.
+- Tests: real exchange vectors captured against the original server in the VM (black box, without
+  copying code) and a round trip with the headless client, which comes to implement the client side.
+- Performance: CTR is cheap; with the batched sending of ADR-001 (step 3) it is one cipher per `WriteAsync`.
+- Gain: protects the password and the token against someone who only listens, which is the realistic threat. Compatible
+  with the Ulthar v2 binary without changing it.
+- Limits: without server authentication, an active attacker on the path does man-in-the-middle; without
+  MAC, encrypted traffic can be altered blindly; without a KDF, the keys and IVs come straight from the
+  bytes of the shared secret, and the choice of algorithm depends on two of those bytes; 80 bits of
+  security. It is strong obfuscation, not modern security.
 
-### C. TLS ou túnel à frente do servidor
+### C. TLS or a tunnel in front of the server
 
-O client não fala TLS. Só funcionaria com um componente instalado no PC do jogador (proxy local,
-launcher com túnel, VPN), que é mais um binário a distribuir e a manter, e que os jogadores
-desligam ou não instalam.
+The client does not speak TLS. It would only work with a component installed on the player's PC (local proxy,
+launcher with a tunnel, VPN), which is one more binary to distribute and maintain, and which players
+turn off or do not install.
 
-- Para o client: não serve sozinho; só faz sentido junto com a opção D.
-- Para as ligações internas (auth ↔ game, MySQL, Valkey) é a opção certa, e não depende do client.
+- For the client: it does not work on its own; it only makes sense together with option D.
+- For internal connections (auth ↔ game, MySQL, Valkey) it is the right option, and it does not depend on the client.
 
-### D. Adaptar o client ao nosso servidor (fork do client)
+### D. Adapt the client to our server (client fork)
 
-Manter um fork do client do Ulthar v2, compilado por nós, que fala o protocolo do nosso servidor:
-cifra moderna e autenticada (por exemplo X25519 com a chave pública do servidor fixada no client e
-AES-GCM ou ChaCha20-Poly1305) e os pacotes em disputa alinhados com o servidor.
+Maintain a fork of the Ulthar v2 client, compiled by us, that speaks our server's protocol:
+a modern authenticated cipher (for example X25519 with the server's public key pinned in the client and
+AES-GCM or ChaCha20-Poly1305) and the disputed packets aligned with the server.
 
-O que exige:
-- O source do client está disponível fora do repo
-  (`quantum-core-x-recursos/ulthar-sf-v2/extracted/client_src`). Nada dele entra no repo do servidor
-  (regra 9): o fork do client vive num repositório privado à parte.
-- Compilar: solução Visual Studio antiga com dependências externas (Crypto++, Python 2.7 embutido,
-  etc.). Ainda ninguém o compilou; é o primeiro risco a eliminar (S0-10).
-- Distribuir aos jogadores: instalador e **patcher** com atualizações, assinatura dos ficheiros e
-  forma de obrigar a versão certa (o servidor recusa versões antigas no pacote Version).
-- Manter: cada correção no client é um build, um patch e um teste manual; a equipa de agentes não
-  corre o client em CI.
+What it requires:
+- The client source is available outside the repo
+  (`quantum-core-x-recursos/ulthar-sf-v2/extracted/client_src`). None of it enters the server repo
+  (rule 9): the client fork lives in a separate private repository.
+- Compiling: an old Visual Studio solution with external dependencies (Crypto++, embedded Python 2.7,
+  etc.). Nobody has compiled it yet; it is the first risk to eliminate (S0-10).
+- Distributing to players: an installer and a **patcher** with updates, file signing and
+  a way to force the right version (the server refuses old versions in the Version packet).
+- Maintaining: each fix in the client is a build, a patch and a manual test; the team of agents does not
+  run the client in CI.
 
-O que ganhamos:
-- Segurança a sério no login (servidor autenticado, integridade), o que B não dá.
-- Menos código de compatibilidade no servidor: o protocolo pode ser mais simples e igual nos dois
-  lados, e as divergências em disputa ficam decididas por nós.
-- Liberdade para funcionalidades que o client de hoje não suporta (Fases 2 e 4 do ROADMAP).
+What we gain:
+- Real security at login (an authenticated server, integrity), which B does not give.
+- Less compatibility code on the server: the protocol can be simpler and identical on both
+  sides, and the disputed divergences are decided by us.
+- Freedom for features that today's client does not support (Phases 2 and 4 of the ROADMAP).
 
-O que perdemos:
-- Compatibilidade com os clients do Ulthar e oficiais que já existem: o jogador só entra com o
-  nosso client.
-- Tempo: um segundo produto a manter (client), com builds manuais e regressões visuais.
-- Risco legal maior. O client, original ou alterado, é propriedade da Webzen e o source é vazado.
-  Distribuir o client já é o risco principal do ROADMAP (secção 5); alterar o binário a partir do
-  source vazado acrescenta que passamos a distribuir uma obra derivada desse source, e torna mais
-  difícil a separação "a nossa engine é original, o client é do jogador". Isto não é parecer
-  jurídico: é mais uma razão para falar com um advogado antes do beta aberto.
+What we lose:
+- Compatibility with the Ulthar and official clients that already exist: the player only gets in with
+  our client.
+- Time: a second product to maintain (client), with manual builds and visual regressions.
+- Greater legal risk. The client, original or modified, is the property of Webzen and the source is leaked.
+  Distributing the client is already the main risk in the ROADMAP (section 5); changing the binary from the
+  leaked source adds that we start distributing a work derived from that source, and makes the
+  separation "our engine is original, the client is the player's" harder. This is not legal
+  advice: it is one more reason to talk to a lawyer before the open beta.
 
-## Critério de decisão
+## Decision criterion
 
-O **servidor adapta-se ao client por omissão** (regra 4: o client é o contrato). Alterar o client
-só vale a pena quando as três condições se cumprem:
+The **server adapts to the client by default** (rule 4: the client is the contract). Changing the client
+is only worth it when all three conditions are met:
 
-1. O ganho não se consegue só no servidor (ex.: autenticação do servidor e integridade no login;
-   uma funcionalidade que o client não consegue mostrar).
-2. Já controlamos a distribuição: o client compila de forma reproduzível, há patcher e há versão
-   obrigatória (S0-10 feito e aprovado).
-3. O Hélder aceitou o risco legal acrescido, depois de o ouvir de quem sabe.
+1. The gain cannot be had on the server alone (e.g. server authentication and integrity at login;
+   a feature the client cannot show).
+2. We already control distribution: the client compiles reproducibly, there is a patcher and there is a
+   mandatory version (S0-10 done and approved).
+3. Hélder accepted the added legal risk, after hearing it from someone who knows.
 
-**Regra geral para as divergências de protocolo** (Attack, AttackBroadcast, HackCheck, ShopItem):
-a referência é o **binário que distribuímos aos jogadores**. Enquanto não houver fork do client,
-esse binário é o do Ulthar v2 tal como está, e decide-se pela captura de tráfego do S0-02, nunca
-pelo source nem pelo que o fork "acha". Cada pacote fica com o teste de bytes do S0-09 a fixar o
-layout capturado. Se um dia houver fork do client, a mudança de layout entra nos dois lados no
-mesmo patch, com a versão do client incrementada.
+**General rule for the protocol divergences** (Attack, AttackBroadcast, HackCheck, ShopItem):
+the reference is the **binary we distribute to players**. As long as there is no client fork,
+that binary is the Ulthar v2 one as it is, and it is decided by the S0-02 traffic capture, never
+by the source nor by what the fork "thinks". Each packet gets the S0-09 byte test fixing the
+captured layout. If one day there is a client fork, the layout change goes into both sides in the
+same patch, with the client version incremented.
 
-## Recomendação
+## Recommendation
 
-1. **Agora (desenvolvimento): opção A**, documentada como insegura. O byte de sequência continua
-   sem validação: validá-lo exigia copiar a tabela do client para o repo (regra 9) e não protege
-   nada contra quem usa o próprio client (bots e injetores mandam pelo mesmo caminho).
-2. **Mitigações no servidor que não dependem do client** (já):
-   - logs sem password nem token **em todos os níveis**: os `IN:`/`OUT:` de debug omitem ou mascaram
-     `LoginRequest`, `TokenLogin` e `LoginSuccess`, o Warning do `TokenLoginHandler` deixa de
-     registar o `validSession` e o `ToString()` do `TokenLogin` deixa de incluir o `Key`
-     (regra 8; feito no S1-13);
-   - token de uso único, invalidado ao desligar e reemitido pelo `Warp` antes de o pacote sair
-     (feito no S1-13) e ligado ao IP da ligação (feito no S1-21);
-   - limite de tentativas por IP e por conta, contando também os `TokenLogin` inválidos (hoje cada
-     um só fecha a ligação).
-3. **Antes do beta aberto: opção B**, ativável por configuração e obrigatória em produção. *(O
-   [ADR-005](ADR-005-negotiated-cipher.md), proposto, substitui esta exigência se o client distribuído conhecer a
-   cifra nova; a opção B volta a valer se se quiser aceitar um client que não a conhece.)* É a
-   única que protege a password sem mexer no client nem aumentar o risco legal. A dependência nova
-   (BouncyCastle ou equivalente) fica aprovada por esta ADR se o spike confirmar os 14 algoritmos.
-4. **Opção C só nas ligações internas** (auth/game/BD/Valkey), quando houver deploy fora de uma
-   rede privada.
-5. **Opção D fica em avaliação**, não decidida: o S0-10 organiza o client e diz se compila e quanto
-   custa mantê-lo. Se um dia o fork do client avançar por outras razões (funcionalidades da
-   Fase 2/4), a cifra moderna entra nele e a B passa a modo de compatibilidade.
+1. **Now (development): option A**, documented as insecure. The sequence byte stays
+   unvalidated: validating it required copying the client's table into the repo (rule 9) and it protects
+   nothing against someone using the real client (bots and injectors send through the same path).
+2. **Server mitigations that do not depend on the client** (now):
+   - logs without password or token **at every level**: the debug `IN:`/`OUT:` omit or mask
+     `LoginRequest`, `TokenLogin` and `LoginSuccess`, the `TokenLoginHandler` Warning stops
+     recording the `validSession` and the `TokenLogin` `ToString()` stops including the `Key`
+     (rule 8; done in S1-13);
+   - a single-use token, invalidated on disconnect and reissued by `Warp` before the packet leaves
+     (done in S1-13) and bound to the connection's IP (done in S1-21);
+   - a limit on attempts per IP and per account, also counting invalid `TokenLogin` (today each
+     one only closes the connection).
+3. **Before the open beta: option B**, switchable by configuration and mandatory in production. *(The
+   proposed [ADR-005](ADR-005-negotiated-cipher.md) replaces this requirement if the distributed client knows the
+   new cipher; option B applies again if we want to accept a client that does not know it.)* It is the
+   only one that protects the password without touching the client or increasing the legal risk. The new dependency
+   (BouncyCastle or equivalent) is approved by this ADR if the spike confirms the 14 algorithms.
+4. **Option C only on internal connections** (auth/game/DB/Valkey), when there is a deploy outside a
+   private network.
+5. **Option D stays under evaluation**, not decided: S0-10 organizes the client and says whether it compiles and how much
+   it costs to maintain. If one day the client fork moves forward for other reasons (Phase 2/4
+   features), the modern cipher goes into it and B becomes a compatibility mode.
 
-Itens de backlog a criar (o `producer` põe-nos no BACKLOG com IDs):
+Backlog items to create (the `producer` puts them in the BACKLOG with IDs):
 
-| Título | Dono | Est. | Critério de aceitação |
+| Title | Owner | Est. | Acceptance |
 |---|---|---|---|
-| Confirmar no S0-02 que o binário do Ulthar v2 entra no nosso servidor em claro, e capturar a troca 0xFB/0xFA contra o servidor original na VM (vetores de teste) | client-engineer | S | Captura guardada fora do repo; nota em `docs/qa/` com o resultado |
-| Mitigações de login: token ligado ao IP e à sessão e invalidado ao desligar (as transições entre cores continuam a funcionar), rate limiting por IP e por conta a contar também os `TokenLogin` inválidos. Os logs ficam no S1-13 | security-engineer | S | Testes por regra: token usado de outro IP é recusado; transição entre cores continua a funcionar; nenhum log com token ou password em nenhum nível (Debug incluído) |
-| Spike: os 14 algoritmos em CTR em .NET (BouncyCastle ou outro) dão os mesmos bytes que o Crypto++ | protocol-engineer | S | Teste por algoritmo com vetores conhecidos; lista do que falta |
-| Troca de chaves 0xFB/0xFA e cifra por ligação no servidor e no client headless, ligada por configuração (incluindo o Pong com byte de sequência quando a cifra está ligada) | protocol-engineer | L | Teste com os vetores da VM; cenário E2E de login cifrado; benchmark sem regressão > 5 % |
-| TLS nas ligações internas (auth/game, MySQL, Valkey) | devops-sre | S | Configuração documentada e testada no Aspire |
+| Confirm in S0-02 that the Ulthar v2 binary gets into our server in clear, and capture the 0xFB/0xFA exchange against the original server in the VM (test vectors) | client-engineer | S | Capture saved outside the repo; a note in `docs/qa/` with the result |
+| Login mitigations: token bound to the IP and to the session and invalidated on disconnect (transitions between cores keep working), rate limiting per IP and per account also counting invalid `TokenLogin`. The logs stay in S1-13 | security-engineer | S | Tests per rule: a token used from another IP is refused; transition between cores keeps working; no log with token or password at any level (Debug included) |
+| Spike: the 14 algorithms in CTR in .NET (BouncyCastle or other) give the same bytes as Crypto++ | protocol-engineer | S | Test per algorithm with known vectors; list of what is missing |
+| 0xFB/0xFA key exchange and per-connection cipher on the server and in the headless client, switched on by configuration (including the Pong with a sequence byte when the cipher is on) | protocol-engineer | L | Test with the VM vectors; E2E scenario of encrypted login; benchmark with no regression > 5 % |
+| TLS on internal connections (auth/game, MySQL, Valkey) | devops-sre | S | Configuration documented and tested in Aspire |
 
-## Consequências
+## Consequences
 
-- Até ao item da opção B, nenhum servidor nosso deve aceitar jogadores fora de uma rede de confiança (ou, se o ADR-005 for aceite, até haver cifra obrigatória por essa via).
-- Em servidores de desenvolvimento, só contas de teste: nenhum tester usa uma password que use
-  noutro sítio.
-- O client headless passa a ter de falar os dois modos (em claro e cifrado).
-- A decisão sobre o fork do client fica separada desta: depende do S0-10 e do critério acima.
+- Until the option B item, none of our servers should accept players outside a trusted network (or, if ADR-005 is accepted, until there is a mandatory cipher by that route).
+- On development servers, only test accounts: no tester uses a password they use
+  anywhere else.
+- The headless client has to speak both modes (clear and encrypted).
+- The decision on the client fork is separate from this one: it depends on S0-10 and on the criterion above.
