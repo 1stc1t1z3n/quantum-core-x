@@ -43,6 +43,12 @@ public sealed class ManagementRoutes
     public void Post(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler, int maxBody = DefaultMaxBody) =>
         Map(_app.MapPost, path, scope, maxBody, handler);
 
+    public void Put(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler, int maxBody = DefaultMaxBody) =>
+        Map(_app.MapPut, path, scope, maxBody, handler);
+
+    public void Delete(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler) =>
+        Map(_app.MapDelete, path, scope, DefaultMaxBody, handler);
+
     private void Map(Func<string, Delegate, RouteHandlerBuilder> map, string path, ManagementScope scope, int maxBody,
         Func<ManagementCall, Task<IResult>> handler)
     {
@@ -66,6 +72,8 @@ public static class ManagementJson
     /// <summary>The same strict reading as the signed commands: no unknown or repeated members, no depth</summary>
     public static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
     {
+        PropertyNameCaseInsensitive = false,
+        AllowOutOfOrderMetadataProperties = true,
         AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectNullableAnnotations = true,

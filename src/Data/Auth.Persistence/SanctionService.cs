@@ -27,8 +27,13 @@ public class SanctionService : ISanctionService
     }
 
     public async Task<SanctionData> ApplyAsync(Guid accountId, SanctionKind kind, string reason, string author,
-        DateTime? endsAt = null, CancellationToken token = default)
+        DateTime? endsAt = null, Guid? commandId = null, CancellationToken token = default)
     {
+        if (commandId is { } again && await _db.AccountSanctions.AsNoTracking().FirstOrDefaultAsync(x => x.CommandId == again, token) is { } first)
+        {
+            return ToData(first);
+        }
+
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         ArgumentException.ThrowIfNullOrWhiteSpace(author);
         if (kind == SanctionKind.NONE || !Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
@@ -47,27 +52,47 @@ public class SanctionService : ISanctionService
             Author = Trim(author, 64),
             StartsAt = now,
             EndsAt = endsAt is { } e ? Utc(e) : null,
+            CommandId = commandId,
         };
         _db.AccountSanctions.Add(entity);
-        await _db.SaveChangesAsync(token); // written (and committed) before anybody is dropped
+        try
+        {
+            await _db.SaveChangesAsync(token); // written (and committed) before anybody is dropped
+        }
+        catch (DbUpdateException) when (commandId is { } raced)
+        {
+            // the same command arrived twice at once: the unique column let one in
+            _db.Entry(entity).State = EntityState.Detached;
+            var winner = await _db.AccountSanctions.AsNoTracking().FirstOrDefaultAsync(x => x.CommandId == raced, token);
+            return winner is null ? throw new InvalidOperationException("The sanction was not written") : ToData(winner);
+        }
 
         await AnnounceAsync(accountId, kind);
         return ToData(entity);
     }
 
     public async Task<bool> LiftAsync(Guid sanctionId, string author, string? reason = null,
-        CancellationToken token = default)
+        Guid? commandId = null, CancellationToken token = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(author);
+        if (commandId is { } again && await _db.AccountSanctions.AsNoTracking().AnyAsync(x => x.RevokeCommandId == again, token)) return true;
         var now = Utc(_time.GetUtcNow().UtcDateTime);
         var entity = await _db.AccountSanctions.FirstOrDefaultAsync(x => x.Id == sanctionId, token);
         if (entity is null || entity.RevokedAt is not null) return false;
         entity.RevokedAt = now;
         entity.RevokedBy = Trim(author, 64);
         entity.RevokeReason = reason is null ? null : Trim(reason, 255);
+        entity.RevokeCommandId = commandId;
         await _db.SaveChangesAsync(token);
         if (entity.Kind == SanctionKind.MUTE) await AnnounceAsync(entity.AccountId, entity.Kind);
         return true;
+    }
+
+    public async Task<SanctionData?> FindByCommandAsync(Guid commandId, CancellationToken token = default)
+    {
+        var found = await _db.AccountSanctions.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.CommandId == commandId || x.RevokeCommandId == commandId, token);
+        return found is null ? null : ToData(found);
     }
 
     public async Task<int> LiftAllAsync(Guid accountId, string author, string? reason = null,

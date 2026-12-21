@@ -36,6 +36,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
     private readonly IWorld _world;
     private readonly EventSystem _events;
     private readonly TickStats? _tickStats;
+    private readonly Management.ManagementTickQueue? _managementQueue;
 
     private ServerTimestamp? _lastTick;
 
@@ -52,7 +53,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         [FromKeyedServices(HostingOptions.MODE_GAME)]
         IPacketManager packetManager, ILogger<GameServer> logger,
         IServiceProvider serviceProvider, ServerClock clock,
-        ICommandManager commandManager, IWorld world, EventSystem events, TickStats? tickStats = null)
+        ICommandManager commandManager, IWorld world, EventSystem events, TickStats? tickStats = null, Management.ManagementTickQueue? managementQueue = null)
         : base(packetManager, logger, serviceProvider, clock, HostingOptions.MODE_GAME)
     {
         _logger = logger;
@@ -61,6 +62,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
         _world = world;
         _events = events;
         _tickStats = tickStats;
+        _managementQueue = managementQueue;
         _targetElapsedTime = TimeSpan.FromSeconds(1) /
                              (serviceProvider.GetService<IOptions<GameOptions>>()?.Value ?? new GameOptions()).TickRate;
         Meter.CreateObservableGauge("Connections", () => Connections.Length);
@@ -86,6 +88,7 @@ public class GameServer : ServerBase<GameConnection>, IGameServer
 
     private void Update(TickContext ctx)
     {
+        _managementQueue?.Drain(); // at most MaxPerTick commands of the management API
         _events.Update(ctx);
 
         _world.Update(ctx);
