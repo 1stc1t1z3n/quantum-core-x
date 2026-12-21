@@ -1,5 +1,6 @@
 using System.Net;
 using AwesomeAssertions;
+using CsCheck;
 using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -855,5 +856,161 @@ public partial class ItemDropPersistenceTests
         _player.Inventory.Items.Should().NotContain(mine);
         _other.Inventory.Items.Should().Contain(mine);
         await done;
+    }
+
+    // ---- property: whatever is done, nothing is created or lost
+
+    private abstract record TradeOp;
+    private sealed record TStart(bool First) : TradeOp;
+    private sealed record TOffer(bool First, int Item, byte Slot) : TradeOp;
+    private sealed record TRemove(bool First, byte Slot) : TradeOp;
+    private sealed record TGold(bool First, uint Amount) : TradeOp;
+    private sealed record TAccept(bool First) : TradeOp;
+    private sealed record TCancel(bool First) : TradeOp;
+    private sealed record TFar : TradeOp;
+    private sealed record TCrash : TradeOp; // the connection of one side closes: the session ends
+    private sealed record TDatabaseFails : TradeOp;
+    private sealed record TFlush : TradeOp;
+
+    private static Gen<TradeOp> TradeOps => Gen.Frequency<TradeOp>(
+        (4, Gen.Bool.Select(x => (TradeOp)new TStart(x))),
+        (8, Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Byte[0, 12], (f, i, s) => (TradeOp)new TOffer(f, i, s))),
+        (3, Gen.Select(Gen.Bool, Gen.Byte[0, 12], (f, s) => (TradeOp)new TRemove(f, s))),
+        (4, Gen.Select(Gen.Bool, Gen.UInt[0, 1_500], (f, a) => (TradeOp)new TGold(f, a))),
+        (9, Gen.Bool.Select(x => (TradeOp)new TAccept(x))),
+        (3, Gen.Bool.Select(x => (TradeOp)new TCancel(x))),
+        (1, Gen.Const<TradeOp>(new TFar())),
+        (1, Gen.Const<TradeOp>(new TCrash())),
+        (1, Gen.Const<TradeOp>(new TDatabaseFails())),
+        (2, Gen.Const<TradeOp>(new TFlush())));
+
+    // A failure prints the CsCheck seed and the smallest sequence; replay with CsCheck_Seed=...
+    [Fact]
+    public async Task Trades_RandomSequences_NothingCreatedOrLost()
+    {
+        await TradeOps.Array[1, 30].SampleAsync(RunTradesAsync,
+            writeLine: TestContext.Current.TestOutputHelper!.WriteLine, iter: 60, threads: 1,
+            print: ops => string.Join(" ", ops.Select(x => x.ToString())));
+        _tradesDone.Should().BeGreaterThan(0, "the sequences have to reach the last step now and then");
+    }
+
+    private int _tradesDone;
+
+    private async Task RunTradesAsync(TradeOp[] ops)
+    {
+        const uint start = 1_000;
+        await StopFailingAsync();
+        await Queue.FlushAsync();
+        Queue.ForgetDeadLetter(PLAYER_ID, long.MaxValue); // a new login of each, as after a dead letter
+        Queue.ForgetDeadLetter(SECOND_PLAYER, long.MaxValue);
+        if (!await _db.Players.AnyAsync(x => x.Id == SECOND_PLAYER, TestContext.Current.CancellationToken))
+        {
+            await AddPlayerRowAsync(SECOND_PLAYER, "Other");
+        }
+
+        await _db.Items.ExecuteDeleteAsync(TestContext.Current.CancellationToken);
+        await _db.Players.Where(x => x.Id == PLAYER_ID || x.Id == SECOND_PLAYER)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.Gold, start), TestContext.Current.CancellationToken);
+        TradeProtos();
+        var connections = new[] { Substitute.For<IGameConnection>(), Substitute.For<IGameConnection>() };
+        var players = new PlayerEntity[2];
+        var map = Substitute.For<IMap>();
+        for (var n = 0; n < 2; n++)
+        {
+            connections[n].Server.Clock.Returns(_clock);
+            players[n] = ActivatorUtilities.CreateInstance<PlayerEntity>(_services,
+                new PlayerData { Id = n == 0 ? PLAYER_ID : SECOND_PLAYER, Name = n == 0 ? "A" : "B", Empire = EEmpire.CHUNJO, Gold = start },
+                connections[n]);
+            connections[n].Player.Returns(players[n]);
+            players[n].Map = map;
+            map.GetEntity(players[n].Vid).Returns(players[n]);
+            players[n].PositionX = 100 + n * 300;
+            players[n].PositionY = 100;
+        }
+
+        var all = new List<ItemInstance>();
+        foreach (var player in players)
+        {
+            foreach (var (vnum, count) in new (uint, byte)[] { (VNUM, 5), (THREE, 1), (WEAPON_A, 1), (VNUM, 9), (BOUND, 1), (WEAPON_B, 1) })
+            {
+                all.Add(await HoldAsync(player, vnum, count));
+            }
+        }
+
+        await Queue.FlushAsync();
+        var failed = Queue.DeadLettered + Queue.StaleRefused;
+        var mine = new[] { all.Take(6).ToArray(), all.Skip(6).ToArray() };
+        try
+        {
+            foreach (var op in ops)
+            {
+                await ApplyTradeOpAsync(op, players, connections, mine);
+                if (op is TAccept && players[0].Trade is null && all.Any(x => x.PlayerId != (all.IndexOf(x) < 6 ? PLAYER_ID : SECOND_PLAYER)))
+                {
+                    _tradesDone++;
+                }
+
+                // memory: every item in exactly one bag, and the yang is the same
+                players.SelectMany(x => x.Inventory.Items).Should().BeEquivalentTo(all, o => o.Using<ItemInstance>(c =>
+                    c.Subject.Should().BeSameAs(c.Expectation)).WhenTypeIs<ItemInstance>());
+                players.Sum(x => (long)x.Player.Gold).Should().Be(2 * start);
+                all.Should().OnlyContain(x => players.Count(p => p.Inventory.Items.Contains(x)) == 1);
+                all.Should().OnlyContain(x => players.Any(p => p.Player.Id == x.PlayerId && p.Inventory.Items.Contains(x)));
+            }
+        }
+        finally
+        {
+            await StopFailingAsync();
+        }
+
+        await Queue.FlushAsync();
+        // the database: every item once, with an owner; the yang is the same
+        var rows = await _db.Items.AsNoTracking().Select(x => new { x.Id, x.PlayerId, x.Position }).ToListAsync(TestContext.Current.CancellationToken);
+        rows.Select(x => x.Id).Should().BeEquivalentTo(all.Select(x => x.Id));
+        rows.Should().OnlyContain(x => x.PlayerId == PLAYER_ID || x.PlayerId == SECOND_PLAYER);
+        var gold = await _db.Players.AsNoTracking().Where(x => x.Id == PLAYER_ID || x.Id == SECOND_PLAYER)
+            .SumAsync(x => (long)x.Gold, TestContext.Current.CancellationToken);
+        gold.Should().Be(2 * start);
+        // when nothing was refused, the database is the memory
+        if (Queue.DeadLettered + Queue.StaleRefused == failed)
+        {
+            rows.Should().OnlyContain(r => all.Single(x => x.Id == r.Id).PlayerId == r.PlayerId &&
+                                           all.Single(x => x.Id == r.Id).Position == r.Position);
+            (await GoldOfAsync(PLAYER_ID)).Should().Be(players[0].Player.Gold);
+            (await GoldOfAsync(SECOND_PLAYER)).Should().Be(players[1].Player.Gold);
+        }
+
+        foreach (var player in players) player.Dispose();
+    }
+
+    private async Task ApplyTradeOpAsync(TradeOp op, PlayerEntity[] players, IGameConnection[] connections,
+        ItemInstance[][] originals)
+    {
+        PlayerEntity P(bool first) => first ? players[0] : players[1];
+        switch (op)
+        {
+            case TStart o: await SendAsync(P(o.First), ExchangeAction.Start, P(!o.First).Vid); break;
+            case TOffer o:
+                var item = originals[o.First ? 0 : 1][o.Item];
+                await SendAsync(P(o.First), ExchangeAction.ItemAdd, slot: o.Slot, cell: (ushort)item.Position);
+                break;
+            case TRemove o: await SendAsync(P(o.First), ExchangeAction.ItemDel, o.Slot); break;
+            case TGold o: await SendAsync(P(o.First), ExchangeAction.GoldAdd, o.Amount); break;
+            case TAccept o: await SendAsync(P(o.First), ExchangeAction.Accept); break;
+            case TCancel o: await SendAsync(P(o.First), ExchangeAction.Cancel); break;
+            case TFar:
+                players[1].PositionX = 5_000;
+                players[0].Trade?.CheckDistance(players[0]);
+                players[1].PositionX = 400;
+                break;
+            case TCrash:
+                await players[1].OnDespawnAsync();
+                break;
+            case TDatabaseFails: await FailOnAsync(FAIL_UPDATE); break;
+            case TFlush:
+                await StopFailingAsync();
+                await Queue.FlushAsync();
+                break;
+        }
     }
 }
