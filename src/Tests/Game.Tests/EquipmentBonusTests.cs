@@ -1,4 +1,4 @@
-using AwesomeAssertions;
+﻿using AwesomeAssertions;
 using CsCheck;
 using Game.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
@@ -65,6 +65,7 @@ public sealed class EquipmentBonusTests : IAsyncDisposable
             .AddGameServices()
             .AddSingleton(Substitute.For<IServerBase>())
             .AddQuantumCoreTestLogger()
+            .UseInMemoryCache()
             .AddSingleton(Substitute.For<IHostEnvironment>())
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
                 .AddQuantumCoreDefaults()

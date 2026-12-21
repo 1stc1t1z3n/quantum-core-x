@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+﻿using System.Collections.Immutable;
 using AwesomeAssertions;
 using Game.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
@@ -54,6 +54,7 @@ public sealed class AlignmentTests : IAsyncDisposable
             .AddGameServices()
             .AddSingleton(Substitute.For<IServerBase>())
             .AddQuantumCoreTestLogger()
+            .UseInMemoryCache()
             .AddSingleton(Substitute.For<IHostEnvironment>())
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder()
                 .AddQuantumCoreDefaults()
