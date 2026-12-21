@@ -370,17 +370,7 @@ public class Inventory : IInventory
             return true;
         }
 
-        for (var i = 0; i < _pages.Length; i++)
-        {
-            var position = _pages[i].Place(item);
-            if (position == -1) continue;
-
-            item.Position = (uint)(position + i * pageSize);
-            _items.Add(item);
-            return true;
-        }
-
-        return false;
+        return TryPlaceFirstFree(item);
     }
 
     /// <summary>

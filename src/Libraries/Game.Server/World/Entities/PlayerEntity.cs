@@ -2525,6 +2525,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     internal bool CanStartTrade =>
         CanKeepTrade && Shop is null && CurrentQuest is null && !SashWindow.IsOpen;
 
+    /// <summary>Trades done in memory whose write the database has not decided yet: nothing the trade gave is spent meanwhile</summary>
+    internal int PendingTrades { get; set; }
+
+    private long? _lastTradeOpen;
+
+    /// <summary>At most one trade opened a second by the same player (the click that opens it sends two packets)</summary>
+    internal bool TryOpenTrade()
+    {
+        var now = _time.GetTimestamp();
+        if (_lastTradeOpen is { } last && _time.GetElapsedTime(last, now) < TimeSpan.FromSeconds(1)) return false;
+        _lastTradeOpen = now;
+        return true;
+    }
+
     /// <summary>The trade ends because this player died or leaves (no-op when there is none)</summary>
     internal void CancelTrade(TradeEnd why) => Trade?.Abort(this, why);
 
@@ -2835,6 +2849,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (amount > GetPoint(EPoint.GOLD))
         {
             return; // We can't drop more gold than we have ^^
+        }
+
+        if (PendingTrades > 0)
+        {
+            this.SendChatInfo("A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.");
+            return;
         }
 
         if (!TryTakeDrop())

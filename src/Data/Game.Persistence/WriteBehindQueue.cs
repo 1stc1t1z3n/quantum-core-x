@@ -226,9 +226,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0, [], []);
 
-    private async Task EnqueueCommittedAsync(Op op)
+    private async Task EnqueueCommittedAsync(Op op, bool alone = false)
     {
-        if (_unit.Value is { } unit)
+        // alone: its own unit, whatever unit the flow of the caller has open
+        if (!alone && _unit.Value is { } unit)
         {
             unit.Add(op);
             return;
@@ -377,7 +378,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
         ops.Add(new Op(default, first.Clone(), null, null, null, WriterOf(first.Id, firstSession)));
         ops.Add(new Op(default, second.Clone(), null, null, null, WriterOf(second.Id, secondSession)));
-        return EnqueueCommittedAsync(new Op(default, null, null, ops.ToArray(), null));
+        return EnqueueCommittedAsync(new Op(default, null, null, ops.ToArray(), null), alone: true);
     }
 
     /// <summary>

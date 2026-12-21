@@ -81,9 +81,32 @@ internal sealed class Trade
     /// </summary>
     internal static void Start(PlayerEntity me, PlayerEntity other)
     {
-        if (ReferenceEquals(me, other) || me.Trade is not null || !me.CanStartTrade || !other.CanStartTrade ||
-            me.Map is null || !ReferenceEquals(me.Map, other.Map) || me.DistanceTo(other) >= MaxDistance)
+        if (ReferenceEquals(me, other) || me.Trade is not null || me.Map is null)
         {
+            return;
+        }
+
+        if (!me.CanStartTrade)
+        {
+            me.SendChatInfo("Não podes trocar agora.");
+            return;
+        }
+
+        if (!other.CanStartTrade)
+        {
+            me.SendChatInfo($"{other.Name} não pode trocar agora.");
+            return;
+        }
+
+        if (!ReferenceEquals(me.Map, other.Map) || me.DistanceTo(other) >= MaxDistance)
+        {
+            me.SendChatInfo("Estás demasiado longe para trocar.");
+            return;
+        }
+
+        if (!me.TryOpenTrade())
+        {
+            me.SendChatInfo("Espera um segundo antes de abrir outra troca.");
             return;
         }
 
@@ -105,8 +128,14 @@ internal sealed class Trade
         // only the bag: the equipment (and anything the client names outside the pages) is never traded
         if (_over || window != WindowType.INVENTORY || cell >= who.Inventory.Size || slot >= Cells ||
             who.Inventory.GetItem(cell) is not { } item || item.Position != cell || item.PlayerId != who.Player.Id ||
-            item.Window != WindowType.INVENTORY || who.IsHeld(item))
+            item.Window != WindowType.INVENTORY)
         {
+            return;
+        }
+
+        if (who.IsHeld(item))
+        {
+            who.SendChatInfo("Este item está em uso e não pode ser trocado agora.");
             return;
         }
 
@@ -117,14 +146,10 @@ internal sealed class Trade
         }
 
         var rows = Math.Max((int)proto.Size, 1);
-        if (slot / Columns + rows > Rows)
+        if (slot / Columns + rows > Rows || Enumerable.Range(0, rows).Any(r => side.Used[slot + r * Columns]))
         {
+            who.SendChatInfo("O item não cabe nesse lugar da janela de troca.");
             return;
-        }
-
-        for (var r = 0; r < rows; r++)
-        {
-            if (side.Used[slot + r * Columns]) return;
         }
 
         for (var r = 0; r < rows; r++)
@@ -192,7 +217,7 @@ internal sealed class Trade
         var other = Other(side);
         var previous = side.Gold;
         side.Gold = gold;
-        var tooRich = FinalGold(side) >= MaxGold ? side : FinalGold(other) >= MaxGold ? other : null;
+        var tooRich = Overflows(side) ? side : Overflows(other) ? other : null;
         if (tooRich is not null)
         {
             side.Gold = previous; // refused: the offer stays as it was
@@ -207,6 +232,13 @@ internal sealed class Trade
 
     /// <summary>What the player would hold when the trade is done, with the offers as they are</summary>
     private long FinalGold(Side side) => (long)side.Player.Player.Gold - side.Gold + Other(side).Gold;
+
+    /// <summary>Ends with the limit or more, and with more than it had: whoever only gives, or has the limit already and receives nothing, is not refused</summary>
+    private bool Overflows(Side side)
+    {
+        var final = FinalGold(side);
+        return final >= MaxGold && final > side.Player.Player.Gold;
+    }
 
     internal void Accept(PlayerEntity who)
     {
@@ -312,7 +344,7 @@ internal sealed class Trade
             return $"{player.Name} já não tem o yang oferecido.";
         }
 
-        return FinalGold(side) >= MaxGold ? $"{player.Name} ficaria com demasiado yang." : null;
+        return Overflows(side) ? $"{player.Name} ficaria com demasiado yang." : null;
     }
 
     /// <summary>
@@ -355,9 +387,20 @@ internal sealed class Trade
         b.Player.Player.Gold = goldB;
 
         var unit = QueueUnitAsync(moves, a.Player, b.Player);
+        // what came in is not the player's to drop, sell, give or use, nor the yang to throw on the ground, until the
+        // database has decided (ObserveAsync): a refused unit would leave the thing twice
+        foreach (var move in moves) ((Inventory)move.To.Inventory).Mark(move.Item);
+        a.Player.PendingTrades++;
+        b.Player.PendingTrades++;
         Notify(moves, a, b);
         if (_logger.IsEnabled(LogLevel.Information))
         {
+            foreach (var move in moves)
+            {
+                _logger.LogInformation("Trade item {ItemId} vnum {Vnum} x{Count}: {From} to {To}", move.Item.Id,
+                    move.Item.ItemId, move.Item.Count, move.From.Player.Id, move.To.Player.Id);
+            }
+
             _logger.LogInformation("Trade done: {First} ({FirstId}) gave {FirstItems} items and {FirstGold} gold, " +
                                    "{Second} ({SecondId}) gave {SecondItems} items and {SecondGold} gold",
                 a.Player.Name, a.Player.Player.Id, a.Offers.Count, a.Gold, b.Player.Name, b.Player.Player.Id,
@@ -365,7 +408,7 @@ internal sealed class Trade
         }
 
         End($"Troca concluída com {b.Player.Name}.", $"Troca concluída com {a.Player.Name}.");
-        _ = ObserveAsync(unit, a.Player, b.Player);
+        _ = ObserveAsync(unit, moves, a.Player, b.Player);
     }
 
     private sealed class Move(ItemInstance item, PlayerEntity from, PlayerEntity to, uint oldPosition)
@@ -419,13 +462,14 @@ internal sealed class Trade
     /// What the database says about the unit, off the tick. Refused, or not known, or the queue stopped: memory has a
     /// trade the database may not have, so both sessions end and the next login reads the database.
     /// </summary>
-    private async Task ObserveAsync(Task unit, PlayerEntity a, PlayerEntity b)
+    private async Task ObserveAsync(Task unit, List<Move> moves, PlayerEntity a, PlayerEntity b)
     {
         try
         {
-#pragma warning disable VSTHRD003 // started by the queue, below the tick
-            await unit.ConfigureAwait(false);
-#pragma warning restore VSTHRD003
+            // back on the tick (the context of the caller), where the marks and the counters are changed
+#pragma warning disable VSTHRD003, VSTHRD111 // started by the queue, below the tick
+            await unit;
+#pragma warning restore VSTHRD003, VSTHRD111
         }
         catch (Exception e)
         {
@@ -433,6 +477,12 @@ internal sealed class Trade
                 a.Player.Id, b.Player.Id);
             a.AbortSession("its trade was not written");
             b.AbortSession("its trade was not written");
+        }
+        finally
+        {
+            foreach (var move in moves) ((Inventory)move.To.Inventory).Unmark(move.Item);
+            a.PendingTrades--;
+            b.PendingTrades--;
         }
     }
 
