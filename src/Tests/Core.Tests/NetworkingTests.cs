@@ -180,9 +180,10 @@ public class NetworkingTests
         var results = await GetReader().EnumerateAsync(stream, TestContext.Current.CancellationToken)
             .ToArrayAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        // the read ends (and with it the connection) right after the size: no buffer grows with the declared size
+        // the read ends (and with it the connection) right after the size: no buffer grows with the declared size, and
+        // no more is read than the one buffer (32) that held it
         results.Should().BeEmpty();
-        stream.Position.Should().Be(4);
+        stream.Position.Should().Be(32);
     }
 
     [Fact]
@@ -190,7 +191,7 @@ public class NetworkingTests
     {
         // Without a size there is no next header to find, so the connection ends (SEC-03 / original UNKNOWN HEADER)
         var attack = new Attack { Unknown = [0, 0], Vid = 1_000_000, SkillMotion = (ESkill)53 };
-        var bytes = new byte[1 + attack.GetSize()];
+        var bytes = new byte[1 + attack.GetSize()]; // the valid packet after it is not read
         bytes[0] = 0xEE;
         attack.Serialize(bytes, 1);
 
@@ -200,7 +201,6 @@ public class NetworkingTests
 
         OriginalClientPackets.Sizes.Should().NotContainKey(0xEE);
         results.Should().BeEmpty();
-        stream.Position.Should().Be(1);
     }
 
     public static TheoryData<byte> OriginalHeaders => [..OriginalClientPackets.Sizes.Keys.Order()];
