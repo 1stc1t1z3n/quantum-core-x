@@ -48,7 +48,7 @@ internal static class MetinStones
             if ((stoneWear & EWearFlags.BODY) != EWearFlags.BODY ||
                 ((EWearFlags)targetProto.WearFlags & EWearFlags.BODY) != EWearFlags.BODY)
             {
-                refusal = "This stone cannot be put in this armour.";
+                refusal = "Esta pedra não pode ser colocada nesta armadura.";
                 return null;
             }
         }
@@ -56,13 +56,13 @@ internal static class MetinStones
         {
             if ((stoneWear & EWearFlags.WEAPON) != EWearFlags.WEAPON)
             {
-                refusal = "This stone cannot be put in a weapon.";
+                refusal = "Esta pedra não pode ser colocada numa arma.";
                 return null;
             }
         }
         else
         {
-            refusal = "This item has no socket for a stone.";
+            refusal = "Este item não tem ranhura para pedras.";
             return null;
         }
 
@@ -71,7 +71,7 @@ internal static class MetinStones
         {
             if (Stone(itemManager, socket) is { } inside && Value(inside, 5) == Value(stone, 5))
             {
-                refusal = "This item already holds a stone of this kind.";
+                refusal = "Este item já tem uma pedra deste tipo.";
                 return null;
             }
         }
@@ -87,7 +87,7 @@ internal static class MetinStones
             }
         }
 
-        refusal = "This item has no free socket.";
+        refusal = "Este item não tem nenhuma ranhura livre.";
         return null;
     }
 
