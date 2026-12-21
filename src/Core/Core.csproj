@@ -23,6 +23,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Core.Tests"/>
+    <InternalsVisibleTo Include="Game.Benchmarks"/>
+    <InternalsVisibleTo Include="Game.Tests"/>
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Data\Core.Caching\Core.Caching.csproj" />
     <ProjectReference Include="..\CorePluginAPI\CorePluginAPI.csproj" />
     <ProjectReference Include="..\Libraries\QuantumCore.Protocol\QuantumCore.Protocol.csproj" />

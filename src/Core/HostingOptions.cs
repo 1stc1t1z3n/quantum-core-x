@@ -71,6 +71,17 @@ public class HostingOptions
     public const string LoginLimitsError =
         "Hosting:MaxLoginFailuresPerConnection, PerIp and PerAccount cannot be negative and Hosting:LoginLockout must be above 0";
 
+    /// <summary>S2-01: bytes that may wait for a client that does not read them (its own TCP buffers full) before it
+    /// is disconnected. Entering a zone with 100 players and 200 monsters in view is 18.5 KB (CrowdedZoneBytesTests), so
+    /// 1 MiB is over 50 such entries; a client in ordinary traffic that stops reading meets the
+    /// <see cref="PongTimeout"/> first</summary>
+    public int MaxQueuedSendBytes { get; set; } = 1024 * 1024;
+
+    /// <summary>One packet can take 64 KiB: a limit below that would disconnect a client that reads</summary>
+    public bool MaxQueuedSendBytesIsValid => MaxQueuedSendBytes >= 64 * 1024;
+
+    public const string MaxQueuedSendBytesError = "Hosting:MaxQueuedSendBytes must be at least 65536";
+
     /// <summary>Packets a connection may send per second (S2-35)</summary>
     public PacketLimitOptions PacketLimits { get; set; } = new();
 }

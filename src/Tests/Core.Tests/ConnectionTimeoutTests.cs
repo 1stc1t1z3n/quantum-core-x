@@ -143,7 +143,12 @@ public class ConnectionTimeoutTests
         public async Task ReceiveAsync(object packet)
         {
             await _packets.Writer.WriteAsync(packet, TestContext.Current.CancellationToken);
-            await Connection.Received.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+            // a closed connection handles nothing more (S2-01)
+            for (var i = 0; i < 100 && !Connection.IsClosed; i++)
+            {
+                if (await Connection.Received.WaitAsync(TimeSpan.FromMilliseconds(100),
+                        TestContext.Current.CancellationToken)) return;
+            }
         }
 
         public async ValueTask DisposeAsync()
