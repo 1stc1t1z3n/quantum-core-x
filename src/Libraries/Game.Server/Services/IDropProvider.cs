@@ -6,7 +6,8 @@ using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.Services;
 
-public record struct CommonDropEntry(byte MinLevel, byte MaxLevel, uint ItemProtoId, float Chance);
+/// <summary>A line of the file has a section per monster rank, pawn to super knight: <paramref name="Rank"/> is its index</summary>
+public record struct CommonDropEntry(byte MinLevel, byte MaxLevel, uint ItemProtoId, float Chance, byte Rank = 0);
 
 public record struct EtcItemDropEntry(uint ItemProtoId, float Multiplier);
 

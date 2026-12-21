@@ -88,6 +88,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Purple Potion (L), USE_ABILITY_UP: movement speed +40 for 600 s, not in the seed either</summary>
     public const uint SpeedPotion = 27105;
 
+    /// <summary>A red potion (USE_POTION: 300 HP over time) and a quick one (USE_POTION_NODELAY: 100 HP at once)</summary>
+    public const uint RedPotion = 27010, QuickPotion = 27011;
+
     /// <summary>The soul stone (S1-111), not in the seed either</summary>
     public const uint SoulStone = 50513;
 
@@ -387,6 +390,18 @@ public sealed class TestServer : IAsyncLifetime
             Values = [(int)EApplyType.MOV_SPEED, 600, 40, 0, 0, 0],
         };
 
+        private static readonly ItemData RedPotionProto = new()
+        {
+            Id = RedPotion, Name = "Red Potion", Size = 1, Type = (byte)EItemType.USE, Subtype = 0,
+            Values = [300, 0, 0, 0, 0, 0],
+        };
+
+        private static readonly ItemData QuickPotionProto = new()
+        {
+            Id = QuickPotion, Name = "Quick Potion", Size = 1, Type = (byte)EItemType.USE, Subtype = 11,
+            Values = [100, 0, 0, 0, 0, 0],
+        };
+
         private static readonly ItemData PrismProto = new()
         {
             Id = Prism, Name = "Glass of Insight", TranslatedName = "Vidro da Perspicácia", Size = 1,
@@ -417,7 +432,7 @@ public sealed class TestServer : IAsyncLifetime
             PenetrationStone => Stone, AddBonus => Add, Armour => ArmourProto, BodyCostume => BodyCostumeProto,
             TimedCostume => TimedCostumeProto,
             Sash => SashProto, SashClean => SashCleanProto, StatReset => StatResetProto,
-            SpeedPotion => SpeedPotionProto,
+            SpeedPotion => SpeedPotionProto, RedPotion => RedPotionProto, QuickPotion => QuickPotionProto,
             _ => items.GetItem(id),
         };
 

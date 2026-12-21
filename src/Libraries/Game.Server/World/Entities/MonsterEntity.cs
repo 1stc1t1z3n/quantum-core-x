@@ -281,7 +281,15 @@ public sealed class MonsterEntity : Entity
             return;
         }
 
-        CalculateDrops();
+        try
+        {
+            CalculateDrops();
+        }
+        catch (Exception e)
+        {
+            // a bad drop entry must not leave the death half done: the monster dies and the killer is rewarded anyway
+            _logger.LogError(e, "Drops of monster {Monster} failed", Proto.Id);
+        }
 
         Wake();
         base.Die();

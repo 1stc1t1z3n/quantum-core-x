@@ -84,7 +84,7 @@ public class TargetInfoLoadHandler : IGamePacketHandler<TargetInfoLoad>
     // metin is left out: it is drawn at random on each kill.
     private IEnumerable<(uint Vnum, byte Count)> GetPossibleDrops(IPlayerEntity player, MonsterEntity monster)
     {
-        foreach (var drop in _dropProvider.GetPossibleCommonDropsForPlayer(player))
+        foreach (var drop in _dropProvider.GetPossibleCommonDropsForPlayer(player, monster.Rank))
         {
             var item = _itemManager.GetItem(drop.ItemProtoId);
             // like the original: a polymorph marble only for its own monster
@@ -106,7 +106,7 @@ public class TargetInfoLoadHandler : IGamePacketHandler<TargetInfoLoad>
             yield return (drop.ItemProtoId, ToCount(drop.Amount));
         }
 
-        foreach (var drop in _dropProvider.GetPossibleLevelDropsForPlayer(player).SelectMany(x => x.Drops))
+        foreach (var drop in _dropProvider.GetPossibleLevelDropsForPlayer(player, monster.Proto.Id).SelectMany(x => x.Drops))
         {
             yield return (drop.ItemProtoId, ToCount(drop.Amount));
         }
