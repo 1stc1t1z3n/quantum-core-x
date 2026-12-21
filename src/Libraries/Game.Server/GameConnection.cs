@@ -122,6 +122,11 @@ public class GameConnection : Connection, IGameConnection
 #pragma warning disable VSTHRD003 // it needs the tick, never this close
             if (player is PlayerEntity { Warping: { } warping }) await warping;
 #pragma warning restore VSTHRD003
+
+            // Only the map frees a player that was in the world. One that never was (the connection closed while
+            // loading, or the entry was refused) is freed here: its scope, its place in the queue's sessions and its
+            // subscriptions. Nothing to save: the despawn above left it as the database has it. Once: Dispose is idempotent.
+            if (player is PlayerEntity { SpawnedOn: null } unplaced) unplaced.Dispose();
         }
 
         await StepAsync("ending the session", EndSessionAsync);
