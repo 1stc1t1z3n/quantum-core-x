@@ -535,6 +535,7 @@ public sealed class TestServer : IAsyncLifetime
         setup?.Invoke(instance);
         await OnTheTickAsync(async () =>
         {
+            using var move = MoveScope.Begin(MoveReason.GmCommand); // as if a GM gave it
             if (!await player.Inventory.PlaceItemAsync(instance))
             {
                 throw new InvalidOperationException("No place in inventory");

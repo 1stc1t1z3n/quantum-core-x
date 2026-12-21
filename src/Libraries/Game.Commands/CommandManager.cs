@@ -170,6 +170,7 @@ internal class CommandManager : ICommandManager, ILoadable
 
     public async Task HandleAsync(IGameConnection connection, string chatline)
     {
+        using var move = QuantumCore.API.Core.Models.MoveScope.Begin(QuantumCore.API.Core.Models.MoveReason.GmCommand);
         if (connection.Player is null)
         {
             _logger.LogCritical("Cannot handle command if connection's player is null. This should never happen");

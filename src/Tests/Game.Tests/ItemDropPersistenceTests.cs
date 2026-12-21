@@ -192,6 +192,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         await _db.Database.EnsureDeletedAsync();
         await _db.Database.EnsureCreatedAsync(); // seeds player 1 ("Admin"), the owner used here
         Queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1); // the dead-letter tests go through 5 attempts
+        Queue.AggregateWindow = TimeSpan.Zero; // the movement log writes its totals at once
     }
 
     public async ValueTask DisposeAsync()

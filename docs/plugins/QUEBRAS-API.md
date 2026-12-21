@@ -469,3 +469,11 @@ bytes de cada pacote também não.
   - `LeaderId` passou a `init`;
   - `MemberIds` foi substituído por `Members`, do tipo `IReadOnlyList<PartyMember>`;
   - ganhou `MaxMembers = 8`.
+
+## Registo de movimentos de itens e yang (S2-48)
+
+Nada que já existia deixa de compilar: `MoveScope` e `MoveReason` (`QuantumCore.API.Core.Models`) são novos. Um plugin que dê, tire ou
+mude itens ou yang fora dos fluxos do servidor (loja, troca, missão, comando de GM, refinação...) deve abrir
+`using var _ = MoveScope.Begin(MoveReason.X);` onde o fluxo começa; sem ele a alteração escreve-se na mesma, mas com o
+motivo 0 (`Unspecified`) e um aviso no log. Os comandos de GM de um plugin já correm num âmbito `GmCommand`.
+Ver `docs/design/historico-de-itens.md`.

@@ -531,6 +531,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ArgumentNullException.ThrowIfNull(used);
         ArgumentNullException.ThrowIfNull(target);
+        using var move = MoveScope.Begin(MoveReason.UpgradeSuccess);
         Bag.Mark(used);
         Bag.Mark(target);
         try
@@ -624,6 +625,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Action? effect = null, Action? undo = null)
     {
         ArgumentNullException.ThrowIfNull(uses);
+        using var move = MoveScope.Begin(MoveReason.Used);
         foreach (var (item, _) in uses) Bag.Mark(item);
         try
         {
@@ -1445,8 +1447,9 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// no I/O on the tick.
     /// </summary>
     // ponytail: the original then wears the next stack of the same arrows from the inventory; here the player does
-    private void UseArrow(ItemInstance arrows)
+    internal void UseArrow(ItemInstance arrows)
     {
+        using var move = MoveScope.Begin(MoveReason.Used);
         if (--arrows.Count > 0)
         {
             _writeBehind?.SaveItem(arrows, _session);
@@ -1989,6 +1992,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     // Off the tick after the first await: only the database and the cache, memory is the tick's (RemoveExpired)
     private async Task ExpireAsync(ItemInstance item)
     {
+        using var move = MoveScope.Begin(MoveReason.Expired);
         try
         {
             await _itemRepository.DeleteItemAsync(item).ConfigureAwait(false);
@@ -2609,6 +2613,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task DropItemAsync(ItemInstance item, byte count)
     {
         ArgumentNullException.ThrowIfNull(item);
+        using var move = MoveScope.Begin(MoveReason.Dropped);
         if (count > item.Count)
         {
             return;
@@ -2660,9 +2665,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             {
                 if (removed)
                 {
-                    // Its row is gone, so the ground item is a new unsaved instance (like the partial drop below):
-                    // pickup inserts it again instead of updating a row that no longer exists.
-                    item.Id = Guid.Empty;
+                    // Its row is gone and the ground item keeps its id: pickup inserts the row again (the queue inserts
+                    // what it does not find), and the movement log follows one item from the drop to whoever takes it.
                     (Map as Map)?.AddGroundItem(item, PositionX, PositionY);
                 }
             }
@@ -2787,6 +2791,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var item = groundItem.Item;
         if (item.ItemId == 1)
         {
+            using var yangMove = MoveScope.Begin(MoveReason.YangPickedUp);
             // The higher gold is committed before the gold leaves the ground; if it is refused (dead letter), the
             // gold stays there for anyone (ADR-003 5b)
             var gold = GetPoint(EPoint.GOLD);
@@ -2816,6 +2821,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // A dead letter (ADR-003) or a stopped queue (also while the commit was awaited) means the row was not
         // written, so the item is still only on the ground: release it. Any other exception (a cache step after the
         // commit) keeps the claim: the row may be stored already.
+        using var itemMove = MoveScope.Begin(MoveReason.PickedUp);
         bool placed;
         try
         {
@@ -2889,6 +2895,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         // Like the item drop (ADR-003 5b): the lower gold is committed before the gold is on the ground; if it is
         // refused (dead letter), nothing is dropped
+        using var move = MoveScope.Begin(MoveReason.YangDropped);
         SetPoint(EPoint.GOLD, GetPoint(EPoint.GOLD) - amount);
         try
         {
@@ -3102,6 +3109,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> DestroyItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
+        using var move = MoveScope.BeginIfNone(MoveReason.Destroyed);
         Bag.Mark(item);
         try
         {
@@ -3127,6 +3135,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     public async Task<bool> TakeItemAsync(ItemInstance item, byte count)
     {
         ArgumentNullException.ThrowIfNull(item);
+        using var move = MoveScope.BeginIfNone(MoveReason.Quest);
         // Only the inventory: an equipped item is worn, not handed over. An expired one only leaves through the expiry
         // (F2-05): the quest checked it when it was given, but its end may come while the dialog waits. One in the
         // sash window (F2-04) stays there too.
