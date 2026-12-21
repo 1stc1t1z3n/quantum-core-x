@@ -56,6 +56,10 @@ public class GameConnection : Connection, IGameConnection
 
     protected override bool LoggedIn => AccountId is not null;
 
+    protected override bool ExpectsPong => Phase == EPhase.GAME && !WarpPending;
+
+    protected override bool IsPong(object packet) => packet is Pong;
+
     protected override void OnHandshakeFinished()
     {
         Server.CallConnectionListener(this);

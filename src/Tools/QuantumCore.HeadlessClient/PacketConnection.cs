@@ -41,6 +41,9 @@ public sealed class PacketConnection : IAsyncDisposable
 
     public string Name { get; }
 
+    /// <summary>False: a client that keeps sending but never answers the Ping (anti-cheat tests, S1-138)</summary>
+    public bool AnswerPings { get; set; } = true;
+
     private PacketConnection(string name, IPacketReader reader, Action<PacketConnection, bool, object> log)
     {
         Name = name;
@@ -203,7 +206,7 @@ public sealed class PacketConnection : IAsyncDisposable
                         await SendAsync(AnswerHandshake(handshake), _cts.Token);
                         break;
                     case Ping:
-                        if (ShouldAnswerPing())
+                        if (AnswerPings && ShouldAnswerPing())
                         {
                             await SendAsync(new Pong(), _cts.Token);
                         }

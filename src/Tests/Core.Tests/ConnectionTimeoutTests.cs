@@ -9,6 +9,7 @@ using QuantumCore.API.Core.Timekeeping;
 using QuantumCore.Core.Networking;
 using QuantumCore.Networking;
 using Xunit;
+using Ping = QuantumCore.API.Packets.Ping;
 using Pong = QuantumCore.API.Packets.Pong;
 
 namespace Core.Tests;
@@ -48,6 +49,64 @@ public class ConnectionTimeoutTests
     }
 
     [Fact]
+    public async Task SendingButNeverAnsweringThePing_ClosesAtThePongTimeoutAsync()
+    {
+        // S1-138: it sends a packet every 5 s, so the idle timeout never fires, and no Pong
+        await using var test = await TimedConnection.StartAsync(loggedIn: true, expectsPong: true);
+        var pongTimeout = new HostingOptions().PongTimeout;
+
+        for (var elapsed = TimeSpan.Zero; elapsed < pongTimeout - TimeSpan.FromSeconds(5);
+             elapsed += TimeSpan.FromSeconds(5))
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeFalse();
+        for (var i = 0; i < 3; i++)
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeTrue("it closes through Close, which saves the player");
+        test.Connection.Closes.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task AnsweringThePing_NeverClosesAtThePongTimeoutAsync()
+    {
+        await using var test = await TimedConnection.StartAsync(loggedIn: true, expectsPong: true);
+
+        for (var elapsed = TimeSpan.Zero; elapsed < TimeSpan.FromMinutes(10); elapsed += TimeSpan.FromSeconds(5))
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Pong());
+        }
+
+        test.Connection.Closing.IsCompleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task NoPongWhileNotInTheGame_DoesNotCountAgainstTheClientAsync()
+    {
+        // loading, a warp: the client loop blocks and sends no Pong; the count starts when the game phase does
+        await using var test = await TimedConnection.StartAsync(loggedIn: true, expectsPong: false);
+        var pongTimeout = new HostingOptions().PongTimeout;
+
+        for (var elapsed = TimeSpan.Zero; elapsed < pongTimeout * 3; elapsed += TimeSpan.FromSeconds(5))
+        {
+            test.Time.Advance(TimeSpan.FromSeconds(5));
+            await test.ReceiveAsync(new Ping());
+        }
+
+        test.Connection.ExpectingPong = true;
+        test.Time.Advance(pongTimeout - TimeSpan.FromSeconds(5));
+        await test.ReceiveAsync(new Ping());
+        test.Connection.Closing.IsCompleted.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task SendingButNeverLoggingIn_ClosesAfterTheLoginTimeoutAsync()
     {
         // the handshake and the Pong are accepted before the login: they alone kept the connection open
@@ -73,15 +132,18 @@ public class ConnectionTimeoutTests
         public FakeTimeProvider Time { get; } = new();
         public TestConnection Connection { get; }
 
-        private TimedConnection(bool loggedIn)
+        private TimedConnection(bool loggedIn, bool expectsPong)
         {
-            Connection = new TestConnection(new ServerClock(Time), _packets.Reader) { Authenticated = loggedIn };
+            Connection = new TestConnection(new ServerClock(Time), _packets.Reader)
+            {
+                Authenticated = loggedIn, ExpectingPong = expectsPong
+            };
         }
 
-        public static async Task<TimedConnection> StartAsync(bool loggedIn)
+        public static async Task<TimedConnection> StartAsync(bool loggedIn, bool expectsPong = false)
         {
             var ct = TestContext.Current.CancellationToken;
-            var test = new TimedConnection(loggedIn);
+            var test = new TimedConnection(loggedIn, expectsPong);
             test._listener.Start();
             await test._client.ConnectAsync((IPEndPoint)test._listener.LocalEndpoint, ct);
             test.Connection.Init(await test._listener.AcceptTcpClientAsync(ct));
@@ -117,6 +179,10 @@ public class ConnectionTimeoutTests
         public SemaphoreSlim Received { get; } = new(0);
 
         protected override bool LoggedIn => Authenticated;
+
+        public bool ExpectingPong { get; set; }
+        protected override bool ExpectsPong => ExpectingPong;
+        protected override bool IsPong(object packet) => packet is Pong;
 
         protected override void OnHandshakeFinished()
         {

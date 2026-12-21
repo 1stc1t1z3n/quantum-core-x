@@ -82,6 +82,14 @@ public sealed class HeadlessClient : IAsyncDisposable
         }
     }
 
+    /// <summary>False: the game connection stops answering the server's Ping (a client that keeps sending but never
+    /// answers, S1-138)</summary>
+    public bool AnswerPings
+    {
+        get => Game.AnswerPings;
+        set => Game.AnswerPings = value;
+    }
+
     private PacketConnection Game => _game ?? throw new InvalidOperationException("Not connected to the game");
 
     private HeadlessClient(string username, TimeSpan timeout)
