@@ -346,6 +346,9 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<short>("Reason")
                     .HasColumnType("INTEGER");
 
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("TEXT");
+
                 b.Property<uint?>("ToPlayerId")
                     .HasColumnType("INTEGER");
 
@@ -353,8 +356,6 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 
@@ -755,8 +756,6 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 

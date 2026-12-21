@@ -357,6 +357,9 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<short>("Reason")
                     .HasColumnType("smallint");
 
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("char(36)");
+
                 b.Property<uint?>("ToPlayerId")
                     .HasColumnType("int unsigned");
 
@@ -364,8 +367,6 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("int unsigned");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 
@@ -408,8 +409,6 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("smallint");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 

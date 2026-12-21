@@ -49,11 +49,12 @@ public enum MoveReason : short
 /// <summary>Who and why of a change: kept with each queued write and written with it in the movement log</summary>
 public sealed class MoveTag
 {
-    internal MoveTag(MoveReason reason, Guid operationId, bool aggregated)
+    internal MoveTag(MoveReason reason, Guid operationId, bool aggregated, Guid relatedItemId = default)
     {
         Reason = reason;
         OperationId = operationId;
         Aggregated = aggregated;
+        RelatedItemId = relatedItemId;
     }
 
     public MoveReason Reason { get; }
@@ -63,6 +64,9 @@ public sealed class MoveTag
 
     /// <summary>Written as a total per player and minute, not one line per change</summary>
     public bool Aggregated { get; }
+
+    /// <summary>The item the one of this line was split from, when there is one</summary>
+    public Guid RelatedItemId { get; init; }
 }
 
 /// <summary>
@@ -91,6 +95,15 @@ public static class MoveScope
     {
         var previous = Tag.Value;
         Tag.Value = Shared.TryGetValue(reason, out var shared) ? shared : new MoveTag(reason, Guid.NewGuid(), false);
+        return new Scope(previous);
+    }
+
+    /// <summary>Like <see cref="Begin(MoveReason)"/>, for the item that was split from <paramref name="relatedItemId"/> (empty: none)</summary>
+    public static Scope Begin(MoveReason reason, Guid relatedItemId)
+    {
+        if (relatedItemId == Guid.Empty) return Begin(reason);
+        var previous = Tag.Value;
+        Tag.Value = new MoveTag(reason, Guid.NewGuid(), false, relatedItemId);
         return new Scope(previous);
     }
 

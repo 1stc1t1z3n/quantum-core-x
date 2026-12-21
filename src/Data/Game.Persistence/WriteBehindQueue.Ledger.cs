@@ -54,9 +54,14 @@ public sealed partial class WriteBehindQueue
     }
 
     /// <summary>One line per step of every item of the batch whose owner, count or vnum changed (or that an upgrade changed)</summary>
+    private readonly List<ItemMovement> _itemLines = [];
+    private readonly List<YangMovement> _yangLines = [];
+
     private void LogItemMovements(GameDbContext db, DateTime now)
     {
         _aggAdds.Clear();
+        _itemLines.Clear();
+        _yangLines.Clear();
         if (_changes.ItemSeq.Count == 0) return;
         var state = new Dictionary<Guid, PriorItem?>(); // the item as it is after each step
         foreach (var (id, prior) in _priorItems) state[id] = prior;
@@ -78,10 +83,11 @@ public sealed partial class WriteBehindQueue
                     return;
                 }
 
-                db.ItemMovements.Add(new ItemMovement
+                _itemLines.Add(new ItemMovement
                 {
                     At = now, Reason = (short)reason, OperationId = op.Tag?.OperationId ?? Guid.Empty, ItemId = op.Id,
                     Vnum = vnum, PreviousVnum = previousVnum, Count = count, FromPlayerId = from, ToPlayerId = to,
+                    RelatedItemId = op.Tag is { RelatedItemId: var rel } && rel != Guid.Empty ? rel : null,
                 });
             }
 
@@ -127,6 +133,9 @@ public sealed partial class WriteBehindQueue
                 _logger.LogWarning("Item {ItemId} moved with no reason (a flow did not open a MoveScope)", op.Id);
             }
         }
+
+        db.ItemMovements.AddRange(_itemLines); // in a block: one change-tracker pass, not one per line
+        _itemLines.Clear();
     }
 
     /// <summary>One line per change of yang between the saved row and each step of the batch</summary>
@@ -149,12 +158,15 @@ public sealed partial class WriteBehindQueue
                 continue;
             }
 
-            db.YangMovements.Add(new YangMovement
+            _yangLines.Add(new YangMovement
             {
                 At = now, Reason = (short)reason, OperationId = tag?.OperationId ?? Guid.Empty, PlayerId = data.Id,
                 Delta = data.Gold - previous, BalanceAfter = data.Gold,
             });
         }
+
+        db.YangMovements.AddRange(_yangLines);
+        _yangLines.Clear();
     }
 
     /// <summary>

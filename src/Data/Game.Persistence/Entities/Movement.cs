@@ -26,6 +26,9 @@ public class ItemMovement
     public uint? FromPlayerId { get; set; }
     public uint? ToPlayerId { get; set; }
 
+    /// <summary>The item this one was split from (a stack dropped in part: the part on the ground gets its own id)</summary>
+    public Guid? RelatedItemId { get; set; }
+
     internal static void Configure(EntityTypeBuilder<ItemMovement> builder, DatabaseFacade database)
     {
         builder.HasKey(x => x.Id);
@@ -34,7 +37,6 @@ public class ItemMovement
         builder.HasIndex(x => new { x.FromPlayerId, x.At });
         builder.HasIndex(x => new { x.ToPlayerId, x.At });
         builder.HasIndex(x => x.OperationId);
-        builder.HasIndex(x => x.At);
     }
 }
 
@@ -56,6 +58,5 @@ public class YangMovement
         builder.Property(x => x.Id).ValueGeneratedOnAdd();
         builder.HasIndex(x => new { x.PlayerId, x.At });
         builder.HasIndex(x => x.OperationId);
-        builder.HasIndex(x => x.At);
     }
 }

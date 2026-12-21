@@ -355,6 +355,9 @@ partial class AddMovementLog
                 b.Property<short>("Reason")
                     .HasColumnType("smallint");
 
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("char(36)");
+
                 b.Property<uint?>("ToPlayerId")
                     .HasColumnType("int unsigned");
 
@@ -362,8 +365,6 @@ partial class AddMovementLog
                     .HasColumnType("int unsigned");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 
@@ -406,8 +407,6 @@ partial class AddMovementLog
                     .HasColumnType("smallint");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 

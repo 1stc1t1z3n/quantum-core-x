@@ -19,6 +19,7 @@ retenção abaixo). Sem chaves estrangeiras: o item apagado e o personagem apaga
 | `ItemId`, `Vnum`, `PreviousVnum` | o item; o vnum anterior quando o item se transformou noutro |
 | `Count`, `Events` | quantidade; nº de mudanças somadas (1 numa linha normal) |
 | `FromPlayerId`, `ToPlayerId` | de quem e para quem; nulo: do chão ou do nada / para o chão ou para lado nenhum |
+| `RelatedItemId` | o item de que este foi dividido (pilha largada em parte: a linha de quem apanha a parte aponta para a pilha de origem); nulo nos restantes |
 
 `YangMovements`: `Id`, `At`, `Reason`, `OperationId`, `PlayerId`, `Delta` (com sinal), `BalanceAfter`, `Events`.
 
@@ -92,7 +93,7 @@ só falta a linha de total); ao parar o servidor os totais pendentes escrevem-se
 
 Estimativa (por montar, não medida em produção): um jogador a farmar durante uma hora gera cerca de 100 `PickedUp`
 (um por item com valor que apanha), 20 de loja, melhorias, trocas e largar, 60 totais de yang e 30 de consumíveis, ou
-seja **cerca de 200 a 250 linhas por jogador e hora** (picos de 600). Com 70 bytes por linha e 5 índices, cerca de
+seja **cerca de 200 a 250 linhas por jogador e hora** (picos de 600). Com 70 bytes por linha e 3 a 4 índices, cerca de
 250 bytes por linha na base: 500 jogadores durante 6 horas por dia dão 3000 horas de jogador, ~750 mil linhas e
 ~190 MB por dia. Por isso a retenção é configurável.
 
@@ -103,7 +104,7 @@ seja **cerca de 200 a 250 linhas por jogador e hora** (picos de 600). Com 70 byt
 (`Movements:Interval`), nunca numa só instrução.
 
 Índices para as duas perguntas: por item `(ItemId, Id)`; por jogador e data `(FromPlayerId, At)` e `(ToPlayerId, At)` nos
-itens, `(PlayerId, At)` no yang; `OperationId` para juntar uma operação e `At` para a retenção. Migração nos três
+itens, `(PlayerId, At)` no yang; `OperationId` para juntar uma operação. Sem índice pela data: a retenção lê as linhas mais antigas pelo id (a chave) e apaga o prefixo mais velho que o limite, por isso custa o tamanho do lote, nunca uma varredura (uma linha fora de ordem, como um total que abre uma janela, sai quando a cabeça da tabela a alcança). Menos dois índices por linha escrita. Migração nos três
 providers (`AddMovementLog`). A leitura é feita por `IMovementRepository` (`GetItemTrailAsync`,
 `GetPlayerItemMovementsAsync`, `GetYangMovementsAsync`, `GetOperationAsync`), só de leitura, para a futura API de gestão.
 As tabelas de sanções e do registo de GM de outro item ficam à parte, na base de autenticação.
@@ -111,13 +112,11 @@ As tabelas de sanções e do registo de GM de outro item ficam à parte, na base
 ## Desempenho
 
 Nada no tick além de pôr na fila: o âmbito é uma `AsyncLocal` e a alteração leva um ponteiro para o motivo (mais 8
-bytes por alteração na fila). O cálculo e as linhas são do consumidor, na mesma transação. As medições estão no PR
-(`Measure_TheQueueWithAndWithoutTheLogAsync`, com o registo ligado e desligado em corridas curtas e alternadas).
+bytes por alteração na fila). O cálculo e as linhas são do consumidor, na mesma transação. As linhas de um lote entram de uma vez (`AddRange`), não uma a uma. Medição (`Measure_TheQueueWithAndWithoutTheLogAsync`, SQLite, 3000 itens e 300 jogadores por corrida, 6 corridas alternadas, pior caso: todas as alterações geram linha, máquina com carga): até ao commit, 0,45 s sem registo contra 0,9 a 1,3 s com ele (2 a 2,8 vezes; antes 3 a 4 vezes, com cinco índices por tabela e uma entidade a cada vez). Pôr na fila continua abaixo de 1 µs por operação.
 
 ## Fica de fora
 
-- Dividir uma pilha ao largar parte dela cria um item novo no chão: a linha do item de origem diz a quantidade que
-  saiu, mas o item novo só aparece (com id novo) quando alguém o apanha.
+- Dividir uma pilha ao largar parte dela: a linha do item de origem diz a quantidade que saiu e a do item novo (criada quando alguém o apanha) traz `RelatedItemId` com o id da origem. Uma parte que ninguém apanha não deixa linha própria.
 - Os alertas de duplicação do backoffice (somas por tipo e dia, yang acima do habitual) lêem este registo e vêm depois.
 - O motivo `StackMerged` está reservado: a junção de pilhas pelo cliente ainda não apaga a pilha de origem.
 - Totais pendentes perdem-se se o processo morrer sem parar (ver acima).

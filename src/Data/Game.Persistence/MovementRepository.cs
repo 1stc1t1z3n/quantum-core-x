@@ -106,16 +106,19 @@ public sealed class MovementRetentionService(IServiceScopeFactory scopes, IOptio
         int deleted;
         do
         {
-            var ids = await db.ItemMovements.Where(x => x.At < limit).OrderBy(x => x.Id).Select(x => x.Id)
+            // the oldest lines by id, no index on the date: the ones of them older than the limit (O(batch), never a scan)
+            var head = await db.ItemMovements.OrderBy(x => x.Id).Select(x => new { x.Id, x.At })
                 .Take(o.BatchSize).ToListAsync(token);
+            var ids = head.TakeWhile(x => x.At < limit).Select(x => x.Id).ToList();
             deleted = ids.Count == 0 ? 0 : await db.ItemMovements.Where(x => ids.Contains(x.Id)).ExecuteDeleteAsync(token);
             total += deleted;
         } while (deleted == o.BatchSize && !token.IsCancellationRequested);
 
         do
         {
-            var ids = await db.YangMovements.Where(x => x.At < limit).OrderBy(x => x.Id).Select(x => x.Id)
+            var head = await db.YangMovements.OrderBy(x => x.Id).Select(x => new { x.Id, x.At })
                 .Take(o.BatchSize).ToListAsync(token);
+            var ids = head.TakeWhile(x => x.At < limit).Select(x => x.Id).ToList();
             deleted = ids.Count == 0 ? 0 : await db.YangMovements.Where(x => ids.Contains(x.Id)).ExecuteDeleteAsync(token);
             total += deleted;
         } while (deleted == o.BatchSize && !token.IsCancellationRequested);

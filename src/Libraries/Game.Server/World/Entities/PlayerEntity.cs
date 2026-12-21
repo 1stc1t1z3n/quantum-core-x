@@ -2766,6 +2766,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
                 // The split part is the same item: it keeps the sockets and bonuses of the stack
                 var part = _itemManager.CreateItem(proto, count);
+                part.SplitFrom = item.Id;
                 part.Sockets = [.. item.Sockets];
                 part.Attributes = [.. item.Attributes];
                 (Map as Map)?.AddGroundItem(part, PositionX, PositionY);
@@ -2888,7 +2889,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         // A dead letter (ADR-003) or a stopped queue (also while the commit was awaited) means the row was not
         // written, so the item is still only on the ground: release it. Any other exception (a cache step after the
         // commit) keeps the claim: the row may be stored already.
-        using var itemMove = MoveScope.Begin(MoveReason.PickedUp);
+        using var itemMove = MoveScope.Begin(MoveReason.PickedUp, item.SplitFrom);
         bool placed;
         try
         {

@@ -358,6 +358,9 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<short>("Reason")
                     .HasColumnType("smallint");
 
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("uuid");
+
                 b.Property<long?>("ToPlayerId")
                     .HasColumnType("bigint");
 
@@ -365,8 +368,6 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bigint");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 
@@ -773,8 +774,6 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("smallint");
 
                 b.HasKey("Id");
-
-                b.HasIndex("At");
 
                 b.HasIndex("OperationId");
 

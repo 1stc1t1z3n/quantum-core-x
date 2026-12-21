@@ -27,7 +27,8 @@ public partial class AddMovementLog : Migration
                 Count = table.Column<int>(type: "integer", nullable: false),
                 Events = table.Column<int>(type: "integer", nullable: false),
                 FromPlayerId = table.Column<long>(type: "bigint", nullable: true),
-                ToPlayerId = table.Column<long>(type: "bigint", nullable: true)
+                ToPlayerId = table.Column<long>(type: "bigint", nullable: true),
+                RelatedItemId = table.Column<Guid>(type: "uuid", nullable: true)
             },
             constraints: table =>
             {
@@ -54,11 +55,6 @@ public partial class AddMovementLog : Migration
             });
 
         migrationBuilder.CreateIndex(
-            name: "IX_ItemMovements_At",
-            table: "ItemMovements",
-            column: "At");
-
-        migrationBuilder.CreateIndex(
             name: "IX_ItemMovements_FromPlayerId_At",
             table: "ItemMovements",
             columns: new[] { "FromPlayerId", "At" });
@@ -77,11 +73,6 @@ public partial class AddMovementLog : Migration
             name: "IX_ItemMovements_ToPlayerId_At",
             table: "ItemMovements",
             columns: new[] { "ToPlayerId", "At" });
-
-        migrationBuilder.CreateIndex(
-            name: "IX_YangMovements_At",
-            table: "YangMovements",
-            column: "At");
 
         migrationBuilder.CreateIndex(
             name: "IX_YangMovements_OperationId",

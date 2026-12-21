@@ -91,6 +91,27 @@ public partial class ItemDropPersistenceTests
     }
 
     [Fact]
+    public async Task PartialDrop_ThePartPickedUpByAnotherPointsToTheStackItCameFromAsync()
+    {
+        var item = await GiveStackAsync(5);
+        await AddPlayerRowAsync(OTHER_PLAYER, "Other");
+        var map = NewMap();
+        _player.Map = map;
+        using var other = OtherPlayer(OTHER_PLAYER, "Other", map);
+        await ClearLogAsync();
+
+        await _player.DropItemAsync(item, 2);
+        Tick(map, TimeSpan.Zero);
+        var onGround = GroundItems(map).Should().ContainSingle().Subject;
+        await other.PickupAsync(onGround);
+
+        var (lines, _) = await LogAsync();
+        lines.Select(x => (x.Reason, x.ItemId == item.Id, x.ToPlayerId, x.Count, x.RelatedItemId)).Should().Equal(
+            (R(MoveReason.Dropped), true, (uint?)null, 2, (Guid?)null),
+            (R(MoveReason.PickedUp), false, (uint?)OTHER_PLAYER, 2, (Guid?)item.Id));
+    }
+
+    [Fact]
     public async Task ShopBuy_ItemAndYangShareAnOperationAsync()
     {
         var (shop, _) = OpenShopAtNpc();
