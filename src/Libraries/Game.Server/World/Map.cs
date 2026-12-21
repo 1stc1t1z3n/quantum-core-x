@@ -59,13 +59,12 @@ public class Map : IMap, IMovementTerrain
     private readonly EventSystem _events;
     private readonly TimeSpan _ownershipTime;
     private const int DESTROY_TRIES = 10;
+    private static readonly TimeSpan MinRespawnRetry = TimeSpan.FromSeconds(1);
     private readonly ISpawnPointProvider _spawnPointProvider;
     private readonly IMapAttributeProvider _attributeProvider;
     private readonly IDropProvider _dropProvider;
 
-    // tick thread only: at most one "entity failed" log a second, with the count of the ones it left out
-    private long _lastEntityErrorLog; // 0, not long.MinValue: now - MinValue overflows and nothing would be logged
-    private int _suppressedEntityErrors;
+    private readonly RepeatedErrors<string> _entityErrors = new(); // tick thread only
     private readonly IServerBase _server;
     private readonly IServiceProvider _serviceProvider;
     private readonly Random _random;
@@ -146,27 +145,27 @@ public class Map : IMap, IMovementTerrain
 
         while (_pendingSpawns.TryDequeue(out var entity))
         {
-            if (!_quadTree.Insert(entity)) continue;
-
-            // Add this entity to all entities nearby
-            var nearby = new List<IEntity>();
-            EEntityType? filter = null;
-            if (entity.Type != EEntityType.PLAYER)
+            try
             {
-                // if we aren't a player only players are relevant for nearby
-                filter = EEntityType.PLAYER;
+                Enter(entity);
             }
-
-            _quadTree.QueryAround(nearby, entity.PositionX, entity.PositionY, Entity.VIEW_DISTANCE, filter);
-            foreach (var e in nearby)
+            catch (Exception e)
             {
-                if (e == entity) continue;
-                entity.AddNearbyEntity(e);
-                e.AddNearbyEntity(entity);
+                // off the map, never half on it
+                LogEntityError(e, entity, "entry");
+                _quadTree.Remove(entity);
+                if (entity is IPlayerEntity player)
+                {
+                    // the end of the connection saves the character and takes it out of the world
+                    player.Disconnect();
+                }
+                else
+                {
+                    // as any other that leaves, in the loop below: its group spawns again, its timers stop
+                    entity.Map = this;
+                    DespawnEntity(entity);
+                }
             }
-
-            _entities.Add(entity);
-            entity.Map = this;
         }
 
         while (_pendingRemovals.TryDequeue(out var entity))
@@ -204,7 +203,7 @@ public class Map : IMap, IMovementTerrain
             // Remove this entity from all nearby entities
             foreach (var e in entity.NearbyEntities)
             {
-                e.RemoveNearbyEntity(entity);
+                RemoveFromView(e, entity);
             }
 
             // Remove map from the entity
@@ -216,89 +215,134 @@ public class Map : IMap, IMovementTerrain
 
         foreach (var entity in _entities)
         {
+            var step = "update";
             try
             {
                 entity.Update(ctx);
+                if (!entity.PositionChanged) continue;
+
+                step = "move";
+                entity.PositionChanged = false;
+                UpdateView(entity);
             }
             catch (Exception e)
             {
                 // one broken entity must not stop the rest of the map (and the maps after it) every tick
-                LogEntityError(e, entity, "update");
-                continue;
-            }
-
-            if (entity.PositionChanged)
-            {
-                entity.PositionChanged = false;
-
-                // Update position in our quad tree (used for faster nearby look up)
-                _quadTree.UpdatePosition(entity);
-
-                if (entity.Type == EEntityType.PLAYER)
-                {
-                    // Check which entities are relevant for nearby
-                    EEntityType? filter = null;
-                    if (entity.Type != EEntityType.PLAYER)
-                    {
-                        // if we aren't a player only players are relevant for nearby
-                        filter = EEntityType.PLAYER;
-                    }
-
-                    // Update entities nearby
-                    _quadTree.QueryAround(_nearby, entity.PositionX, entity.PositionY, Entity.VIEW_DISTANCE,
-                        filter);
-
-                    // Check nearby entities and mark all entities which are too far away now
-                    foreach (var e in entity.NearbyEntities)
-                    {
-                        // Remove this entity from our temporary list as they are already in it
-                        if (!_nearby.Remove(e))
-                        {
-                            // If it wasn't in our temporary list it is no longer in view
-                            _remove.Add(e);
-                        }
-                    }
-
-                    // Remove previously marked entities on both sides
-                    foreach (var e in _remove)
-                    {
-                        e.RemoveNearbyEntity(entity);
-                        entity.RemoveNearbyEntity(e);
-                    }
-
-                    // Add new nearby entities on both sides
-                    foreach (var e in _nearby)
-                    {
-                        if (e == entity)
-                        {
-                            continue; // do not add ourself!
-                        }
-
-                        e.AddNearbyEntity(entity);
-                        entity.AddNearbyEntity(e);
-                    }
-
-                    // Clear our temporary lists
-                    _nearby.Clear();
-                    _remove.Clear();
-                }
+                LogEntityError(e, entity, step);
+                // or what a failed move left in them goes to the view of the next one that moves
+                _nearby.Clear();
+                _remove.Clear();
             }
         }
     }
 
-    private void LogEntityError(Exception e, IEntity entity, string what)
+    private void Enter(IEntity entity)
     {
-        var now = Environment.TickCount64;
-        if (now - _lastEntityErrorLog < 1000)
+        if (!_quadTree.Insert(entity)) return;
+
+        // Add this entity to all entities nearby
+        var nearby = new List<IEntity>();
+        EEntityType? filter = null;
+        if (entity.Type != EEntityType.PLAYER)
         {
-            _suppressedEntityErrors++;
-            return;
+            // if we aren't a player only players are relevant for nearby
+            filter = EEntityType.PLAYER;
         }
 
-        _logger.LogError(e, "Entity {Entity} failed in {What} on map {Map} ({Suppressed} more since the last log)",
-            entity, what, Name, _suppressedEntityErrors);
-        _lastEntityErrorLog = now;
-        _suppressedEntityErrors = 0;
+        _quadTree.QueryAround(nearby, entity.PositionX, entity.PositionY, Entity.VIEW_DISTANCE, filter);
+        foreach (var e in nearby)
+        {
+            if (e == entity) continue;
+            AddToViews(entity, e);
+        }
+
+        _entities.Add(entity);
+        entity.Map = this;
+    }
+
+    private void UpdateView(IEntity entity)
+    {
+        // Update position in our quad tree (used for faster nearby look up)
+        _quadTree.UpdatePosition(entity);
+
+        if (entity.Type != EEntityType.PLAYER) return;
+
+        // Update entities nearby
+        _quadTree.QueryAround(_nearby, entity.PositionX, entity.PositionY, Entity.VIEW_DISTANCE);
+
+        // Check nearby entities and mark all entities which are too far away now
+        foreach (var e in entity.NearbyEntities)
+        {
+            // Remove this entity from our temporary list as they are already in it
+            if (!_nearby.Remove(e))
+            {
+                // If it wasn't in our temporary list it is no longer in view
+                _remove.Add(e);
+            }
+        }
+
+        // Remove previously marked entities on both sides
+        foreach (var e in _remove)
+        {
+            RemoveFromView(e, entity);
+            RemoveFromView(entity, e);
+        }
+
+        // Add new nearby entities on both sides
+        foreach (var e in _nearby)
+        {
+            if (e == entity)
+            {
+                continue; // do not add ourself!
+            }
+
+            AddToViews(e, entity);
+        }
+
+        // Clear our temporary lists
+        _nearby.Clear();
+        _remove.Clear();
+    }
+
+    /// <summary>
+    /// Both see each other, or neither does: if one cannot be shown to the other, this pair is left out and logged,
+    /// and both stay on the map with the rest of their view. The next move of the player in the pair tries it again.
+    /// </summary>
+    private void AddToViews(IEntity a, IEntity b)
+    {
+        try
+        {
+            a.AddNearbyEntity(b);
+            b.AddNearbyEntity(a);
+        }
+        catch (Exception e)
+        {
+            LogEntityError(e, a, "view", b);
+            RemoveFromView(a, b);
+            RemoveFromView(b, a);
+        }
+    }
+
+    /// <summary>The list loses the entity before anything can fail: at worst a client keeps showing it</summary>
+    private void RemoveFromView(IEntity viewer, IEntity entity)
+    {
+        try
+        {
+            viewer.RemoveNearbyEntity(entity);
+        }
+        catch (Exception e)
+        {
+            LogEntityError(e, viewer, "view removal", entity);
+        }
+    }
+
+    /// <param name="step">The steps are limited apart: one that fails on every tick does not hide another's error</param>
+    private void LogEntityError(Exception e, IEntity entity, string step, IEntity? other = null)
+    {
+        if (!_entityErrors.ShouldLog(step, out var suppressed)) return;
+        _logger.LogError(e,
+            "Entity {Entity} (vid {Vid}) failed in {Step} on map {Map}, other entity {Other} (vid {OtherVid}) ({Suppressed} more since the last log)",
+            entity, entity.Vid, step, Name, other, other?.Vid, suppressed);
     }
 
     private void SpawnGroup(MonsterGroup groupInstance)
@@ -457,12 +501,14 @@ public class Map : IMap, IMovementTerrain
         ArgumentNullException.ThrowIfNull(group);
         if (group.SpawnPoint is null) return;
 
+        var respawnTime = TimeSpan.FromSeconds(group.SpawnPoint.RespawnTime);
         _events.EnqueueEvent(() =>
         {
             // TODO
-            SpawnGroup(group);
+            // a try that failed halfway: the ones it did spawn bring the group back when they die
+            if (group.Monsters.Count == 0) SpawnGroup(group);
             return TimeSpan.Zero;
-        }, TimeSpan.FromSeconds(group.SpawnPoint.RespawnTime));
+        }, respawnTime, retryAfter: respawnTime > MinRespawnRetry ? respawnTime : MinRespawnRetry);
     }
 
     public bool IsPositionInside(int x, int y)

@@ -9,7 +9,10 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Core.Timekeeping;
+using QuantumCore.API.Game.Types.Combat;
+using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Monsters;
+using QuantumCore.API.Game.Types.Players;
 using QuantumCore.API.Game.World;
 using QuantumCore.Core.Event;
 using QuantumCore.Game;
@@ -24,6 +27,7 @@ namespace Core.Tests;
 public class MapTests
 {
     private SpawnPoint[] _spawnPoints = [];
+    private int _failingMonster; // the n-th monster to spawn from now on throws, once
     private readonly FakeTimeProvider _timeProvider = new();
     private readonly ServerClock _clock;
     private readonly Map _map;
@@ -42,10 +46,9 @@ public class MapTests
             .AddSingleton<IMonsterManager>(_ =>
             {
                 var mock = Substitute.For<IMonsterManager>();
-                mock.GetMonster(Arg.Any<uint>()).Returns(call => new MonsterData
-                {
-                    Id = call.Arg<uint>(), TranslatedName = "TestMonster"
-                });
+                mock.GetMonster(Arg.Any<uint>()).Returns(call => _failingMonster > 0 && --_failingMonster == 0
+                    ? throw new InvalidOperationException("no proto")
+                    : new MonsterData { Id = call.Arg<uint>(), TranslatedName = "TestMonster" });
                 return mock;
             })
             .AddSingleton(Substitute.For<IAnimationManager>())
@@ -266,6 +269,234 @@ public class MapTests
         _map.Entities.Should().ContainSingle().Which.Should().BeSameAs(neighbour);
         neighbour.Received().RemoveNearbyEntity(leaving);
         leaving.Map.Should().BeNull();
+    }
+
+    [Fact]
+    public void AnEntityThatCannotBeShown_IsLeftOutOfTheViewOfWhoEnters_AndNothingElseIsLost()
+    {
+        var broken = new Probe(1) { ShowFails = true };
+        var healthy = new Probe(2);
+        _map.SpawnEntity(broken);
+        _map.SpawnEntity(healthy);
+        _map.Update(Tick(10));
+        var first = new Probe(3, EEntityType.PLAYER);
+        var second = new Probe(4, EEntityType.PLAYER);
+        _map.SpawnEntity(first);
+        _map.SpawnEntity(second);
+
+        _map.Update(Tick(10));
+
+        _map.Entities.Should().Equal(broken, healthy, first, second);
+        first.Map.Should().BeSameAs(_map);
+        first.NearbyEntities.Should().BeEquivalentTo([healthy, second]);
+        second.NearbyEntities.Should().BeEquivalentTo([healthy, first]);
+        healthy.NearbyEntities.Should().BeEquivalentTo([first, second]);
+        broken.NearbyEntities.Should().BeEmpty("the two are out of each other's view, not one of them only");
+        ErrorLogs().Should().Be(1, "the second failure came within the same second");
+
+        broken.ShowFails = false;
+        first.PositionX++;
+        _map.Update(Tick(10));
+        first.NearbyEntities.Should().Contain(broken, "it is tried again when the player moves");
+        broken.NearbyEntities.Should().Equal(first);
+    }
+
+    [Fact]
+    public void AnEntryThatFails_LeavesThePlayerOffTheMap_AndDisconnected()
+    {
+        var player = Substitute.For<IPlayerEntity>();
+        // read after the player is in the quad tree: the entry stops halfway
+        player.Type.Returns(_ => throw new InvalidOperationException("entry"));
+        var next = new Probe(2, EEntityType.PLAYER);
+        _map.SpawnEntity(player);
+        _map.SpawnEntity(next);
+
+        _map.Update(Tick(10));
+
+        _map.Entities.Should().Equal(next);
+        next.NearbyEntities.Should().BeEmpty("the one that failed is not in the quad tree either");
+        player.LastQuadTree.Should().BeNull();
+        player.DidNotReceive().Map = Arg.Any<IMap?>();
+        player.Received(1).Disconnect();
+        ErrorLogs().Should().Be(1);
+    }
+
+    [Fact]
+    public void AMonsterWhoseEntryFails_LeavesAsAnyOther()
+    {
+        var broken = new Probe(1) { TypeFails = true };
+        var next = new Probe(2, EEntityType.PLAYER);
+        _map.SpawnEntity(broken);
+        _map.SpawnEntity(next);
+
+        _map.Update(Tick(10));
+
+        _map.Entities.Should().Equal(next);
+        broken.MapAtDespawn.Should().BeSameAs(_map, "its group is told to spawn again through the map");
+        broken.Map.Should().BeNull();
+        broken.LastQuadTree.Should().BeNull();
+        broken.NearbyEntities.Should().BeEmpty();
+        next.NearbyEntities.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AMoveThatFails_LeavesNothingForTheNextMover()
+    {
+        // the same shared lists, when the move itself stops after it filled them
+        const int far = 100_000;
+        var healthy = new Probe(1);
+        var mover = Substitute.For<IEntity>();
+        mover.Type.Returns(EEntityType.PLAYER);
+        mover.NearbyEntities.Returns(_ => throw new InvalidOperationException("move"));
+        var elsewhere = new Probe(3, EEntityType.PLAYER) { PositionX = far };
+        foreach (var entity in (IEntity[])[healthy, mover, elsewhere]) _map.SpawnEntity(entity);
+        _map.Update(Tick(10));
+        mover.PositionChanged.Returns(true);
+        elsewhere.PositionX++;
+
+        _map.Update(Tick(10));
+
+        elsewhere.NearbyEntities.Should().BeEmpty();
+        elsewhere.Updates.Should().Be(2);
+        _map.Entities.Should().Contain(mover);
+    }
+
+    [Fact]
+    public void AnEntityThatCannotBeHidden_StillLeavesEveryView_AndTheNextOneLeavesToo()
+    {
+        Probe[] viewers = [new(1, EEntityType.PLAYER), new(2, EEntityType.PLAYER)];
+        var broken = new Probe(3) { HideFails = true };
+        var next = new Probe(4);
+        foreach (var entity in (Probe[])[.. viewers, broken, next]) _map.SpawnEntity(entity);
+        _map.Update(Tick(10));
+        viewers[1].NearbyEntities.Should().BeEquivalentTo([viewers[0], broken, next]);
+
+        _map.DespawnEntity(broken);
+        _map.DespawnEntity(next);
+        _map.Update(Tick(10));
+
+        _map.Entities.Should().Equal(viewers);
+        viewers[0].NearbyEntities.Should().Equal(viewers[1]);
+        viewers[1].NearbyEntities.Should().Equal(viewers[0]);
+        broken.Map.Should().BeNull();
+        broken.LastQuadTree.Should().BeNull();
+        ErrorLogs().Should().Be(1);
+    }
+
+    [Fact]
+    public void AMoveNextToAnEntityThatCannotBeShown_DoesNotReachTheViewOfTheNextMover()
+    {
+        // the lists of the move are shared by every entity: the ones left behind by a failure went to the next mover
+        const int far = 100_000;
+        var broken = new Probe(1) { ShowFails = true };
+        var healthy = new Probe(2);
+        var mover = new Probe(3, EEntityType.PLAYER) { PositionX = far };
+        var elsewhere = new Probe(4, EEntityType.PLAYER) { PositionX = 2 * far };
+        foreach (var entity in (Probe[])[broken, healthy, mover, elsewhere]) _map.SpawnEntity(entity);
+        _map.Update(Tick(10));
+        mover.PositionX = 0;
+        elsewhere.PositionX++;
+
+        _map.Update(Tick(10));
+        elsewhere.PositionX++;
+        _map.Update(Tick(10));
+
+        mover.NearbyEntities.Should().Equal(healthy);
+        healthy.NearbyEntities.Should().Equal(mover);
+        broken.NearbyEntities.Should().BeEmpty();
+        elsewhere.NearbyEntities.Should().BeEmpty();
+        elsewhere.Updates.Should().Be(3, "it lost no tick");
+
+        mover.PositionX = far;
+        healthy.HideFails = true;
+        _map.Update(Tick(10));
+        mover.NearbyEntities.Should().BeEmpty();
+        healthy.NearbyEntities.Should().BeEmpty();
+        elsewhere.Updates.Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData(1, 3)] // the leader: nothing of the group is there
+    [InlineData(2, 1)] // the leader is there and brings the group back when it dies: never a second one
+    public async Task ARespawnThatFails_IsTriedAgain_WithoutDoubleMonstersAsync(int failingMonster, int expected)
+    {
+        _spawnPoints =
+        [
+            new SpawnPoint { Type = ESpawnPointType.GROUP, Monster = 101, X = 500, Y = 500, RespawnTime = 5 }
+        ];
+        await _world.LoadAsync(TestContext.Current.CancellationToken);
+        await _world.InitAsync();
+        _world.Update(Tick());
+        foreach (var monster in _map.Entities.ToArray()) _map.DespawnEntity(monster);
+        _world.Update(Tick());
+        _map.Entities.Should().BeEmpty();
+
+        _failingMonster = failingMonster;
+        for (var i = 0; i < 4; i++)
+        {
+            var ctx = Tick(5000);
+            _events.Update(ctx);
+            _world.Update(ctx);
+        }
+
+        _map.Entities.Should().HaveCount(expected);
+        _events.Count.Should().Be(0);
+    }
+
+    private int ErrorLogs() => _logger.ReceivedCalls().Count(x =>
+        x.GetMethodInfo().Name == nameof(ILogger.Log) && x.GetArguments()[0] is LogLevel.Error);
+
+    /// <summary>A real entity (its views, its place in the quad tree) that others may fail to show or hide</summary>
+    private sealed class Probe(uint vid, EEntityType type = EEntityType.MONSTER)
+        : Entity(Substitute.For<IAnimationManager>(), vid)
+    {
+        public bool ShowFails { get; set; }
+        public bool HideFails { get; set; }
+        public int Updates { get; private set; }
+
+        /// <summary>Read after the entity is in the quad tree: its entry stops halfway</summary>
+        public bool TypeFails { get; set; }
+        public IMap? MapAtDespawn { get; private set; }
+
+        public override EEntityType Type => TypeFails ? throw new InvalidOperationException("entry") : type;
+        public override byte HealthPercentage => 100;
+        public override void Update(TickContext ctx) => Updates++;
+
+        protected override void OnNewNearbyEntity(IEntity entity)
+        {
+            if (type == EEntityType.PLAYER) entity.ShowEntity(null!);
+        }
+
+        protected override void OnRemoveNearbyEntity(IEntity entity)
+        {
+            if (type == EEntityType.PLAYER) entity.HideEntity(null!);
+        }
+
+        public override void ShowEntity(IConnection connection)
+        {
+            if (ShowFails) throw new InvalidOperationException("show");
+        }
+
+        public override void HideEntity(IConnection connection)
+        {
+            if (HideFails) throw new InvalidOperationException("hide");
+        }
+
+        public override void OnDespawn() => MapAtDespawn = Map;
+
+        public override EBattleType GetBattleType() => EBattleType.MELEE;
+        public override int GetMinDamage() => 0;
+        public override int GetMaxDamage() => 0;
+        public override int GetBonusDamage() => 0;
+        public override uint GetPoint(EPoint point) => 0;
+
+        public override void SetPoint(EPoint point, uint value)
+        {
+        }
+
+        public override void AddPoint(EPoint point, int value)
+        {
+        }
     }
 
     private static IEntity Entity(uint vid)
