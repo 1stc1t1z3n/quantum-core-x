@@ -28,8 +28,14 @@ Análise do código em dezembro de 2026 (após o merge do upstream):
    `(ligação, pacote)` num `Channel<T>` limitado por ligação (proteção contra flood).
 3. **Início de cada tick:** esvaziar a fila de entrada (com orçamento máximo por ligação por
    tick) e correr os handlers. Depois: timers/eventos, IA, movimento, combate, vizinhança.
-4. **Fim de cada tick:** serializar os pacotes de saída de cada ligação para um buffer
-   (`ArrayPool`) e entregá-los a um escritor assíncrono, um `WriteAsync` por ligação por tick.
+4. **Fim de cada tick:** o que o tick enviou a cada ligação sai numa escrita. O `Send` só põe o
+   pacote na fila; no fim do tick, cada ligação com pacotes pede o seu escritor, que corre na
+   thread pool, serializa a fila para um buffer (`ArrayPool`) e faz um `WriteAsync`. Há um só
+   escritor de cada vez por ligação, por isso a ordem é a dos `Send`. Fora do tick (login,
+   handshake, auth) o envio é imediato, e pode levar o que o tick já pôs na fila.
+   A serialização fica fora do tick. Por isso, um pacote não se altera depois do `Send`: os arrays
+   e as listas que leva são cópias ou não mudam mais. Uma ligação com mais de
+   `Hosting:MaxQueuedSendBytes` à espera é fechada.
 5. **Persistência write-behind:** o tick publica snapshots imutáveis numa fila; um serviço
    em segundo plano grava em lote. Leituras assíncronas (ex.: carregar um jogador) voltam
    ao tick como mensagens.
