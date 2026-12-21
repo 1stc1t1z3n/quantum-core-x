@@ -23,12 +23,14 @@ public class RefineTablesTests
             12 5      50  1 1 2 1 3 1 4 1 5 1 6 1
             7  20000  70  9001 4          # the last line of a set counts
             x  1      1
+            13 2147483648 50              # more than the client and the charge can hold
+            14 2147483647 50
             """, (line, _) => skipped.Add(line));
 
-        rows.Keys.Should().BeEquivalentTo(new ushort[] { 7, 8 });
+        rows.Keys.Should().BeEquivalentTo(new ushort[] { 7, 8, 14 });
         rows[7].Should().BeEquivalentTo(new RefineRow(20000, 70, [new(9001, 4)]));
         rows[8].Materials.Should().BeEmpty();
-        skipped.Should().Equal(4, 5, 6, 7, 9);
+        skipped.Should().Equal(4, 5, 6, 7, 9, 10);
     }
 
     [Fact]

@@ -61,12 +61,12 @@ internal static class Refine
     public static bool Allows(RefineScroll? scroll, int level) =>
         scroll is not { Kind: RefineScrollKind.Fixed } || level >= scroll.MinLevel && level <= scroll.MaxLevel;
 
-    /// <summary>What the client is told, to warn the player: 0 blacksmith, 2 the item may go down, 3 may be destroyed, 5 no warning</summary>
+    /// <summary>What the client is told, to warn the player: 0 blacksmith, 2 the item may go down, 3 may be destroyed, 5 no warning (it cannot fail)</summary>
     public static byte ClientType(RefineScroll? scroll) => scroll?.Kind switch
     {
         null => NORMAL,
         RefineScrollKind.Destroy => 3,
-        RefineScrollKind.Fixed => 5,
+        RefineScrollKind.Fixed when scroll.Chances[0] == 100 => 5,
         _ => 2,
     };
 
@@ -81,12 +81,13 @@ internal static class Refine
             _ => hasLowerLevel ? RefineOutcome.Downgraded : RefineOutcome.Unchanged,
         };
 
-    /// <summary>The vnum one level down (the previous vnum, if its next one is this item), or 0</summary>
+    /// <summary>The vnum one level down (the previous vnum, if its next one is this item and it has the same size), or 0</summary>
     public static uint LowerVnum(IItemManager items, ItemData proto)
     {
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(proto);
-        return proto.Id > 0 && items.GetItem(proto.Id - 1) is { } lower && lower.UpgradeId == proto.Id
+        return proto.Id > 0 && items.GetItem(proto.Id - 1) is { } lower && lower.UpgradeId == proto.Id &&
+               lower.Size == proto.Size
             ? lower.Id
             : 0;
     }
@@ -277,12 +278,18 @@ internal sealed class ItemRefinement(IItemManager items, RefineTables tables)
             return "Este item não está disponível agora (em troca, na janela da faixa, expirado ou a ser gravado).";
         }
 
+        if (item.Count != 1)
+        {
+            return "Só podes melhorar um item de cada vez. Separa a pilha primeiro.";
+        }
+
         if (items.GetItem(item.ItemId) is not { } proto)
         {
             return "";
         }
 
-        if (proto.UpgradeId == 0 || items.GetItem(proto.UpgradeId) is null)
+        // another size would not match the cells the item holds in the bag
+        if (proto.UpgradeId == 0 || items.GetItem(proto.UpgradeId) is not { } next || next.Size != proto.Size)
         {
             return "Este item já está no nível máximo ou não pode ser melhorado.";
         }

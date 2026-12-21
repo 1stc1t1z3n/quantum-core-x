@@ -104,7 +104,38 @@ public partial class ItemDropPersistenceTests
     public void Refine_Succeeds_Boundaries(int roll, int probability, bool expected) =>
         Refine.Succeeds(roll, probability).Should().Be(expected);
 
+    /// <summary>Only a scroll that cannot fail is shown without a warning</summary>
+    [Theory]
+    [InlineData(100, 5)]
+    [InlineData(80, 2)]
+    public void Refine_FixedScroll_WarnsUnlessItCannotFail(int chance, byte type) =>
+        Refine.ClientType(new RefineScroll(RefineScrollKind.Fixed, [chance])).Should().Be(type);
+
     // ---- the offer ----
+
+    [Fact]
+    public async Task Offer_AStack_Refused()
+    {
+        RefineSetup();
+        var stack = await GiveCountAsync(REFINE_0, 2);
+
+        _player.Refinement.OpenAtNpc(_player, _smith, stack);
+
+        RefineOffers().Should().BeEmpty();
+        Said().Should().ContainSingle(x => x.Contains("Separa a pilha"));
+    }
+
+    [Fact]
+    public async Task Offer_TheNextItemHasAnotherSize_Refused()
+    {
+        RefineSetup();
+        _itemManager.GetItem(REFINE_0 + 1)!.Size = 2;
+        var sword = await GiveCountAsync(REFINE_0, 1);
+
+        _player.Refinement.OpenAtNpc(_player, _smith, sword);
+
+        RefineOffers().Should().BeEmpty();
+    }
 
     [Fact]
     public async Task Offer_ShowsTheRealNumbers_AndChangesNothing()

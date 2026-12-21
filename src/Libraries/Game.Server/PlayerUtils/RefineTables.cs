@@ -103,7 +103,7 @@ internal sealed class RefineTables(ILogger<RefineTables> logger, IFileProvider f
         {
             if (cells.Length < 3 || cells.Length > 3 + MAX_MATERIALS * 2 || cells.Length % 2 == 0 ||
                 !ushort.TryParse(cells[0], CultureInfo.InvariantCulture, out var set) ||
-                !uint.TryParse(cells[1], CultureInfo.InvariantCulture, out var cost) ||
+                !uint.TryParse(cells[1], CultureInfo.InvariantCulture, out var cost) || cost > int.MaxValue ||
                 !int.TryParse(cells[2], CultureInfo.InvariantCulture, out var probability) ||
                 probability is < 1 or > 100)
             {

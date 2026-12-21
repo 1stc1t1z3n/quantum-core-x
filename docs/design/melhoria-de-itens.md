@@ -95,7 +95,7 @@ typedef struct SPacketGCRefineInformationNew {
 ```
 
 O `TPacketGCRefineInformation` (GC 95, sem `type`) existe também no client, mas só o 119 diz o tipo ao client
-(0 ferreiro, 2 bênção, 3 destrói, 5 sem pergunta), por isso só enviamos o 119.
+(0 ferreiro, 2 bênção, 3 destrói, 5 sem pergunta, só com 100 %), por isso só enviamos o 119.
 
 ## Mensagens (PT-PT)
 
@@ -105,11 +105,12 @@ O `TPacketGCRefineInformation` (GC 95, sem `type`) existe também no client, mas
 | Troca, janela da faixa ou mudança de mapa | Não podes melhorar itens durante uma troca, com a janela da faixa aberta ou a mudar de mapa. |
 | Troca ainda por gravar | A troca ainda está a ser guardada. Tenta outra vez daqui a pouco. |
 | Pergaminho fora dos seus níveis | Este pergaminho não funciona neste nível de melhoria. |
-| Item no nível máximo ou sem refinação | Este item já está no nível máximo ou não pode ser melhorado. |
+| Item no nível máximo, sem refinação, ou o seguinte tem outro tamanho | Este item já está no nível máximo ou não pode ser melhorado. |
 | Sem linha na tabela | Este item não pode ser melhorado aqui. |
 | Ferreiro longe (mais de 2000) | O ferreiro está longe demais. |
 | Item mudou de célula, vestido ou de outro jogador | O item mudou de sítio. Mostra-o outra vez. |
 | Item ocupado | Este item não está disponível agora (em troca, na janela da faixa, expirado ou a ser gravado). |
+| Uma pilha em vez de um item | Só podes melhorar um item de cada vez. Separa a pilha primeiro. |
 | Célula ou tipo diferentes da oferta | O pedido não corresponde à melhoria que foi mostrada. |
 | Valores diferentes da oferta | Os valores da melhoria mudaram. Mostra o item outra vez. |
 | Sem yang | Não tens yang suficiente: a melhoria custa N. |
@@ -123,7 +124,7 @@ O `TPacketGCRefineInformation` (GC 95, sem `type`) existe também no client, mas
 ## Dados: `refine_proto.txt` e `refine_scrolls.txt` (opcionais)
 
 O servidor lê dois ficheiros opcionais da pasta de dados; sem o primeiro nada se refina, sem o segundo só funciona o ferreiro.
-`#` começa um comentário; uma linha inválida é ignorada e registada; de um conjunto repetido vale a última linha.
+`#` começa um comentário; uma linha inválida (também um custo acima de 2 147 483 647) é ignorada e registada; de um conjunto repetido vale a última linha.
 
 `refine_proto.txt`, uma linha por conjunto, separada por espaços ou tabulações:
 

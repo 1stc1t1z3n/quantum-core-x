@@ -21,7 +21,7 @@ public partial class RefineInformation
 {
     public const int MATERIALS = 5;
 
-    /// <summary>What the client warns about: 0 the blacksmith, 2 a blessing scroll (the item goes down), 3 destroys, 5 no warning</summary>
+    /// <summary>What the client warns about: 0 the blacksmith, 2 a blessing scroll (the item goes down), 3 destroys, 5 no warning (it cannot fail)</summary>
     [Field(0)] public byte Type { get; set; }
 
     [Field(1)] public byte Position { get; set; }
