@@ -131,7 +131,7 @@ public sealed class CipherNegotiatorTests : IDisposable
     [Fact]
     public async Task AHelloWithAnInvalidPoint_IsRefused_AndCostsLessAsync()
     {
-        using var negotiator = Create(Pem(), change: o => { o.PerIpBurst = 10; o.CheapCost = 0.5; });
+        using var negotiator = Create(Pem(), change: o => { o.PerIpBurst = 10; o.CheapCost = 0.5; }, time: new FakeTimeProvider());
         for (var i = 0; i < 20; i++)
         {
             (await negotiator.NegotiateAsync(new CipherHello { Point = new byte[65] }, Ip, CancellationToken.None))
