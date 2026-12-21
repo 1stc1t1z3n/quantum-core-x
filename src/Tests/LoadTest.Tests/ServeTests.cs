@@ -40,9 +40,9 @@ public class ServeTests
                 Client.DefaultTimeout, ct);
             // the shop opens from 1000 units at most, and the dogs spawn up to 1500 from the start
             await bot.MoveToAsync(dog.PositionX + 100, dog.PositionY, ct);
-            // the move is the tick's and the click is not: the connection waits at most a second (PlayerInbox.EmptyTimeout)
-            // for the tick before it reads the click, so a late tick left the player at the start and the shop shut.
-            // The server says when it has the bot there.
+            // Both run on the tick, in order, but the move only changes the position in the map's update, after the
+            // queues are drained: a click drained in the same tick as the move still sees the player at the start, and
+            // the shop stays shut. The server says when it has the bot there.
             var game = server.Host.Services.GetRequiredService<IGameServer>();
             using var arrived = CancellationTokenSource.CreateLinkedTokenSource(ct);
             arrived.CancelAfter(Client.DefaultTimeout);
