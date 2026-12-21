@@ -44,7 +44,10 @@ internal class DeserializeGenerator
         source.AppendLine("            }");
         source.AppendLine("            finally");
         source.AppendLine("            {");
-        source.AppendLine("                ArrayPool<byte>.Shared.Return(buffer);");
+        // only a packet that carries a secret pays for the clearing (ISensitivePacket)
+        var sensitive = type.BaseList?.Types.Any(x => x.Type.ToString().EndsWith("ISensitivePacket")) == true;
+        source.AppendLine(
+            $"                ArrayPool<byte>.Shared.Return(buffer{(sensitive ? ", clearArray: true" : "")});");
         source.AppendLine("            }");
         source.AppendLine("        }");
 
