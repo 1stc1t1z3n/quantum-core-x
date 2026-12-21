@@ -278,7 +278,7 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
         _writeFailures.When(command => insertItem(command) &&
             command.Parameters.Cast<DbParameter>().Any(x => x.Value is byte and 13));
         var reported = new List<uint>();
-        _queue.PlayerDeadLettered += reported.Add;
+        _queue.PlayerDeadLettered += (id, _) => reported.Add(id);
         var buyer = await _db.Players.AsNoTracking().SelectPlayerData().FirstAsync(x => x.Id == _players[1], ct);
         var goldBefore = buyer.Gold;
         var owned = new ItemInstance { ItemId = VNUM, PlayerId = _players[1], Count = 3 };
@@ -374,7 +374,9 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         _queue.RetryBaseDelay = TimeSpan.FromMilliseconds(1);
         var player = await _db.Players.AsNoTracking().SelectPlayerData().FirstAsync(x => x.Id == _players[0], ct);
-        _writeFailures.On("UPDATE", "Players");
+        // the update of the character row, not the one that locks it for the session check
+        var updatesPlayer = WriteFailures.Matches("UPDATE", "Players");
+        _writeFailures.When(command => updatesPlayer(command) && !command.CommandText.Contains("SessionNumber"));
         _queue.SaveSkill(new Skill { PlayerId = _players[0], SkillId = ESkill.LEADERSHIP, Level = (ESkillLevel)5 });
         var bar = _queue.SaveQuickSlotsCommittedAsync(_players[0], [new QuickSlotData { Type = 1, Position = 3 }]);
         player.Gold = 1234;

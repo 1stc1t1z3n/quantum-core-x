@@ -15,11 +15,13 @@ public class ItemRepository : IItemRepository
 {
     private readonly GameDbContext _db;
     private readonly WriteBehindQueue _writeBehind;
+    private readonly PlayerSession? _session; // the character of this scope; none: the queue finds the owner's
 
-    public ItemRepository(GameDbContext db, WriteBehindQueue writeBehind)
+    public ItemRepository(GameDbContext db, WriteBehindQueue writeBehind, PlayerSession? session = null)
     {
         _db = db;
         _writeBehind = writeBehind;
+        _session = session;
     }
 
     public async Task<IReadOnlyList<ItemInstance>> GetItemsForPlayerAsync(uint playerId, WindowType window)
@@ -53,16 +55,16 @@ public class ItemRepository : IItemRepository
     public Task DeleteItemAsync(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        return _writeBehind.DeleteItemCommittedAsync(item.Id, item.PlayerId);
+        return _writeBehind.DeleteItemCommittedAsync(item.Id, item.PlayerId, _session);
     }
 
     /// <summary>Gives the item its <see cref="ItemInstance.Id"/> now if it has none; the row is written later</summary>
     public Task SaveItemAsync(ItemInstance item)
     {
-        _writeBehind.SaveItem(item);
+        _writeBehind.SaveItem(item, _session);
         return Task.CompletedTask;
     }
 
     /// <summary>Completes when the row is committed (throws if the database refused it), like <see cref="DeleteItemAsync"/></summary>
-    public Task SaveItemToDatabaseAsync(ItemInstance item) => _writeBehind.SaveItemCommittedAsync(item);
+    public Task SaveItemToDatabaseAsync(ItemInstance item) => _writeBehind.SaveItemCommittedAsync(item, _session);
 }

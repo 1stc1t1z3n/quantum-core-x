@@ -11,11 +11,13 @@ public class DbPlayerRepository : IDbPlayerRepository
 {
     private readonly GameDbContext _db;
     private readonly WriteBehindQueue _writeBehind;
+    private readonly PlayerSession? _session;
 
-    public DbPlayerRepository(GameDbContext db, WriteBehindQueue writeBehind)
+    public DbPlayerRepository(GameDbContext db, WriteBehindQueue writeBehind, PlayerSession? session = null)
     {
         _db = db;
         _writeBehind = writeBehind;
+        _session = session;
     }
 
     public async Task<PlayerData[]> GetPlayersAsync(Guid accountId)
@@ -110,7 +112,29 @@ public class DbPlayerRepository : IDbPlayerRepository
     }
 
     /// <summary>Through the write-behind queue; returns when it is committed (used when the player leaves)</summary>
-    public Task SetPlayerAsync(PlayerData data) => _writeBehind.SavePlayerCommittedAsync(data);
+    public Task SetPlayerAsync(PlayerData data) => _writeBehind.SavePlayerCommittedAsync(data, _session);
+
+    /// <summary>
+    /// Character select: what the queue holds is written first (the session that is leaving keeps its changes), then
+    /// in one transaction the character's number goes up by one and is read back. Only the last number writes the
+    /// character; the character and its items, affects, skills and bar are read after this.
+    /// </summary>
+    public async Task<long> BeginSessionAsync(uint playerId)
+    {
+        await _writeBehind.FlushAsync();
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        var updated = await _db.Players.Where(x => x.Id == playerId)
+            .ExecuteUpdateAsync(x => x.SetProperty(p => p.SessionNumber, p => p.SessionNumber + 1));
+        if (updated == 0)
+        {
+            throw new InvalidOperationException($"Player {playerId} was not found");
+        }
+
+        var number = await _db.Players.AsNoTracking().Where(x => x.Id == playerId).Select(x => x.SessionNumber)
+            .SingleAsync();
+        await tx.CommitAsync();
+        return number;
+    }
 
     public async Task<AffectData[]> GetAffectsAsync(uint playerId)
     {

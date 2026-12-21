@@ -86,6 +86,30 @@ Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do p
 11. **O que fica igual:** os callers chamam os mesmos métodos (`SaveItemAsync`, `DeleteItemAsync`,
     `PersistAsync`, `SetAsync`, `DestroyAsync`, `SetPlayerAsync`). Só a implementação passa a pôr na fila.
     `SaveItemAsync` dá o `Guid` ao item logo no pedido (antes era depois do `INSERT`).
+12. **Número de sessão (vários cores):** `players.SessionNumber` (bigint, 0 por omissão) conta as seleções do
+    personagem e só o `SelectGameCharacterHandler` o altera. A seleção faz `FlushAsync`, depois, numa transação,
+    `UPDATE ... SET SessionNumber = SessionNumber + 1` e lê o número; o personagem, os itens, os affects, as skills
+    e a barra leem-se a seguir. O login não o altera. O número vive fora do `PlayerData`: o `PlayerEntity` liga-o ao
+    `PlayerSession` (serviço `scoped` do scope que ele já cria) e o `ItemRepository`, o `DbPlayerRepository` e a
+    `QuickSlotBar` entregam-no à fila em cada alteração, que o guarda no campo `Row` do `Op` (o tamanho do `Op`
+    não muda). Sem sessão no scope (um comando de GM), vale a última sessão do dono neste core, ou 0, que só
+    passa num personagem nunca selecionado; um número "atual" global não serviria, porque uma escrita atrasada da
+    entidade antiga levaria o número da nova. O `WriteBatchAsync` verifica uma só vez, no início da transação: um
+    `UPDATE` sem efeito às linhas dos personagens do lote (ordenadas por id) bloqueia-as e as seleções de outros
+    cores esperam por este commit; depois lê os números. As operações com número antigo saem antes da
+    coalescência. Só sai a unidade antiga (uma unidade com dois jogadores é tudo ou nada; o outro jogador da unidade
+    vai para a dead letter, como em 6) e o resto do lote segue. Registo de aviso com o id e os dois números, contador
+    `WriteBehindStaleSessionWrites`, separado da dead letter. A sessão antiga é desligada (`SessionSuperseded`, que
+    conta também depois do commit do personagem, ao contrário de uma barra recusada: impede o `Warp`) e sai do
+    mundo sem gravar. O estado "morto" e os eventos têm como chave (jogador, número): a recusa da antiga não bloqueia
+    a nova. Se uma tentativa do lote chegou ao commit e falhou, a repetição pode ser recusada sem se saber se a
+    primeira gravou: `WriteOutcomeUnknownException`, que ninguém apanha para desfazer em memória (o item fica preso).
+    A saída (`PersistAsync`, `WarpAsync`) esquece a unidade de escrita do fluxo que a chamou. O warp entre cores e o
+    `/phase_select` seguidos de nova seleção gravam normalmente: a origem grava tudo antes de o destino selecionar.
+    Custo: um `UPDATE` e um `SELECT` por lote. Medido num contentor local (MySQL 9.7 e PostgreSQL 18, mediana de 66
+    lotes por caso, uma unidade com 1 ou 100 snapshots de jogador): MySQL 18,4 para 20,5 ms (1 jogador) e 27,3 para
+    32,2 ms (100); PostgreSQL 4,3 para 5,8 ms (1) e 11,8 para 15,2 ms (100). `ponytail:` se pesar, um `SELECT ... FOR
+    UPDATE` num só passo.
 
 ## Garantia
 

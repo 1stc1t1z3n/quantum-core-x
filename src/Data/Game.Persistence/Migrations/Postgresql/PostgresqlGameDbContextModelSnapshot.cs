@@ -496,6 +496,9 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("SashPart")
                     .HasColumnType("bigint");
 
+                b.Property<long>("SessionNumber")
+                    .HasColumnType("bigint");
+
                 b.Property<byte>("SkillGroup")
                     .HasColumnType("smallint");
 
@@ -549,6 +552,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                         RandomHp = 3920L,
                         RandomSp = 1960L,
                         SashPart = 0L,
+                        SessionNumber = 0L,
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,

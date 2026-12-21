@@ -389,7 +389,7 @@ public partial class ItemDropPersistenceTests
         _player.RollInclusive = (min, _) => min;
         await AddBothAsync(first, second);
         await FailOnAsync(FAIL_DELETE);
-        void GoldChangesMeanwhile(uint _) => _player.Player.Gold += 7;
+        void GoldChangesMeanwhile(uint _, long __) => _player.Player.Gold += 7;
         Queue.PlayerDeadLettered += GoldChangesMeanwhile; // runs before the combination's commit fails
         try
         {

@@ -167,6 +167,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
             .Replace(new ServiceDescriptor(typeof(IWorld), _ => _world, ServiceLifetime.Singleton))
             .Replace(new ServiceDescriptor(typeof(TimeProvider), _ => _time, ServiceLifetime.Singleton))
             .AddSingleton<IInterceptor>(_writeFailures)
+            .AddSingleton<IInterceptor>(_commits)
             .BuildServiceProvider();
         _world.GenerateVid().Returns(_ => ++_vid);
         Warps.SaveOnDespawn(_world);
@@ -1235,7 +1236,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
         (await DbGoldAsync()).Should().Be(100);
         var ground = Ground(new ItemInstance { ItemId = 1 }, 1000);
         await FailOnAsync(FAIL_PLAYER_UPDATE);
-        void GoldChangesMeanwhile(uint _) => _player.SetPoint(EPoint.GOLD, _player.GetPoint(EPoint.GOLD) + 7);
+        void GoldChangesMeanwhile(uint _, long __) => _player.SetPoint(EPoint.GOLD, _player.GetPoint(EPoint.GOLD) + 7);
         Queue.PlayerDeadLettered += GoldChangesMeanwhile; // runs before the pickup's commit fails
         try
         {

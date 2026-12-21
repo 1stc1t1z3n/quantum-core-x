@@ -18,9 +18,10 @@ public class PlayerFactory : IPlayerFactory
         _provider = provider;
     }
 
-    public async Task<IPlayerEntity> CreatePlayerAsync(IGameConnection connection, PlayerData player)
+    public async Task<IPlayerEntity> CreatePlayerAsync(IGameConnection connection, PlayerData player,
+        long sessionNumber = 0)
     {
-        var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(_provider, [connection, player]);
+        var entity = ActivatorUtilities.CreateInstance<PlayerEntity>(_provider, [connection, player, sessionNumber]);
         await entity.LoadAsync();
 
         return entity;

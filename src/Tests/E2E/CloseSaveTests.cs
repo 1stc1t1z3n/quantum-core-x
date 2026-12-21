@@ -176,7 +176,11 @@ public sealed class CloseSaveTests
         {
             ArgumentNullException.ThrowIfNull(targetMethod);
             var wait = _before(targetMethod.Name);
-            return wait.IsCompletedSuccessfully ? Call() : AfterAsync(wait);
+            if (wait.IsCompletedSuccessfully) return Call();
+            return targetMethod.ReturnType is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(Task<>)
+                ? typeof(Decorator).GetMethod(nameof(AfterOfAsync), BindingFlags.Static | BindingFlags.NonPublic)!
+                    .MakeGenericMethod(type.GetGenericArguments()[0]).Invoke(null, [wait, (Func<object?>)Call])
+                : AfterAsync(wait);
 
             object? Call() => targetMethod.Invoke(_target, BindingFlags.DoNotWrapExceptions, null, args, null);
 
@@ -188,6 +192,14 @@ public sealed class CloseSaveTests
             }
 #pragma warning restore VSTHRD003
         }
+
+#pragma warning disable VSTHRD003 // the test's own completion
+        private static async Task<TResult> AfterOfAsync<TResult>(Task gate, Func<object?> call)
+        {
+            await gate;
+            return await (Task<TResult>)call()!;
+        }
+#pragma warning restore VSTHRD003
     }
 
     private static async Task MoveAsync(TestServer server, QuantumCore.HeadlessClient.HeadlessClient bot,

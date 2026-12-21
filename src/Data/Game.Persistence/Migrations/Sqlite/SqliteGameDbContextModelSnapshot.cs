@@ -482,6 +482,9 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                 b.Property<uint>("SashPart")
                     .HasColumnType("INTEGER");
 
+                b.Property<long>("SessionNumber")
+                    .HasColumnType("INTEGER");
+
                 b.Property<byte>("SkillGroup")
                     .HasColumnType("INTEGER");
 
@@ -535,6 +538,7 @@ partial class SqliteGameDbContextModelSnapshot : ModelSnapshot
                         RandomHp = 3920u,
                         RandomSp = 1960u,
                         SashPart = 0u,
+                        SessionNumber = 0L,
                         SkillGroup = (byte)1,
                         St = (byte)99,
                         Stamina = 0L,

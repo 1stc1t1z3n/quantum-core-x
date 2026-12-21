@@ -14,14 +14,17 @@ namespace QuantumCore.Game.PlayerUtils;
 public class QuickSlotBar : IQuickSlotBar
 {
     private readonly WriteBehindQueue? _writeBehind;
+    private readonly PlayerSession? _session;
     private readonly GameDbContext _db;
     public IPlayerEntity Player { get; }
     public ImmutableArray<QuickSlotData?> Slots => [.. _slots];
     private readonly QuickSlotData?[] _slots = new QuickSlotData?[8];
 
-    public QuickSlotBar(PlayerEntity player, GameDbContext db, WriteBehindQueue? writeBehind = null)
+    public QuickSlotBar(PlayerEntity player, GameDbContext db, WriteBehindQueue? writeBehind = null,
+        PlayerSession? session = null)
     {
         _writeBehind = writeBehind;
+        _session = session;
         _db = db;
         Player = player;
     }
@@ -44,7 +47,7 @@ public class QuickSlotBar : IQuickSlotBar
 
     /// <summary>Queues the bar and completes when it is committed; throws if the database refused it</summary>
     public Task PersistAsync() =>
-        _writeBehind?.SaveQuickSlotsCommittedAsync(Player.Player.Id, _slots) ?? Task.CompletedTask;
+        _writeBehind?.SaveQuickSlotsCommittedAsync(Player.Player.Id, _slots, _session) ?? Task.CompletedTask;
 
     public void Send()
     {

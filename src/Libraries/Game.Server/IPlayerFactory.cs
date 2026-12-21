@@ -9,5 +9,6 @@ public interface IPlayerFactory
     /// <summary>
     /// Creates a player entity and triggers the loads additional data before returning the entity itself.
     /// </summary>
-    Task<IPlayerEntity> CreatePlayerAsync(IGameConnection connection, PlayerData player);
+    /// <param name="sessionNumber">The number <see cref="IPlayerManager.BeginSessionAsync"/> returned for this selection</param>
+    Task<IPlayerEntity> CreatePlayerAsync(IGameConnection connection, PlayerData player, long sessionNumber = 0);
 }
