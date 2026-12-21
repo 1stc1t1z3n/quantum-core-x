@@ -25,6 +25,7 @@
         <ProjectReference Include="..\..\Core\Core.csproj"/>
         <ProjectReference Include="..\..\Data\Game.Caching\Game.Caching.csproj"/>
         <ProjectReference Include="..\..\Data\Game.Persistence\Game.Persistence.csproj"/>
+        <ProjectReference Include="..\..\Data\Auth.Persistence\Auth.Persistence.csproj"/>
         <ProjectReference Include="..\..\Libraries\Game.Commands\Game.Commands.csproj"/>
     </ItemGroup>
 

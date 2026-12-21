@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using Microsoft.Extensions.Logging;
 using QuantumCore.API;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game;
 
@@ -51,6 +52,18 @@ public sealed class SessionManager : ILoadable, IDisposable
         }
     }
 
+    /// <summary>S2-50: the mute of the account changed; its entity reads it again the next time it speaks</summary>
+    private void OnMuteChanged(Guid accountId)
+    {
+        foreach (var connection in _server.Connections)
+        {
+            if (connection.AccountId == accountId && connection is IGameConnection { Player: PlayerEntity player })
+            {
+                player.Mute.Invalidate();
+            }
+        }
+    }
+
     public async Task LoadAsync(CancellationToken token = default)
     {
         _logger.LogInformation("Initialize session manager");
@@ -61,6 +74,7 @@ public sealed class SessionManager : ILoadable, IDisposable
 
         // Register the session message handlers
         sharedSubscriber.Register<Guid>("account:drop-connection", OnAuthDrop);
+        sharedSubscriber.Register<Guid>(QuantumCore.Auth.Persistence.SanctionService.MuteChangedMessage, OnMuteChanged);
 
         // Listen for session messages
         sharedSubscriber.Listen();

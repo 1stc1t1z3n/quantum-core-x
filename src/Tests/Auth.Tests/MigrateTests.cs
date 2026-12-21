@@ -1,6 +1,9 @@
 ﻿using Auth.Tests.Extensions;
+using AwesomeAssertions;
 using Core.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore;
@@ -50,6 +53,16 @@ public class MigrateTests(TestDatabases databases)
             .BuildServiceProvider();
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
-        await db.Database.MigrateAsync();
+        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+
+        // The rollback plan of AddAccountSanctions: down to the first migration (the tables go, the accounts stay), and up again
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(db.Database.GetMigrations().First());
+        (await db.Accounts.CountAsync(TestContext.Current.CancellationToken)).Should().BeGreaterThan(0);
+        var gone = () => db.AccountSanctions.CountAsync(TestContext.Current.CancellationToken);
+        await gone.Should().ThrowAsync<Exception>();
+        await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
+        (await db.AccountSanctions.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
+        (await db.GmCommandLog.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
     }
 }

@@ -1,4 +1,5 @@
-﻿using Core.Persistence.Extensions;
+﻿using QuantumCore.Auth.Persistence.Extensions;
+using Core.Persistence.Extensions;
 using Game.Caching.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using QuantumCore.Core.Utils;
@@ -68,6 +69,7 @@ public static class ServiceExtensions
                 .WithScopedLifetime();
         });
         services.AddGameDatabase();
+        services.AddAuthDatabase(); // the sanctions and the GM command log live with the accounts
         services.AddGameCaching();
         services.AddGameCommands();
         services.AddQuantumCoreDatabase(HostingOptions.MODE_GAME);

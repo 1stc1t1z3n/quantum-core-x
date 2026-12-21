@@ -8,6 +8,7 @@ using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.Auth.PacketHandlers;
+using QuantumCore.Auth.Persistence;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Caching.InMemory;
 using Xunit;
@@ -41,7 +42,7 @@ public class LoginRequestHandlerTests
             Id = AccountId, Username = USERNAME, Password = BCrypt.Net.BCrypt.HashPassword(PASSWORD, 4),
             AccountStatus = new AccountStatusData { AllowLogin = true },
         });
-        _handler = new LoginRequestHandler(accounts, _log, _cache, Hosting(_limits));
+        _handler = new LoginRequestHandler(accounts, _log, _cache, Hosting(_limits), Substitute.For<ISanctionService>());
     }
 
     /// <summary>The auth's options, for a handler built by hand</summary>

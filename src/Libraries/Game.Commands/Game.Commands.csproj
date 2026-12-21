@@ -8,6 +8,7 @@
         <ProjectReference Include="..\..\CorePluginAPI\CorePluginAPI.csproj"/>
         <ProjectReference Include="..\..\Data\Game.Caching\Game.Caching.csproj"/>
         <ProjectReference Include="..\..\Data\Game.Persistence\Game.Persistence.csproj"/>
+        <ProjectReference Include="..\..\Data\Auth.Persistence\Auth.Persistence.csproj"/>
     </ItemGroup>
 
     <ItemGroup>

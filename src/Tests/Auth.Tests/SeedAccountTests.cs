@@ -86,7 +86,7 @@ public class SeedAccountTests(TestDatabases databases)
         connection.RemoteIpAddress.Returns(IPAddress.Loopback);
         var handler = new LoginRequestHandler(services.GetRequiredService<IAccountRepository>(),
             NullLogger<LoginRequestHandler>.Instance, Substitute.For<ICacheManager>(),
-            LoginRequestHandlerTests.Hosting());
+            LoginRequestHandlerTests.Hosting(), Substitute.For<ISanctionService>());
 
         await handler.ExecuteAsync(
             new AuthPacketContext<LoginRequest>(new LoginRequest { Username = "admin", Password = "admin" },

@@ -11,6 +11,8 @@ public abstract class AuthDbContext : DbContext
     private readonly ILoggerFactory _loggerFactory;
     public DbSet<Account> Accounts { get; set; } = null!;
     public DbSet<AccountStatus> AccountStatus { get; set; } = null!;
+    public DbSet<AccountSanction> AccountSanctions { get; set; } = null!;
+    public DbSet<GmCommandLogEntry> GmCommandLog { get; set; } = null!;
 
     protected AuthDbContext(ILoggerFactory loggerFactory)
     {
@@ -58,5 +60,7 @@ public abstract class AuthDbContext : DbContext
         ArgumentNullException.ThrowIfNull(modelBuilder);
         Account.Configure(modelBuilder.Entity<Account>(), Database);
         Entities.AccountStatus.Configure(modelBuilder.Entity<AccountStatus>(), Database);
+        AccountSanction.Configure(modelBuilder.Entity<AccountSanction>(), Database);
+        GmCommandLogEntry.Configure(modelBuilder.Entity<GmCommandLogEntry>(), Database);
     }
 }

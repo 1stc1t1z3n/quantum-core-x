@@ -9,6 +9,7 @@ using Microsoft.Extensions.Options;
 using QuantumCore.API;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.World;
+using QuantumCore.Auth.Persistence;
 using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Persistence.Entities;
 
@@ -23,6 +24,7 @@ internal class CommandManager : ICommandManager, ILoadable
 
     private readonly IServiceProvider _serviceProvider;
     private readonly IOptions<GameCommandOptions> _options;
+    private readonly IGmCommandLog? _gmLog;
 
     private static readonly Parser ParserInstance = new Parser(settings =>
         {
@@ -32,12 +34,13 @@ internal class CommandManager : ICommandManager, ILoadable
     );
 
     public CommandManager(ILogger<CommandManager> logger, ICacheManager cacheManager,
-        IServiceProvider serviceProvider, IOptions<GameCommandOptions> options)
+        IServiceProvider serviceProvider, IOptions<GameCommandOptions> options, IGmCommandLog? gmLog = null)
     {
         _logger = logger;
         _cacheManager = cacheManager;
         _serviceProvider = serviceProvider;
         _options = options;
+        _gmLog = gmLog;
     }
 
     public void Register(string ns, Assembly? assembly = null)
@@ -198,6 +201,7 @@ internal class CommandManager : ICommandManager, ILoadable
             {
                 if (!CanUseCommand(connection.Player, command))
                 {
+                    Record(connection, commandCache, argsWithoutCommand, null, GmCommandResult.REFUSED, "permission");
                     connection.Player.SendChatInfo("You don't have enough permission to use this command");
                     return;
                 }
@@ -224,6 +228,7 @@ internal class CommandManager : ICommandManager, ILoadable
                             (IEnumerable<Error>)resultType.GetProperty(nameof(ParserResult<>.Errors))!.GetValue(
                                 parserResult)!;
 
+                        Record(connection, commandCache, argsWithoutCommand, null, GmCommandResult.REFUSED, "arguments");
                         if (_options.Value.StrictMode)
                         {
                             throw new CommandValidationException(command)
@@ -302,9 +307,12 @@ internal class CommandManager : ICommandManager, ILoadable
                     try
                     {
                         await (Task)cmdExecuteMethodInfo.Invoke(cmd, [ctx])!;
+                        Record(connection, commandCache, argsWithoutCommand, options, GmCommandResult.EXECUTED, null);
                     }
                     catch (Exception e)
                     {
+                        Record(connection, commandCache, argsWithoutCommand, options, GmCommandResult.FAILED,
+                            (e as TargetInvocationException)?.InnerException?.GetType().Name ?? e.GetType().Name);
                         _logger.LogError(e, "Failed to execute command {Type}!", commandCache.Type.Name);
                         connection.Player.SendChatInfo($"Failed to execute command {command}");
                     }
@@ -314,7 +322,18 @@ internal class CommandManager : ICommandManager, ILoadable
                     await using var scope = _serviceProvider.CreateAsyncScope();
                     var cmd = (ICommandHandler)ActivatorUtilities.CreateInstance(scope.ServiceProvider,
                         commandCache.Type);
-                    await cmd.ExecuteAsync(new CommandContext(connection.Player));
+                    try
+                    {
+                        await cmd.ExecuteAsync(new CommandContext(connection.Player));
+                    }
+                    catch (Exception e)
+                    {
+                        Record(connection, commandCache, argsWithoutCommand, null, GmCommandResult.FAILED,
+                            e.GetType().Name);
+                        throw;
+                    }
+
+                    Record(connection, commandCache, argsWithoutCommand, null, GmCommandResult.EXECUTED, null);
                 }
             }
             else if (_options.Value.StrictMode)
@@ -326,6 +345,66 @@ internal class CommandManager : ICommandManager, ILoadable
                 connection.Player.SendChatInfo($"Unknown command {command}");
             }
         }
+    }
+
+    /// <summary>
+    /// S2-49: one line for each command that needs a permission (the ones every player may use are left out), with
+    /// who, what, the target and the result. Only a channel write: the database is written elsewhere, and a line
+    /// that cannot be recorded never stops the command.
+    /// </summary>
+    private void Record(IGameConnection connection, CommandDescriptor descriptor, string[] args, object? options,
+        GmCommandResult result, string? detail)
+    {
+        if (_gmLog is null || descriptor.BypassPerm || connection.Player is not { } player) return;
+        try
+        {
+            string? target = null;
+            if (options is not null &&
+                options.GetType().GetProperty("Target") is { PropertyType: var type } property && type == typeof(string))
+            {
+                target = (string?)property.GetValue(options);
+            }
+
+            _gmLog.Record(new GmCommandRecord(DateTime.UtcNow, connection.AccountId ?? Guid.Empty, player.Player.Id,
+                player.Name, descriptor.Command, MaskArguments(args), target, result, detail));
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "A GM command could not be recorded");
+        }
+    }
+
+    private static readonly string[] SecretOptions = ["pass", "pwd", "token", "secret", "key", "code"];
+
+    /// <summary>The arguments as one line; the value of an option whose name looks like a secret is replaced by ***</summary>
+    internal static string MaskArguments(string[] args)
+    {
+        var builder = new StringBuilder();
+        var maskNext = false;
+        foreach (var arg in args)
+        {
+            if (builder.Length > 0) builder.Append(' ');
+            var shown = arg;
+            if (maskNext)
+            {
+                shown = "***";
+                maskNext = false;
+            }
+            else if (arg.StartsWith('-'))
+            {
+                var equals = arg.IndexOf('=', StringComparison.Ordinal);
+                var name = equals < 0 ? arg : arg[..equals];
+                if (SecretOptions.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (equals >= 0) shown = name + "=***";
+                    else maskNext = true;
+                }
+            }
+
+            builder.Append(shown.Contains(' ', StringComparison.Ordinal) ? $"\"{shown}\"" : shown);
+        }
+
+        return builder.ToString();
     }
 
     private static string[] SplitArgs(ReadOnlySpan<char> input)

@@ -1,6 +1,8 @@
 ﻿using Core.Persistence;
 using Core.Persistence.Extensions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using QuantumCore.API;
 
@@ -30,6 +32,14 @@ public static class ServiceExtensions
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddScoped<IAccountRepository, AccountRepository>();
         services.AddScoped<IAccountManager, AccountManager>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<ISanctionService, SanctionService>();
+        if (!services.Any(x => x.ServiceType == typeof(GmCommandLog)))
+        {
+            services.AddSingleton<GmCommandLog>();
+            services.AddSingleton<IGmCommandLog>(provider => provider.GetRequiredService<GmCommandLog>());
+            services.AddHostedService(provider => provider.GetRequiredService<GmCommandLog>());
+        }
 
         return services;
     }
