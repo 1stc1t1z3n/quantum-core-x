@@ -133,8 +133,14 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 if (limiter is not null)
                 {
                     var verdict = Limit(limiter, packet);
-                    // closes after the loop; when it was closing already, the writer still ends on its own
-                    if (verdict == PacketVerdict.Close) break;
+                    if (verdict == PacketVerdict.Close)
+                    {
+                        // a flood is not waited for: the Close after the loop would leave the socket to its last
+                        // packets, and it does nothing if the connection was closing already. The writer fails and ends
+                        _client.Close();
+                        break;
+                    }
+
                     if (verdict == PacketVerdict.Drop) continue;
                 }
 
@@ -200,7 +206,8 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     /// Closes once: the read loop, a handler, a command and the server shutdown can all call it, and only the first
     /// call runs <see cref="OnCloseAsync"/> (it saves the player). It ran twice before (the read loop calls Close in
     /// its catch and again after it), so two saves of one player raced with the tick disposing it.
-    /// What was sent before it still reaches the client: the socket closes after it (<see cref="WriteQueuedAsync"/>).
+    /// What was sent before it still reaches the client: the socket closes after it (<see cref="WriteQueuedAsync"/>),
+    /// except for a client that does not read or floods.
     /// </summary>
     public void Close(bool expected = true)
     {

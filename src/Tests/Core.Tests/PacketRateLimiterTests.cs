@@ -1,9 +1,10 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
 using AwesomeAssertions;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using QuantumCore;
 using QuantumCore.API.Core.Timekeeping;
@@ -198,30 +199,53 @@ public class PacketRateLimiterTests
         test.Connection.Handled.Should().Be(11 + 9, "the Attack limit is 10 a second");
     }
 
-    [Fact]
-    public async Task Connection_Closing_IsNotReadOverTheLimit_AndItsLastPacketsArriveAsync()
+    // S2-01: a client that floods is not waited for. The server gives back its place in MaxConnectionsPerIp when the
+    // ExecuteTask ends, so its socket must be gone by then, and not after the 5 s its last packets may take
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the last packets are leaving: its second Close does nothing
+    public async Task Connection_OverTheCloseLimit_ItsSocketClosesAtOnceAsync(bool closing)
     {
-        // S2-01: what comes while the last packets leave is read past, but the limit still ends the reading
-        var ct = TestContext.Current.CancellationToken;
-        var options = new HostingOptions
-        {
-            PacketLimits = Options(perSecond: 10, closeAt: 40, perHeader: 10), MaxQueuedSendBytes = 64 * 1024 * 1024
-        };
-        await using var test = await LimitedConnection.StartAsync(options);
-        // more than the TCP buffers take: the writer waits for the client, which does not read yet
-        var last = new Attack();
-        const int count = 1_000_000;
-        for (var i = 0; i < count; i++) test.Connection.Send(last);
+        await using var test = await LimitedConnection.StartAsync(LastPacketsOptions());
+        test.QueueMoreThanTheSocketTakes();
+        if (closing) test.Connection.Close();
+        for (var i = 0; i < 40; i++) await test.SendAsync(new Pong());
+        await TestServerWait.UntilAsync(() => test.Connection.Dropped.Count == (closing ? 0 : 30) && test.Unread == 0,
+            "the packets under the limit read");
+        await TestServerWait.UntilAsync(() => test.Connection.SocketWrites > 0, "the writer started");
+        test.Socket.SafeHandle.IsClosed.Should().BeFalse("the writer waits for the client, which does not read");
+
+        await test.SendAsync(new Pong());
+        await test.Connection.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        test.Socket.SafeHandle.IsClosed.Should().BeTrue();
+        await TestServerWait.UntilAsync(
+            () => test.Connection.Log.Entries.Any(x => x.Message.EndsWith("was closed while sending", StringComparison.Ordinal)),
+            "the writer ended");
+        test.Connection.Log.Entries.Should().NotContain(x => x.Level >= LogLevel.Error);
+        test.Connection.OnCloses.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Connection_Closing_UnderTheCloseLimit_ItsLastPacketsArriveAsync()
+    {
+        // S2-01: what comes while the last packets leave is read past, not handled
+        await using var test = await LimitedConnection.StartAsync(LastPacketsOptions());
+        var last = test.QueueMoreThanTheSocketTakes();
         test.Connection.Close();
 
-        for (var i = 0; i < 100; i++) await test.SendAsync(new Pong());
+        for (var i = 0; i < 40; i++) await test.SendAsync(new Pong());
+        await TestServerWait.UntilAsync(() => test.Unread == 0, "the packets read");
 
-        await test.Connection.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), ct);
-        test.Unread.Should().Be(100 - 41, "the 41st of the second ends the reading");
-        test.Connection.Handled.Should().Be(0, "the connection is closed");
         // the phase (2 bytes) and the handshake (13 bytes) came first
-        (await test.ReadToEndAsync()).Should().Be(15 + (long)count * last.GetSize(), "the writer ends on its own");
+        (await test.ReadToEndAsync()).Should().Be(15 + last);
+        test.Connection.Handled.Should().Be(0, "the connection is closed");
     }
+
+    private static HostingOptions LastPacketsOptions() => new()
+    {
+        PacketLimits = Options(perSecond: 10, closeAt: 40, perHeader: 10), MaxQueuedSendBytes = 64 * 1024 * 1024
+    };
 
     [Fact]
     public async Task Connection_Disabled_LimitsNothingAsync()
@@ -258,7 +282,8 @@ public class PacketRateLimiterTests
 
         private LimitedConnection(HostingOptions options)
         {
-            Connection = new TestConnection(new ServerClock(new FakeTimeProvider()), _packets.Reader, options);
+            Connection = new TestConnection(new ServerClock(new FakeTimeProvider()), _packets.Reader, options,
+                new LevelLogger());
         }
 
         public TestConnection Connection { get; }
@@ -267,14 +292,30 @@ public class PacketRateLimiterTests
         {
             var ct = TestContext.Current.CancellationToken;
             var test = new LimitedConnection(options);
+            test._client.ReceiveBufferSize = 8 * 1024; // small: a client that does not read stops the writer soon
             test._listener.Start();
             await test._client.ConnectAsync((IPEndPoint)test._listener.LocalEndpoint, ct);
-            test.Connection.Init(await test._listener.AcceptTcpClientAsync(ct));
+            var accepted = await test._listener.AcceptTcpClientAsync(ct);
+            accepted.SendBufferSize = 0; // Windows takes a whole write of any size if it has a buffer; Linux, its minimum
+            test.Socket = accepted.Client;
+            test.Connection.Init(accepted);
             await test.Connection.StartAsync(ct);
             return test;
         }
 
+        /// <summary>The server's side of the connection</summary>
+        public Socket Socket { get; private set; } = null!;
+
         public int Unread => _packets.Reader.Count;
+
+        /// <returns>The bytes queued</returns>
+        public long QueueMoreThanTheSocketTakes()
+        {
+            var packet = new Attack();
+            const int count = 200_000;
+            for (var i = 0; i < count; i++) Connection.Send(packet);
+            return (long)count * packet.GetSize();
+        }
 
         /// <summary>The bytes the client gets until the end</summary>
         public async Task<long> ReadToEndAsync()
@@ -300,10 +341,15 @@ public class PacketRateLimiterTests
     }
 
     /// <summary>The time stands still (a fake clock): every packet is in the same second</summary>
-    private sealed class TestConnection(ServerClock clock, ChannelReader<object> packets, HostingOptions options)
-        : Connection(NullLogger.Instance, new HeaderPacketReader(packets), options)
+    private sealed class TestConnection(ServerClock clock, ChannelReader<object> packets, HostingOptions options,
+        LevelLogger log)
+        : Connection(log, new HeaderPacketReader(packets), options)
     {
         private int _handled;
+        private int _onCloses;
+
+        public LevelLogger Log { get; } = log;
+        public int OnCloses => Volatile.Read(ref _onCloses);
 
         public int Handled => Volatile.Read(ref _handled);
         public List<byte?> Dropped { get; } = [];
@@ -312,7 +358,11 @@ public class PacketRateLimiterTests
         {
         }
 
-        protected override Task OnCloseAsync(bool expected = true) => Task.CompletedTask;
+        protected override Task OnCloseAsync(bool expected = true)
+        {
+            Interlocked.Increment(ref _onCloses);
+            return Task.CompletedTask;
+        }
 
         protected override Task OnReceiveAsync(IPacketSerializable packet)
         {
@@ -323,6 +373,17 @@ public class PacketRateLimiterTests
         protected override void OnPacketDropped(byte? header) => Dropped.Add(header);
 
         protected override ServerClock GetClock() => clock;
+    }
+
+    /// <summary>Keeps every message; no level is "enabled", so the connection does not write each packet to it</summary>
+    private sealed class LevelLogger : ILogger
+    {
+        public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => false;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Entries.Enqueue((logLevel, formatter(state, exception)));
     }
 
     private sealed class HeaderPacketReader(ChannelReader<object> packets) : IPacketReader
