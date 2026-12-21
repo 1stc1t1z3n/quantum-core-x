@@ -36,7 +36,7 @@ atrasada, se cruzarem.
 
 4. **Uma só fila para o estado de jogo do personagem.** Jogador, itens, affects, skills e barra rápida passam pela
    `WriteBehindQueue` (um consumidor, lotes por ordem de chegada); a barra já não usa a cache nem um contexto próprio.
-   A guilda e as datas de saída gravam-se diretamente.
+   A guilda do personagem e as datas em que saiu dela ou a desfez gravam-se diretamente, fora da fila.
    - Porquê: uma só ordem de commit, por isso a BD nunca tem uma alteração sem as anteriores, salvo as que foram
      recusadas (dead letter).
    - Alternativa recusada: cada repositório a gravar com o seu `DbContext`, sem ordem entre eles.
