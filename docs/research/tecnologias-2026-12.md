@@ -103,6 +103,8 @@ numa thread que acorda com `Task.Delay(1)`. Com 250 bots são ~62 000 pacotes/s 
 ida e volta do chat (p99 826 ms). Do lado da receção, o S1-06 pede um limite do buffer.
 
 **Recomendação: adotar `System.IO.Pipelines` no S2-01, e no S1-06 se ainda não estiver feito**
+
+> Nota (PR #227, dez. 2026): no S2-01 a leitura ficou com uma leitura por lote e um buffer fixo por ligação, sem `PipeReader`; o protótipo do Pipelines ganhou pouco (razão e números no PR).
 (`server-core-engineer` com o `protocol-engineer`, M). Faz parte do shared framework e não traz dependência nova
 ([System.IO.Pipelines](https://learn.microsoft.com/en-us/dotnet/standard/io/pipelines), atualizado 31 mar. 2026).
 
