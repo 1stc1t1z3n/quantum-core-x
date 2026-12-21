@@ -11,5 +11,6 @@ public enum EAntiFlags
     SHAMAN = (1 << 5),
     DROP = (1 << 7),
     SELL = (1 << 8),
+    GIVE = (1 << 13), // not tradable between players
     SAFEBOX = (1 << 17),
 }

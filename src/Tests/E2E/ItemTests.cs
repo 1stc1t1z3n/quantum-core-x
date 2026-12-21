@@ -7,8 +7,10 @@ using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Game.World;
 using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Refine;
 using QuantumCore.API.Packets.Sash;
 using QuantumCore.Game.Persistence;
+using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.World.Entities;
 using QuantumCore.HeadlessClient;
 using Xunit;
@@ -390,6 +392,50 @@ public sealed class ItemTests(TestServer server) : IClassFixture<TestServer>
         await bot.WaitForAsync<SetItem>(i => i.Position == second.Position && i.ItemId == 0,
             HeadlessClient.DefaultTimeout, ct);
         player.GetPoint(EPoint.GOLD).Should().Be(gold + 100_000);
+    }
+
+    /// <summary>
+    /// F2-03: at the blacksmith over the network. The bot gives a sword to the NPC, the window shows the real chance
+    /// and cost, the confirmation works (next vnum, material and yang gone); the second time it fails and the sword is
+    /// destroyed. The client sees the item, then the result command.
+    /// </summary>
+    [Fact]
+    public async Task Refine_AtTheBlacksmithAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("ferreiro", "Ferreiro", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Ferreiro");
+        var smith = server.SpawnMonster(TestServer.WildDog, player.PositionX + 100, player.PositionY);
+        await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == smith.Vid, HeadlessClient.DefaultTimeout, ct);
+        server.Services.GetRequiredService<RefineTables>().Blacksmiths.Add(TestServer.WildDog);
+        var sword = await server.GiveItemAsync(player, TestServer.RefineSword, s => s.Sockets[0] = 9);
+        var material = await server.GiveItemAsync(player, TestServer.RefineMaterial, s => s.Count = 5);
+        var gold = player.GetPoint(EPoint.GOLD);
+        await server.OnTheTickAsync(() => player.AddPoint(EPoint.GOLD, 30_000));
+
+        player.RollInclusive = (min, _) => min; // works
+        await bot.SendAsync(new ItemGive { TargetVid = smith.Vid, Window = sword.Window, Position = (ushort)sword.Position, Count = 1 }, ct);
+        var offer = await bot.WaitForAsync<RefineInformation>(null, HeadlessClient.DefaultTimeout, ct);
+        (offer.Type, offer.Position, offer.ResultVnum, offer.Cost, offer.Probability, offer.MaterialCount,
+            offer.Materials[0].Vnum, offer.Materials[0].Count)
+            .Should().Be((0, (byte)sword.Position, TestServer.RefineSword + 1, 10_000, 60, 1, TestServer.RefineMaterial, 2u));
+        await bot.SendAsync(new RefineRequest { Position = offer.Position, Type = offer.Type }, ct);
+        await bot.WaitForAsync<SetItem>(i => i.Position == sword.Position && i.ItemId == TestServer.RefineSword + 1 &&
+                                             i.Sockets[0] == 9, HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<ChatOutcoming>(c => c.Message == "RefineSuceeded", HeadlessClient.DefaultTimeout, ct);
+        material.Count.Should().Be(3);
+        player.GetPoint(EPoint.GOLD).Should().Be(gold + 20_000);
+
+        player.RollInclusive = (_, max) => max; // fails
+        await bot.SendAsync(new ItemGive { TargetVid = smith.Vid, Window = sword.Window, Position = (ushort)sword.Position, Count = 1 }, ct);
+        offer = await bot.WaitForAsync<RefineInformation>(o => o.SourceVnum == TestServer.RefineSword + 1,
+            HeadlessClient.DefaultTimeout, ct);
+        await bot.SendAsync(new RefineRequest { Position = offer.Position, Type = offer.Type }, ct);
+        await bot.WaitForAsync<SetItem>(i => i.Position == sword.Position && i.ItemId == 0, HeadlessClient.DefaultTimeout, ct);
+        await bot.WaitForAsync<ChatOutcoming>(c => c.Message == "RefineFailed", HeadlessClient.DefaultTimeout, ct);
+        player.GetItem(sword.Window, (ushort)sword.Position).Should().BeNull();
+        (material.Count, player.GetPoint(EPoint.GOLD)).Should().Be(((byte)1, gold + 10_000));
     }
 
     /// <summary>Gives the item and wears it (ItemUse); returns where the client sees it worn</summary>

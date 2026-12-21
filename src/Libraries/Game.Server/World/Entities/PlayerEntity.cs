@@ -31,7 +31,7 @@ using QuantumCore.Game.PacketHandlers.Game;
 
 namespace QuantumCore.Game.World.Entities;
 
-public class PlayerEntity : Entity, IPlayerEntity, IDisposable
+public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
 {
     public override EEntityType Type => EEntityType.PLAYER;
     public override EPlayerClass? Job => Player.PlayerClass.GetClass();
@@ -50,6 +50,9 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     /// <summary>The sash combination or absorption window an NPC opened (F2-04)</summary>
     internal SashWindow SashWindow { get; }
+
+    /// <summary>The trade this player is in, with the other one (docs/design/trocas.md). On the tick</summary>
+    internal Trade? Trade { get; set; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }
     public IQuest? CurrentQuest { get; set; }
@@ -863,6 +866,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
     private async Task WarpAsync(Warp packet)
     {
+        CancelTrade(TradeEnd.Left); // the trade ends before the first await: the warp saves the character a moment later
         // A warp called inside a write unit (BeginWriteUnit) must not take that unit along: it is closed when the
         // logout save runs, and what the save queued into it would never reach the queue
         _writeBehind?.DetachUnit();
@@ -1379,7 +1383,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         var arrow = arrows is null ? null : _itemManager.GetItem(arrows.ItemId);
         if (arrows is not { Count: > 0 } || bow is null || !bow.IsType(EItemType.WEAPON) ||
             bow.Subtype != (byte)EWeaponType.BOW || arrow is null || !arrow.IsType(EItemType.WEAPON) ||
-            arrow.Subtype != (byte)EWeaponType.ARROW)
+            arrow.Subtype != (byte)EWeaponType.ARROW || IsHeld(arrows))
         {
             return;
         }
@@ -1588,6 +1592,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
 
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
         SashWindow.Close(this);
+        CancelTrade(TradeEnd.Died);
         base.Die();
         ClearAffectsOnDeath();
 
@@ -1810,6 +1815,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (Map is null) return; // We don't have a map yet so we aren't spawned
 
         base.Update(ctx);
+        Trade?.CheckDistance(this); // only the two players of a trade do any work here
 
         _lastSnapshot ??= ctx.Timestamp;
         if (ctx.ElapsedSince(_lastSnapshot.Value) >= _snapshotInterval)
@@ -1888,19 +1894,20 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     }
 
     /// <summary>
+    /// Expired (<see cref="IsExpired"/>), in the sash window, in the trade window or with a write in flight (<see cref="Inventory.Mark"/>):
+    /// it stays where it is
+    /// </summary>
+    internal bool IsHeld(ItemInstance item) =>
+        IsExpired(item) || SashWindow.Holds(item) || Trade?.Holds(this, item) == true ||
+        (Inventory is Inventory bag && bag.IsBusy(item));
+
+    internal Inventory Bag => (Inventory)Inventory;
+
+    /// <summary>
     /// Past the end of its duration: it only leaves through the expiry (<see cref="CheckExpiry"/>). Moving, using,
     /// dropping, selling, giving it or a quest taking it is refused, from its end on and while its delete is in flight, so no write puts
     /// its row back (a move saves the row) and nothing is paid for it. A clock not started yet is not past its end.
     /// </summary>
-    /// <summary>
-    /// Expired (<see cref="IsExpired"/>), in the sash window or with a write in flight (<see cref="Inventory.Mark"/>):
-    /// it stays where it is
-    /// </summary>
-    internal bool IsHeld(ItemInstance item) =>
-        IsExpired(item) || SashWindow.Holds(item) || (Inventory is Inventory bag && bag.IsBusy(item));
-
-    internal Inventory Bag => (Inventory)Inventory;
-
     internal bool IsExpired(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -2505,6 +2512,65 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (!_deadLettered) _writeBehind?.SaveSkill(skill, _session);
     }
 
+    internal IItemManager ItemManager => _itemManager;
+
+    internal ILogger PlayerLogger => _logger;
+
+    internal PlayerSession? Session => _session;
+
+    /// <summary>
+    /// Can be in a trade now, and keep being: alive, in the world, not leaving (quit, warp, close), this session the
+    /// live one for the database and the queue taking writes. Checked when a trade is accepted and again when it is done.
+    /// </summary>
+    internal bool CanKeepTrade =>
+        !Dead && Map is not null && !LeftTheGame && WarpTo is null && !_handedOver && !_exiting && !_deadLettered &&
+        !ConnectionClosed && (_writeBehind is null || _writeBehind.Accepting && _writeBehind.IsCurrent(_session));
+
+    /// <summary>Can start a trade: <see cref="CanKeepTrade"/> and no shop, dialog or window of an NPC open</summary>
+    internal bool CanStartTrade =>
+        CanKeepTrade && Shop is null && CurrentQuest is null && !SashWindow.IsOpen;
+
+    /// <summary>Trades done in memory whose write the database has not decided yet: nothing the trade gave is spent meanwhile</summary>
+    internal int PendingTrades { get; set; }
+
+    private long? _lastTradeOpen;
+
+    /// <summary>At most one trade opened a second by the same player (the click that opens it sends two packets)</summary>
+    internal bool TryOpenTrade()
+    {
+        var now = _time.GetTimestamp();
+        if (_lastTradeOpen is { } last && _time.GetElapsedTime(last, now) < TimeSpan.FromSeconds(1)) return false;
+        _lastTradeOpen = now;
+        return true;
+    }
+
+    /// <summary>The trade ends because this player died or leaves (no-op when there is none)</summary>
+    internal void CancelTrade(TradeEnd why) => Trade?.Abort(this, why);
+
+    /// <summary>
+    /// Memory may have what the database does not (a trade it did not take): this session writes nothing more and
+    /// the connection closes, so the next login reads the database. As the queue does for a dead letter.
+    /// </summary>
+    internal void AbortSession(string why)
+    {
+        _deadLettered = true;
+        _logger.LogError("Closing the session of {PlayerId}: {Why}", Player.Id, why);
+        Connection.Close();
+    }
+
+    /// <summary>
+    /// Queues the trade of two players as one write unit (items with the session of their new owner, the row of both
+    /// characters). No I/O; the task is the database's answer.
+    /// </summary>
+    internal static Task QueueTradeAsync(PlayerEntity first, PlayerEntity second,
+        IReadOnlyList<(ItemInstance Item, PlayerSession? Session)> items)
+    {
+        first.SyncPosition();
+        second.SyncPosition();
+        return first._writeBehind?.QueueTradeAsync(items, first.Player, first._session, second.Player,
+            second._session) ?? Task.CompletedTask;
+    }
+
     /// <summary>Changes until the scope is disposed reach the database together (see <see cref="Shop"/>)</summary>
     internal WriteBehindQueue.UnitScope BeginWriteUnit() => _writeBehind?.BeginUnit() ?? default;
 
@@ -2790,6 +2856,12 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return; // We can't drop more gold than we have ^^
         }
 
+        if (PendingTrades > 0)
+        {
+            this.SendChatInfo("A troca ainda está a ser guardada. Tenta outra vez daqui a pouco.");
+            return;
+        }
+
         if (!TryTakeDrop())
         {
             return;
@@ -2823,11 +2895,13 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         CurrentQuest?.Cancel(); // nobody is left to answer the dialog
         ClearAffects();
         Shop?.Close(this); // logout, lost connection and map change (warp) all end here
+        CancelTrade(TradeEnd.Left);
         _pvp.Leave(this);
     }
 
     public async Task OnDespawnAsync()
     {
+        CancelTrade(TradeEnd.Left); // the save below is no reason to leave it open
         await PersistAsync();
     }
 

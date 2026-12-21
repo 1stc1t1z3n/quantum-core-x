@@ -13,7 +13,7 @@ namespace E2E;
 /// </summary>
 public sealed class UnknownPacketTests(TestServer server) : IClassFixture<TestServer>
 {
-    private const byte Exchange = 0x1B;
+    private const byte Warp = 0x41; // the town warp: the client sends it, we have no handler for it yet
 
     [Fact]
     public async Task Sec04_OriginalPacketWeDoNotDefine_IsSkippedAndTheNextOneRunsAsync()
@@ -27,8 +27,8 @@ public sealed class UnknownPacketTests(TestServer server) : IClassFixture<TestSe
             ct);
         var to = (ushort)(slot.Position + 10);
 
-        // the exchange window's packet, as the original client sends it, and an ItemMove in the same write
-        await bot.SendRawAsync(Then(Original(Exchange), Move(slot, to)), ct);
+        // a packet of the original client that we do not define, and an ItemMove in the same write
+        await bot.SendRawAsync(Then(Original(Warp), Move(slot, to)), ct);
 
         await bot.WaitForAsync<SetItem>(i => i.ItemId == TestServer.Sword && i.Position == to,
             HeadlessClient.DefaultTimeout, ct);
