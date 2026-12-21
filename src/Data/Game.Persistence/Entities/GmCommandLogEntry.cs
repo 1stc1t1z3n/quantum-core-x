@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
-namespace QuantumCore.Auth.Persistence.Entities;
+namespace QuantumCore.Game.Persistence.Entities;
 
 /// <summary>One command a player with permissions used (S2-49). Only added to; times are UTC.</summary>
 [Table("gm_command_log")]

@@ -1,14 +1,26 @@
 ﻿using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using QuantumCore.Auth.Persistence.Entities;
+using Microsoft.Extensions.Options;
+using QuantumCore.Game.Persistence.Entities;
 
-namespace QuantumCore.Auth.Persistence;
+namespace QuantumCore.Game.Persistence;
 
 /// <summary>What the log keeps of one command (S2-49)</summary>
 public sealed record GmCommandRecord(DateTime OccurredAt, Guid AccountId, uint PlayerId, string PlayerName,
     string Command, string Arguments, string? Target, GmCommandResult Result, string? Detail);
+
+/// <summary>
+/// How long the log keeps its lines. 0, the default, keeps them all: a log that deletes itself is a decision for whoever
+/// runs the server. With a value, a line older than that many days is removed once a day.
+/// </summary>
+public sealed class GmCommandLogOptions
+{
+    public const string CONFIG_SECTION = "GmCommandLog";
+    [System.ComponentModel.DataAnnotations.Range(0, 36500)] public int RetentionDays { get; set; }
+}
 
 /// <summary>The record of the commands of players with permissions; <see cref="Record"/> never waits</summary>
 public interface IGmCommandLog
@@ -28,12 +40,17 @@ public sealed class GmCommandLog : BackgroundService, IGmCommandLog
         new BoundedChannelOptions(4096) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly IServiceScopeFactory _scopes;
     private readonly ILogger<GmCommandLog> _logger;
+    private readonly IOptions<GmCommandLogOptions>? _options;
+    private readonly TimeProvider _time;
     private long _lost;
 
-    public GmCommandLog(IServiceScopeFactory scopes, ILogger<GmCommandLog> logger)
+    public GmCommandLog(IServiceScopeFactory scopes, ILogger<GmCommandLog> logger,
+        IOptions<GmCommandLogOptions>? options = null, TimeProvider? time = null)
     {
         _scopes = scopes;
         _logger = logger;
+        _options = options;
+        _time = time ?? TimeProvider.System;
     }
 
     /// <summary>The wait before trying a refused batch again</summary>
@@ -65,8 +82,45 @@ public sealed class GmCommandLog : BackgroundService, IGmCommandLog
         await base.StopAsync(cancellationToken);
     }
 
+    /// <summary>Removes the lines older than the retention; returns how many. Does nothing when the retention is 0</summary>
+    public async Task<int> PurgeAsync(CancellationToken token = default)
+    {
+        var days = _options?.Value.RetentionDays ?? 0;
+        if (days <= 0) return 0;
+        var limit = _time.GetUtcNow().UtcDateTime.AddDays(-days);
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            return await db.GmCommandLog.Where(x => x.OccurredAt < limit).ExecuteDeleteAsync(token);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _logger.LogWarning(e, "The GM command log could not be purged");
+            return 0;
+        }
+    }
+
+    private async Task PurgeLoopAsync(CancellationToken token)
+    {
+        if ((_options?.Value.RetentionDays ?? 0) <= 0) return;
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(24), _time);
+        try
+        {
+            do
+            {
+                await PurgeAsync(token);
+            } while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException)
+        {
+            // stopping
+        }
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var purge = PurgeLoopAsync(stoppingToken);
         var batch = new List<GmCommandRecord>(MAX_BATCH);
         var reader = _channel.Reader;
         // not cancelled by the stop: the end of the channel ends it, so the last lines are written
@@ -76,6 +130,8 @@ public sealed class GmCommandLog : BackgroundService, IGmCommandLog
             while (batch.Count < MAX_BATCH && reader.TryRead(out var record)) batch.Add(record);
             await WriteAsync(batch);
         }
+
+        await purge;
     }
 
     private async Task WriteAsync(List<GmCommandRecord> batch)
@@ -85,7 +141,7 @@ public sealed class GmCommandLog : BackgroundService, IGmCommandLog
             try
             {
                 await using var scope = _scopes.CreateAsyncScope();
-                var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+                var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
                 db.GmCommandLog.AddRange(batch.Select(x => new GmCommandLogEntry
                 {
                     OccurredAt = x.OccurredAt,

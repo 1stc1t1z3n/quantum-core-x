@@ -63,6 +63,5 @@ public class MigrateTests(TestDatabases databases)
         await gone.Should().ThrowAsync<Exception>();
         await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
         (await db.AccountSanctions.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
-        (await db.GmCommandLog.CountAsync(TestContext.Current.CancellationToken)).Should().Be(0);
     }
 }

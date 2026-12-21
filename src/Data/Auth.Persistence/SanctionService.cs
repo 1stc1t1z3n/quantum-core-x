@@ -108,6 +108,26 @@ public class SanctionService : ISanctionService
             .OrderBy(x => x.EndsAt is null ? 0 : 1).ThenByDescending(x => x.EndsAt).Select(ToData).FirstOrDefault();
     }
 
+    public async Task<IReadOnlyList<Guid>> BlockedAmongAsync(IReadOnlyCollection<Guid> accountIds,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(accountIds);
+        if (accountIds.Count == 0) return [];
+        var now = Utc(_time.GetUtcNow().UtcDateTime);
+        var ids = accountIds.ToArray();
+        var open = await _db.AccountSanctions.AsNoTracking()
+            .Where(x => ids.Contains(x.AccountId) && x.RevokedAt == null && x.Kind != SanctionKind.MUTE)
+            .ToListAsync(token);
+        return open.Where(x => IsInForce(x, now)).Select(x => x.AccountId).Distinct().ToList();
+    }
+
+    public async Task<Guid?> FindAccountAsync(string username, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(username);
+        return await _db.Accounts.AsNoTracking().Where(x => x.Username == username).Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(token);
+    }
+
     public async Task<IReadOnlyList<SanctionData>> HistoryAsync(Guid accountId, CancellationToken token = default)
     {
         var all = await _db.AccountSanctions.AsNoTracking().Where(x => x.AccountId == accountId).ToListAsync(token);

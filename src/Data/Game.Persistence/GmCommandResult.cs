@@ -1,4 +1,4 @@
-﻿namespace QuantumCore.Auth.Persistence;
+﻿namespace QuantumCore.Game.Persistence;
 
 public enum GmCommandResult : short
 {

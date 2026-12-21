@@ -4,68 +4,63 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
-using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using QuantumCore.Auth.Persistence;
 
 #nullable disable
 
-namespace QuantumCore.Auth.Persistence.Migrations.Postgresql;
+namespace QuantumCore.Auth.Persistence.Migrations.Sqlite;
 
-[DbContext(typeof(PostgresqlAuthDbContext))]
-[Migration("20261221214258_AddAccountSanctions")]
+[DbContext(typeof(SqliteAuthDbContext))]
+[Migration("20261221220603_AddAccountSanctions")]
 partial class AddAccountSanctions
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.1")
-            .HasAnnotation("Relational:MaxIdentifierLength", 63);
-
-        NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.Account", b =>
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("uuid");
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTime>("CreatedAt")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("timestamp with time zone")
+                    .HasColumnType("TEXT")
                     .HasDefaultValueSql("current_timestamp");
 
                 b.Property<string>("DeleteCode")
                     .IsRequired()
                     .HasMaxLength(7)
-                    .HasColumnType("character varying(7)");
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Email")
                     .IsRequired()
                     .HasMaxLength(100)
-                    .HasColumnType("character varying(100)");
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("LastLogin")
-                    .HasColumnType("timestamp with time zone");
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Password")
                     .IsRequired()
                     .HasMaxLength(60)
-                    .HasColumnType("character varying(60)");
+                    .HasColumnType("TEXT");
 
                 b.Property<short>("Status")
-                    .HasColumnType("smallint");
+                    .HasColumnType("INTEGER");
 
                 b.Property<DateTime>("UpdatedAt")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("timestamp with time zone")
+                    .HasColumnType("TEXT")
                     .HasDefaultValueSql("current_timestamp");
 
                 b.Property<string>("Username")
                     .IsRequired()
                     .HasMaxLength(30)
-                    .HasColumnType("character varying(30)");
+                    .HasColumnType("TEXT");
 
                 b.HasKey("Id");
 
@@ -91,40 +86,40 @@ partial class AddAccountSanctions
             {
                 b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("uuid");
+                    .HasColumnType("TEXT");
 
                 b.Property<Guid>("AccountId")
-                    .HasColumnType("uuid");
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Author")
                     .IsRequired()
                     .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("EndsAt")
-                    .HasColumnType("timestamp with time zone");
+                    .HasColumnType("TEXT");
 
                 b.Property<short>("Kind")
-                    .HasColumnType("smallint");
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("Reason")
                     .IsRequired()
                     .HasMaxLength(255)
-                    .HasColumnType("character varying(255)");
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("RevokeReason")
                     .HasMaxLength(255)
-                    .HasColumnType("character varying(255)");
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTime?>("RevokedAt")
-                    .HasColumnType("timestamp with time zone");
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("RevokedBy")
                     .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
+                    .HasColumnType("TEXT");
 
                 b.Property<DateTime>("StartsAt")
-                    .HasColumnType("timestamp with time zone");
+                    .HasColumnType("TEXT");
 
                 b.HasKey("Id");
 
@@ -135,24 +130,22 @@ partial class AddAccountSanctions
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountStatus", b =>
             {
-                var id = b.Property<short>("Id")
+                b.Property<short>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("smallint");
-
-                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+                    .HasColumnType("INTEGER");
 
                 b.Property<bool>("AllowLogin")
-                    .HasColumnType("boolean");
+                    .HasColumnType("INTEGER");
 
                 b.Property<string>("ClientStatus")
                     .IsRequired()
                     .HasMaxLength(8)
-                    .HasColumnType("character varying(8)");
+                    .HasColumnType("TEXT");
 
                 b.Property<string>("Description")
                     .IsRequired()
                     .HasMaxLength(255)
-                    .HasColumnType("character varying(255)");
+                    .HasColumnType("TEXT");
 
                 b.HasKey("Id");
 
@@ -166,58 +159,6 @@ partial class AddAccountSanctions
                         ClientStatus = "OK",
                         Description = "Default Status"
                     });
-            });
-
-        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.GmCommandLogEntry", b =>
-            {
-                var id = b.Property<long>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("bigint");
-
-                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
-
-                b.Property<Guid>("AccountId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Arguments")
-                    .IsRequired()
-                    .HasMaxLength(512)
-                    .HasColumnType("character varying(512)");
-
-                b.Property<string>("Command")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<string>("Detail")
-                    .HasMaxLength(255)
-                    .HasColumnType("character varying(255)");
-
-                b.Property<DateTime>("OccurredAt")
-                    .HasColumnType("timestamp with time zone");
-
-                b.Property<long>("PlayerId")
-                    .HasColumnType("bigint");
-
-                b.Property<string>("PlayerName")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.Property<short>("Result")
-                    .HasColumnType("smallint");
-
-                b.Property<string>("Target")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)");
-
-                b.HasKey("Id");
-
-                b.HasIndex("OccurredAt");
-
-                b.HasIndex("PlayerId");
-
-                b.ToTable("gm_command_log");
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.Account", b =>

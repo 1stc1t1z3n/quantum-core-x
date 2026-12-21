@@ -1,4 +1,4 @@
-using AwesomeAssertions;
+﻿using AwesomeAssertions;
 using CommandLine;
 using Game.Commands.Tests.Extensions;
 using Microsoft.Extensions.Configuration;
@@ -8,7 +8,7 @@ using QuantumCore.API;
 using QuantumCore.API.Core.Models;
 using QuantumCore.API.Game;
 using QuantumCore.API.Game.World;
-using QuantumCore.Auth.Persistence;
+using QuantumCore.Game.Persistence;
 using QuantumCore.Game.Commands;
 using QuantumCore.Game.Persistence.Entities;
 using Xunit;
@@ -19,6 +19,7 @@ namespace Game.Commands.Tests;
 public class GmCommandLogTests
 {
     private static readonly Guid AccountId = Guid.NewGuid();
+    private static readonly DateTimeOffset Now = new(2031, 2, 3, 4, 5, 6, TimeSpan.Zero);
     private readonly List<GmCommandRecord> _lines = [];
     private readonly ICommandManager _commands;
     private readonly IGameConnection _connection;
@@ -37,6 +38,7 @@ public class GmCommandLogTests
         _connection.AccountId.Returns(AccountId);
         var services = new ServiceCollection()
             .AddSingleton(log)
+            .AddSingleton<TimeProvider>(new FixedClock(Now))
             .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().Build())
             .AddGameCommands()
             .AddQuantumCoreTestLogger()
@@ -58,6 +60,29 @@ public class GmCommandLogTests
         line.AccountId.Should().Be(AccountId);
         line.Target.Should().Be("Fulano");
         line.Arguments.Should().Be("Fulano --password ***", "the secret is not kept");
+        line.OccurredAt.Should().Be(Now.UtcDateTime, "the time comes from the clock of the service");
+    }
+
+    /// <summary>The line is built before the command runs: one that closes its own connection leaves it all the same</summary>
+    [Fact]
+    public async Task ACommandThatRemovesThePlayer_StillLeavesItsLineWithWhoAskedAsync()
+    {
+        LogCloseCommand.OnRun = () => _connection.Player.Returns((IPlayerEntity?)null);
+
+        await _commands.HandleAsync(_connection, "/logclose Fulano");
+
+        var line = _lines.Should().ContainSingle().Subject;
+        (line.PlayerName, line.PlayerId, line.AccountId, line.Target, line.Result)
+            .Should().Be(("Mestre", 7u, AccountId, "Fulano", GmCommandResult.EXECUTED));
+    }
+
+    [Fact]
+    public async Task APositionalSecret_IsMasked_AlsoInTheRefusedLineAsync()
+    {
+        await _commands.HandleAsync(_connection, "/logsecret Fulano hunter2");
+
+        _lines.Should().ContainSingle().Which.Arguments.Should().Be("Fulano ***");
+        CommandManager.MaskArguments(["Fulano", "hunter2"], typeof(LogSecretOptions)).Should().Be("Fulano ***");
     }
 
     [Fact]
@@ -113,6 +138,35 @@ public class GmCommandLogTests
         CommandManager.MaskArguments(["--secret=abc", "b"]).Should().Be("--secret=*** b");
         CommandManager.MaskArguments(["duas palavras", "--pass", "1"]).Should().Be("\"duas palavras\" --pass ***");
     }
+}
+
+[Command("logclose", "test")]
+public sealed class LogCloseCommand : ICommandHandler<LogOptions>
+{
+    public static Action? OnRun { get; set; }
+
+    public Task ExecuteAsync(CommandContext<LogOptions> ctx)
+    {
+        OnRun?.Invoke();
+        return Task.CompletedTask;
+    }
+}
+
+[Command("logsecret", "test")]
+public sealed class LogSecretCommand : ICommandHandler<LogSecretOptions>
+{
+    public Task ExecuteAsync(CommandContext<LogSecretOptions> ctx) => Task.CompletedTask;
+}
+
+public sealed class LogSecretOptions
+{
+    [Value(0, Required = true)] public string? Target { get; set; }
+    [Value(1)] public string? Password { get; set; }
+}
+
+internal sealed class FixedClock(DateTimeOffset now) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => now;
 }
 
 [Command("logok", "test")]

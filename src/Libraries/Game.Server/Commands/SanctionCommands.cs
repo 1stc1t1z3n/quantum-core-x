@@ -1,15 +1,15 @@
 ﻿using CommandLine;
 using QuantumCore.API;
 using QuantumCore.API.Game;
-using QuantumCore.Auth.Persistence;
+using QuantumCore.Game.Services;
 
 namespace QuantumCore.Game.Commands;
 
-/// <summary>The three commands that give a sanction (S2-50) and the one that lifts them; all go through <see cref="ISanctionService"/></summary>
+/// <summary>The commands that give a sanction (S2-50) and the one that lifts them; all go through <see cref="RankedSanctions"/>, which decides who may sanction whom</summary>
 internal static class SanctionCommandHelper
 {
-    public static async Task ApplyAsync(CommandContext<SanctionOptions> ctx, IAccountManager accounts,
-        ISanctionService sanctions, SanctionKind kind, int minutes)
+    public static async Task ApplyAsync(CommandContext<SanctionOptions> ctx, RankedSanctions sanctions,
+        TimeProvider time, SanctionKind kind, int minutes)
     {
         var target = ctx.Arguments.Target;
         if (string.IsNullOrWhiteSpace(target) || string.IsNullOrWhiteSpace(ctx.Arguments.Reason))
@@ -24,16 +24,24 @@ internal static class SanctionCommandHelper
             return;
         }
 
-        var account = await accounts.FindByNameAsync(target);
+        var account = await sanctions.FindAccountAsync(target);
         if (account is null)
         {
             ctx.Player.SendChatInfo("Account not found");
             return;
         }
 
-        var endsAt = minutes == 0 ? (DateTime?)null : DateTime.UtcNow.AddMinutes(minutes);
-        await sanctions.ApplyAsync(account.Id, kind, ctx.Arguments.Reason, ctx.Player.Name, endsAt);
-        ctx.Player.SendChatInfo($"{kind} given to {account.Username}");
+        var endsAt = minutes == 0 ? (DateTime?)null : time.GetUtcNow().UtcDateTime.AddMinutes(minutes);
+        try
+        {
+            await sanctions.ApplyAsync(ctx.Player.Connection.AccountId, ctx.Player.Name, account.Value, kind,
+                ctx.Arguments.Reason, endsAt);
+            ctx.Player.SendChatInfo($"{kind} given to {target}");
+        }
+        catch (SanctionNotAllowedException e)
+        {
+            ctx.Player.SendChatInfo(e.Message);
+        }
     }
 }
 
@@ -51,33 +59,32 @@ public sealed class BanOptions
 }
 
 [Command("suspend", "Suspends an account: /suspend <account> <minutes, 0 until lifted> \"reason\"")]
-public sealed class SuspendCommand(IAccountManager accounts, ISanctionService sanctions)
+public sealed class SuspendCommand(RankedSanctions sanctions, TimeProvider time)
     : ICommandHandler<SanctionOptions>
 {
     public Task ExecuteAsync(CommandContext<SanctionOptions> ctx) =>
-        SanctionCommandHelper.ApplyAsync(ctx, accounts, sanctions, SanctionKind.SUSPEND, ctx.Arguments.Minutes);
+        SanctionCommandHelper.ApplyAsync(ctx, sanctions, time, SanctionKind.SUSPEND, ctx.Arguments.Minutes);
 }
 
 [Command("ban", "Bans an account until it is lifted: /ban <account> \"reason\"")]
-public sealed class BanCommand(IAccountManager accounts, ISanctionService sanctions) : ICommandHandler<BanOptions>
+public sealed class BanCommand(RankedSanctions sanctions, TimeProvider time) : ICommandHandler<BanOptions>
 {
     public Task ExecuteAsync(CommandContext<BanOptions> ctx) =>
         SanctionCommandHelper.ApplyAsync(new CommandContext<SanctionOptions>(ctx.Player,
-            new SanctionOptions { Target = ctx.Arguments.Target, Reason = ctx.Arguments.Reason }), accounts, sanctions,
+            new SanctionOptions { Target = ctx.Arguments.Target, Reason = ctx.Arguments.Reason }), sanctions, time,
             SanctionKind.BAN, 0);
 }
 
 [Command("mute", "Mutes an account in the chat: /mute <account> <minutes, 0 until lifted> \"reason\"")]
-public sealed class MuteCommand(IAccountManager accounts, ISanctionService sanctions)
+public sealed class MuteCommand(RankedSanctions sanctions, TimeProvider time)
     : ICommandHandler<SanctionOptions>
 {
     public Task ExecuteAsync(CommandContext<SanctionOptions> ctx) =>
-        SanctionCommandHelper.ApplyAsync(ctx, accounts, sanctions, SanctionKind.MUTE, ctx.Arguments.Minutes);
+        SanctionCommandHelper.ApplyAsync(ctx, sanctions, time, SanctionKind.MUTE, ctx.Arguments.Minutes);
 }
 
 [Command("lift", "Lifts the suspensions, bans and mutes in force of an account: /lift <account> [\"reason\"]")]
-public sealed class LiftSanctionCommand(IAccountManager accounts, ISanctionService sanctions)
-    : ICommandHandler<BanOptions>
+public sealed class LiftSanctionCommand(RankedSanctions sanctions) : ICommandHandler<BanOptions>
 {
     public async Task ExecuteAsync(CommandContext<BanOptions> ctx)
     {
@@ -87,14 +94,22 @@ public sealed class LiftSanctionCommand(IAccountManager accounts, ISanctionServi
             return;
         }
 
-        var account = await accounts.FindByNameAsync(ctx.Arguments.Target);
+        var account = await sanctions.FindAccountAsync(ctx.Arguments.Target);
         if (account is null)
         {
             ctx.Player.SendChatInfo("Account not found");
             return;
         }
 
-        var lifted = await sanctions.LiftAllAsync(account.Id, ctx.Player.Name, ctx.Arguments.Reason);
-        ctx.Player.SendChatInfo($"{lifted} sanctions lifted from {account.Username}");
+        try
+        {
+            var lifted = await sanctions.LiftAllAsync(ctx.Player.Connection.AccountId, ctx.Player.Name, account.Value,
+                ctx.Arguments.Reason);
+            ctx.Player.SendChatInfo($"{lifted} sanctions lifted from {ctx.Arguments.Target}");
+        }
+        catch (SanctionNotAllowedException e)
+        {
+            ctx.Player.SendChatInfo(e.Message);
+        }
     }
 }

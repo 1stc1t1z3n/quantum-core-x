@@ -110,6 +110,40 @@ public class MigrateTests(TestDatabases databases)
         Assert.Equal((12345u, 0L), (row.Gold, row.SessionNumber));
     }
 
+    /// <summary>
+    /// The GM command log table joins a database with data: nothing else changes, and the migration goes down and up
+    /// again. Rollback plan: the Down drops the table (the log is lost, nothing else reads it).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
+    public async Task GmCommandLog_UpAndDown_KeepsTheRestAsync(DatabaseProvider provider)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var services = BuildServices(provider, await databases.CreateAsync(provider));
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+        var migrations = db.Database.GetMigrations().ToList();
+        var before = migrations[migrations.FindIndex(x => x.EndsWith("_AddGmCommandLog", StringComparison.Ordinal)) - 1];
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(before, ct);
+        await db.Players.Where(x => x.Id == 1).ExecuteUpdateAsync(x => x.SetProperty(p => p.Gold, 4321u), ct);
+
+        await migrator.MigrateAsync(null, ct);
+        Assert.Equal(0, await db.GmCommandLog.CountAsync(ct));
+        db.GmCommandLog.Add(new GmCommandLogEntry
+        {
+            OccurredAt = DateTime.UtcNow, AccountId = Guid.NewGuid(), PlayerId = 1, PlayerName = "Admin",
+            Command = "kick", Arguments = "x", Result = GmCommandResult.EXECUTED,
+        });
+        await db.SaveChangesAsync(ct);
+        Assert.Equal(1, await db.GmCommandLog.CountAsync(ct));
+
+        await migrator.MigrateAsync(before, ct);
+        Assert.Equal(4321u, await db.Players.Where(x => x.Id == 1).Select(x => x.Gold).SingleAsync(ct));
+        await migrator.MigrateAsync(null, ct);
+        Assert.Equal(0, await db.GmCommandLog.CountAsync(ct));
+    }
+
     [Theory]
     [InlineData("Production", 1)]
     [InlineData("Development", 0)]

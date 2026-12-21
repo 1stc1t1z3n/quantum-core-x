@@ -189,38 +189,6 @@ public sealed class SanctionTests : IAsyncLifetime
         (await db.AccountSanctions.CountAsync()).Should().Be(1);
     }
 
-    [Fact]
-    public async Task TheGmLog_WritesWhatWasRecorded_AndADatabaseThatRefusesStopsNothingAsync()
-    {
-        var log = _services.GetRequiredService<GmCommandLog>();
-        log.RetryDelay = TimeSpan.Zero;
-        await log.StartAsync(TestContext.Current.CancellationToken);
-        log.Record(new GmCommandRecord(Start.UtcDateTime, AccountId, 1, "GM", "kick", "Fulano", "Fulano",
-            GmCommandResult.EXECUTED, null));
-        await log.DrainAsync(TestContext.Current.CancellationToken);
-
-        var db = _scope.ServiceProvider.GetRequiredService<AuthDbContext>();
-        (await db.GmCommandLog.SingleAsync()).Command.Should().Be("kick");
-
-        // a second log on a database without the table: the write fails, a warning, and the caller never notices
-        await using var broken = new ServiceCollection().AddQuantumCoreTestLogger()
-            .AddSingleton<IConfiguration>(_ => new ConfigurationBuilder().Build())
-            .AddAuthDatabase()
-            .Configure<DatabaseOptions>(HostingOptions.MODE_AUTH, o =>
-            {
-                o.ConnectionString = $"Data Source={Guid.NewGuid()}.testdb;";
-                o.Provider = DatabaseProvider.SQLITE;
-            }).BuildServiceProvider();
-        var other = broken.GetRequiredService<GmCommandLog>();
-        other.RetryDelay = TimeSpan.Zero;
-        await other.StartAsync(TestContext.Current.CancellationToken);
-        other.Record(new GmCommandRecord(Start.UtcDateTime, AccountId, 1, "GM", "kick", "", null,
-            GmCommandResult.EXECUTED, null));
-        await other.DrainAsync(TestContext.Current.CancellationToken);
-        other.Lost.Should().Be(1);
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
-    }
-
     private sealed class TestClock(DateTimeOffset now) : TimeProvider
     {
         private DateTimeOffset _now = now;
