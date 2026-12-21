@@ -238,6 +238,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private const int DEFAULT_ITEM_DURATION = 60 * 60 * 24 * 7; // a limit without a value: 7 days, as the original
     private ServerTimestamp? _lastExpiryCheck;
     private readonly List<ItemInstance> _expiring = []; // tick only: deletes in flight, never started twice
+    private readonly ConcurrentQueue<ItemInstance> _expireFailed = new(); // its delete was refused: released on the tick
     private readonly ConcurrentQueue<ItemInstance> _expired = new(); // deleted in the database, out of memory next tick
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "DI singleton")]
     private readonly WriteBehindQueue? _writeBehind;
@@ -1905,7 +1906,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
         IsExpired(item) || SashWindow.Holds(item) || Trade?.Holds(this, item) == true ||
         (Inventory is Inventory bag && bag.IsBusy(item));
 
-    private Inventory Bag => (Inventory)Inventory;
+    internal Inventory Bag => (Inventory)Inventory;
 
     internal bool IsExpired(ItemInstance item)
     {
@@ -1975,6 +1976,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             else if (now > sockets[0] && !_expiring.Contains(item) && !Bag.IsBusy(item)) // a write in flight ends first
             {
                 _expiring.Add(item);
+                Bag.Mark(item); // until its row is gone (RemoveExpired) or the delete failed (_expireFailed)
                 ExpiryInFlight = ExpireAsync(item);
             }
 
@@ -1994,6 +1996,7 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
             // refused (dead letter: the player is disconnected and gets it back on login, where it expires again);
             // it stays in _expiring, so this session does not try again
             _logger.LogError(e, "Could not delete the expired item {ItemId}", item.Id);
+            _expireFailed.Enqueue(item);
             return;
         }
 
@@ -2011,8 +2014,10 @@ public class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>Tick: the items whose rows are gone leave the inventory or the body (the look is sent again)</summary>
     private void RemoveExpired()
     {
+        while (_expireFailed.TryDequeue(out var failed)) Bag.Unmark(failed);
         while (_expired.TryDequeue(out var item))
         {
+            Bag.Unmark(item);
             _expiring.Remove(item);
             // only where it still is: a slot's new item is not touched
             if (!ReferenceEquals(GetItem(item.Window, (ushort)item.Position), item)) continue;
