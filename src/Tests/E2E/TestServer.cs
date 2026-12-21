@@ -91,6 +91,12 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>The soul stone (S1-111), not in the seed either</summary>
     public const uint SoulStone = 50513;
 
+    /// <summary>Four levels of one sword (the last has no next one) and the material of their refine set (F2-03)</summary>
+    public const uint RefineSword = 5000, RefineMaterial = 9001;
+
+    /// <summary>The refine table of the tests (<c>refine_proto.txt</c>): set 7, 10 000 yang, 60 %, 2 of the material</summary>
+    public const string RefineProto = "7 10000 60 9001 2\n";
+
     /// <summary>The random bonus table of the tests (<c>item_attr.txt</c>): one weapon bonus, critical 1-10 %</summary>
     public const string ItemAttr = "CRITICAL_PCT 10 1 2 3 5 10 5 0 0 0 0 0 0 0\n";
 
@@ -135,6 +141,9 @@ public sealed class TestServer : IAsyncLifetime
     /// <summary>Applied to the hosting options of each mode (auth, game), e.g. a short idle timeout</summary>
     internal Action<string, HostingOptions> Hosting { get; init; } = (_, _) => { };
 
+    /// <summary>Starts without <c>refine_proto.txt</c>: item refining is off (F2-03)</summary>
+    internal bool WithoutRefineData { get; init; }
+
     /// <summary>Applied to the game options, e.g. the chat limits back on</summary>
     internal Action<GameOptions> GameSettings { get; init; } = _ => { };
 
@@ -161,6 +170,7 @@ public sealed class TestServer : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "exp.csv"), ExperienceTable);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "mob_drop_item.txt"), MobDropItems);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "item_attr.txt"), ItemAttr);
+        if (!WithoutRefineData) await File.WriteAllTextAsync(Path.Combine(_dataDir, "refine_proto.txt"), RefineProto);
         await File.WriteAllTextAsync(Path.Combine(_dataDir, "skilltable.txt"), SkillTable);
         foreach (var proto in new[] { "item_proto", "mob_proto" })
         {
@@ -387,7 +397,20 @@ public sealed class TestServer : IAsyncLifetime
             Id = SoulStone, Name = "Soul Stone", Size = 1, Type = (byte)EItemType.USE,
         };
 
-        public ItemData? GetItem(uint id) => id switch
+        private static ItemData RefineProtoOf(uint id) => new()
+        {
+            Id = id, Name = $"Sword+{id - RefineSword}", Size = 1, Type = (byte)EItemType.WEAPON,
+            WearFlags = (uint)EWearFlags.WEAPON, UpgradeId = id < RefineSword + 3 ? id + 1 : 0, UpgradeSet = 7,
+        };
+
+        private static readonly ItemData[] RefineSwords = [.. Enumerable.Range(0, 4).Select(i => RefineProtoOf(RefineSword + (uint)i))];
+
+        private static readonly ItemData RefineMaterialProto = new()
+        {
+            Id = RefineMaterial, Name = "Refine Material", Size = 1, Type = (byte)EItemType.USE,
+        };
+
+        public ItemData? GetItem(uint id) => id == RefineMaterial ? RefineMaterialProto : id is >= RefineSword and <= RefineSword + 3 ? RefineSwords[id - RefineSword] : id switch
         {
             Prism => PrismProto, Boots => BootsProto, SoulStone => SoulStoneProto,
             Bow => BowProto, Arrows => ArrowsProto,

@@ -56,6 +56,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     private long _deadLettered;
     private long _staleRefused;
     private int _disposed;
+    private volatile bool _stopping; // StopAsync or Dispose began: nothing new is taken
 
     // Reused by the single consumer
     private readonly Changes _changes = new();
@@ -225,9 +226,10 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private static ItemOp ItemDelete(Guid id, uint playerId) => new(true, id, playerId, 0, default, 0, 0, [], []);
 
-    private async Task EnqueueCommittedAsync(Op op)
+    private async Task EnqueueCommittedAsync(Op op, bool alone = false)
     {
-        if (_unit.Value is { } unit)
+        // alone: its own unit, whatever unit the flow of the caller has open
+        if (!alone && _unit.Value is { } unit)
         {
             unit.Add(op);
             return;
@@ -301,6 +303,25 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     }
 
     /// <summary>
+    /// Replaces the saved state of one quest of the player (QM-03) with a copy of <paramref name="state"/>: the state name
+    /// and all its flags as they are now (what is not in it any more goes). Rows saved under <see cref="QuestStateData.Replaces"/>
+    /// (older ids of the quest) go too. Coalesced per player and quest. No I/O: safe in the tick, and inside
+    /// <see cref="BeginUnit"/> it joins the unit (the quest step, the items and the gold of a reward are written together).
+    /// Discarded once the player is dead-lettered, as <see cref="SavePlayer"/>.
+    /// </summary>
+    public void SaveQuestState(uint playerId, QuestStateData state, PlayerSession? session = null)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var writer = WriterOf(playerId, session);
+        if (_deadPlayers.ContainsKey(KeyOf(writer, playerId)))
+        {
+            return;
+        }
+
+        Enqueue(new Op(default, null, null, null, null, new QuestOp(playerId, state, writer)));
+    }
+
+    /// <summary>
     /// Replaces the player's quick slots with a copy of <paramref name="slots"/> (a null one is empty) and completes
     /// when it is committed; throws if it was refused. Call it outside a <see cref="BeginUnit"/>, once the character
     /// is committed: inside one it joins the unit, and a bar the database refuses would take the character with it.
@@ -340,6 +361,44 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     /// <summary>Whether a session of the character is alive in this core (from its selection until its scope is disposed)</summary>
     internal bool IsInPlay(uint playerId) => _current.ContainsKey(playerId);
+
+    /// <summary>
+    /// The session is the latest of its character in this core and nothing of it was refused (dead letter, a later
+    /// selection): a trade checks both sides with this before it changes anything. A session with no character
+    /// (id 0, an entity of a test) has nothing to check.
+    /// </summary>
+    public bool IsCurrent(PlayerSession? session) =>
+        session is not { IsBound: true } s ||
+        _current.TryGetValue(s.PlayerId, out var current) && ReferenceEquals(current, s) &&
+        !_deadPlayers.ContainsKey((s.PlayerId, s.Number));
+
+    /// <summary>Takes new changes: false once the queue is stopping (shutdown) or its loop ended</summary>
+    public bool Accepting => !_stopping && !_loop.IsCompleted;
+
+    /// <summary>
+    /// A trade between two characters as one unit (never split by a batch): the moved items, each with the session
+    /// of its new owner, and the row of both characters, also of one that only gives. Unlike the single-change
+    /// methods it does not skip a dead-lettered character: the consumer then refuses the whole unit and ends the
+    /// session of the other character too (their memory has what the unit changed), so one side is never written
+    /// without the other. Completes when it is committed; throws if it was refused. No I/O: safe in the tick.
+    /// </summary>
+    public Task QueueTradeAsync(IReadOnlyList<(ItemInstance Item, PlayerSession? Session)> items, PlayerData first,
+        PlayerSession? firstSession, PlayerData second, PlayerSession? secondSession)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        var ops = new List<Op>(items.Count + 2);
+        foreach (var (item, session) in items)
+        {
+            if (item.Id == Guid.Empty) item.Id = Guid.NewGuid();
+            ops.Add(new Op(ItemSave(item), null, null, null, null, WriterOf(item.PlayerId, session)));
+        }
+
+        ops.Add(new Op(default, first.Clone(), null, null, null, WriterOf(first.Id, firstSession)));
+        ops.Add(new Op(default, second.Clone(), null, null, null, WriterOf(second.Id, secondSession)));
+        return EnqueueCommittedAsync(new Op(default, null, null, ops.ToArray(), null), alone: true);
+    }
 
     /// <summary>
     /// The session that writes: the one given, else the player's latest in this core (a GM command that gives an item
@@ -582,6 +641,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         AffectsOp affects => KeyOf(affects.Session, affects.PlayerId),
         SkillOp skill => KeyOf(skill.Session, skill.Skill.PlayerId),
         QuickSlotsOp quickSlots => KeyOf(quickSlots.Session, quickSlots.PlayerId),
+        QuestOp quest => KeyOf(quest.Session, quest.PlayerId),
         _ => KeyOf(null, op.Player?.Id ?? op.Item.PlayerId),
     };
 
@@ -660,7 +720,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                     $"player {x.Id} gold {x.Gold} level {x.Level} exp {x.Experience} at {x.PositionX},{x.PositionY}"))
                 .Concat(affects.Select(x => $"player {x.Key} affects {string.Join(",", x.Value.Select(a => a.Type))}"))
                 .Concat(skills.Values.Select(x => $"player {x.PlayerId} skill {x.SkillId} level {x.Level}"))
-                .Concat(quickSlots.Select(x => $"player {x.Key} quick slots {x.Value.Rows.Length}"))));
+                .Concat(quickSlots.Select(x => $"player {x.Key} quick slots {x.Value.Rows.Length}"))
+                .Concat(_changes.Quests.Values.Select(x =>
+                    $"player {x.PlayerId} quest {x.Data.QuestId} state {x.Data.State} flags {x.Data.Flags.Count}"))));
         Report();
     }
 
@@ -1006,6 +1068,11 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 }
             }
 
+            if (_changes.Quests.Count > 0)
+            {
+                await WriteQuestsAsync(db, _changes.Quests, token);
+            }
+
             // A new context per batch: a failed batch leaves no Added entity behind for the next one
             await db.SaveChangesAsync(token);
             _commitStarted = true;
@@ -1030,6 +1097,62 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             {
                 await BestEffortAsync(() => cache.SetAsync(PlayerKey(player), player));
                 await BestEffortAsync(() => cache.SetAsync(AccountSlotKey(player), player));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes the quest states of a batch: one read of the players' rows, then the difference (new rows, changed
+    /// state and flags, flags that are gone, rows of a quest with nothing left, and the rows of older ids that a quest
+    /// replaces). EF sends the changes in a few statements, however many quests the batch has.
+    /// </summary>
+    private static async Task WriteQuestsAsync(GameDbContext db, Dictionary<(uint, string), QuestOp> quests,
+        CancellationToken token)
+    {
+        var players = quests.Keys.Select(x => x.Item1).Distinct().ToList();
+        var rows = (await db.PlayerQuests.Include(x => x.Flags).Where(x => players.Contains(x.PlayerId))
+            .ToListAsync(token)).ToDictionary(x => (x.PlayerId, x.QuestId));
+        foreach (var ((playerId, questId), op) in quests)
+        {
+            var data = op.Data;
+            foreach (var old in data.Replaces ?? [])
+            {
+                if (rows.Remove((playerId, old), out var oldRow)) db.PlayerQuests.Remove(oldRow);
+            }
+
+            rows.TryGetValue((playerId, questId), out var row);
+            if (data.State.Length == 0 && data.Flags.Count == 0)
+            {
+                if (row is not null) db.PlayerQuests.Remove(row);
+                continue;
+            }
+
+            if (row is null)
+            {
+                row = new PlayerQuest { PlayerId = playerId, QuestId = questId };
+#pragma warning disable VSTHRD103 // use async overload - no because efcore
+                db.PlayerQuests.Add(row);
+#pragma warning restore VSTHRD103
+            }
+
+            row.State = data.State;
+            foreach (var gone in row.Flags.Where(x => !data.Flags.Any(f => f.Key == x.Name)).ToList())
+            {
+                row.Flags.Remove(gone);
+                db.PlayerQuestFlags.Remove(gone);
+            }
+
+            foreach (var (name, value) in data.Flags)
+            {
+                var flag = row.Flags.FirstOrDefault(x => x.Name == name);
+                if (flag is null)
+                {
+                    row.Flags.Add(new PlayerQuestFlag { PlayerId = playerId, QuestId = questId, Name = name, Value = value });
+                }
+                else
+                {
+                    flag.Value = value;
+                }
             }
         }
     }
@@ -1071,6 +1194,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
     /// <summary>Drains the queue; if the host's shutdown timeout ends first, what is left is lost (logged)</summary>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        _stopping = true;
         _channel.Writer.TryComplete();
         try
         {
@@ -1098,6 +1222,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             return;
         }
 
+        _stopping = true;
         _channel.Writer.TryComplete();
         _kill.Cancel();
         _kill.Dispose();
@@ -1135,6 +1260,9 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     private sealed record SkillOp(Skill Skill, PlayerSession? Session);
 
+    /// <summary>The whole state of one quest of a player, replacing the saved one</summary>
+    private sealed record QuestOp(uint PlayerId, QuestStateData Data, PlayerSession? Session);
+
     private readonly record struct QuickSlotRow(byte Slot, byte Type, byte Value);
 
     /// <summary>The whole quick bar of a player, replacing the saved one</summary>
@@ -1148,10 +1276,11 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
         public readonly Dictionary<uint, AffectData[]> Affects = new();
         public readonly Dictionary<(uint, ESkill), Skill> Skills = new();
         public readonly Dictionary<uint, QuickSlotsOp> QuickSlots = new();
+        public readonly Dictionary<(uint, string), QuestOp> Quests = new();
         public readonly HashSet<(uint, long)> Sessions = new(); // who wrote the changes
 
         public bool IsEmpty => Items.Count == 0 && Players.Count == 0 && Affects.Count == 0 && Skills.Count == 0 &&
-                               QuickSlots.Count == 0;
+                               QuickSlots.Count == 0 && Quests.Count == 0;
 
         public void Deconstruct(out Dictionary<Guid, ItemOp> items, out Dictionary<uint, PlayerData> players,
             out Dictionary<uint, AffectData[]> affects, out Dictionary<(uint, ESkill), Skill> skills,
@@ -1165,6 +1294,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
             Affects.Clear();
             Skills.Clear();
             QuickSlots.Clear();
+            Quests.Clear();
             Sessions.Clear();
         }
 
@@ -1187,6 +1317,11 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
                 Sessions.Add(KeyOf(skillOp.Session, skill.PlayerId));
                 Skills[(skill.PlayerId, skill.SkillId)] = skill;
             }
+            else if (op.Row is QuestOp quest)
+            {
+                Sessions.Add(KeyOf(quest.Session, quest.PlayerId));
+                Quests[(quest.PlayerId, quest.Data.QuestId)] = quest;
+            }
             else if (op.Row is QuickSlotsOp quickSlots)
             {
                 Sessions.Add(KeyOf(quickSlots.Session, quickSlots.PlayerId));
@@ -1207,7 +1342,7 @@ public sealed class WriteBehindQueue : IHostedService, IDisposable
 
     /// <summary>
     /// One change, a flush marker, or a unit of changes; <c>Done</c> completes when it is committed. <c>Row</c> is
-    /// an <see cref="AffectsOp"/>, a <see cref="SkillOp"/> or a <see cref="QuickSlotsOp"/>, and for an item or a player
+    /// an <see cref="AffectsOp"/>, a <see cref="SkillOp"/>, a <see cref="QuestOp"/> or a <see cref="QuickSlotsOp"/>, and for an item or a player
     /// the <see cref="PlayerSession"/> that wrote it (null: session 0): one field for them keeps the op, which every
     /// change of the tick copies into the queue, as small as it was
     /// </summary>

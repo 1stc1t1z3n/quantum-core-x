@@ -120,6 +120,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         ctx.Connection.Username = token.Username;
         ctx.Connection.AccountId = token.AccountId;
         ctx.Connection.SessionKey = ctx.Packet.Key;
+        (ctx.Connection as QuantumCore.Core.Networking.Connection)?.NoteLogin(); // the interface is the API of the plugins: not changed for this
 
         _logger.LogDebug("Logged in user {UserName} ({AccountId})", token.Username, token.AccountId);
 

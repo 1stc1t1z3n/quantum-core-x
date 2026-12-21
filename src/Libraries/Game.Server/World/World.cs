@@ -12,6 +12,7 @@ using QuantumCore.Core.Utils;
 using QuantumCore.Game.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using QuantumCore.Game.PacketHandlers.Game;
+using QuantumCore.Game.PlayerUtils;
 using QuantumCore.Game.World.Entities;
 
 #pragma warning disable CA5394 // the DI's Random: SecureRandom (crypto) in production, a fixed one in tests (S1-81)
@@ -447,7 +448,11 @@ public class World : IWorld
     private async Task DespawnPlayerOnTheTickAsync(IPlayerEntity player)
     {
         _simulation?.AssertTick();
-        if (player is PlayerEntity entity) entity.LeftTheGame = true; // before any await: SpawnEntity checks it
+        if (player is PlayerEntity entity)
+        {
+            entity.LeftTheGame = true; // before any await: SpawnEntity checks it
+            entity.CancelTrade(TradeEnd.Left); // not at the end: the save below can take a while, and the trade must not finish meanwhile
+        }
         // not in the world: still loading, or a refused second entry. It has nothing newer than the database to save
         if (!TryRemovePlayer(player)) return;
 

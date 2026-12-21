@@ -198,6 +198,7 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
     {
         if (_services is null) return; // skipped before the database was built (no Docker)
         _player.Dispose();
+        if (_other is not null) _other.Dispose();
         await _db.DisposeAsync();
         await _scope.DisposeAsync();
         await _services.DisposeDrainedAsync();

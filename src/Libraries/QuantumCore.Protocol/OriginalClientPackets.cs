@@ -15,7 +15,6 @@ public static class OriginalClientPackets
     {
         [0x01] = 50, // login
         [0x0C] = 13, // item drop
-        [0x1B] = 11, // exchange
         [0x1F] = 7, // quest confirm
         [0x41] = 2, // warp
         [0x45] = 6, // mall checkout
@@ -26,7 +25,6 @@ public static class OriginalClientPackets
         [0x4D] = 9, // safebox item move
         [0x51] = 15, // answer make guild
         [0x52] = 3, // fishing
-        [0x60] = 4, // refine
         [0x64] = 9, // mark login (no sequence)
         [0x65] = 322, // mark crc list (no sequence)
         [0x66] = 773, // mark upload (no sequence)

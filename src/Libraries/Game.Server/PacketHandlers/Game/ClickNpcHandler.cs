@@ -2,6 +2,7 @@
 using QuantumCore.API;
 using QuantumCore.API.Packets;
 using QuantumCore.API.PluginTypes;
+using QuantumCore.Game.World.Entities;
 
 namespace QuantumCore.Game.PacketHandlers.Game;
 
@@ -24,7 +25,7 @@ public class ClickNpcHandler : IGamePacketHandler<ClickNpc>
         }
 
         var entity = player.Map?.GetEntity(ctx.Packet.Vid);
-        if (entity is null)
+        if (entity is null || player is PlayerEntity { Trade: not null }) // a player in a trade talks to nobody
         {
             return Task.CompletedTask; // stale or unknown VID (e.g. the NPC just despawned): ignore, like the original
         }

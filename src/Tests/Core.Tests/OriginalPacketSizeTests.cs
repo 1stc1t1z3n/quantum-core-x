@@ -6,9 +6,11 @@ using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
 using QuantumCore.API.Packets;
+using QuantumCore.API.Packets.Exchange;
 using QuantumCore.API.Packets.Guild;
 using QuantumCore.API.Packets.Party;
 using QuantumCore.API.Packets.Quest;
+using QuantumCore.API.Packets.Refine;
 using QuantumCore.API.Packets.Sash;
 using QuantumCore.Extensions;
 using QuantumCore.Networking;
@@ -576,6 +578,117 @@ public class OriginalPacketSizeTests
         (bytes[7], bytes[8]).Should().Be(((byte)1, (byte)WindowType.INVENTORY));
         U16(bytes, 9).Should().Be(0x0102);
         (U32(bytes, 11), U32(bytes, 15), U32(bytes, 19)).Should().Be((85004u, 18u, 100u));
+        ReadsBack(packet, bytes);
+    }
+    // TPacketCGExchange (trades), every subheader with the same layout: header, BYTE sub_header, DWORD arg1, BYTE arg2,
+    // TItemPos Pos (BYTE window_type, WORD cell); 10 bytes and the sequence byte
+    [Theory]
+    [InlineData(ExchangeAction.Start, 0)]
+    [InlineData(ExchangeAction.ItemAdd, 1)]
+    [InlineData(ExchangeAction.ItemDel, 2)]
+    [InlineData(ExchangeAction.GoldAdd, 3)]
+    [InlineData(ExchangeAction.Accept, 4)]
+    [InlineData(ExchangeAction.Cancel, 5)]
+    public void ExchangeRequest_Is10_EverySubheader(ExchangeAction action, byte subheader)
+    {
+        var packet = new ExchangeRequest
+        {
+            Action = action, Arg1 = 0x01020304, Slot = 11, Window = WindowType.INVENTORY, Cell = 0x0A0B,
+        };
+        var bytes = Serialize(packet, 10, header: 0x1B, sequence: true);
+
+        bytes[1].Should().Be(subheader);
+        U32(bytes, 2).Should().Be(0x01020304u);
+        (bytes[6], bytes[7]).Should().Be(((byte)11, (byte)WindowType.INVENTORY));
+        U16(bytes, 8).Should().Be(0x0A0B);
+        ReadsBack(packet, bytes);
+    }
+
+    // The original reads an unknown subheader as no action: the byte is kept, the handler ignores it
+    [Fact]
+    public void ExchangeRequest_UnknownSubheader_IsReadAsItIs()
+    {
+        var bytes = new byte[11];
+        (bytes[0], bytes[1]) = (0x1B, 200);
+        _serializer.Deserialize<ExchangeRequest>(bytes, 1).Action.Should().Be((ExchangeAction)200);
+    }
+
+    // TPacketGCExchange: header, BYTE sub_header, BYTE is_me, DWORD arg1, TItemPos arg2, DWORD arg3, long alSockets[3],
+    // TPlayerItemAttribute aAttr[7] (BYTE type, short value); 47 bytes
+    [Theory]
+    [InlineData(ExchangeEvent.Start, 0)]
+    [InlineData(ExchangeEvent.ItemAdd, 1)]
+    [InlineData(ExchangeEvent.ItemDel, 2)]
+    [InlineData(ExchangeEvent.GoldAdd, 3)]
+    [InlineData(ExchangeEvent.Accept, 4)]
+    [InlineData(ExchangeEvent.End, 5)]
+    [InlineData(ExchangeEvent.Already, 6)]
+    [InlineData(ExchangeEvent.LessGold, 7)]
+    public void ExchangeReply_Is47_EverySubheader(ExchangeEvent e, byte subheader)
+    {
+        var packet = new ExchangeReply { Event = e, IsMe = 1, Arg1 = 0x01020304 };
+        var bytes = Serialize(packet, 47, header: 0x2A, sequence: false);
+
+        (bytes[1], bytes[2]).Should().Be((subheader, (byte)1));
+        U32(bytes, 3).Should().Be(0x01020304u);
+        // no position: the original's NPOS, window 0 and cell 65535
+        (bytes[7], U16(bytes, 8)).Should().Be(((byte)0, ushort.MaxValue));
+        bytes[10..].Should().OnlyContain(b => b == 0, "count, sockets and bonuses are empty");
+        ReadsBack(packet, bytes);
+    }
+
+    [Fact]
+    public void ExchangeReply_ItemAdd_CarriesTheItemAsTheOriginalDoes()
+    {
+        var packet = new ExchangeReply
+        {
+            Event = ExchangeEvent.ItemAdd, IsMe = 0, Arg1 = 27001, Cell = 7, Arg3 = 200, Sockets = [1, -2, 0x7F000001],
+        };
+        packet.Bonuses[0].BonusId = 9;
+        packet.Bonuses[0].Value = -300;
+        packet.Bonuses[6].BonusId = 72;
+        packet.Bonuses[6].Value = 0x1234;
+        var bytes = Serialize(packet, 47, header: 0x2A, sequence: false);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)1, (byte)0));
+        (U32(bytes, 3), bytes[7], U16(bytes, 8), U32(bytes, 10)).Should().Be((27001u, (byte)0, (ushort)7, 200u));
+        (I32(bytes, 14), I32(bytes, 18), I32(bytes, 22)).Should().Be((1, -2, 0x7F000001));
+        (bytes[26], I16(bytes, 27)).Should().Be(((byte)9, (short)-300));
+        (bytes[44], I16(bytes, 45)).Should().Be(((byte)72, (short)0x1234));
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketCGRefine: header, BYTE pos, BYTE type; 3 bytes
+    [Fact]
+    public void RefineRequest_Is3()
+    {
+        var packet = new RefineRequest { Position = 0x2A, Type = 3 };
+        var bytes = Serialize(packet, 3, header: 0x60, sequence: true);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)0x2A, (byte)3));
+        ReadsBack(packet, bytes);
+    }
+
+    // TPacketGCRefineInformationNew: header, BYTE type, BYTE pos, TRefineTable { DWORD src_vnum, DWORD result_vnum,
+    // BYTE material_count, int cost, int prob, TMaterial materials[5] { DWORD vnum, DWORD count } }; 60 bytes
+    [Fact]
+    public void RefineInformation_Is60()
+    {
+        var packet = new RefineInformation
+        {
+            Type = 2, Position = 0x2A, SourceVnum = 0x01020304, ResultVnum = 0x05060708, MaterialCount = 2,
+            Cost = 0x0A0B0C0D, Probability = 60,
+        };
+        packet.Materials[0] = new RefineMaterial { Vnum = 0x11121314, Count = 3 };
+        packet.Materials[4] = new RefineMaterial { Vnum = 0x21222324, Count = 9 };
+        var bytes = Serialize(packet, 60, header: 0x77, sequence: false);
+
+        (bytes[1], bytes[2]).Should().Be(((byte)2, (byte)0x2A));
+        (U32(bytes, 3), U32(bytes, 7)).Should().Be((0x01020304u, 0x05060708u));
+        bytes[11].Should().Be(2);
+        (U32(bytes, 12), U32(bytes, 16)).Should().Be((0x0A0B0C0Du, 60u));
+        (U32(bytes, 20), U32(bytes, 24)).Should().Be((0x11121314u, 3u));
+        (U32(bytes, 20 + 4 * 8), U32(bytes, 24 + 4 * 8)).Should().Be((0x21222324u, 9u));
         ReadsBack(packet, bytes);
     }
 }

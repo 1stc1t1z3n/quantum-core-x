@@ -45,6 +45,11 @@ internal sealed class SashWindow(IItemManager items)
             return;
         }
 
+        if (player.Trade is not null)
+        {
+            return; // not while trading
+        }
+
         if (!Near(player, npc))
         {
             return;

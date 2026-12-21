@@ -251,8 +251,8 @@ public partial class ItemDropPersistenceTests
         _player.SetPoint(EPoint.GOLD, 100);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 #pragma warning disable VSTHRD003 // the task of this test, to hold the cache delete
-        var dels = 0; // the place deletes the entry once, the purchase once more after it: that one is held
-        _serverCache.HoldDel = _ => ++dels == 2 ? release.Task : Task.CompletedTask;
+        // every delete once the item is in the bag: the write-behind deletes too, in no fixed order with the purchase
+        _serverCache.HoldDel = _ => _player.Inventory.Items.Count > 0 ? release.Task : Task.CompletedTask;
 #pragma warning restore VSTHRD003
         var buy = shop.BuyAsync(_player, 0, 1);
         using var limit = new CancellationTokenSource(WaitLimit);

@@ -40,6 +40,9 @@ public static class SingleHost
             provider.GetServices<IHostedService>().OfType<GameServer>().Single());
 
         // overrides
+        // one process: the game asks the account service directly, with no HTTP and no credential
+        hostBuilder.Services.RemoveAll<IDeleteCodeChecker>();
+        hostBuilder.Services.AddScoped<IDeleteCodeChecker, DeleteCodeVerifier>();
         hostBuilder.Services.Replace(new ServiceDescriptor(typeof(IRedisStore), CacheStoreType.SHARED,
             typeof(InMemoryRedisStore), ServiceLifetime.Singleton));
         hostBuilder.Services.Replace(new ServiceDescriptor(typeof(IRedisStore), CacheStoreType.SERVER,

@@ -16,6 +16,30 @@ que mude o `CorePluginAPI` acrescenta aqui a sua entrada.
 **Regra geral:** depois de atualizar o servidor, recompila os plugins contra o `CorePluginAPI` novo. Um plugin
 compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMethodException` em runtime.
 
+## Estado persistente das missões (QM-03)
+
+`QuestState` passa a `sealed`: um plugin que a estendia deixa de compilar. Deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,
+`SetFlag`, `AddFlag`...), e o `QuestStateData` é novo. O `QuestState` ganha um construtor `(string questId,
+QuestFlagBudget? budget = null)`; o sem argumentos continua e dá um estado que não se grava. `QuestAttribute` ganha o id
+(`[Quest("sino_01")]`) e `Aliases`; sem id a missão funciona e o estado só vive na sessão. `IQuestManager` ganha
+`InitializePlayer(IPlayerEntity, IReadOnlyCollection<QuestStateData>?)` com implementação por omissão (quem implementa a
+interface não tem de mudar). `WriteBehindQueue.SaveQuestState` e `IQuestStateRepository` são novos; as tabelas
+`PlayerQuests` e `PlayerQuestFlags` (migração `AddPlayerQuests`) chegam em SQLite, MySQL e PostgreSQL. Ver
+`docs/design/missoes/estado-persistente.md`.
+
+## Trocas entre jogadores
+
+Sem quebra de binário. `EAntiFlags.GIVE` (`1 << 13`) passa a existir no `CorePluginAPI`: um item com esta flag não
+vai para a janela de troca. O pacote CG 0x1B (`ExchangeRequest`) e o GC 0x2A (`ExchangeReply`) passam a estar
+definidos. `PlayerEntity.IsHeld` passa a incluir os itens com uma escrita em curso (usar, largar, vender, colocar):
+um plugin que mova ou apague itens por fora desses fluxos deve perguntar `IsHeld` primeiro.
+
+## Melhoria de itens
+
+Sem quebra de binário. Um item entregue aos ferreiros 20016, 20044, 20045, 20046 e 20091 abre a janela de melhoria e
+já não chega ao evento de entrega das quests, mesmo com a melhoria desligada. Os pacotes CG 0x60 (`RefineRequest`) e
+GC 0x77 (`RefineInformation`) passam a estar definidos.
+
 ## Headers 0xF6 e 0xF7 reservados à cifra (ADR-005)
 
 Os headers `0xF6` (`CipherHello`, client para servidor) e `0xF7` (`CipherAccept`, servidor para client) pertencem à

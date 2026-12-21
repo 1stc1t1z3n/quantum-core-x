@@ -13,7 +13,11 @@ Section: `Auth`
 
 |Key|Type|Default|Required|Examples|Notes|
 |---|---|---|---|---|---|
-|`BaseUrl`|`string`|`http://localhost:5000`|`false`|`http://localhost:5000`|Http endpoint base for communicating with the auth server|
+|`BaseUrl`|`string`|`http://localhost:5000`|`false`|`http://auth:5000`|Http endpoint base for communicating with the auth server (the check of a delete code). Use an internal address; never publish this port|
+|`Credential`|`string`||outside Development|a random value of 32 or more characters|Shared with the auth server (the same value in both). From 32 to 256 printable characters. Never put it in the repository|
+|`CredentialFile`|`string`||`false`|`/run/secrets/qcx-auth-credential`|Path of a file that holds the credential (a mounted secret); used instead of `Credential` when set|
+
+Without the credential the game still asks, without one, and the auth server refuses (outside Development): deleting a character is then refused with the normal failure answer. In the single-process mode (`Executables/Single`) no HTTP and no credential are used. The Aspire AppHost generates one and gives it to both servers.
 
 ## Game
 
