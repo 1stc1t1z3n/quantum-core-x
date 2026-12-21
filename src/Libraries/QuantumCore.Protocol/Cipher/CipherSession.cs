@@ -19,13 +19,16 @@ public sealed class CipherSession : IDisposable
     private readonly byte[] _sendPrefix;
     private readonly byte[] _receivePrefix;
     private readonly ulong _maxRecords;
+    private readonly CipherRole _role;
     private ulong _sent;
     private ulong _received;
     private bool _failed; // a record that did not open: nothing opens after it
     private bool _disposed;
 
-    private CipherSession(AesGcm send, byte[] sendPrefix, AesGcm receive, byte[] receivePrefix, ulong maxRecords)
+    private CipherSession(AesGcm send, byte[] sendPrefix, AesGcm receive, byte[] receivePrefix, ulong maxRecords,
+        CipherRole role)
     {
+        _role = role;
         _send = send;
         _sendPrefix = sendPrefix;
         _receive = receive;
@@ -44,6 +47,7 @@ public sealed class CipherSession : IDisposable
         CipherRole role, out CipherSession? session, ulong maxRecords = CipherConstants.MaxRecords)
     {
         ArgumentNullException.ThrowIfNull(local);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxRecords, CipherConstants.MaxRecords);
         session = null;
         ECDiffieHellman? peer = null;
         byte[]? secret = null;
@@ -61,9 +65,19 @@ public sealed class CipherSession : IDisposable
             var (sendKey, receiveKey) = role == CipherRole.Server
                 ? (serverToClient, clientToServer)
                 : (clientToServer, serverToClient);
-            session = new CipherSession(
-                new AesGcm(sendKey.AsSpan(0, KeySize), CipherConstants.TagSize), sendKey[KeySize..],
-                new AesGcm(receiveKey.AsSpan(0, KeySize), CipherConstants.TagSize), receiveKey[KeySize..], maxRecords);
+            var send = new AesGcm(sendKey.AsSpan(0, KeySize), CipherConstants.TagSize);
+            AesGcm receive;
+            try
+            {
+                receive = new AesGcm(receiveKey.AsSpan(0, KeySize), CipherConstants.TagSize);
+            }
+            catch
+            {
+                send.Dispose();
+                throw;
+            }
+
+            session = new CipherSession(send, sendKey[KeySize..], receive, receiveKey[KeySize..], maxRecords, role);
             return true;
         }
         catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException)
@@ -80,11 +94,11 @@ public sealed class CipherSession : IDisposable
         }
     }
 
-    /// <summary>Records sealed so far</summary>
-    public ulong Sent => _sent;
-
-    /// <summary>Records opened so far</summary>
-    public ulong Received => _received;
+    /// <summary>
+    /// Whether the next record may be empty: only the first one a client receives (the server's, which confirms the
+    /// keys). Derived here so the rule does not depend on the caller; also what the reader asks for the length.
+    /// </summary>
+    public bool NextMayBeEmpty => _role == CipherRole.Client && _received == 0;
 
     /// <summary>
     /// Writes a record (length, ciphertext, tag) for <paramref name="plaintext"/> to <paramref name="destination"/>,
@@ -100,11 +114,10 @@ public sealed class CipherSession : IDisposable
         if (destination.Length < total) throw new ArgumentException("Destination too small", nameof(destination));
         BinaryPrimitives.WriteUInt16LittleEndian(destination, (ushort)plaintext.Length);
         Span<byte> nonce = stackalloc byte[NonceSize];
-        Nonce(_sendPrefix, _sent, nonce);
+        Nonce(_sendPrefix, _sent++, nonce); // counted before the use: a nonce is never used twice, even if Encrypt throws
         _send.Encrypt(nonce, plaintext, destination.Slice(CipherConstants.LengthSize, plaintext.Length),
             destination.Slice(CipherConstants.LengthSize + plaintext.Length, CipherConstants.TagSize),
             destination[..CipherConstants.LengthSize]);
-        _sent++;
         written = total;
         return true;
     }
@@ -126,13 +139,13 @@ public sealed class CipherSession : IDisposable
     /// Opens a whole record. False for a wrong size, a tag that does not verify (altered, repeated, reordered, cut) or the
     /// counter at its limit: close the connection, nothing is tried again. No allocation.
     /// </summary>
-    public bool TryOpen(ReadOnlySpan<byte> record, bool allowEmpty, Span<byte> plaintext, out int length)
+    public bool TryOpen(ReadOnlySpan<byte> record, Span<byte> plaintext, out int length)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         length = 0;
         if (_failed) return false;
         _failed = true; // until this record opens
-        if (!TryReadLength(record, allowEmpty, out var declared) ||
+        if (!TryReadLength(record, NextMayBeEmpty, out var declared) ||
             record.Length != declared + CipherConstants.RecordOverhead || plaintext.Length < declared ||
             _received >= _maxRecords)
             return false;
