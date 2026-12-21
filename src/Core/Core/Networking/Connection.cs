@@ -133,14 +133,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
                 if (limiter is not null)
                 {
                     var verdict = Limit(limiter, packet);
-                    if (verdict == PacketVerdict.Close)
-                    {
-                        // a flood is not waited for: the Close after the loop would leave the socket to its last
-                        // packets, and it does nothing if the connection was closing already. The writer fails and ends
-                        _client.Close();
-                        break;
-                    }
-
+                    if (verdict == PacketVerdict.Close) break;
                     if (verdict == PacketVerdict.Drop) continue;
                 }
 
@@ -156,19 +149,21 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
         catch (IOException e)
         {
             _logger.LogDebug(e, "Connection was closed. Probably by the other party");
-            Close(false);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Normal shutdown, don't log as error
-            Close(false);
         }
         catch (Exception e)
         {
             _logger.LogError(e, "Failed to read from stream");
-            Close(false);
         }
 
+        // Nobody reads any more (the client's end, a flood, the shutdown): the socket ends before this task does, which
+        // gives back the place in MaxConnectionsPerIp. The Close alone would leave it to the last packets, or do nothing
+        // if the connection was closing already. A writer in the middle fails and ends. A graceful close does not come
+        // here before its last packets left: it reads on until the writer closes the socket
+        _client.Close();
         Close(false);
     }
 
@@ -207,7 +202,7 @@ public abstract class Connection : BackgroundService, IConnection, IThreadPoolWo
     /// call runs <see cref="OnCloseAsync"/> (it saves the player). It ran twice before (the read loop calls Close in
     /// its catch and again after it), so two saves of one player raced with the tick disposing it.
     /// What was sent before it still reaches the client: the socket closes after it (<see cref="WriteQueuedAsync"/>),
-    /// except for a client that does not read or floods.
+    /// except when the read loop ends first (the client's end, a flood, the shutdown) or the client does not read.
     /// </summary>
     public void Close(bool expected = true)
     {

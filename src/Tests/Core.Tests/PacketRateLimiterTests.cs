@@ -212,10 +212,29 @@ public class PacketRateLimiterTests
         for (var i = 0; i < 40; i++) await test.SendAsync(new Pong());
         await TestServerWait.UntilAsync(() => test.Connection.Dropped.Count == (closing ? 0 : 30) && test.Unread == 0,
             "the packets under the limit read");
-        await TestServerWait.UntilAsync(() => test.Connection.SocketWrites > 0, "the writer started");
-        test.Socket.SafeHandle.IsClosed.Should().BeFalse("the writer waits for the client, which does not read");
+        await test.WriterWaitsAsync();
 
         await test.SendAsync(new Pong());
+        await AssertTheSocketClosesWithTheReadLoopAsync(test);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Connection_HalfClosedByAClientThatDoesNotRead_ItsSocketClosesAtOnceAsync(bool closing)
+    {
+        // the end of what it sends ends the reading too: its place in MaxConnectionsPerIp came back, the socket stayed
+        await using var test = await LimitedConnection.StartAsync(LastPacketsOptions());
+        test.QueueMoreThanTheSocketTakes();
+        if (closing) test.Connection.Close();
+        await test.WriterWaitsAsync();
+
+        test.ShutdownSend();
+        await AssertTheSocketClosesWithTheReadLoopAsync(test);
+    }
+
+    private static async Task AssertTheSocketClosesWithTheReadLoopAsync(LimitedConnection test)
+    {
         await test.Connection.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
         test.Socket.SafeHandle.IsClosed.Should().BeTrue();
@@ -282,7 +301,7 @@ public class PacketRateLimiterTests
 
         private LimitedConnection(HostingOptions options)
         {
-            Connection = new TestConnection(new ServerClock(new FakeTimeProvider()), _packets.Reader, options,
+            Connection = new TestConnection(new ServerClock(new FakeTimeProvider()), _packets, options,
                 new LevelLogger());
         }
 
@@ -308,6 +327,16 @@ public class PacketRateLimiterTests
 
         public int Unread => _packets.Reader.Count;
 
+        public void ShutdownSend() => _client.Client.Shutdown(SocketShutdown.Send);
+
+        /// <summary>A write is on its way that the client, which does not read, does not let end</summary>
+        public async Task WriterWaitsAsync()
+        {
+            await TestServerWait.UntilAsync(() => Connection.SocketWrites > 0, "the writer started");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+            Socket.SafeHandle.IsClosed.Should().BeFalse("the writer waits for the client");
+        }
+
         /// <returns>The bytes queued</returns>
         public long QueueMoreThanTheSocketTakes()
         {
@@ -328,8 +357,11 @@ public class PacketRateLimiterTests
             return total;
         }
 
-        public ValueTask SendAsync(object packet) =>
-            _packets.Writer.WriteAsync(packet, TestContext.Current.CancellationToken);
+        public ValueTask SendAsync(object packet)
+        {
+            _packets.Writer.TryWrite(packet); // false once the connection ended
+            return ValueTask.CompletedTask;
+        }
 
         public async ValueTask DisposeAsync()
         {
@@ -341,7 +373,7 @@ public class PacketRateLimiterTests
     }
 
     /// <summary>The time stands still (a fake clock): every packet is in the same second</summary>
-    private sealed class TestConnection(ServerClock clock, ChannelReader<object> packets, HostingOptions options,
+    private sealed class TestConnection(ServerClock clock, Channel<object> packets, HostingOptions options,
         LevelLogger log)
         : Connection(log, new HeaderPacketReader(packets), options)
     {
@@ -386,10 +418,28 @@ public class PacketRateLimiterTests
             Func<TState, Exception?, string> formatter) => Entries.Enqueue((logLevel, formatter(state, exception)));
     }
 
-    private sealed class HeaderPacketReader(ChannelReader<object> packets) : IPacketReader
+    /// <summary>The packets of the test, until the client's side of the socket ends as in the real reader</summary>
+    private sealed class HeaderPacketReader(Channel<object> packets) : IPacketReader
     {
-        public IAsyncEnumerable<object> EnumerateAsync(Stream stream, CancellationToken token = default) =>
-            packets.ReadAllAsync(token);
+        public IAsyncEnumerable<object> EnumerateAsync(Stream stream, CancellationToken token = default)
+        {
+            _ = EndWithTheStreamAsync(stream, token);
+            return packets.Reader.ReadAllAsync(token);
+        }
+
+        private async Task EndWithTheStreamAsync(Stream stream, CancellationToken token)
+        {
+            try
+            {
+                await stream.CopyToAsync(Stream.Null, token);
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+            {
+                // the end too
+            }
+
+            packets.Writer.TryComplete();
+        }
 
         public bool TryGetHeader(object packet, out byte header)
         {
