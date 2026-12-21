@@ -119,24 +119,25 @@ public class PacketDispatchTests
     }
 
     [Fact]
-    public async Task HandlerThatCannotBeCreated_FailsWithANewExceptionPerPacketAsync()
+    public async Task HandlerThatCannotBeCreated_IsLoggedAsAHandlerErrorAndTheConnectionKeptAsync()
     {
-        var dispatcher = PacketDispatcher.Create(HostingOptions.MODE_GAME, typeof(ChatIncoming), typeof(NotCreatable));
-        var connection = Substitute.For<IGameConnection>();
-        var packet = new ChatIncoming { Message = "x" };
-        Func<Task> dispatch = () => dispatcher.DispatchAsync(Substitute.For<IServiceProvider>(), connection, packet);
+        var (server, connection, state) = Create(typeof(NotCreatable));
 
-        var first = (await dispatch.Should().ThrowAsync<InvalidOperationException>()).Which;
-        var cause = first.InnerException!.StackTrace;
-        var second = (await dispatch.Should().ThrowAsync<InvalidOperationException>()).Which;
+        await server.CallListenerAsync(connection, new ChatIncoming { Message = "x" });
 
-        second.Should().NotBeSameAs(first, "one shared instance grows its stack trace with every packet");
-        second.InnerException!.StackTrace.Should().Be(cause);
+        state.Errors.Should().ContainSingle();
+        Closes(connection).Should().Be(0);
     }
 
-    private abstract class NotCreatable : IGamePacketHandler<ChatIncoming>
+    [Fact]
+    public async Task HandlerWithSeveralConstructors_UsesTheOneTheServicesSatisfyAsync()
     {
-        public abstract Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default);
+        var (server, connection, state) = Create(typeof(TwoConstructors));
+
+        await server.CallListenerAsync(connection, new ChatIncoming { Message = "x" });
+
+        state.Errors.Should().BeEmpty();
+        state.Seen.Should().Equal("two:x");
     }
 
     [Fact]
@@ -309,6 +310,30 @@ public class AuthHandler(PacketDispatchTests.State state) : IAuthPacketHandler<C
     public Task ExecuteAsync(AuthPacketContext<ChatIncoming> ctx, CancellationToken token = default)
     {
         state.Seen.Enqueue($"auth:{ctx.Packet.Message}");
+        return Task.CompletedTask;
+    }
+}
+
+/// <summary>No constructor the DI can use</summary>
+public class NotCreatable : IGamePacketHandler<ChatIncoming>
+{
+    private NotCreatable()
+    {
+    }
+
+    public static NotCreatable Create() => new();
+
+    public Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default) => Task.CompletedTask;
+}
+
+/// <summary>As a plugin may have: nothing registers the <see cref="Uri"/> of the second one</summary>
+public class TwoConstructors(PacketDispatchTests.State state) : IGamePacketHandler<ChatIncoming>
+{
+    public TwoConstructors(PacketDispatchTests.State state, Uri uri) : this(state) => ArgumentNullException.ThrowIfNull(uri);
+
+    public Task ExecuteAsync(GamePacketContext<ChatIncoming> ctx, CancellationToken token = default)
+    {
+        state.Seen.Enqueue($"two:{ctx.Packet.Message}");
         return Task.CompletedTask;
     }
 }

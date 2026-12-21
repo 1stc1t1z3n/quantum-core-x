@@ -15,30 +15,24 @@ internal abstract class PacketDispatcher
     public abstract Task DispatchAsync(IServiceProvider services, IConnection connection, IPacketSerializable packet);
 
     /// <summary>
-    /// <paramref name="mode"/> is game or auth. Never throws: what does not fit (a handler of the other mode, a
-    /// constructor nothing can satisfy) is thrown when a packet arrives, where it was always logged as a handler error
-    /// and the connection kept
+    /// <paramref name="mode"/> is game or auth. A handler that does not fit (of the other mode, a constructor nothing can
+    /// satisfy) does not stop the start: it fails when a packet arrives, logged as a handler error, the connection kept
     /// </summary>
     public static PacketDispatcher Create(string mode, Type packetType, Type handlerType)
     {
+        ObjectFactory factory;
         try
         {
-            var open = mode == HostingOptions.MODE_GAME ? typeof(GameDispatcher<>) : typeof(AuthDispatcher<>);
-            var factory = ActivatorUtilities.CreateFactory(handlerType, Type.EmptyTypes);
-            return (PacketDispatcher)Activator.CreateInstance(open.MakeGenericType(packetType), factory)!;
+            factory = ActivatorUtilities.CreateFactory(handlerType, Type.EmptyTypes);
         }
-        catch (Exception e)
+        catch (InvalidOperationException)
         {
-            return new Failing(handlerType, e);
+            // several constructors: which one fits depends on the services, that only CreateInstance looks at
+            factory = (services, _) => ActivatorUtilities.CreateInstance(services, handlerType);
         }
-    }
 
-    private sealed class Failing(Type handlerType, Exception error) : PacketDispatcher
-    {
-        // a new one per packet: the same instance thrown again and again adds to its stack trace every time
-        public override Task DispatchAsync(IServiceProvider services, IConnection connection,
-            IPacketSerializable packet) =>
-            Task.FromException(new InvalidOperationException($"{handlerType} cannot be created", error));
+        var open = mode == HostingOptions.MODE_GAME ? typeof(GameDispatcher<>) : typeof(AuthDispatcher<>);
+        return (PacketDispatcher)Activator.CreateInstance(open.MakeGenericType(packetType), factory)!;
     }
 
     private sealed class GameDispatcher<TPacket>(ObjectFactory factory) : PacketDispatcher
