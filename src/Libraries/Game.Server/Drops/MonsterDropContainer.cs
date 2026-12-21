@@ -41,7 +41,7 @@ public class MonsterItemGroup : MonsterDropContainer
 
     public void AddDrop(uint itemProtoId, uint count, uint dropChance, uint rareDropChance)
     {
-        // the running sum of the weights, like the original: the first entry at or past a draw is the pick
+        // the running sum of the weights: the first entry at or past a draw is the pick
         _probabilities.Add(_probabilities.Count == 0 ? dropChance : _probabilities[^1] + dropChance);
         _drops.Add(new Drop
         {

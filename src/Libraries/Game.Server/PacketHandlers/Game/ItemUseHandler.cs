@@ -285,7 +285,7 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
     }
 
     /// <summary>
-    /// The original's USE_POTION_NODELAY (values: HP, SP, -, HP %, SP %) heals at once; USE_POTION (HP, SP) adds to a
+    /// The quick potion (values: HP, SP, -, HP %, SP %) heals at once; the normal one (HP, SP) adds to a
     /// pool the tick pays out, 7 % of the maximum a second (<see cref="PlayerEntity"/>). A potion that would heal
     /// nothing is not used up; the potion bonus counts, and a dead player drinks nothing.
     /// </summary>
@@ -299,30 +299,40 @@ internal class ItemUseHandler : IGamePacketHandler<ItemUse>
         var (hp, sp) = (0L, 0L);
         if (proto.Subtype == Potions.USE_POTION_NODELAY)
         {
-            if (player.Health < maxHp) hp = (v[0] != 0 ? Potions.Instant(v[0], bonus) : 0) + v[3] * maxHp / 100;
-            if (player.Mana < maxSp) sp = (v[1] != 0 ? Potions.Instant(v[1], bonus) : 0) + v[4] * maxSp / 100;
+            if (player.Health < maxHp) hp = Potions.Instant(v[0], bonus) + Potions.Percent(v[3], maxHp);
+            if (player.Mana < maxSp) sp = Potions.Instant(v[1], bonus) + Potions.Percent(v[4], maxSp);
             if (hp <= 0 && sp <= 0) return;
 
-            var (oldHp, oldSp) = (player.Health, player.Mana);
+            // what the potion gave, not what was there before: a refusal takes back only that, whatever happened meanwhile
+            var (gaveHp, gaveSp) = (0L, 0L);
             await player.UseOneAsync(item,
                 effect: () =>
                 {
-                    player.Health = Math.Min(maxHp, oldHp + hp);
-                    player.Mana = Math.Min(maxSp, oldSp + sp);
+                    if (player.Dead) return; // died while it was written: nothing to heal
+                    (gaveHp, gaveSp) = (Math.Max(0, Math.Min(maxHp, player.Health + hp) - player.Health),
+                        Math.Max(0, Math.Min(maxSp, player.Mana + sp) - player.Mana));
+                    player.Health += gaveHp;
+                    player.Mana += gaveSp;
                 },
-                undo: () => (player.Health, player.Mana) = (oldHp, oldSp));
+                undo: () =>
+                {
+                    if (player.Dead) return;
+                    player.Health = Math.Max(1, player.Health - gaveHp);
+                    player.Mana = Math.Max(0, player.Mana - gaveSp);
+                });
         }
         else
         {
-            // refused when what is still to heal already fills it
-            if ((v[0] != 0 && player.HpRecovery + player.Health >= maxHp) ||
-                (v[1] != 0 && player.SpRecovery + player.Mana >= maxSp) || (v[0] == 0 && v[1] == 0))
+            (hp, sp) = (Potions.Pool(v[0], bonus), Potions.Pool(v[1], bonus));
+            // refused when it heals nothing, or what is still to heal already fills it
+            if ((hp <= 0 && sp <= 0) || (hp > 0 && player.HpRecovery + player.Health >= maxHp) ||
+                (sp > 0 && player.SpRecovery + player.Mana >= maxSp))
             {
                 return;
             }
 
-            (hp, sp) = (Potions.Pool(v[0], bonus), Potions.Pool(v[1], bonus));
-            await player.UseOneAsync(item, effect: () => player.AddRecovery(hp, sp), undo: () => player.AddRecovery(-hp, -sp));
+            await player.UseOneAsync(item, effect: () => player.AddRecovery(player.Dead ? 0 : hp, player.Dead ? 0 : sp),
+                undo: () => player.AddRecovery(-hp, -sp));
         }
 
         player.SendPoints();

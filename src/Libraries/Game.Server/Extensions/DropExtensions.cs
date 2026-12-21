@@ -1,5 +1,6 @@
 ﻿using System.Collections.Immutable;
 using QuantumCore.API.Game.Types.Entities;
+using QuantumCore.API.Game.Types.Monsters;
 using QuantumCore.API.Game.World;
 using QuantumCore.Game.Drops;
 using QuantumCore.Game.Services;
@@ -24,9 +25,10 @@ public static class DropExtensions
 
     extension(IDropProvider dropProvider)
     {
-        public ImmutableArray<CommonDropEntry> GetPossibleCommonDropsForPlayer(IPlayerEntity player)
+        public ImmutableArray<CommonDropEntry> GetPossibleCommonDropsForPlayer(IPlayerEntity player,
+            EMonsterLevel rank)
         {
-            return [.. dropProvider.CommonDrops.Where(x => x.CanDropFor(player))];
+            return [.. dropProvider.CommonDrops.Where(x => x.Rank == (byte)rank && x.CanDropFor(player))];
         }
 
         public MonsterItemGroup? GetPossibleMobDropsForPlayer(uint monsterProtoId)

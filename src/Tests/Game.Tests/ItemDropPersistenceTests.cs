@@ -64,6 +64,8 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
     private const uint WEAPON_50 = 299; // a weapon for level 50
     private const uint BODY_COSTUME = 41001, SWORD_COSTUME = 42100; // F2-05
     private const uint TIMED_COSTUME = 41002, FIRST_USE_COSTUME = 41003; // F2-05: REAL_TIME 60 s, REAL_TIME_START_FIRST_USE 60 s
+    private const uint BAD_QUICK_POTION = 27012, BAD_POTION = 27013; // negative values
+    private const uint QUICK_POTION = 27011; // USE_POTION_NODELAY: 100 HP at once
     private const uint SASH = 85004; // F2-04, grade 4
 
     private ServiceProvider _services = null!;
@@ -95,6 +97,15 @@ public partial class ItemDropPersistenceTests(TestDatabases databases) : IAsyncL
                 Id = STONE, Size = 1, Type = (byte)EItemType.METIN, WearFlags = (uint)EWearFlags.WEAPON,
                 Values = [0, 0, 0, 0, 0, 3],
                 Applies = [new ItemApplyData { Type = (byte)EApplyType.PENETRATE_PCT, Value = 5 }],
+            },
+            BAD_QUICK_POTION or BAD_POTION => new ItemData
+            {
+                Id = call.Arg<uint>(), Size = 1, Type = (byte)EItemType.USE,
+                Subtype = call.Arg<uint>() == BAD_POTION ? (byte)0 : (byte)11, Values = [-100, -100, 0, -50, -50, 0],
+            },
+            QUICK_POTION => new ItemData
+            {
+                Id = QUICK_POTION, Size = 1, Type = (byte)EItemType.USE, Subtype = 11, Values = [100, 0, 0, 0, 0, 0],
             },
             ADD_BONUS or CHANGE_BONUS or ADD_FIFTH or GREEN_ADD => new ItemData
             {

@@ -91,7 +91,7 @@ public class StoneBehaviour : IBehaviour
         if (chunk < _lastChunk && _entity.Health >= 0)
         {
             _lastChunk = chunk;
-            SpawnMonsters(attacker);
+            SpawnMonsters(attacker, _healthChunkCount - (int)chunk);
         }
 
         if (_entity.Health <= 0)
@@ -108,15 +108,25 @@ public class StoneBehaviour : IBehaviour
         }
     }
 
-    private void SpawnMonsters(IEntity attacker)
+    /// <summary>How many times the group spawns at each tenth of health lost (the first to the tenth)</summary>
+    private static readonly int[] SpawnsPerStage = [1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
+
+    /// <summary>One group is drawn for the stage, and it spawns this many times</summary>
+    internal static int SpawnsForStage(int stage) => SpawnsPerStage[Math.Clamp(stage, 1, SpawnsPerStage.Length) - 1];
+
+    private void SpawnMonsters(IEntity attacker, int stage)
     {
         if (_entity is null)
         {
             throw new InvalidOperationException("Please call Init first");
         }
 
-        foreach (var group in _groups)
+        if (_groups.IsEmpty) return;
+
+        var chosen = _groups[_random.Next(0, _groups.Length)];
+        for (var n = SpawnsForStage(stage); n > 0; n--)
         {
+            var group = chosen;
             foreach (var member in group.Members.Select(x => x.Id).Prepend(group.Leader))
             {
                 var x = _entity.PositionX + _random.Next(-1500, 1501);

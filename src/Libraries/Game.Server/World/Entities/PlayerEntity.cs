@@ -207,7 +207,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private ServerTimestamp? _lastManaRegenTime;
     private ServerTimestamp? _lastRecovery;
 
-    /// <summary>What the potions drunk still have to heal, a second at a time (the original's POINT_HP/SP_RECOVERY)</summary>
+    /// <summary>What the potions drunk still have to heal, a second at a time</summary>
     internal long HpRecovery { get; private set; }
 
     internal long SpRecovery { get; private set; }
@@ -1603,6 +1603,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
             return;
         }
 
+        HpRecovery = SpRecovery = 0; // the potions drunk do not heal the dead, nor the one who comes back
         CurrentQuest?.Cancel(); // a dead player does not go on with a dialog
         SashWindow.Close(this);
         CancelTrade(TradeEnd.Died);
@@ -1657,6 +1658,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         Shop?.Close(this);
 
         Dead = false;
+        HpRecovery = SpRecovery = 0;
         PositionChanged = true; // the aggressive monsters near look at it again (Map.UpdateView)
 
         if (town && TryGetTownCoordinates(Player.Empire, Map!, out var coordinates))
@@ -1911,7 +1913,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         }
     }
 
-    /// <summary>The original's UpdateAffect: each second the pools give back 7 % of the maximum at most; full, they empty</summary>
+    /// <summary>Each second the pools give back 7 % of the maximum at most; full, they empty</summary>
     private void RecoverFromPotions(TickContext ctx, ref bool changed)
     {
         if (Dead)

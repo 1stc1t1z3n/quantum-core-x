@@ -381,7 +381,7 @@ public class Map : IMap, IMovementTerrain
                     var group = _world.GetGroup(collectionGroup.Id);
                     if (group is not null)
                     {
-                        // like the original: a uniform pick; the weight column of group_group.txt is read and ignored there
+                        // a uniform pick: the weight column of group_group.txt is read and ignored
                         SpawnGroup(groupInstance, spawnPoint, group);
                     }
                 }

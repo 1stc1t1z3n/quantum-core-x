@@ -1282,4 +1282,33 @@ public class ParserTests
     {
         public override int Next(int minValue, int maxValue) => Math.Clamp(draw, minValue, maxValue - 1);
     }
+
+    // each section of a common drop line is a monster rank: pawn, super pawn, knight, super knight; a fifth is not read
+    [Fact]
+    public async Task CommonDrop_SectionsAreTheRanks_AnEmptyOneIsSkippedAsync()
+    {
+        using var input = new StringReader(
+            "A\t1\t15\t0.04\t11\t1\tB\t0\t0\t0\t12\t1\tC\t1\t15\t0.06\t13\t1\tD\t1\t15\t0.16\t14\t1\tE\t1\t15\t0.2\t15\t1");
+
+        var result = await _parserService.GetCommonDropsAsync(input, TestContext.Current.CancellationToken);
+
+        result.Select(x => (x.Rank, x.ItemProtoId)).Should().Equal((0, 11u), (2, 13u), (3, 14u));
+    }
+
+    [Fact]
+    public void KillGroup_WeightsPastIntMax_AreRefused()
+    {
+        var input = new ParserService.DataFileGroup
+        {
+            Name = "Abc",
+            Fields = { { "Mob", "101" }, { "Type", "kill" }, { "Kill_drop", "1" } },
+            Data =
+            {
+                new List<string>() { "1", "10", "1", "2000000000", "0" },
+                new List<string>() { "2", "11", "1", "2000000000", "0" }
+            }
+        };
+
+        _parserService.ParseMobGroup(input, Substitute.For<IItemManager>()).Should().BeNull();
+    }
 }

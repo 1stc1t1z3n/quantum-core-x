@@ -19,6 +19,7 @@ using QuantumCore.API.Game.World;
 using QuantumCore.Extensions;
 using QuantumCore.Game.Extensions;
 using QuantumCore.Game.Services;
+using QuantumCore.Game.World.AI;
 using QuantumCore.Game.World.Entities;
 
 namespace Game.Tests;
@@ -238,13 +239,21 @@ public sealed class EconomyDropsTests : IAsyncDisposable
 
     private const string KillGroup = "Group\tKill\n{\n\tMob\t101\n\tType\tkill\n\tkill_drop\t1\n\t1\t10\t1\t20\t0\n\t2\t11\t2\t25\t0\n}\n";
 
-    private async Task<DropProvider> LoadedAsync(string mobDropItem, Random dice)
+    private async Task<DropProvider> LoadedAsync(string mobDropItem, Random dice, string? commonDrops = null)
     {
         System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
         var dir = Directory.CreateTempSubdirectory("qc-drops-").FullName;
         var path = Path.Combine(dir, "mob_drop_item.txt");
         await File.WriteAllTextAsync(path, mobDropItem, TestContext.Current.CancellationToken);
         var files = Substitute.For<IFileProvider>();
+        if (commonDrops is not null)
+        {
+            var common = Path.Combine(dir, "common_drop_item.txt");
+            await File.WriteAllTextAsync(common, commonDrops, TestContext.Current.CancellationToken);
+            files.GetFileInfo("common_drop_item.txt").Returns(
+                new Microsoft.Extensions.FileProviders.Physical.PhysicalFileInfo(new FileInfo(common)));
+        }
+
         files.GetFileInfo("mob_drop_item.txt").Returns(
             new Microsoft.Extensions.FileProviders.Physical.PhysicalFileInfo(new FileInfo(path)));
         var drops = new DropProvider(NullLogger<DropProvider>.Instance, Options.Create(new GameOptions()), _items,
@@ -312,5 +321,70 @@ public sealed class EconomyDropsTests : IAsyncDisposable
         kill.Should().NotThrow();
         mob.Dead.Should().BeTrue();
         player.GetPoint(EPoint.EXPERIENCE).Should().BePositive();
+    }
+
+    // A line of common_drop_item.txt has a section per rank (pawn, super pawn, knight, super knight): a monster
+    // drops from its own rank's, and a boss or a king from none. Every section used to apply to every monster.
+    private const string CommonDrops =
+        "A\t1\t100\t400\t11\t1\tB\t1\t100\t400\t12\t1\tC\t1\t100\t400\t13\t1\tD\t1\t100\t400\t14\t1";
+
+    [Theory]
+    [InlineData(EMonsterLevel.PAWN, 11u)]
+    [InlineData(EMonsterLevel.S_PAWN, 12u)]
+    [InlineData(EMonsterLevel.KNIGHT, 13u)]
+    [InlineData(EMonsterLevel.S_KNIGHT, 14u)]
+    [InlineData(EMonsterLevel.BOSS, 0u)]
+    [InlineData(EMonsterLevel.KING, 0u)]
+    public async Task CommonDrops_AreOfTheMonstersRank(EMonsterLevel rank, uint expected)
+    {
+        var drops = await LoadedAsync("", FixedRandom.Lowest, CommonDrops);
+        var mob = Monster(drops, 1, rank);
+
+        var items = drops.CalculateCommonDropItems(Player(5), mob, 100, 4_000_000);
+
+        items.Select(x => x.ItemId).Should().Equal(expected == 0 ? [] : [expected]);
+    }
+
+    // A repeated drop group adds its items to the first (they were lost), a repeated limit group is ignored
+    [Fact]
+    public async Task RepeatedGroups_DropJoins_LimitKeepsTheFirst()
+    {
+        const string Drop = "Group\tDrop\n{{\n\tMob\t101\n\tType\tdrop\n\t1\t{0}\t1\t1\n}}\n";
+        const string Limit = "Group\tLimit\n{{\n\tMob\t101\n\tType\tlimit\n\tLevel_limit\t5\n\t1\t{0}\t1\t1\n}}\n";
+        var drops = await LoadedAsync(string.Format(Drop, 10) + string.Format(Drop, 11) + string.Format(Limit, 20) +
+                                      string.Format(Limit, 21), FixedRandom.Lowest);
+
+        drops.GetDropItemsGroupForMob(101)!.Drops.Select(x => x.ItemProtoId).Should().Equal(10u, 11u);
+        drops.LevelDrops.Should().ContainSingle().Which.Drops.Single().ItemProtoId.Should().Be(20u);
+    }
+
+    // A metin draws one group a stage and spawns it 1, 1, 2, 2, 2, 2, 3, 3, 3, 3 times: it used to spawn every group
+    [Fact]
+    public void Metin_SpawnsOneGroupAStage_WithTheStagesCount()
+    {
+        var world = Substitute.For<IWorld>();
+        foreach (var id in new uint[] { 1, 2 })
+        {
+            world.GetGroup(id).Returns(new SpawnGroup { Id = id, Leader = 101, Members = [new SpawnMember { Id = 101 }] });
+        }
+
+        var drops = Drops();
+        var stone = Monster(drops, 1, EMonsterLevel.PAWN);
+        stone.Map = _map;
+        stone.Proto.AttackSpeed = 1;
+        stone.Proto.MoveSpeed = 2;
+        var behaviour = new StoneBehaviour(world, _monsters, drops, Substitute.For<IAnimationManager>(),
+            NullLogger<StoneBehaviour>.Instance, _services);
+        behaviour.Init(stone);
+        var attacker = Player(1);
+        int Spawned() => world.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IWorld.SpawnEntity));
+
+        stone.Health = 95; // the first tenth lost
+        behaviour.TookDamage(attacker, 5);
+        Spawned().Should().Be(2, "one group of two monsters, once");
+
+        stone.Health = 5; // the tenth stage at once: three times
+        behaviour.TookDamage(attacker, 90);
+        Spawned().Should().Be(2 + 6);
     }
 }
