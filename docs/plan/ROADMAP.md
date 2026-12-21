@@ -1,113 +1,113 @@
 # Roadmap — QuantumCore PT
 
-Última revisão: 21 dez. 2026 (princípio de diferenciação; antes, 20 dez. 2026, estados do Sprint 1; antes, 19 dez. 2026, com a investigação ao upstream e ao open-mt2). Dono: `producer` (com o `tech-lead` e o `game-designer`).
+Last review: 21 Dec 2026 (differentiation principle; before that, 20 Dec 2026, Sprint 1 statuses; before that, 19 Dec 2026, with the research on upstream and open-mt2). Owner: `producer` (with the `tech-lead` and the `game-designer`).
 
-## 1. Onde estamos
+## 1. Where we are
 
-- Fork do quantum-core-x atualizado com o upstream e no `main` desde 19 dez. 2026 (S0-01, S0-07), com CI
-  em cada PR (S0-03).
-- Linha de base de carga (S0-06, `docs/qa/desempenho-2026-12-20.md`): 50/100/250 bots sem
-  desligamentos, tick p99 de 27 ms com 250 bots, mas o **período** do tick passa dos 50 ms a partir de
-  100 bots. O tick já corre numa thread dedicada (S1-01 passo 1); a medição depois disso é o S1-59.
-- Sprint 1 (20 dez. 2026): a maior parte das correções de segurança e de estabilidade está no `main`
-  (validação de movimento, limites de pacotes, itens no chão, sessão, guildas, lojas). O passo 2 do
-  ADR-001 está feito: inbox por ligação e handlers no tick (S1-60) e write-behind (S1-03). O S1-01 só
-  espera pela corrida real de 250 bots durante 30 min (S1-59).
-- O que já existe: login/auth, seleção de personagem, mapas e spawns, movimento, combate básico,
-  skills e affects, itens/inventário/equipamento, lojas de NPC, drops e pickup, party, whisper,
-  guildas, PvP por comando, quests simples, comandos de GM, métricas (Prometheus/OpenTelemetry),
-  SQLite/MySQL/PostgreSQL, Redis/Valkey ou cache em memória, Aspire.
-- O problema principal: o servidor **não está pronto para multiplayer real** (corridas entre a
-  rede e o tick, I/O bloqueante no tick, trabalho desnecessário por tick). Ver ADR-001.
+- The quantum-core-x fork is up to date with upstream and on `main` since 19 Dec 2026 (S0-01, S0-07), with CI
+  on every PR (S0-03).
+- Load baseline (S0-06, `docs/qa/desempenho-2026-12-20.md`): 50/100/250 bots without
+  disconnections, tick p99 of 27 ms with 250 bots, but the tick **period** goes above 50 ms from
+  100 bots. The tick already runs on a dedicated thread (S1-01 step 1); the measurement after that is S1-59.
+- Sprint 1 (20 Dec 2026): most of the security and stability fixes are on `main`
+  (movement validation, packet limits, items on the ground, session, guilds, shops). Step 2 of
+  ADR-001 is done: per-connection inbox and handlers in the tick (S1-60) and write-behind (S1-03). S1-01 is only
+  waiting for the real run of 250 bots for 30 min (S1-59).
+- What already exists: login/auth, character selection, maps and spawns, movement, basic combat,
+  skills and affects, items/inventory/equipment, NPC shops, drops and pickup, party, whisper,
+  guilds, PvP by command, simple quests, GM commands, metrics (Prometheus/OpenTelemetry),
+  SQLite/MySQL/PostgreSQL, Redis/Valkey or in-memory cache, Aspire.
+- The main problem: the server is **not ready for real multiplayer** (races between the
+  network and the tick, blocking I/O in the tick, unnecessary work per tick). See ADR-001.
 
-## 2. Contra quem competimos
+## 2. Who we compete against
 
-**Metin2 oficial (Gameforge).** Continua ativo: a expansão Tyranny of Aamon (novembro 2025)
-trouxe a região Moonshadow Vale, duas dungeons e equipamento novo; há servidores "boosted",
-servidores temporários com battle pass, auto-hunt e o 20.º aniversário em janeiro de 2027.
-Pontos fracos que os jogadores apontam com insistência: **batota e bots sem resposta**, perceção
-de pay-to-win (a própria Gameforge descreve o jogo como entre "pay-for-convenience" e
-"ligeiramente P2W") e pouco espaço para comunidades pequenas como a portuguesa.
+**Official Metin2 (Gameforge).** Still active: the Tyranny of Aamon expansion (November 2025)
+brought the Moonshadow Vale region, two dungeons and new equipment; there are "boosted" servers,
+temporary servers with a battle pass, auto-hunt and the 20th anniversary in January 2027.
+Weak points that players keep pointing out: **cheating and bots without a response**, the perception
+of pay-to-win (Gameforge itself describes the game as between "pay-for-convenience" and
+"slightly P2W") and little room for small communities like the Portuguese one.
 
-**Servidores privados de topo.** Vendem-se por qualidade de vida e por "no pay-to-win": switchbot,
-procura de lojas, lojas offline, filtro de pickup, painel de teleporte, wiki no jogo, biólogo com
-temporizador, inventário especial e stacks grandes, battle pass, arenas 1v1/5v5 e torneios.
-Pontos fracos: instabilidade, rollbacks, staff pouco transparente, servidores que fecham ao fim
-de meses e anti-cheat fraco (a maior parte corre o mesmo source C++ antigo).
+**Top private servers.** They sell on quality of life and on "no pay-to-win": switchbot,
+shop search, offline shops, pickup filter, teleport panel, in-game wiki, biologist with
+timer, special inventory and large stacks, battle pass, 1v1/5v5 arenas and tournaments.
+Weak points: instability, rollbacks, non-transparent staff, servers that close after
+months and weak anti-cheat (most run the same old C++ source).
 
-**Outros emuladores abertos** (investigação de 19 dez. 2026):
+**Other open emulators** (research of 19 Dec 2026):
 
-- **Quantum Core X (upstream).** Roadmap na [issue #98](https://github.com/MeikelLP/quantum-core-x/issues/98):
-  v0.2 quests Lua, v0.3 metins/pets/montadas, v0.4 social (amigos, grupos, lojas privadas,
-  armazém), v0.5 cavalos e polimorfia, v1.0 dungeons e troca de canal. Trabalho humano lento
-  (quase só atualizações de dependências) e poucos PRs externos aceites. As corridas entre rede
-  e tick estão diagnosticadas (#385, #399, #400, #363) mas por resolver: o maintainer quer
-  domínio primeiro e desempenho depois (#401). O nosso ADR-001 resolve exatamente isto.
+- **Quantum Core X (upstream).** Roadmap in [issue #98](https://github.com/MeikelLP/quantum-core-x/issues/98):
+  v0.2 Lua quests, v0.3 metins/pets/mounts, v0.4 social (friends, groups, private shops,
+  storage), v0.5 horses and polymorph, v1.0 dungeons and channel switch. Slow human work
+  (almost only dependency updates) and few external PRs accepted. The races between network
+  and tick are diagnosed (#385, #399, #400, #363) but unresolved: the maintainer wants
+  domain first and performance later (#401). Our ADR-001 solves exactly this.
 - **[open-mt2](https://github.com/willianmarquess/open-mt2)** (Node.js/TypeScript, GPL-3.0).
-  Uma só thread com tick a 20 Hz, pacotes em série por ligação; já tem lojas privadas, cavalos e
-  metins. Parado desde ago. 2026. O que aproveitamos: os testes de segurança como integração
-  (S0-08), o limite do buffer de receção (S1-06) e a auditoria de fórmulas face ao original (S2-05).
+  A single thread with a 20 Hz tick, packets in series per connection; it already has private shops, horses and
+  metins. Stopped since Aug 2026. What we take from it: security tests as integration tests
+  (S0-08), the receive buffer limit (S1-06) and the audit of formulas against the original (S2-05).
 
-## 3. Como ganhamos (posicionamento)
+## 3. How we win (positioning)
 
-1. **O servidor mais estável e justo da cena:** zero rollbacks, zero dupes, anti-cheat no
-   servidor a sério, métricas públicas de uptime e de bans.
-2. **Feito para lusófonos:** PT-PT e PT-BR nativos, horários de eventos para Portugal e Brasil,
-   staff e Discord em português.
-3. **Old-school no conteúdo, moderno na experiência:** progressão clássica e PvP exigente,
-   com a qualidade de vida que os jogadores já esperam.
-4. **Loja sem poder:** só cosmética e conveniência que não mexe em combate.
-5. **Engine própria e aberta:** muda-se depressa, sem depender de sources C++ vazados e frágeis.
+1. **The most stable and fair server in the scene:** zero rollbacks, zero dupes, real server-side
+   anti-cheat, public uptime and ban metrics.
+2. **Made for Portuguese speakers:** native PT-PT and PT-BR, event schedules for Portugal and Brazil,
+   staff and Discord in Portuguese.
+3. **Old-school in content, modern in experience:** classic progression and demanding PvP,
+   with the quality of life that players already expect.
+4. **A shop without power:** only cosmetics and convenience that does not affect combat.
+5. **Our own, open engine:** it changes fast, without depending on leaked, fragile C++ sources.
 
-**Princípio de diferenciação (decisão do dono do projeto).** Esta versão é melhorada e moderna. Cada spec de um sistema clássico diz o que fica igual e o que fazemos melhor. As melhorias são também técnicas (rapidez, segurança, estabilidade). Uma afirmação de desempenho precisa de números medidos. O ritmo de combate e de progressão não muda sem decisão do dono.
+**Differentiation principle (decision of the project owner).** This version is improved and modern. Each spec of a classic system says what stays the same and what we do better. The improvements are also technical (speed, security, stability). A performance claim needs measured numbers. The pace of combat and progression does not change without a decision from the owner.
 
-## 4. Fases
+## 4. Phases
 
-### Fase 0 — Fundações (2 semanas)
-- Merge do upstream a compilar, testes verdes, CI ativo no fork.
-- Client headless + primeiros 8 cenários E2E (`HEADLESS-TESTS.md`).
-- Teste de carga com linha de base medida antes de mexer no núcleo.
+### Phase 0 — Foundations (2 weeks)
+- Upstream merge building, tests green, CI active on the fork.
+- Headless client + first 8 E2E scenarios (`HEADLESS-TESTS.md`).
+- Load test with a baseline measured before touching the core.
 
-### Fase 1 — Núcleo multiplayer (4 a 6 semanas)
-ADR-001 passos 1–5. **Metas de saída:**
-| Métrica | Meta |
+### Phase 1 — Multiplayer core (4 to 6 weeks)
+ADR-001 steps 1–5. **Exit targets:**
+| Metric | Target |
 |---|---|
-| Bots simultâneos num canal, 1 h | 500 sem desligamentos inesperados |
-| Tick p99 com 500 bots | < 20 ms (a 25 Hz há 40 ms de orçamento) |
-| Alocações por tick em regime | ~0 no caminho quente |
-| Perda/duplicação de itens em 10 000 operações aleatórias | 0 |
-| Tempo de arranque de um canal | < 10 s |
+| Concurrent bots on one channel, 1 h | 500 without unexpected disconnections |
+| Tick p99 with 500 bots | < 20 ms (at 25 Hz there are 40 ms of budget) |
+| Allocations per tick in steady state | ~0 on the hot path |
+| Item loss/duplication in 10,000 random operations | 0 |
+| Channel startup time | < 10 s |
 
-### Fase 2 — Paridade com o Metin2 clássico (8 a 12 semanas)
-O que falta face ao clássico, por prioridade (o `game-designer` especifica, o `gameplay-engineer` implementa):
-1. Trocas entre jogadores e lojas privadas (transacionais, com auditoria)
-2. Melhorar itens (+0 a +9, ferreiro, pergaminhos) e trocar/adicionar bónus
-3. Armazém e lista de amigos (messenger)
-4. Motor de quests compatível com o client (missões principais, biólogo, missões diárias)
-5. Dungeons/instâncias: Torre dos Demónios, Grutas do Exílio, Ilha do Dragão (Beran-Setaou)
-6. Guerras de guilda, guerra de reinos, eventos OX e de hora feliz
-7. Cavalos e montadas, pesca e mineração
-8. Sistemas da era seguinte, se o design o pedir: faixas (sash), trajes, pedras do dragão
+### Phase 2 — Parity with classic Metin2 (8 to 12 weeks)
+What is missing compared to the classic game, by priority (the `game-designer` specifies, the `gameplay-engineer` implements):
+1. Trades between players and private shops (transactional, with audit)
+2. Item upgrading (+0 to +9, blacksmith, scrolls) and changing/adding bonuses
+3. Storage and friends list (messenger)
+4. Quest engine compatible with the client (main quests, biologist, daily quests)
+5. Dungeons/instances: Demon Tower, Exile Caves, Dragon Island (Beran-Setaou)
+6. Guild wars, kingdom wars, OX and happy hour events
+7. Horses and mounts, fishing and mining
+8. Systems of the next era, if the design asks for them: sashes, costumes, dragon stones
 
-### Fase 3 — Operação e anti-cheat (em paralelo com a Fase 2)
-- Validação de movimento, alcance, cadência e cooldowns; deteção de padrões de bot.
-- Painel de GM (web) com logs de auditoria, bans, procura de itens e jogadores.
-- Backups diários com restauro testado; alertas; deploy com aviso e janela curta.
+### Phase 3 — Operation and anti-cheat (in parallel with Phase 2)
+- Validation of movement, range, cadence and cooldowns; detection of bot patterns.
+- GM panel (web) with audit logs, bans, search for items and players.
+- Daily backups with a tested restore; alerts; deploy with notice and a short window.
 
-### Fase 4 — Qualidade de vida competitiva (4 a 6 semanas)
-Filtro de pickup, ordenar inventário, procura de lojas, lojas offline, painel de teleporte,
-switchbot no servidor (com limites), wiki no jogo, temporizador do biólogo, troca de canal
-rápida, arenas 1v1/5v5 e torneios semanais, battle pass sem vantagens de combate.
+### Phase 4 — Competitive quality of life (4 to 6 weeks)
+Pickup filter, inventory sorting, shop search, offline shops, teleport panel,
+server-side switchbot (with limits), in-game wiki, biologist timer, fast
+channel switch, 1v1/5v5 arenas and weekly tournaments, battle pass without combat advantages.
 
-### Fase 5 — Lançamento
-Beta fechado PT (50–100 jogadores) → beta aberto → lançamento com evento de abertura.
+### Phase 5 — Launch
+Closed PT beta (50–100 players) → open beta → launch with an opening event.
 
-## 5. Riscos
+## 5. Risks
 
-| Risco | Impacto | Mitigação |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| **Propriedade intelectual.** O Metin2 e todos os seus assets pertencem à Webzen; a Gameforge já mandou fechar servidores privados (ex.: Rubinum, julho 2019). | Fecho do servidor | Não sou advogado: vale a pena falar com um antes do lançamento. Pelo lado técnico: nada de assets nem source vazado no repo, engine genérica o suficiente para no futuro correr conteúdo original. |
-| Licença MPL-2.0 do quantum-core-x | Obrigação de publicar alterações aos ficheiros MPL se distribuirmos o servidor | Manter o fork público, contribuir upstream |
-| Divergência do upstream | Merges cada vez mais caros | Merge mensal; propor ao upstream as melhorias de núcleo (S1-07, a começar pelo ADR-001 nas issues #385/#399) |
-| Equipa de uma pessoa + agentes | Ritmo e revisão | Sprints pequenos, tudo testado automaticamente, `code-reviewer` obrigatório |
-| Client antigo com limitações | Funcionalidades bloqueadas | `client-engineer` mapeia o que o client suporta antes de cada spec |
+| **Intellectual property.** Metin2 and all its assets belong to Webzen; Gameforge has already had private servers shut down (e.g. Rubinum, July 2019). | Server shutdown | I am not a lawyer: it is worth talking to one before launch. On the technical side: no assets or leaked source in the repo, an engine generic enough to run original content in the future. |
+| MPL-2.0 license of quantum-core-x | Obligation to publish changes to MPL files if we distribute the server | Keep the fork public, contribute upstream |
+| Divergence from upstream | Merges getting more and more expensive | Monthly merge; propose the core improvements to upstream (S1-07, starting with ADR-001 in issues #385/#399) |
+| A team of one person + agents | Pace and review | Small sprints, everything tested automatically, `code-reviewer` mandatory |
+| Old client with limitations | Blocked features | `client-engineer` maps what the client supports before each spec |

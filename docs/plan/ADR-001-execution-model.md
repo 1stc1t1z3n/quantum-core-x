@@ -1,76 +1,76 @@
-# ADR-001 — Modelo de execução: uma thread de simulação
+# ADR-001 — Execution model: one simulation thread
 
-Estado: **aceite** (dezembro 2026)
-A persistência está no [ADR-003](ADR-003-write-behind.md) e a sessão e a saída do jogador no [ADR-004](ADR-004-session-and-saving.md).
+Status: **accepted** (December 2026)
+Persistence is in [ADR-003](ADR-003-write-behind.md) and the session and the player's exit are in [ADR-004](ADR-004-session-and-saving.md).
 
-## Contexto
+## Context
 
-Análise do código em dezembro de 2026 (após o merge do upstream):
+Code analysis in December 2026 (after the upstream merge):
 
-- Cada pacote recebido é tratado de imediato na tarefa de leitura da própria ligação
+- Each received packet is handled immediately in the read task of its own connection
   (`Connection.ExecuteAsync` → `GameConnection.OnReceiveAsync` → `ServerBase.CallListenerAsync`).
-  Ao mesmo tempo, o `GameServer` corre o tick que atualiza mapas e entidades.
-- Handlers como `CharacterMoveHandler` e `AttackHandler` percorrem `Entity.NearbyEntities`
-  e `Map._entities` (`List<T>` simples) enquanto o tick as altera. Resultado: exceções
-  `Collection was modified`, que o `ServerBase` converte em `connection.Close()` →
-  **jogadores desligados ao acaso**. HP, affects e inventários também sofrem corridas.
-- Há I/O bloqueante dentro do tick (`.Wait()`, `.Result`, `GetAwaiter().GetResult()`
-  em `PlayerEntity`, `World`), que congela o mundo inteiro enquanto a BD responde.
-- O tick corre a 100 Hz e atualiza todos os monstros de todos os mapas, com ou sem jogadores.
-- `Map.GetEntity(vid)` é uma procura linear; cada pacote usa reflection e cria um scope de DI;
-  cada ligação tem uma thread de envio que acorda de 1 em 1 ms e faz um flush por pacote.
+  At the same time, the `GameServer` runs the tick that updates maps and entities.
+- Handlers such as `CharacterMoveHandler` and `AttackHandler` walk `Entity.NearbyEntities`
+  and `Map._entities` (plain `List<T>`) while the tick changes them. Result: `Collection was modified`
+  exceptions, which `ServerBase` turns into `connection.Close()` →
+  **players disconnected at random**. HP, affects and inventories also suffer races.
+- There is blocking I/O inside the tick (`.Wait()`, `.Result`, `GetAwaiter().GetResult()`
+  in `PlayerEntity`, `World`), which freezes the whole world while the DB responds.
+- The tick runs at 100 Hz and updates all monsters on all maps, with or without players.
+- `Map.GetEntity(vid)` is a linear search; each packet uses reflection and creates a DI scope;
+  each connection has a send thread that wakes up every 1 ms and does one flush per packet.
 
-## Decisão
+## Decision
 
-1. **Uma thread de simulação por processo de jogo** (mais tarde, opcionalmente, uma por mapa,
-   sem partilha de estado entre elas).
-2. **Rede só lê e escreve bytes.** A leitura desserializa, valida limites e põe
-   `(ligação, pacote)` num `Channel<T>` limitado por ligação (proteção contra flood).
-3. **Início de cada tick:** esvaziar a fila de entrada (com orçamento máximo por ligação por
-   tick) e correr os handlers. Depois: timers/eventos, IA, movimento, combate, vizinhança.
-4. **Fim de cada tick:** o que o tick enviou a cada ligação sai numa escrita. O `Send` só põe o
-   pacote na fila; no fim do tick, cada ligação com pacotes pede o seu escritor, que corre na
-   thread pool, serializa a fila para um buffer (`ArrayPool`) e faz um `WriteAsync`. Há um só
-   escritor de cada vez por ligação, por isso a ordem é a dos `Send`. Fora do tick (login,
-   handshake, auth) o envio é imediato, e pode levar o que o tick já pôs na fila.
-   A serialização fica fora do tick. Por isso, um pacote não se altera depois do `Send`: os arrays
-   e as listas que leva são cópias ou não mudam mais. Uma ligação com mais de
-   `Hosting:MaxQueuedSendBytes` à espera é fechada.
-5. **Persistência write-behind:** o tick publica snapshots imutáveis numa fila; um serviço
-   em segundo plano grava em lote. Leituras assíncronas (ex.: carregar um jogador) voltam
-   ao tick como mensagens.
-6. **Frequência:** 25 Hz por omissão (configurável). O movimento é interpolado pelo client.
-7. **Espaço:** sectree (grelha de células) por mapa; vizinhança e broadcast por células;
-   IA e regeneração só em células com jogadores num raio configurável.
-8. **Despacho de pacotes gerado em compile time** (o gerador de serializadores já existe):
-   sem reflection nem `Activator` por pacote; handlers singleton sem estado.
-9. **Async proibido no tick:** um analisador (Roslyn) assinala `await`, `.Wait()`, `.Result`
-   em tipos marcados `[SimulationThread]`.
+1. **One simulation thread per game process** (later, optionally, one per map,
+   with no state shared between them).
+2. **The network only reads and writes bytes.** Reading deserializes, validates limits and puts
+   `(connection, packet)` in a bounded `Channel<T>` per connection (flood protection).
+3. **Start of each tick:** drain the input queue (with a maximum budget per connection per
+   tick) and run the handlers. Then: timers/events, AI, movement, combat, neighborhood.
+4. **End of each tick:** what the tick sent to each connection goes out in one write. `Send` only puts the
+   packet in the queue; at the end of the tick, each connection with packets requests its writer, which runs on the
+   thread pool, serializes the queue into a buffer (`ArrayPool`) and does one `WriteAsync`. There is only one
+   writer at a time per connection, so the order is that of the `Send` calls. Outside the tick (login,
+   handshake, auth) sending is immediate, and may carry what the tick already put in the queue.
+   Serialization stays outside the tick. Therefore, a packet does not change after `Send`: the arrays
+   and lists it carries are copies or no longer change. A connection with more than
+   `Hosting:MaxQueuedSendBytes` waiting is closed.
+5. **Write-behind persistence:** the tick publishes immutable snapshots to a queue; a background
+   service writes in batches. Asynchronous reads (e.g. loading a player) come back
+   to the tick as messages.
+6. **Frequency:** 25 Hz by default (configurable). Movement is interpolated by the client.
+7. **Space:** sectree (a grid of cells) per map; neighborhood and broadcast by cells;
+   AI and regeneration only in cells with players within a configurable radius.
+8. **Packet dispatch generated at compile time** (the serializer generator already exists):
+   no reflection or `Activator` per packet; stateless singleton handlers.
+9. **Async forbidden in the tick:** a (Roslyn) analyzer flags `await`, `.Wait()`, `.Result`
+   in types marked `[SimulationThread]`.
 
-## Consequências
+## Consequences
 
-- Fim das corridas e dos desligamentos aleatórios; o código de gameplay fica simples (sem locks).
-- Handlers deixam de poder fazer `await` de BD diretamente: precisam do padrão pedido → resposta.
-  É a maior mudança para quem escreve gameplay, e por isso fica documentada com exemplos.
-- O desempenho passa a depender de um núcleo por processo de jogo; escalamos com canais e
-  mapas em processos separados, como o Metin2 original.
-- Precisamos de testes de carga para validar (ver `HEADLESS-TESTS.md`).
+- No more races and random disconnections; the gameplay code becomes simple (no locks).
+- Handlers can no longer `await` the DB directly: they need the request → response pattern.
+  It is the biggest change for whoever writes gameplay, and so it is documented with examples.
+- Performance comes to depend on one core per game process; we scale with channels and
+  maps in separate processes, like the original Metin2.
+- We need load tests to validate it (see `HEADLESS-TESTS.md`).
 
-## Plano de migração (incremental, sem big bang)
+## Migration plan (incremental, no big bang)
 
-1. Fila de entrada + execução dos handlers dentro do tick (corrige já as corridas).
-2. Remover I/O bloqueante do tick; persistência write-behind.
-3. Envio em lote por tick; remover a thread de envio por ligação.
-4. Dicionário por VID e sectree; IA só perto de jogadores; 25 Hz.
-5. Despacho gerado em compile time; analisador anti-async no tick.
+1. Input queue + running the handlers inside the tick (fixes the races right away).
+2. Remove blocking I/O from the tick; write-behind persistence.
+3. Batched sending per tick; remove the per-connection send thread.
+4. Dictionary by VID and sectree; AI only near players; 25 Hz.
+5. Dispatch generated at compile time; anti-async analyzer in the tick.
 
-Cada passo entra com um teste de carga antes/depois.
+Each step goes in with a before/after load test.
 
-## Discussão no upstream
+## Discussion upstream
 
-- **19 dez. 2026:** proposta publicada na issue #385 do upstream
-  ([comentário](https://github.com/MeikelLP/quantum-core-x/issues/385#issuecomment-7874861419)),
-  com referência a #399, #29 e #363. Perguntámos ao maintainer se a direção lhe serve e se prefere
-  PRs pequenos ao upstream (passos 1 a 3 do plano de migração) ou que fique no fork.
-  Estado: **à espera de resposta**. Nota: em #401 o maintainer disse preferir funcionalidades
-  antes de desempenho; por isso o comentário apresenta o passo 1 como correção dos desligamentos.
+- **19 Dec 2026:** proposal posted in upstream issue #385
+  ([comment](https://github.com/MeikelLP/quantum-core-x/issues/385#issuecomment-7874861419)),
+  with reference to #399, #29 and #363. We asked the maintainer whether the direction suits him and whether he prefers
+  small PRs upstream (steps 1 to 3 of the migration plan) or for it to stay in the fork.
+  Status: **waiting for a reply**. Note: in #401 the maintainer said he prefers features
+  before performance; for that reason the comment presents step 1 as a fix for the disconnections.
