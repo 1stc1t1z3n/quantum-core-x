@@ -312,6 +312,7 @@ public sealed partial class ManagementCommandService : BackgroundService
         switch (request.Command)
         {
             case SendNoticeCommand notice:
+                _noticesSeen.TryAdd(request.Id, _time.GetUtcNow().UtcDateTime); // the cache gives this core its own message back
                 var here = await ShowNoticeAsync(notice, request, token);
                 await _cache.Shared.PublishAsync(NoticeChannel, Convert.ToBase64String(work.Body) + "." + Convert.ToBase64String(work.Signature));
                 // nobody confirms the other channels: the receipt says what is known

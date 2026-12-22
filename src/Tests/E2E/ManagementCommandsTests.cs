@@ -15,6 +15,7 @@ using Microsoft.Extensions.Hosting;
 using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types;
+using QuantumCore.API.Packets;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Core.Packets;
@@ -403,6 +404,21 @@ public sealed class ManagementCommandsTests
         service.OnSignedNotice(Wire(good with { Id = Guid.NewGuid() })).Should().BeTrue();
         await Task.CompletedTask;
         _ = ct;
+    }
+
+    [Fact]
+    public async Task ANotice_IsShownOnce_AlthoughTheCacheGivesTheCoreItsOwnMessageBackAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync();
+        var (bot, _) = await server.EnterGameAsync("ouvinte", "Ouvinte", ct);
+        await using var _ = bot;
+
+        State((await PostAsync(Request(new SendNoticeCommand("so uma vez"), "notice.send"), ct)).Receipt).Should().Be("applied");
+        await bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("so uma vez"), HeadlessClient.DefaultTimeout, ct);
+
+        var again = () => bot.WaitForAsync<ChatOutcoming>(m => m.Message.Contains("so uma vez"), TimeSpan.FromSeconds(1), ct);
+        await again.Should().ThrowAsync<TimeoutException>("one notice, one message");
     }
 
     [Fact]
