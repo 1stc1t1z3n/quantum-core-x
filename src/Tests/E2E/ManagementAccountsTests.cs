@@ -230,8 +230,8 @@ public sealed partial class ManagementAccountsTests : IDisposable
         (await ForgotAsync("esqueci")).Should().Be("accepted");
         var second = await MailAsync("esqueci@e2e.test", 3, ct); // the 2nd is the notice of the change
         var thief = Address(); // the tries count per account AND address: a stranger spends his own
-        for (var i = 0; i < 5; i++) await ResetAsync("esqueci", "1111111" + i, thief);
-        (await ResetAsync("esqueci", Code(second), thief)).Should().Be("invalid-code");
+        for (var i = 0; i < 12; i++) await ResetAsync("esqueci", "111111" + (10 + i), thief); // more than any cap of one address
+        (await ResetAsync("esqueci", Code(second), thief)).Should().Be("too-many-attempts");
         var accountId = (await (await site.PostAsJsonAsync("/management/v1/accounts/reset-password", new { identifier = "esqueci", code = Code(second), newPassword = New, playerAddress = Address() }, ct)).Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("accountId").GetGuid();
         accountId.Should().Be(id); // the owner, from another address, still has the code
         second.Should().Contain("esqueci"); // the recovery email says the user name
@@ -242,7 +242,6 @@ public sealed partial class ManagementAccountsTests : IDisposable
         await using (var scope = server.Services.CreateAsyncScope())
             await scope.ServiceProvider.GetRequiredService<AuthDbContext>().AccountCodes.Where(c => c.AccountId == id && c.UsedAt == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiresAt, DateTime.UtcNow.AddMinutes(-1)), ct);
-        await server.Services.GetRequiredService<ICacheManager>().Shared.DelAsync("site-cap:reset:esqueci"); // the hourly cap is not what is tested here
         (await ResetAsync("esqueci", Code(third))).Should().Be("invalid-code");
         // nothing readable stays in the database: only a hash
         await using var read = server.Services.CreateAsyncScope();

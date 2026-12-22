@@ -328,7 +328,9 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
             body.Identifier.Length > 100 || body.Code is not { Length: > 0 and <= 16 } || !PasswordOk(body.NewPassword))
             return Results.BadRequest();
         if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable");
-        if (!await WithinCapsAsync(call, "reset", body.Identifier.Trim().ToLowerInvariant())) return Reply("too-many-attempts");
+        // per address, never per identifier: a stranger must not be able to use up the owner's tries. Each code has its own limits too
+        if (address is not null && await call.Services.GetRequiredService<ICacheManager>().Shared
+                .IncrAsync("site-cap:reset-address:" + LoginFailures.IpKey(address), TimeSpan.FromHours(1)) > PerAccountPerHour) return Reply("too-many-attempts");
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var a = await AccountCodes.FindAsync(db, body.Identifier, call.Token);
         // not found, staff, wrong, expired, used: the same word
