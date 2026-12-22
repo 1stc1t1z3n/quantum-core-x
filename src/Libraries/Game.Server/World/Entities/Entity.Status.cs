@@ -161,6 +161,26 @@ public abstract partial class Entity
         _slowLeft = TimeSpan.Zero;
     }
 
+    /// <summary>The cure: poison, fire, stun and slow go, and the client is told (for a player)</summary>
+    internal void RemoveBadStatus()
+    {
+        _poison = default;
+        _fire = default;
+        _stunLeft = TimeSpan.Zero;
+        if (IsSlowed) EndSlow();
+        StatusActive = HasStatus;
+        OnBadStatusRemoved();
+    }
+
+    private protected virtual void OnBadStatusRemoved()
+    {
+    }
+
+    /// <summary>What a dispel does: the buffs of a player go; a monster has none</summary>
+    internal virtual void RemoveGoodAffects()
+    {
+    }
+
     /// <summary>Nothing is left on a dead entity (a respawned one starts clean)</summary>
     internal void ClearStatus()
     {

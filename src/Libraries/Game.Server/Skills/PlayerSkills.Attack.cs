@@ -1,7 +1,12 @@
+using System.Buffers.Binary;
 using Microsoft.Extensions.Logging;
+using QuantumCore.API.Packets;
+using QuantumCore.Game.World;
 using QuantumCore.API.Core.Models;
 using QuantumCore.Game.Persistence;
 using QuantumCore.API.Extensions;
+using QuantumCore.API;
+using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Combat;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Items;
@@ -436,14 +441,79 @@ public partial class PlayerSkills
             }
         }
 
-        // a blow that throws its victim sideways stuns the one it was aimed at (one that cannot move is not thrown)
-        // ponytail: the slide itself (200 units away from the user) is not done: no server-side push yet
-        if (main && (flags & (ESkillFlags.CRUSH | ESkillFlags.CRUSH_LONG)) != 0 && !victim.IsStunned &&
-            !(victim is MonsterEntity { Proto.AiFlag: var ai } && (ai & EAiFlags.NO_MOVE) != 0) &&
-            !victim.IsImmune(Entity.ImmuneStun))
+        // a dispel: the buffs of the victim go
+        if ((flags & ESkillFlags.REMOVE_GOOD_AFFECT) != 0 && program.Point2 is { } dispel &&
+            dispel.TryEvaluate(variables, random, out var dispelPercent) && random.Next(1, 101) <= dispelPercent)
+        {
+            victim.RemoveGoodAffects();
+        }
+
+        // a blow that throws its victim sideways: each victim slides, the one it was aimed at is stunned too (one
+        // that cannot move is not thrown)
+        if ((flags & (ESkillFlags.CRUSH | ESkillFlags.CRUSH_LONG)) == 0 ||
+            victim is MonsterEntity { Proto.AiFlag: var ai } && (ai & EAiFlags.NO_MOVE) != 0)
+        {
+            return;
+        }
+
+        Slide(victim, (flags & ESkillFlags.CRUSH_LONG) != 0);
+        if (main && !victim.IsStunned && !victim.IsImmune(Entity.ImmuneStun))
         {
             victim.StartStun(TimeSpan.FromSeconds(options.CrushStunSeconds));
         }
+    }
+
+    /// <summary>
+    /// Throws <paramref name="victim"/> away from the user, <see cref="SkillsOptions.CrushSlideLength"/> units (twice
+    /// as far for a long one) or as far as the ground allows, and tells everyone who sees it. The slide is the server's,
+    /// not the client's: a victim never ends up inside a wall or off the map.
+    /// </summary>
+    private void Slide(Entity victim, bool longOne)
+    {
+        if (victim.Map is not Map map) return;
+        double dx = victim.PositionX - _player.PositionX, dy = victim.PositionY - _player.PositionY;
+        var length = Math.Sqrt(dx * dx + dy * dy);
+        if (length < 1)
+        {
+            dx = 1;
+            dy = 0;
+            length = 1;
+        }
+
+        // walk outward in the steps the movement check samples a path with, and stop before the first point that is
+        // a wall, off the map or a cell without PvP (a victim is never thrown across a thin wall or into a safe zone)
+        var slide = _skillsOptions.CrushSlideLength * (longOne ? _skillsOptions.CrushLongMultiplier : 1);
+        var terrain = (IMovementTerrain)map;
+        int x = victim.PositionX, y = victim.PositionY;
+        var steps = (int)(slide / MovementValidator.PathSampleDistance);
+        for (var i = 1; i <= steps; i++)
+        {
+            var reach = i * MovementValidator.PathSampleDistance;
+            var nextX = victim.PositionX + (int)Math.Round(dx / length * reach);
+            var nextY = victim.PositionY + (int)Math.Round(dy / length * reach);
+            if (!terrain.IsWalkable(nextX, nextY) || map.IsAttr(new Coordinates((uint)nextX, (uint)nextY), EMapAttributes.NON_PVP))
+            {
+                break;
+            }
+
+            (x, y) = (nextX, nextY);
+        }
+
+        if (x == victim.PositionX && y == victim.PositionY) return;
+
+        victim.Sync(x, y);
+        var data = new byte[12];
+        BinaryPrimitives.WriteUInt32LittleEndian(data, victim.Vid);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), x);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(8), y);
+        var packet = new SyncPositionOut { Data = data };
+        foreach (var viewer in victim.NearbyEntities) // the ones who see the victim, not the ones who see the user
+        {
+            if (viewer is PlayerEntity player) player.Connection.Send(packet);
+        }
+
+        if (victim is PlayerEntity thrown) thrown.Connection.Send(packet);
+        if (victim != _player) _player.Connection.Send(packet);
     }
 
     private bool PoisonTakes(Entity victim) =>

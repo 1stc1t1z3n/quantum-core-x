@@ -39,6 +39,28 @@ public partial class PlayerEntity
     }
 
     /// <summary>
+    /// Whether a buff or a heal of this player may go to <paramref name="ally"/>: alive, of the same empire, on the same
+    /// map, in the view of this player and within the skill's reach (its target range, the view distance when the
+    /// table gives none), and not the opponent of a duel. Party or not; there are no guild wars on the server yet.
+    /// </summary>
+    internal bool CanSupport(PlayerEntity ally, SkillData skill)
+    {
+        ArgumentNullException.ThrowIfNull(ally);
+        ArgumentNullException.ThrowIfNull(skill);
+        if (ally.Dead || ally == this || ally.Empire != Empire || ally.Map is null || ally.Map != Map) return false;
+        if (_pvp.IsDueling(ally)) return false; // nobody from outside heals or buffs a duelist (the duel's own are enemies)
+
+        var reach = skill.TargetRange > 0 ? skill.TargetRange + 49L : VIEW_DISTANCE;
+        if (DistanceTo(ally) > reach) return false;
+        foreach (var other in NearbyEntities)
+        {
+            if (ReferenceEquals(other, ally)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// The bow and the arrows worn when a skill needs one: a bow, and an
     /// arrow stack that is not held by a trade or a write.
     /// </summary>

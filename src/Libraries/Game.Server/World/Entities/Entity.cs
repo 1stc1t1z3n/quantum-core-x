@@ -22,7 +22,7 @@ public abstract partial class Entity : IEntity
 {
     private readonly IAnimationManager _animationManager;
     public uint Vid { get; }
-    public EEmpire Empire { get; private protected set; }
+    public EEmpire Empire { get; internal set; }
     public abstract EEntityType Type { get; }
     public uint EntityClass { get; protected set; }
     public EEntityState State { get; protected set; }

@@ -321,6 +321,11 @@ public class SkillsOptions
     /// <summary>How many seconds the stun of a skill that sends its target flying lasts, on the target it was used on</summary>
     public int CrushStunSeconds { get; set; } = 4;
 
+    /// <summary>How far a skill that throws its victim throws it, in units, and how many times as far a long one does</summary>
+    public int CrushSlideLength { get; set; } = 200;
+
+    public int CrushLongMultiplier { get; set; } = 2;
+
     /// <summary>The ambush from behind or the side, the dagger's addition and the angle that counts as behind</summary>
     public double AmbushBehindAdjust { get; set; } = 1.5;
 
