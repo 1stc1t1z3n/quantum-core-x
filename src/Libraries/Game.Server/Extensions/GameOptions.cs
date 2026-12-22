@@ -313,6 +313,33 @@ public class SkillsOptions
     /// <summary>How many seconds the stun of a skill that sends its target flying lasts, on the target it was used on</summary>
     public int CrushStunSeconds { get; set; } = 4;
 
+    /// <summary>
+    /// The chain lightning: how many victims one use may strike, by skill level (the lowest level of each step and its
+    /// count). Below the first step it strikes none. The wait between two victims and how far from the last one the
+    /// next is looked for are the other two.
+    /// </summary>
+    public Dictionary<int, int> ChainLightningSteps { get; set; } = new()
+    {
+        [1] = 2,
+        [9] = 3,
+        [19] = 4,
+        [24] = 5
+    };
+
+    public int ChainLightningDelayMs { get; set; } = 200;
+
+    public int ChainLightningRange { get; set; } = 1000;
+
+    /// <summary>
+    /// The toggle that strikes on its own (the sura's Muyeong): the wait before its first strike and between strikes, in
+    /// milliseconds, and how far from its user it looks for a victim, in units
+    /// </summary>
+    public int MuyeongFirstPulseMs { get; set; } = 1000;
+
+    public int MuyeongPulseMs { get; set; } = 3000;
+
+    public int MuyeongRange { get; set; } = 1000;
+
     /// <summary>How far a skill that throws its victim throws it, in units, and how many times as far a long one does</summary>
     public int CrushSlideLength { get; set; } = 200;
 

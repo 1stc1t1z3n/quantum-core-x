@@ -118,6 +118,15 @@ public sealed class TestServer : IAsyncLifetime
         "1\tThreeWayCut\t1\t1\t40\t0\tNONE\t-400\t0\t0\t0\t0\t-400\t0\tATTACK\t\tNONE\t0\t0\t\t0\t0\tMELEE\t3\t1\t500\t0\n" +
         "2\tSwordSpin\t1\t1\t40\t0\tNONE\t-300\t0\t0\t0\t60\t-300\t0\tATTACK,SELF_ONLY,SPLASH\t\tNONE\t0\t0\t\t0\t0\tMELEE\t5\t1\t0\t500\n" +
         "16\tShockwave\t1\t1\t40\t0\tNONE\t-60\t0\t0\t0\t0\t-60\t0\tATTACK,SPLASH\t\tNONE\t0\t0\t\t0\t0\tMELEE\t0\t1\t500\t500\n" +
+        // 5: a charge skill, fast for 3 s and a -300 hit when used again or on a victim
+        "5\tDash\t1\t1\t40\t0\tHP\t-300\t0\t0\t0\t0\t-300\t0\tATTACK,USE_MELEE_DAMAGE,SPLASH,CRUSH\t\tMOV_SPEED\t150\t3\t\t0\t0\tMELEE\t4\t1\t0\t200\n" +
+        // 78: a toggle that strikes on its own, -1000 magic, 10 SP to start and 1 SP a second for 20 s
+        "78\tFlameSpirit\t3\t1\t40\t0\tHP\t-1000\t10\t20\t1\t0\t-1000\t0\tATTACK,COMPUTE_MAGIC_DAMAGE,SPLASH,TOGGLE\t\tNONE\t0\t0\t\t0\t0\tMAGIC\t1\t1\t800\t0\n" +
+        // one attack skill for each of the other classes: 32 (ninja), 61 (sura), 93 (shaman), and the chain lightning 108
+        "32\tFastAttack\t2\t1\t40\t0\tHP\t-300\t0\t0\t0\t0\t-300\t0\tATTACK\t\tNONE\t0\t0\t\t0\t0\tMELEE\t3\t1\t500\t0\n" +
+        "61\tFingerStrike\t3\t1\t40\t0\tHP\t-300\t0\t0\t0\t0\t-300\t0\tATTACK\t\tNONE\t0\t0\t\t0\t0\tMELEE\t3\t1\t500\t0\n" +
+        "93\tDragonRoar\t4\t1\t40\t0\tHP\t-300\t0\t0\t0\t0\t-300\t0\tATTACK\t\tNONE\t0\t0\t\t0\t0\tMAGIC\t3\t1\t500\t0\n" +
+        "108\tLightningClaw\t4\t1\t40\t0\tHP\t-40*(1-chain*0.13)\t0\t0\t0\t0\t-40*(1-chain*0.13)\t0\tATTACK\t\tNONE\t0\t0\t\t0\t0\tMAGIC\t7\t0.8\t2500\t0\n" +
         // 17: a hit that throws its victim; 109: heals 50 HP and always cures; 110: +20 speed for a minute, on a party member
         "17\tBash\t1\t1\t40\t0\tNONE\t-30\t0\t0\t0\t0\t-30\t0\tATTACK,CRUSH\t\tNONE\t0\t0\t\t0\t0\tMELEE\t1\t1\t500\t0\n" +
         "109\tCure\t1\t1\t40\t0\tHP\t50\t0\t0\t0\t0\t50\t0\tREMOVE_BAD_AFFECT\t\tNONE\t100\t0\t\t0\t0\tNORMAL\t1\t1\t1000\t0\n" +

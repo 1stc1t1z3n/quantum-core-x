@@ -159,6 +159,43 @@ public sealed class SkillSupportTests(TestServer server) : IClassFixture<TestSer
     }
 
     [Fact]
+    public async Task Muyeong_OnStrikesOnItsOwn_OffStopsItAndItIsNotSavedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("muyeong", "Muyeong", ct);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("Muyeong");
+        await server.OnTheTickAsync(() =>
+        {
+            player.SetPoint(EPoint.LEVEL, 30);
+            player.Skills.SetSkillGroup(ESkillGroup.BRANCH_B);
+            player.Skills.SetLevel(ESkill.FLAME_SPIRIT, ESkillLevel.NORMAL17);
+            player.Mana = 100;
+        });
+        var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 300, player.PositionY);
+        _spawned.Add(dog);
+        await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dog.Vid, HeadlessClient.DefaultTimeout, ct);
+
+        await bot.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.FLAME_SPIRIT, TargetVid = 0 }, ct);
+        await bot.SyncAsync(ct);
+        player.HasAffect((uint)ESkill.FLAME_SPIRIT).Should().BeTrue();
+        dog.Health.Should().Be((int)dog.Proto.Hp, "nothing is hit before its first strike");
+
+        // a packet of its hits is no way to hurt with it
+        await bot.SendAsync(new Attack { Vid = dog.Vid, SkillMotion = ESkill.FLAME_SPIRIT }, ct);
+        await bot.SyncAsync(ct);
+        dog.Health.Should().Be((int)dog.Proto.Hp);
+
+        await TestServer.WaitUntilAsync(() => Task.FromResult(dog.Dead || dog.Health < (int)dog.Proto.Hp),
+            "the Muyeong struck", ct);
+        await server.OnTheTickAsync(() => player.AffectsToSave().Should().NotContain(a => a.Type == (uint)ESkill.FLAME_SPIRIT));
+
+        await bot.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.FLAME_SPIRIT, TargetVid = 0 }, ct);
+        await bot.SyncAsync(ct);
+        player.HasAffect((uint)ESkill.FLAME_SPIRIT).Should().BeFalse("used again, it goes off");
+    }
+
+    [Fact]
     public async Task Buff_OfAnotherPlayer_NeverReplacesOneThatIsAsGood_AndIsNotPaidAsync()
     {
         var ct = TestContext.Current.CancellationToken;

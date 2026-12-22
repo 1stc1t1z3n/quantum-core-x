@@ -78,6 +78,21 @@ public partial class PlayerSkills
 
         public bool Used { get; private set; }
 
+        /// <summary>The victims of the chain lightning struck so far, and how many it may still strike</summary>
+        public int Chain { get; set; }
+
+        public int ChainMax { get; set; }
+
+        public bool Has(uint vid)
+        {
+            foreach (var (target, _) in _targets)
+            {
+                if (target == vid) return true;
+            }
+
+            return false;
+        }
+
         /// <summary>The most different victims; a hit on one more is refused</summary>
         private int _maxTargets = int.MaxValue;
 
@@ -92,6 +107,8 @@ public partial class PlayerSkills
             HitsLeft = proto.MaxHit > 0 ? proto.MaxHit : hits; // never unlimited
             MainVid = mainVid;
             Used = true;
+            Chain = 0;
+            ChainMax = 0;
             _targets.Clear();
         }
 
@@ -145,8 +162,72 @@ public partial class PlayerSkills
         cast.Start(proto, SkillFormula.ClassSkillK(level, proto.MaxLevel), grandMaster,
             cooldownMs > 0 ? now + cooldownMs : 0, (proto.Flags & ESkillFlags.SELF_ONLY) != 0 ? _player.Vid : target,
             Math.Max(1, _skillsOptions.DefaultMaxHit), Math.Max(1, _skillsOptions.MaxTargetsPerCast));
+        if (skillId == ESkill.LIGHTNING_CLAW) cast.ChainMax = ChainCount(level);
 
         if (HitsAtOnce(proto)) HitAround(cast, _player, _player);
+    }
+
+    /// <summary>How many victims the chain lightning of this skill level strikes: the count of the highest step reached</summary>
+    private int ChainCount(int level)
+    {
+        var best = -1;
+        var count = 0;
+        foreach (var (from, victims) in _skillsOptions.ChainLightningSteps)
+        {
+            if (from <= level && from > best)
+            {
+                best = from;
+                count = victims;
+            }
+        }
+
+        return count;
+    }
+
+    private long _muyeongEvent = -1;
+
+    /// <summary>
+    /// The Muyeong is on: from now on, after a first short wait and then every few seconds, it hits one victim of the
+    /// ones around its user (chosen at random among those it may hurt), with no attack packet and no wait of its own.
+    /// It ends with its affect: used again, out of SP or time, or its user gone.
+    /// </summary>
+    private void StartMuyeong(SkillData proto, int level, bool grandMaster)
+    {
+        if (_muyeongEvent >= 0) _player.Events.CancelEvent(_muyeongEvent);
+        var interval = TimeSpan.FromMilliseconds(Math.Max(100, _skillsOptions.MuyeongPulseMs));
+        _muyeongEvent = _player.Events.EnqueueEvent(() =>
+        {
+            if (_player.Map is null || _player.Dead || !_player.HasAffect((uint)ESkill.FLAME_SPIRIT))
+            {
+                _muyeongEvent = -1;
+                return TimeSpan.Zero;
+            }
+
+            StrikeOnItsOwn(proto, level, grandMaster);
+            return interval;
+        }, TimeSpan.FromMilliseconds(Math.Max(100, _skillsOptions.MuyeongFirstPulseMs)));
+    }
+
+    private void StrikeOnItsOwn(SkillData proto, int level, bool grandMaster)
+    {
+        var range = (long)_skillsOptions.MuyeongRange;
+        _victims.Clear();
+        foreach (var other in _player.NearbyEntities)
+        {
+            if (other is Entity entity && entity != _player && _player.CanHurt(entity) &&
+                MathUtils.DistanceApprox(entity.PositionX - _player.PositionX, entity.PositionY - _player.PositionY) <= range)
+            {
+                _victims.Add(entity);
+            }
+        }
+
+        var victim = _victims.Count == 0 ? null : _victims[_player.Random.Next(_victims.Count)];
+        _victims.Clear();
+        if (victim is null) return;
+
+        // each strike has the budget of a new cast: it is the skill's own, not the user's attack
+        OpenCast(ESkill.FLAME_SPIRIT, proto, level, grandMaster, 0, victim.Vid);
+        HitAround(_casts[ESkill.FLAME_SPIRIT], victim, victim);
     }
 
     /// <summary>
@@ -168,7 +249,8 @@ public partial class PlayerSkills
 
         if (_player.CannotUseSkills || (int)GetSkillLevel(skillId) == 0 ||
             !_casts.TryGetValue(skillId, out var cast) || !cast.Used || cast.HitsLeft == 0 ||
-            IsShotSkill(skillId) != byShot || HitsAtOnce(proto))
+            IsShotSkill(skillId) != byShot || HitsAtOnce(proto) || IsChargeSkill(skillId) ||
+            skillId == ESkill.FLAME_SPIRIT)
         {
             return false;
         }
@@ -233,6 +315,40 @@ public partial class PlayerSkills
         return any;
     }
 
+    /// <summary>
+    /// The chain lightning leaps on: shortly after a victim was struck, one more is looked for around it (the ones the
+    /// user sees, close to it, that it may hurt and that were not struck yet; one of them at random) and takes the next,
+    /// weaker hit. The leaps are the cast's own: they count its budget, but need no packet.
+    /// </summary>
+    private void ChainFrom(SkillCast cast, Entity from)
+    {
+        cast.Chain++;
+        var delay = TimeSpan.FromMilliseconds(Math.Max(1, _skillsOptions.ChainLightningDelayMs));
+        _player.Events.EnqueueEvent(() =>
+        {
+            if (!cast.Used || cast.HitsLeft <= 0 || _player.Map is null || _player.Dead || from.Map != _player.Map)
+            {
+                return TimeSpan.Zero;
+            }
+
+            var range = (long)_skillsOptions.ChainLightningRange;
+            _victims.Clear();
+            foreach (var other in _player.NearbyEntities)
+            {
+                if (other is Entity entity && entity != _player && !cast.Has(entity.Vid) && _player.CanHurt(entity) &&
+                    MathUtils.DistanceApprox(entity.PositionX - from.PositionX, entity.PositionY - from.PositionY) <= range)
+                {
+                    _victims.Add(entity);
+                }
+            }
+
+            var next = _victims.Count == 0 ? null : _victims[_player.Random.Next(_victims.Count)];
+            _victims.Clear();
+            if (next is not null) HitOne(cast, next, false);
+            return TimeSpan.Zero;
+        }, delay);
+    }
+
     /// <summary>One victim: takes a hit of the cast, the damage, and what the skill leaves on it</summary>
     private bool HitOne(SkillCast cast, Entity victim, bool main)
     {
@@ -255,7 +371,7 @@ public partial class PlayerSkills
 
         var variables = BuildVariables(cast.K) with
         {
-            MaxHp = victim.GetPoint(EPoint.MAX_HP), MaxSp = victim.GetPoint(EPoint.MAX_SP), Atk = 0
+            MaxHp = victim.GetPoint(EPoint.MAX_HP), MaxSp = victim.GetPoint(EPoint.MAX_SP), Atk = 0, Chain = cast.Chain
         };
 
         // the table says by how much the hit pierces the defence or the victim's evasion
@@ -313,6 +429,7 @@ public partial class PlayerSkills
 
         Absorb(flags, program, variables, dealt);
         if (!victim.Dead) Afflict(cast, program, variables, victim, main);
+        if (proto.Id == ESkill.LIGHTNING_CLAW && cast.Chain < cast.ChainMax) ChainFrom(cast, victim);
         return true;
     }
 
