@@ -241,6 +241,8 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly double _droppedChatScore;
     private double _chatWindowStartMs = double.NegativeInfinity;
     private int _chatInWindow;
+    private double _commandWindowStartMs = double.NegativeInfinity;
+    private int _commandsInWindow;
     private double _lastShoutMs = double.NegativeInfinity;
     private double _lastWhisperMs = double.NegativeInfinity;
     private int _whispersInBurst;
@@ -1214,6 +1216,39 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         if (_movement.AddAbuse(now, _droppedChatScore))
         {
             _logger.LogWarning("Closing the connection of {Name}: chat flood", Name);
+            CloseConnection();
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The chat commands ("/stat", "/skillup", ...) of this player in <see cref="ChatOptions.WindowSeconds"/>: past
+    /// <see cref="ChatOptions.CommandsPerWindow"/> they are dropped silently and count on the movement's abuse counter,
+    /// as a dropped chat line. A player in a permission group (a GM) has no limit. No allocation while it passes.
+    /// </summary>
+    internal bool AllowCommand()
+    {
+        if (_chat.CommandsPerWindow <= 0 || Groups.Count > 0) return true;
+
+        var now = Connection.Server.Clock.Elapsed.TotalMilliseconds;
+        if (now - _commandWindowStartMs >= _chat.WindowSeconds * 1000.0)
+        {
+            _commandWindowStartMs = now;
+            _commandsInWindow = 0;
+        }
+
+        if (++_commandsInWindow <= _chat.CommandsPerWindow) return true;
+
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            _logger.LogDebug("Dropped a command of {Name}: {Commands} in {Window} s", Name, _commandsInWindow,
+                _chat.WindowSeconds);
+        }
+
+        if (_movement.AddAbuse(now, _droppedChatScore))
+        {
+            _logger.LogWarning("Closing the connection of {Name}: command flood", Name);
             CloseConnection();
         }
 
