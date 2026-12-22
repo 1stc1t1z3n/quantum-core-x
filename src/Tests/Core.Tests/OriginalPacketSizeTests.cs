@@ -20,7 +20,7 @@ namespace Core.Tests;
 
 /// <summary>
 /// Total size and field offsets of the packets that match the original protocol
-/// (docs/qa/validacao-ulthar-v2.md, "Tamanhos esperados"). Sizes include the header;
+/// (docs/qa/ulthar-v2-validation.md, "Expected sizes"). Sizes include the header;
 /// packets sent by the client carry one extra sequence byte at the end.
 /// </summary>
 public class OriginalPacketSizeTests

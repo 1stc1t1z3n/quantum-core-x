@@ -97,7 +97,7 @@ public class SkillFormulaTests
     }
 
     // Formulas from the original skill_proto; expected values as the original server gives them
-    // (docs/qa/validacao-ulthar-v2.md), truncated to integers.
+    // (docs/qa/ulthar-v2-validation.md), truncated to integers.
     [Theory]
     // Berserk (vnum 3) M1: ATT_SPEED, MOV_SPEED, duration, SP, cooldown
     [InlineData("50*k", 20, 0, 0, 0, 25)]

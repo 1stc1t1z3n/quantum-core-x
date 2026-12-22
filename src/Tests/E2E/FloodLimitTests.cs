@@ -16,7 +16,7 @@ using Client = QuantumCore.HeadlessClient.HeadlessClient;
 namespace E2E;
 
 /// <summary>
-/// SEC-10 (S2-09) and SEC-38 (S2-10) of docs/qa/matriz-seguranca-e2e.md, against a whole server with the limits on
+/// SEC-10 (S2-09) and SEC-38 (S2-10) of docs/qa/security-e2e-matrix.md, against a whole server with the limits on
 /// (<see cref="TestServer"/> turns them off for the other tests: every bot is on 127.0.0.1 and syncs by chat)
 /// </summary>
 public sealed class FloodLimitTests

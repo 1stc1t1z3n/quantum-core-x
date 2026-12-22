@@ -123,7 +123,7 @@ internal sealed class ItemManager : IItemManager, ILoadable
     /// <summary>
     /// One warning per proto whose highest element apply (attack bonus against an element or element resistance)
     /// is above the cap: the server computes every element bonus from the protos, so an absurd value in the data
-    /// is the risk (docs/design/sistemas-do-client.md, section 1)
+    /// is the risk (docs/design/client-systems.md, section 1)
     /// </summary>
     internal static void WarnElementAppliesAboveCap(ILogger logger, IEnumerable<ItemData> items, int cap)
     {

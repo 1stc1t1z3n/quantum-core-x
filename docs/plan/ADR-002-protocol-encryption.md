@@ -76,7 +76,7 @@ here it is only described, rule 9):
    the connection if the byte does not match the table's expected position.
 
 At the same time, Hélder put on the table **changing the client to adapt to our server**,
-which would also resolve the protocol divergences in dispute (`docs/qa/validacao-ulthar-v2.md`):
+which would also resolve the protocol divergences in dispute (`docs/qa/ulthar-v2-validation.md`):
 Attack 8 vs 48 bytes, AttackBroadcast 0xDC, HackCheck 255/256, ShopItem price 4/8 bytes.
 
 ## Options

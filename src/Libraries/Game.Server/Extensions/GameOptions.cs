@@ -63,7 +63,7 @@ public class BattleOptions
 
     /// <summary>
     /// Highest element apply (the attack bonus against an element, applies 94 to 99, and the six element resistances) an item proto may
-    /// have; above it the start logs a warning for the proto (docs/design/sistemas-do-client.md, section 1, risks).
+    /// have; above it the start logs a warning for the proto (docs/design/client-systems.md, section 1, risks).
     /// The original's protos go up to 10 and the dragon stones give 10.
     /// </summary>
     public int ElementApplyCap { get; set; } = 20;

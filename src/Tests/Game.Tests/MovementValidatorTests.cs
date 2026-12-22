@@ -4,7 +4,7 @@ using QuantumCore.Game.World.Entities;
 
 namespace Game.Tests;
 
-/// <summary>S1-05: server-side movement check (SEC-27, SEC-28 of docs/qa/matriz-seguranca-e2e.md)</summary>
+/// <summary>S1-05: server-side movement check (SEC-27, SEC-28 of docs/qa/security-e2e-matrix.md)</summary>
 public class MovementValidatorTests
 {
     // a run animation of 400 units/s; speed 150 is the default of a new character

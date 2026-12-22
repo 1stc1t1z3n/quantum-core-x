@@ -94,7 +94,7 @@ If `dotnet test --solution` is not accepted by the SDK version, use `dotnet test
 | `tech-scout` | Researches technologies for the server and the client and recommends (research only; reports in `docs/research/`) |
 | `balance-designer` | Game loop, XP curve, economy, PvP/PvE balance in numbers and simulations (`docs/design/`, `tools/analysis/`) |
 | `art-director` | Client graphic work: UI/UX, 3D models, animations, textures, effects, packs (only in the client's private workspace) |
-| `quest-designer` | Quest chains, PT-PT dialogues, daily/weekly quests, events (specs in `docs/design/missoes/`) |
+| `quest-designer` | Quest chains, PT-PT dialogues, daily/weekly quests, events (specs in `docs/design/quests/`) |
 
 The `tech-lead` coordinates: receives the request, consults the `producer`/`game-designer` when it is a
 feature, distributes it to the engineers, and at the end runs it through the `code-reviewer` and the

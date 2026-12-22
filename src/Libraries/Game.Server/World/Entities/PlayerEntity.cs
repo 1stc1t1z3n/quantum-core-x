@@ -51,7 +51,7 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     /// <summary>The sash combination or absorption window an NPC opened (F2-04)</summary>
     internal SashWindow SashWindow { get; }
 
-    /// <summary>The trade this player is in, with the other one (docs/design/trocas.md). On the tick</summary>
+    /// <summary>The trade this player is in, with the other one (docs/design/trades.md). On the tick</summary>
     internal Trade? Trade { get; set; }
     public IQuickSlotBar QuickSlotBar { get; }
     public IPlayerSkills Skills { get; private set; }

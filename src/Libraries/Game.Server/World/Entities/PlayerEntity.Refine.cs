@@ -7,7 +7,7 @@ using QuantumCore.Game.PlayerUtils;
 
 namespace QuantumCore.Game.World.Entities;
 
-// The refine at the blacksmith or with a scroll (F2-03, docs/design/melhoria-de-itens.md): the window, the rules and the draw
+// The refine at the blacksmith or with a scroll (F2-03, docs/design/item-upgrading.md): the window, the rules and the draw
 // are in ItemRefinement; what has to touch the player's own state (rows, gold, client) is here.
 public partial class PlayerEntity
 {

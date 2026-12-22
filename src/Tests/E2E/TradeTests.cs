@@ -10,7 +10,7 @@ using Xunit;
 
 namespace E2E;
 
-/// <summary>The trade window (docs/design/trocas.md) with two bots</summary>
+/// <summary>The trade window (docs/design/trades.md) with two bots</summary>
 public sealed class TradeTests(TestServer server) : IClassFixture<TestServer>
 {
     private static readonly TimeSpan Timeout = HeadlessClient.DefaultTimeout;

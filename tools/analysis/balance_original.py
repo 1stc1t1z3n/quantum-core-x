@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Aggregated balance numbers for docs/design/game-loop-e-balanceamento.md.
+"""Aggregated balance numbers for docs/design/game-loop-and-balance.md.
 
 Reads the original server data from a path OUTSIDE the repo and prints only aggregates
 (sums, means per level band, model results). It copies no table or file into the repo
@@ -353,7 +353,7 @@ def pvp(orig, skills, level, k, hits_per_s):
     return p, matrix
 
 
-# ---------------------------------------------------------------- sash cost (rates from docs/design/sistemas-do-client.md)
+# ---------------------------------------------------------------- sash cost (rates from docs/design/client-systems.md)
 
 
 def sash_cost(cap=25):

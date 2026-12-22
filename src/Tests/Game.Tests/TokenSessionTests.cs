@@ -25,7 +25,7 @@ using QuantumCore.Networking;
 namespace Game.Tests;
 
 /// <summary>
-/// Session token lifecycle (S1-13): SEC-12 (a, b) and SEC-13 of docs/qa/matriz-seguranca-e2e.md, against the
+/// Session token lifecycle (S1-13): SEC-12 (a, b) and SEC-13 of docs/qa/security-e2e-matrix.md, against the
 /// in-memory cache (PersistAsync is a no-op there, so "no key without TTL" is asserted on the calls made).
 /// </summary>
 public sealed class TokenSessionTests : IAsyncLifetime

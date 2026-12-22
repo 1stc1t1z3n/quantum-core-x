@@ -6,7 +6,7 @@ Last review: 21 Dec 2026 (differentiation principle; before that, 20 Dec 2026, S
 
 - The quantum-core-x fork is up to date with upstream and on `main` since 19 Dec 2026 (S0-01, S0-07), with CI
   on every PR (S0-03).
-- Load baseline (S0-06, `docs/qa/desempenho-2026-12-20.md`): 50/100/250 bots without
+- Load baseline (S0-06, `docs/qa/performance-2026-12-20.md`): 50/100/250 bots without
   disconnections, tick p99 of 27 ms with 250 bots, but the tick **period** goes above 50 ms from
   100 bots. The tick already runs on a dedicated thread (S1-01 step 1); the measurement after that is S1-59.
 - Sprint 1 (20 Dec 2026): most of the security and stability fixes are on `main`

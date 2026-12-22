@@ -56,12 +56,12 @@ internal static class Serve
         using var metrics = new TickMetrics();
         // the startup warnings (no animations, no quests: client data is not in the repo) are the same on every run
         logs.Clear();
-        metrics.Mark("rampa");
+        metrics.Mark("ramp");
         Console.WriteLine($"READY {server.AuthPort} {server.GamePort}");
 
         while (await Console.In.ReadLineAsync() is { } line && line != "STOP")
         {
-            if (line == "MARK") metrics.Mark("regime");
+            if (line == "MARK") metrics.Mark("steady");
         }
 
         var game = host.Services.GetRequiredService<IGameServer>();
@@ -221,7 +221,7 @@ internal static class Serve
 
         public ServerWindow[] Windows()
         {
-            Mark("fim");
+            Mark("end");
             var windows = new ServerWindow[_marks.Count - 1];
             for (var i = 0; i < windows.Length; i++)
             {

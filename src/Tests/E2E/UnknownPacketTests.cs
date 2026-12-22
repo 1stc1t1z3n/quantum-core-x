@@ -7,7 +7,7 @@ using Xunit;
 namespace E2E;
 
 /// <summary>
-/// SEC-03 and SEC-04 of docs/qa/matriz-seguranca-e2e.md: a packet of the original client that we do not define yet
+/// SEC-03 and SEC-04 of docs/qa/security-e2e-matrix.md: a packet of the original client that we do not define yet
 /// is skipped by its size and the connection stays (S1-49); a header that no protocol has closes it, as the
 /// original does (input.cpp, UNKNOWN HEADER).
 /// </summary>

@@ -357,7 +357,7 @@ public abstract partial class Entity : IEntity
     /// <summary>
     /// Hit rate of a normal hit, 0.7 to 1.0 for the attacker minus the victim's evasion. Like the original
     /// (CalcAttackRating), the victim's part uses the victim's DX with the attacker's level: the victim's own level
-    /// does not count. Kept on purpose, so the balance is the original's (docs/design/game-loop-e-balanceamento.md).
+    /// does not count. Kept on purpose, so the balance is the original's (docs/design/game-loop-and-balance.md).
     /// </summary>
     internal double AttackRating(IEntity victim, bool ignoreTargetRating = false)
     {
@@ -527,7 +527,7 @@ public abstract partial class Entity : IEntity
     /// <item>a monster's hit on a player: first its event rate (<see cref="GetMobDamageRate"/>, as the original before
     /// the bonuses), at the end less 0.3 % per point of the player's resistance to the monster's element.</item>
     /// </list>
-    /// As the original in everything (Hélder's decision, docs/design/sistemas-do-client.md, F2-03): an element
+    /// As the original in everything (Hélder's decision, docs/design/client-systems.md, F2-03): an element
     /// monster that is also an animal gets only the element; ATT_FIRE/ATT_ICE give no attack bonus; no limit on any
     /// point; no elements in PvP. The marriage bonuses of the original's first lines are left out: no marriage yet.
     /// </summary>

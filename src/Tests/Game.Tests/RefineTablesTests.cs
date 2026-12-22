@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Game.Tests;
 
-/// <summary>The optional refine files (docs/design/melhoria-de-itens.md), with invented rows</summary>
+/// <summary>The optional refine files (docs/design/item-upgrading.md), with invented rows</summary>
 public class RefineTablesTests
 {
     [Fact]
