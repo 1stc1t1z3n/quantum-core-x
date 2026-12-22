@@ -163,6 +163,28 @@ public class WriteBehindTests(TestDatabases databases) : IAsyncLifetime
         else rows.Should().ContainSingle().Which.PlayerId.Should().Be(owner.Value);
     }
 
+    /// <summary>
+    /// A write queued exactly when the consumer has just committed and goes back to wait (the idle edge) is written on
+    /// its own, without a flush and without another write arriving to wake the queue up
+    /// </summary>
+    [Fact]
+    public async Task EnqueueWhenTheQueueGoesIdle_IsNeverLeftWaitingForTheNextWriteAsync()
+    {
+        const int WRITES = 2_000;
+        for (var i = 1; i <= WRITES; i++)
+        {
+            _queue.SaveItem(new ItemInstance { ItemId = VNUM, PlayerId = _players[i % 3], Count = 1 });
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (_queue.Committed < i) // the next write is queued the moment this one is seen committed
+            {
+                waited.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10), $"write {i} was not committed (a lost wake-up)");
+                await Task.Yield();
+            }
+        }
+
+        _queue.Pending.Should().Be(0);
+    }
+
     [Theory] // S1-43 follow-up: on the three providers
     [MemberData(nameof(TestDatabases.All), MemberType = typeof(TestDatabases))]
     public async Task StopAsync_WritesEverythingQueuedAsync(DatabaseProvider provider)

@@ -47,6 +47,7 @@ public sealed class SkillDamageTests(TestServer server) : IClassFixture<TestServ
             player.Skills.SetLevel(ESkill.THREE_WAY_CUT, ESkillLevel.NORMAL17);
             player.Skills.SetLevel(ESkill.SWORD_SPIN, ESkillLevel.NORMAL17);
             player.Skills.SetLevel(ESkill.SHOCKWAVE, ESkillLevel.NORMAL17);
+            player.Skills.SetLevel(ESkill.DASH, ESkillLevel.NORMAL17);
         });
         return (bot, player);
     }
@@ -210,5 +211,44 @@ public sealed class SkillDamageTests(TestServer server) : IClassFixture<TestServ
         var used = true;
         await server.OnTheTickAsync(() => used = relogged.Skills.UseActiveSkill(ESkill.SWORD_SPIN));
         used.Should().BeFalse("the 60 s were not over");
+    }
+
+    [Fact]
+    public async Task ChargeSkill_FirstUseMakesItsUserFast_UsedAgainOnAVictimItHitsAndTheSpeedGoesAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, player) = await WarriorAsync("Investida", ct);
+        await using var _ = bot;
+        var dog = await DogAsync(bot, player, 100, 0, ct);
+
+        await bot.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.DASH, TargetVid = 0 }, ct);
+        await bot.SyncAsync(ct);
+        player.HasAffect((uint)ESkill.DASH).Should().BeTrue("the first use is the run-up");
+        dog.Health.Should().Be((int)dog.Proto.Hp, "and hurts nobody");
+
+        // a packet of the skill's hits is no way to hurt with it
+        await bot.SendAsync(new Attack { Vid = dog.Vid, SkillMotion = ESkill.DASH }, ct);
+        await bot.SyncAsync(ct);
+        dog.Health.Should().Be((int)dog.Proto.Hp);
+
+        await bot.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.DASH, TargetVid = (int)dog.Vid }, ct);
+        await bot.SyncAsync(ct);
+        dog.Health.Should().BeLessThan((int)dog.Proto.Hp);
+        player.HasAffect((uint)ESkill.DASH).Should().BeFalse("the hit ends the run-up");
+    }
+
+    [Fact]
+    public async Task ChargeSkill_UsedOnAVictimFromTheStart_RunsAndHitsInOneAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, player) = await WarriorAsync("Investida2", ct);
+        await using var _ = bot;
+        var dog = await DogAsync(bot, player, 100, 0, ct);
+
+        await bot.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.DASH, TargetVid = (int)dog.Vid }, ct);
+        await bot.SyncAsync(ct);
+
+        dog.Health.Should().BeLessThan((int)dog.Proto.Hp);
+        player.HasAffect((uint)ESkill.DASH).Should().BeFalse();
     }
 }
