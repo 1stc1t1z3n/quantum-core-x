@@ -16,7 +16,7 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222002004_AddSanctionCommandIds";
+    public override string LastMigrationId => "20261222002645_AddSiteAccounts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -43,10 +43,16 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(7)
                     .HasColumnType("character varying(7)");
 
+                b.Property<DateTime?>("DeletionDueAt")
+                    .HasColumnType("timestamp with time zone");
+
                 b.Property<string>("Email")
                     .IsRequired()
                     .HasMaxLength(100)
                     .HasColumnType("character varying(100)");
+
+                b.Property<bool>("EmailConfirmed")
+                    .HasColumnType("boolean");
 
                 b.Property<string>("Language")
                     .HasMaxLength(2)
@@ -86,11 +92,72 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
                         CreatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified),
                         DeleteCode = "1234567",
                         Email = "admin@test.com",
+                        EmailConfirmed = true,
                         Password = "$2y$10$5e9nP50E64iy8vaSMwrRWO7vCfnA7.p5XpIDHC3hPdi6BCtTF7rBS",
                         Status = (short)1,
                         UpdatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified),
                         Username = "admin"
                     });
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountCode", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("uuid");
+
+                b.Property<short>("Attempts")
+                    .HasColumnType("smallint");
+
+                b.Property<string>("CodeHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<short>("Purpose")
+                    .HasColumnType("smallint");
+
+                b.Property<DateTime?>("UsedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AccountId", "Purpose");
+
+                b.ToTable("account_codes");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountEvent", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("character varying(32)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AccountId", "At");
+
+                b.ToTable("account_events");
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountSanction", b =>
@@ -186,6 +253,46 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.EmailOutboxEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<short>("Attempts")
+                    .HasColumnType("smallint");
+
+                b.Property<string>("Body")
+                    .IsRequired()
+                    .HasMaxLength(4000)
+                    .HasColumnType("character varying(4000)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTime>("NextAttemptAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Recipient")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<DateTime?>("SentAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NextAttemptAt");
+
+                b.ToTable("email_outbox");
+            });
+
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.Account", b =>
             {
                 b.HasOne("QuantumCore.Auth.Persistence.Entities.AccountStatus", "AccountStatus")
@@ -195,6 +302,24 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("AccountStatus");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountCode", b =>
+            {
+                b.HasOne("QuantumCore.Auth.Persistence.Entities.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountEvent", b =>
+            {
+                b.HasOne("QuantumCore.Auth.Persistence.Entities.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountSanction", b =>

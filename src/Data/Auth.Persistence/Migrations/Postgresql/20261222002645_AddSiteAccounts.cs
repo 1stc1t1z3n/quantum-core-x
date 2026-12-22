@@ -1,0 +1,132 @@
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace QuantumCore.Auth.Persistence.Migrations.Postgresql;
+
+/// <inheritdoc />
+public partial class AddSiteAccounts : Migration
+{
+    /// <inheritdoc />
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.AddColumn<DateTime>(
+            name: "DeletionDueAt",
+            table: "accounts",
+            type: "timestamp with time zone",
+            nullable: true);
+
+        migrationBuilder.AddColumn<bool>(
+            name: "EmailConfirmed",
+            table: "accounts",
+            type: "boolean",
+            nullable: false,
+            defaultValue: true);
+
+        migrationBuilder.CreateTable(
+            name: "account_codes",
+            columns: table => new
+            {
+                Id = table.Column<Guid>(type: "uuid", nullable: false),
+                AccountId = table.Column<Guid>(type: "uuid", nullable: false),
+                Purpose = table.Column<short>(type: "smallint", nullable: false),
+                CodeHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                ExpiresAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                Attempts = table.Column<short>(type: "smallint", nullable: false),
+                UsedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_account_codes", x => x.Id);
+                table.ForeignKey(
+                    name: "FK_account_codes_accounts_AccountId",
+                    column: x => x.AccountId,
+                    principalTable: "accounts",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Cascade);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "account_events",
+            columns: table => new
+            {
+                Id = table.Column<Guid>(type: "uuid", nullable: false),
+                AccountId = table.Column<Guid>(type: "uuid", nullable: false),
+                Kind = table.Column<string>(type: "character varying(32)", maxLength: 32, nullable: false),
+                At = table.Column<DateTime>(type: "timestamp with time zone", nullable: false)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_account_events", x => x.Id);
+                table.ForeignKey(
+                    name: "FK_account_events_accounts_AccountId",
+                    column: x => x.AccountId,
+                    principalTable: "accounts",
+                    principalColumn: "Id",
+                    onDelete: ReferentialAction.Cascade);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "email_outbox",
+            columns: table => new
+            {
+                Id = table.Column<Guid>(type: "uuid", nullable: false),
+                Recipient = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                Subject = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                Body = table.Column<string>(type: "character varying(4000)", maxLength: 4000, nullable: false),
+                CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                NextAttemptAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                Attempts = table.Column<short>(type: "smallint", nullable: false),
+                SentAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("PK_email_outbox", x => x.Id);
+            });
+
+        migrationBuilder.UpdateData(
+            table: "accounts",
+            keyColumn: "Id",
+            keyValue: new Guid("e34fd5ab-fb3b-428e-935b-7db5bd08a3e5"),
+            columns: new[] { "DeletionDueAt", "EmailConfirmed" },
+            values: new object[] { null, true });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_account_codes_AccountId_Purpose",
+            table: "account_codes",
+            columns: new[] { "AccountId", "Purpose" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_account_events_AccountId_At",
+            table: "account_events",
+            columns: new[] { "AccountId", "At" });
+
+        migrationBuilder.CreateIndex(
+            name: "IX_email_outbox_NextAttemptAt",
+            table: "email_outbox",
+            column: "NextAttemptAt");
+    }
+
+    /// <inheritdoc />
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropTable(
+            name: "account_codes");
+
+        migrationBuilder.DropTable(
+            name: "account_events");
+
+        migrationBuilder.DropTable(
+            name: "email_outbox");
+
+        migrationBuilder.DropColumn(
+            name: "DeletionDueAt",
+            table: "accounts");
+
+        migrationBuilder.DropColumn(
+            name: "EmailConfirmed",
+            table: "accounts");
+    }
+}

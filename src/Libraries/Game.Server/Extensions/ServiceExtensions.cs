@@ -106,6 +106,7 @@ public static class ServiceExtensions
             http.Timeout = TimeSpan.FromSeconds(5);
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddScoped<RankedSanctions>();
+        services.AddScoped<IStaffAccounts, GameStaffAccounts>();
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();

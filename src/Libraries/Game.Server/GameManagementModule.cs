@@ -29,6 +29,12 @@ public sealed record ManagedItem(Guid Id, uint Vnum, string Name, int Count, str
 public sealed record ManagedCharacter(uint Id, Guid AccountId, string Name, int Level, string Class, long Yang, string? Guild, bool Online,
     string? Channel, DateTime ReadAtUtc, string Source, IReadOnlyList<ManagedItem> Items);
 
+/// <summary>What the staff sees of a character of an account</summary>
+public sealed record ManagedAccountCharacter(uint Id, string Name, int Level, string Class, string Kingdom, long Yang, string? Guild, bool Online);
+
+/// <summary>What the owner sees: only what the site needs, no items, no yang</summary>
+public sealed record OwnCharacter(uint Id, string Name, int Level, string Class, string Kingdom);
+
 public sealed record ManagedGmCommand(long Id, DateTime AtUtc, string Author, string Command, string? Target, string Result);
 
 /// <summary>The part of the management API (ADR-007) that belongs to the game: status, health, character sheets, the GM command log</summary>
@@ -47,6 +53,8 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
         routes.Get("/status", ManagementScope.Site, call => Task.FromResult(Status(call)));
         routes.Get("/health", ManagementScope.Read, call => Task.FromResult(Health(call)));
         routes.Get("/characters/{id:long}", ManagementScope.Read, CharacterAsync);
+        routes.Get("/accounts/{id:guid}/characters", ManagementScope.Read, call => CharactersOfAsync(call, owner: false));
+        routes.Get("/accounts/mine/{id:guid}/characters", ManagementScope.Site, call => CharactersOfAsync(call, owner: true));
         routes.Get("/gm-commands", ManagementScope.Read, GmCommandsAsync);
         if (!commands.Enabled) return; // without a public key there is no command route
         routes.Post("/commands", ManagementScope.Command, SendCommandAsync, ManagementOptions.MaxBodyBytes);
@@ -125,6 +133,20 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
             [.. items.Select(i => new ManagedItem(i.Id, i.ItemId, itemManager?.GetItem(i.ItemId)?.Name ?? "", i.Count,
                 i.Window switch { 1 => "inventory", 2 => "equipment", var w => $"window-{w}" }, i.Position, Bonuses(i), Sockets(i)))]),
             ManagementJson.Strict);
+    }
+
+    /// <summary>The login server owns the accounts: an account without characters here is an empty list, never a 404</summary>
+    private async Task<IResult> CharactersOfAsync(ManagementCall call, bool owner)
+    {
+        var account = Guid.Parse((string)call.Http.Request.RouteValues["id"]!);
+        var rows = await call.Services.GetRequiredService<GameDbContext>().Players.AsNoTracking().Where(x => x.AccountId == account).OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.Name, x.Level, x.PlayerClass, x.Empire, x.Gold, Guild = x.Guild == null ? null : x.Guild.Name }).ToListAsync(call.Token);
+        var snapshot = tickStats.Online;
+        static string Class(byte c) => Enum.IsDefined((EPlayerClass)c) ? ((EPlayerClass)c).ToString().ToLowerInvariant() : "?";
+        return owner
+            ? Results.Json(rows.Select(r => new OwnCharacter(r.Id, r.Name, r.Level, Class(r.PlayerClass), r.Empire.ToString().ToLowerInvariant())), ManagementJson.Strict)
+            : Results.Json(rows.Select(r => new ManagedAccountCharacter(r.Id, r.Name, r.Level, Class(r.PlayerClass), r.Empire.ToString().ToLowerInvariant(), r.Gold,
+                r.Guild, snapshot.Contains(r.Id))), ManagementJson.Strict);
     }
 
     private static List<string> Bonuses(Item i)

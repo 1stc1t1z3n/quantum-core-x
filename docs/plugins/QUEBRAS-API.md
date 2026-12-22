@@ -29,6 +29,9 @@ The default of `GameConnection.Locale` goes from `en` to `pt` (it is set at logi
   lifted by that command, or null. Whoever implements the interface has to add it.
 - `ApplyAsync` throws `KeyNotFoundException` for an account that does not exist (it used to fail with a `DbUpdateException`).
 
+- `AccountData` gained `EmailConfirmed` (default `true`) and `DeletionDueAt`.
+- New service `IStaffAccounts` (`CorePluginAPI`): the game server provides it, the auth server asks it.
+
 ## Estado persistente das missões (QM-03)
 
 `QuestState` passa a `sealed`: um plugin que a estendia deixa de compilar. Deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,
