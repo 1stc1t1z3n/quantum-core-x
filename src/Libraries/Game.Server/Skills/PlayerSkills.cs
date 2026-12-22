@@ -552,6 +552,23 @@ public partial class PlayerSkills : IPlayerSkills
         // Using a toggle skill that is on switches it off, with no cost and no cooldown
         if ((proto.Flags & ESkillFlags.TOGGLE) != 0 && _player.RemoveAffects((uint)skillId)) return true;
 
+        // a charge skill (the warrior's dash, the horse charge): the first use only makes its user fast; used again, or
+        // on a victim, it hits and the speed goes. The hit is not bound by the wait, which the first use started.
+        var dashing = IsChargeSkill(skillId) && _player.HasAffect((uint)skillId);
+        if (IsChargeSkill(skillId) && (dashing || target is not null && target != _player))
+        {
+            if (target is not Entity victim || victim == _player) return false;
+            if (!dashing && !UseActiveSkill(skillId, _player)) return false;
+            if (_player.CanHurt(victim) && _player.AcceptSkillTarget(proto, victim))
+            {
+                OpenCast(skillId, proto, level, skill.MasterType >= ESkillMasterType.GRAND_MASTER, 0, victim.Vid);
+                HitAround(_casts[skillId], victim, victim);
+            }
+
+            _player.RemoveAffects((uint)skillId);
+            return true;
+        }
+
         if (_cooldownExpiry.TryGetValue(skillId, out var expiry) && DateTimeOffset.UtcNow < expiry)
         {
             // used again before the cooldown ended: the hits of the last use stop too
@@ -606,6 +623,14 @@ public partial class PlayerSkills : IPlayerSkills
             return false;
         }
 
+        // the Muyeong has no apply: its affect only says it is on, for as long as it lasts and at its cost per second
+        int muyeongTime = 0, muyeongDrain = 0;
+        if (skillId == ESkill.FLAME_SPIRIT && (!TryEvaluate(proto.DurationPoly, vars, out muyeongTime) ||
+                                              !TryEvaluate(proto.DurationSpCostPoly, vars, out muyeongDrain)))
+        {
+            return false;
+        }
+
         // somebody else's buff does not take the place of one that is as good: that one is skipped, and if nothing
         // would be better the cast is refused before it is paid
         ArgumentNullException.ThrowIfNull(recipient);
@@ -649,6 +674,13 @@ public partial class PlayerSkills : IPlayerSkills
                 recipient == _player ? drain : 0);
         if (put2)
             recipient.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
+        if (skillId == ESkill.FLAME_SPIRIT)
+        {
+            _player.AddAffect((uint)skillId, EApplyType.NONE, 0, (uint)EAffectFlags.MUYEONG, muyeongTime, muyeongDrain,
+                evenIfZero: true);
+            StartMuyeong(proto, level, grandMaster);
+        }
+
         if (heal > 0) GiveBack(recipient, healsHp, heal);
         if ((proto.Flags & ESkillFlags.REMOVE_BAD_AFFECT) != 0 && SkillProgram.For(proto).Point2 is { } chance &&
             chance.TryEvaluate(vars, _player.Random, out var percent) && _player.Random.Next(1, 101) <= percent)
@@ -668,9 +700,13 @@ public partial class PlayerSkills : IPlayerSkills
         if (cooldownMs / 1000 > _skillsOptions.CooldownSaveSeconds) _player.SaveAffects(); // the wait goes on after a relog
 
         // an attack skill: its hits follow (attack packets or shots), or come now if it hits around its user
+        if (skillId == ESkill.FLAME_SPIRIT) return true; // it strikes on its own
         OpenCast(skillId, proto, level, grandMaster, cooldownMs, target?.Vid ?? 0);
         return true;
     }
+
+    /// <summary>The skills that first make their user fast and hit when used again (the original's charge skills)</summary>
+    internal static bool IsChargeSkill(ESkill skill) => skill is ESkill.DASH or ESkill.HORSE_CHARGE;
 
     private static void GiveBack(PlayerEntity recipient, bool hp, int amount)
     {
