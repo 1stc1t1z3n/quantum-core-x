@@ -118,9 +118,13 @@ only slow things down. The routes (all under `/management/v1`, answers are `{"re
   the owner's email itself: 8 digits, stored only as a hash, valid 30 minutes (24 hours for the confirmation), used once, dead after 5
   wrong tries. The answer to the site never says whether the account exists. Asking for or giving up a deletion needs the password. A
   deletion can be given up for as long as the deletion itself does not exist, also after the 30 days.
-- **Accounts with GM permissions** (a character of the account has command permissions) are refused a change or a reset through the site.
-  The auth server asks `IStaffAccounts`, which the game server provides; a process that cannot tell refuses (fail closed). In a
-  deployment where the auth server runs apart from the game server this needs an answer from the game: open point.
+- **Accounts with GM permissions** (a character of the account has command permissions) are refused a change or a reset through the site
+  (`not-allowed`). In a single process the auth server asks the game's `IStaffAccounts` directly. With the two apart, the game server
+  publishes the set of staff account ids in the shared cache (`staff:accounts`) at start and every `Management:StaffList:RefreshSeconds`
+  (30), with an expiry of three times that, and the auth server reads it. **A permission given in the database reaches the auth server
+  within one refresh (30 s by default): a new staff account can be reached through the site for that long at most.** A missing or expired
+  list (the game server is down) is never read as "nobody is staff": the routes answer `unavailable` (the same for every identifier) and the
+  auth server logs a warning, so an operator sees the cause.
 - **Email.** A small outbox in the auth database: a row is saved in the same unit as the change that asks for it, a background worker
   sends it, tries again with a growing delay, and **erases the content once sent** (recipient, subject, body: the code is in it). Behind one
   interface with two implementations, chosen by configuration: SMTP (`Email:Smtp:Host|Port|User|Password|PasswordFile|From`, with .NET's own

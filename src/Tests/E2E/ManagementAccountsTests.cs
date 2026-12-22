@@ -8,6 +8,11 @@ using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using QuantumCore.Game.Persistence;
+using QuantumCore.Game.Persistence.Entities;
+using QuantumCore.Game.Services;
 using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types;
@@ -42,7 +47,7 @@ public sealed partial class ManagementAccountsTests : IDisposable
     [GeneratedRegex(@"\b\d{8}\b")]
     private static partial Regex CodeRule();
 
-    private async Task<TestServer> StartAsync(bool email = true, Action<string, HostingOptions>? hosting = null)
+    private async Task<TestServer> StartAsync(bool email = true, Action<string, HostingOptions>? hosting = null, Action<IServiceCollection>? replace = null)
     {
         var config = new Dictionary<string, string?>
         {
@@ -55,6 +60,7 @@ public sealed partial class ManagementAccountsTests : IDisposable
         var server = new TestServer
         {
             Configuration = config,
+            ReplaceServices = replace ?? (_ => { }),
             Hosting = (mode, o) =>
             {
                 if (mode == HostingOptions.MODE_AUTH) o.MaxLoginFailuresPerIp = 10_000;
@@ -373,5 +379,45 @@ public sealed partial class ManagementAccountsTests : IDisposable
                 .ExecuteUpdateAsync(s => s.SetProperty(a => a.Language, "pt"), ct);
         (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/forgot-password", new { identifier = "lingua", playerAddress = Address() }, ct), ct)).Should().Be("accepted");
         (await MailAsync("lingua@e2e.test", 1, ct)).Should().Contain("C\u00f3digo para a nova palavra-passe");
+    }
+
+    [Fact]
+    public async Task WithTheLoginApartFromTheGame_TheStaffListComesFromTheSharedCache_AndAMissingListIsUnavailableNotAllowedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // no direct registration: the login server only has the shared cache, as in an installation with two processes
+        await using var server = await StartAsync(replace: services => services.RemoveAll<IStaffAccounts>());
+        using var site = Http(Site);
+        var shared = server.Services.GetRequiredService<ICacheManager>().Shared;
+        var publisher = server.Services.GetServices<IHostedService>().OfType<StaffAccountsPublisher>().Single();
+        await WaitForAsync(async () => await shared.ExistsAsync(IStaffAccounts.CacheKey) == 1, ct); // published at start
+
+        var (bot, character) = await server.EnterGameAsync("comum", "Comum", ct);
+        await using var botScope = bot;
+        var id = await AccountIdAsync(server, "comum");
+        async Task<string> ChangeAsync(Guid account, string old, string next) => await ResultAsync(await site.PutAsJsonAsync(
+            $"/management/v1/accounts/mine/{account}/password", new { oldPassword = old, newPassword = next, playerAddress = Address() }, ct), ct);
+
+        (await ChangeAsync(Account.SeedAccountId, "admin", New)).Should().Be("not-allowed"); // in the list
+        (await ChangeAsync(id, TestServer.Password, New)).Should().Be("changed"); // not in it
+
+        // the list is gone (the game server stopped, or it expired): everyone is refused, with a word that names the cause
+        await shared.DelAsync(IStaffAccounts.CacheKey);
+        (await ChangeAsync(id, New, Old)).Should().Be("unavailable");
+        (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/forgot-password", new { identifier = "nao-existe", playerAddress = Address() }, ct), ct)).Should().Be("unavailable");
+        (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/reset-password",
+            new { identifier = "comum", code = "12345678", newPassword = Old, playerAddress = Address() }, ct), ct)).Should().Be("unavailable");
+
+        // published again it works; a permission given meanwhile is seen at the next publication
+        await publisher.PublishAsync(ct);
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<GameDbContext>();
+            db.PermissionUsers.Add(new PermUser { GroupId = PermGroup.OperatorGroup, PlayerId = character.Id });
+            await db.SaveChangesAsync(ct);
+        }
+
+        await publisher.PublishAsync(ct);
+        (await ChangeAsync(id, New, Old)).Should().Be("not-allowed");
     }
 }

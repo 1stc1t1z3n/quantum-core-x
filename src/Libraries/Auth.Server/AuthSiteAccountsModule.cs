@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using QuantumCore.API;
 using QuantumCore.Auth.Email;
 using QuantumCore.Auth.Persistence;
@@ -255,9 +256,19 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
 
     // ---- the password ----
 
-    private static async Task<bool> IsStaffAsync(ManagementCall call, Guid account) =>
-        // fail closed: when this process cannot tell, nobody is let through
-        call.Services.GetService<IStaffAccounts>() is not { } staff || await staff.IsStaffAsync(account, call.Token);
+    /// <summary>
+    /// Whether the account is staff, or null when it cannot be told: asked directly in a single process, else from the list the game server
+    /// publishes in the shared cache. Whoever gets null refuses (fail closed) and says <c>unavailable</c>, so an operator sees the cause.
+    /// </summary>
+    private static async Task<bool?> StaffAsync(ManagementCall call, Guid account)
+    {
+        var staff = call.Services.GetService<IStaffAccounts>() ?? call.Services.GetRequiredService<CacheStaffAccounts>();
+        var answer = await staff.IsStaffAsync(account, call.Token);
+        if (answer is null)
+            call.Services.GetRequiredService<ILoggerFactory>().CreateLogger("QuantumCore.Auth.Management")
+                .LogWarning("The list of staff accounts is missing or expired: password changes and resets through the site are refused until the game server publishes it");
+        return answer;
+    }
 
     /// <summary>The same steps after the proof, whatever the proof was: new hash, event, the unused login token and any open session go, the owner is told</summary>
     private async Task<IResult> SetPasswordAsync(ManagementCall call, AuthDbContext db, Account account, string newPassword, string? language, string kind)
@@ -285,7 +296,8 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
         var a = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, call.Token);
         if (a is null) return ManagementJson.NotFound("account-not-found");
         if (!await WithinCapsAsync(call, "password", id.ToString("N"))) return Reply("too-many-attempts");
-        if (await IsStaffAsync(call, id)) return Reply("not-allowed");
+        if (await StaffAsync(call, id) is not { } staff) return Reply("unavailable");
+        if (staff) return Reply("not-allowed");
         var proof = await AuthManagementModule.CheckPasswordAsync(call, a.Id, a.Username, a.Password, body.OldPassword, address);
         if (proof == "busy") return Results.StatusCode(StatusCodes.Status429TooManyRequests);
         return proof != "ok" ? Reply(proof == "wrong" ? "wrong-password" : proof) : await SetPasswordAsync(call, db, a, body.NewPassword, body.Language, "password-changed");
@@ -307,9 +319,10 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
         if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out _) || string.IsNullOrWhiteSpace(body.Identifier) || body.Identifier.Length > 100)
             return Results.BadRequest();
         if (!EmailAvailable) return Reply("email-unavailable");
+        if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable"); // the same for every identifier: nothing to learn from it
         if (!await WithinCapsAsync(call, "forgot", body.Identifier.Trim().ToLowerInvariant())) return Reply("too-many-attempts");
         var db = call.Services.GetRequiredService<AuthDbContext>();
-        if (await FindAsync(db, body.Identifier, call.Token) is { } a && !await IsStaffAsync(call, a.Id))
+        if (await FindAsync(db, body.Identifier, call.Token) is { } a && await StaffAsync(call, a.Id) is false)
         {
             Mail(db, EmailTexts.ResetPassword(a.Email, Lang(body.Language ?? a.Language), Issue(db, a.Id, AccountCode.ResetPassword, ResetLife)), _time.GetUtcNow().UtcDateTime);
             Event(db, a.Id, "reset-requested");
@@ -325,11 +338,12 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
         if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out _) || string.IsNullOrWhiteSpace(body.Identifier) ||
             body.Identifier.Length > 100 || body.Code is not { Length: > 0 and <= 16 } || !PasswordOk(body.NewPassword))
             return Results.BadRequest();
+        if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable");
         if (!await WithinCapsAsync(call, "reset", body.Identifier.Trim().ToLowerInvariant())) return Reply("too-many-attempts");
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var a = await FindAsync(db, body.Identifier, call.Token);
         // not found, staff, wrong, expired, used: the same word
-        if (a is null || await IsStaffAsync(call, a.Id) || !await RedeemAsync(db, a.Id, AccountCode.ResetPassword, body.Code, call.Token)) return Reply("invalid-code");
+        if (a is null || await StaffAsync(call, a.Id) is not false || !await RedeemAsync(db, a.Id, AccountCode.ResetPassword, body.Code, call.Token)) return Reply("invalid-code");
         return await SetPasswordAsync(call, db, a, body.NewPassword, body.Language, "password-reset");
     }
 

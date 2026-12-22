@@ -107,6 +107,7 @@ public static class ServiceExtensions
         }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddScoped<RankedSanctions>();
         services.AddScoped<IStaffAccounts, GameStaffAccounts>();
+        services.AddHostedService<StaffAccountsPublisher>();
         services.AddSingleton<INpcTranslationManager, NpcTranslationManager>();
         services.AddSingleton<IPartyManager, PartyManager>();
         services.AddSingleton<PvpManager>();

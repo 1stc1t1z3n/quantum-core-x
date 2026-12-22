@@ -25,6 +25,7 @@ public static class ServiceExtensions
         services.AddSingleton<IEmailSender>(provider => provider.GetRequiredService<IConfiguration>()["Email:Folder"] is { Length: > 0 }
             ? ActivatorUtilities.CreateInstance<FolderEmailSender>(provider) : ActivatorUtilities.CreateInstance<SmtpEmailSender>(provider));
         services.AddHostedService<EmailOutboxWorker>();
+        services.AddScoped<CacheStaffAccounts>();
         services.AddSingleton(provider => new DeleteCodeAttempts(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IDeleteCodeChecker, DeleteCodeVerifier>();
         services.AddQuantumCoreCaching();
