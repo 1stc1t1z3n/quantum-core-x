@@ -1346,9 +1346,9 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     {
         ArgumentNullException.ThrowIfNull(skill);
         ArgumentNullException.ThrowIfNull(target);
-        if (skill.TargetRange <= 0) return true;
         var distance = DistanceTo(target);
-        var reach = skill.TargetRange + 49L; // the original refuses from TargetRange + 50 on
+        // a skill with no range of its own reaches as far as the player sees
+        var reach = skill.TargetRange > 0 ? skill.TargetRange + 49L : VIEW_DISTANCE; // the original refuses from TargetRange + 50 on
         if (distance <= reach) return true;
 
         OutOfReach(target, distance, reach);
@@ -3447,6 +3447,20 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
         _activeAffects.RemoveAll(a => a.IsPassive);
         Array.Clear(_affectBonus);
         foreach (var affect in _activeAffects) _affectBonus[(byte)affect.ApplyOn] += affect.Value;
+    }
+
+    /// <summary>
+    /// Whether an affect already on this player is at least as good as the one that would replace it, in value and in time
+    /// left (an affect with no end is the longest). A buff of another player never takes the place of one like that.
+    /// </summary>
+    internal bool HasAtLeast(uint type, EApplyType applyOn, int value, int seconds)
+    {
+        var existing = _activeAffects.Find(a => a.Type == type && a.ApplyOn == applyOn);
+        if (existing is null || existing.Value < value) return false;
+        var left = existing.Duration <= 0 ? int.MaxValue
+            : existing.SpCost > 0 ? existing.SecondsLeft
+            : _events.Remaining(existing.ExpiryEventId) is { } time ? (int)Math.Ceiling(time.TotalSeconds) : 0;
+        return seconds > 0 ? left >= seconds : existing.Duration <= 0;
     }
 
     /// <summary>Add or replace an affect. Duration &lt;= 0 means infinite (no EventSystem event).

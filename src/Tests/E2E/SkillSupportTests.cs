@@ -157,4 +157,57 @@ public sealed class SkillSupportTests(TestServer server) : IClassFixture<TestSer
         dog.PositionX.Should().BeGreaterThan(from + 100, "thrown away from the player, 200 units unless the ground stops it");
         dog.IsStunned.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task Buff_OfAnotherPlayer_NeverReplacesOneThatIsAsGood_AndIsNotPaidAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (healer, healerPlayer) = await ShamanAsync("Fraco", ct);
+        await using var _ = healer;
+        var (other, otherPlayer) = await ShamanAsync("Forte", ct);
+        await using var __ = other;
+        long mana = 0;
+        await server.OnTheTickAsync(() =>
+        {
+            otherPlayer.AddAffect((uint)ESkill.SWIFTNESS, EApplyType.MOV_SPEED, 50, 0, 600, 0); // better, and longer
+            healerPlayer.Mana = healerPlayer.GetPoint(EPoint.MAX_SP);
+            mana = healerPlayer.Mana;
+        });
+
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)otherPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+
+        otherPlayer.HasAtLeast((uint)ESkill.SWIFTNESS, EApplyType.MOV_SPEED, 50, 600).Should().BeTrue("still the good one");
+        healerPlayer.Mana.Should().Be(mana, "refused before it was paid");
+    }
+
+    [Fact]
+    public async Task Buff_AimedAtADuelistFromOutside_OrAtSomeoneOutOfView_IsRefusedAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (healer, healerPlayer) = await ShamanAsync("Intruso", ct);
+        await using var _ = healer;
+        var (red, redPlayer) = await ShamanAsync("Duelista1", ct);
+        await using var __ = red;
+        var (blue, bluePlayer) = await ShamanAsync("Duelista2", ct);
+        await using var ___ = blue;
+        await red.ChatAsync("/pvp Duelista2", ct);
+        await blue.WaitForAsync<Pvp>(p => p.Mode == 1, HeadlessClient.DefaultTimeout, ct);
+        await blue.ChatAsync("/pvp Duelista1", ct);
+        await red.WaitForAsync<Pvp>(p => p.Mode == 2, HeadlessClient.DefaultTimeout, ct);
+
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)redPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+        redPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("somebody in a duel gets nothing from outside");
+
+        // out of the view of the user
+        await server.OnTheTickAsync(() => bluePlayer.PositionX = healerPlayer.PositionX + 20000);
+        await server.OnTheTickAsync(() => redPlayer.RemoveAffects((uint)ESkill.SWIFTNESS));
+        var (far, farPlayer) = await ShamanAsync("Longe", ct);
+        await using var ____ = far;
+        await server.OnTheTickAsync(() => farPlayer.PositionX = healerPlayer.PositionX + 20000);
+        await healer.SendAsync(new PlayerUseSkill { SkillId = (int)ESkill.SWIFTNESS, TargetVid = (int)farPlayer.Vid }, ct);
+        await healer.SyncAsync(ct);
+        farPlayer.HasAffect((uint)ESkill.SWIFTNESS).Should().BeFalse("too far to be seen");
+    }
 }

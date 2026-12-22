@@ -131,6 +131,21 @@ public sealed class PvpManager
         }
     }
 
+    /// <summary>Whether the player is fighting a duel right now, with anyone</summary>
+    public bool IsDueling(IPlayerEntity player)
+    {
+        ArgumentNullException.ThrowIfNull(player);
+        lock (_lock)
+        {
+            foreach (var (key, duel) in _duels)
+            {
+                if (duel.IsFight && (key.High == player.Player.Id || key.Low == player.Player.Id)) return true;
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Whether the two are fighting a duel right now (they are enemies for as long as it lasts)</summary>
     public bool InDuel(IPlayerEntity a, IPlayerEntity b)
     {

@@ -606,6 +606,16 @@ public partial class PlayerSkills : IPlayerSkills
             return false;
         }
 
+        // somebody else's buff does not take the place of one that is as good: that one is skipped, and if nothing
+        // would be better the cast is refused before it is paid
+        ArgumentNullException.ThrowIfNull(recipient);
+        var put1 = proto.PointOnType != EApplyType.NONE &&
+                   (recipient == _player || !recipient.HasAtLeast((uint)skillId, proto.PointOnType, value, duration));
+        var put2 = proto.PointOnType2 != EApplyType.NONE &&
+                   (recipient == _player || !recipient.HasAtLeast((uint)skillId, proto.PointOnType2, value2, duration2));
+        var givesAffect = proto.PointOnType != EApplyType.NONE || proto.PointOnType2 != EApplyType.NONE;
+        if (givesAffect && !put1 && !put2 && heal == 0) return false;
+
         var isBuff = (proto.Flags & ESkillFlags.ATTACK) == 0 &&
                      (proto.PointOnType != EApplyType.NONE || proto.PointOnType2 != EApplyType.NONE);
         if (isBuff && value == 0 && value2 == 0) return false;
@@ -634,10 +644,10 @@ public partial class PlayerSkills : IPlayerSkills
 
         // the SP the affect takes each second is the user's: only on itself
         ArgumentNullException.ThrowIfNull(recipient);
-        if (proto.PointOnType != EApplyType.NONE)
+        if (put1)
             recipient.AddAffect((uint)skillId, proto.PointOnType, value, (uint)proto.AffectFlag, duration,
                 recipient == _player ? drain : 0);
-        if (proto.PointOnType2 != EApplyType.NONE)
+        if (put2)
             recipient.AddAffect((uint)skillId, proto.PointOnType2, value2, (uint)proto.AffectFlag2, duration2, 0);
         if (heal > 0) GiveBack(recipient, healsHp, heal);
         if ((proto.Flags & ESkillFlags.REMOVE_BAD_AFFECT) != 0 && SkillProgram.For(proto).Point2 is { } chance &&

@@ -48,7 +48,7 @@ public partial class PlayerEntity
         ArgumentNullException.ThrowIfNull(ally);
         ArgumentNullException.ThrowIfNull(skill);
         if (ally.Dead || ally == this || ally.Empire != Empire || ally.Map is null || ally.Map != Map) return false;
-        if (_pvp.InDuel(this, ally)) return false;
+        if (_pvp.IsDueling(ally)) return false; // nobody from outside heals or buffs a duelist (the duel's own are enemies)
 
         var reach = skill.TargetRange > 0 ? skill.TargetRange + 49L : VIEW_DISTANCE;
         if (DistanceTo(ally) > reach) return false;
