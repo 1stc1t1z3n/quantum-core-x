@@ -24,7 +24,7 @@ public sealed record ForgotPasswordRequest(string Identifier, string? PlayerAddr
 
 public sealed record ResetPasswordRequest(string Identifier, string Code, string NewPassword, string? PlayerAddress, string? Language = null);
 
-public sealed record CodeRequest(string Code);
+public sealed record CodeRequest(string Code, string? PlayerAddress = null);
 
 public sealed record SendCodeRequest(string? Language = null);
 
@@ -49,7 +49,8 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
 {
     public const int BcryptCost = 12, DeletionDays = 30, UnconfirmedHours = 24, RegistrationsPerHourPerAddress = 5;
     public const int PerAccountPerHour = 10, PerCredentialPerHour = 300, MaxCodeAttempts = 5;
-    private static readonly TimeSpan ConfirmLife = TimeSpan.FromHours(24), ResetLife = TimeSpan.FromMinutes(30);
+    internal static readonly TimeSpan ConfirmLife = TimeSpan.FromHours(24), ResetLife = TimeSpan.FromMinutes(30);
+    internal const int ResetMailsPerAccountPerHour = 3;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private static readonly Regex UserNameRule = UserNameRegex();
 
@@ -83,7 +84,8 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
 
     private static bool EmailOk(string? email) =>
         email is { Length: >= 5 and <= 100 } && email.Count(c => c == '@') == 1 && !email.StartsWith('@') && !email.EndsWith('@') &&
-        email.All(c => c is > ' ' and <= '~') && email[(email.IndexOf('@', StringComparison.Ordinal) + 1)..].Contains('.', StringComparison.Ordinal);
+        email.All(c => c is > ' ' and <= '~') && email[(email.IndexOf('@', StringComparison.Ordinal) + 1)..].Contains('.', StringComparison.Ordinal) &&
+        AccountCodes.IsAddress(email);
 
     /// <summary>
     /// A cap that does not depend on what the site says (the address is declared by the site): per account and for the whole credential,
@@ -113,43 +115,30 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
 
     // ---- the codes: hashed, short, once, a few tries ----
 
-    private static string HashCode(Guid account, short purpose, string code) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{account:N}:{purpose}:{code}")));
-
-    /// <summary>A new code replaces the unused ones of the same purpose; the caller saves (the row goes in the same unit as the email)</summary>
-    private string Issue(AuthDbContext db, Guid account, short purpose, TimeSpan life)
+    /// <summary>
+    /// Counts the try per account AND per address (an hour, 5 tries), so a stranger spends his own tries and cannot burn the owner's code; the
+    /// code itself also dies after 20 tries in all. The count of a pair is cleared when the code is right.
+    /// </summary>
+    private async Task<bool> RedeemAsync(ManagementCall call, AuthDbContext db, Guid account, short purpose, string code, System.Net.IPAddress? address)
     {
-        var now = _time.GetUtcNow().UtcDateTime;
-        var code = RandomNumberGenerator.GetInt32(100_000_000).ToString("D8", System.Globalization.CultureInfo.InvariantCulture);
-        db.AccountCodes.RemoveRange(db.AccountCodes.Where(x => x.AccountId == account && x.Purpose == purpose && x.UsedAt == null));
-        db.AccountCodes.Add(new AccountCode
-        {
-            Id = Guid.NewGuid(), AccountId = account, Purpose = purpose, CodeHash = HashCode(account, purpose, code), CreatedAt = now, ExpiresAt = now + life,
-        });
-        return code;
-    }
-
-    private async Task<bool> RedeemAsync(AuthDbContext db, Guid account, short purpose, string code, CancellationToken token)
-    {
+        var token = call.Token;
+        var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
+        var pair = $"code-tries:{account:N}:{purpose}:{(address is null ? "none" : LoginFailures.IpKey(address))}";
+        if (await shared.IncrAsync(pair, TimeSpan.FromHours(1)) > MaxCodeAttempts) return false;
         var now = _time.GetUtcNow().UtcDateTime;
         var row = await db.AccountCodes.AsNoTracking().Where(x => x.AccountId == account && x.Purpose == purpose && x.UsedAt == null && x.ExpiresAt > now)
             .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(token);
         if (row is null) return false;
-        // the try is counted first and atomically: parallel guesses share the few that are allowed
-        if (await db.AccountCodes.Where(x => x.Id == row.Id && x.UsedAt == null && x.Attempts < MaxCodeAttempts)
+        if (await db.AccountCodes.Where(x => x.Id == row.Id && x.UsedAt == null && x.Attempts < 20)
                 .ExecuteUpdateAsync(s => s.SetProperty(x => x.Attempts, x => (short)(x.Attempts + 1)), token) == 0) return false;
-        if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(row.CodeHash), Encoding.ASCII.GetBytes(HashCode(account, purpose, code)))) return false;
-        return await db.AccountCodes.Where(x => x.Id == row.Id && x.UsedAt == null).ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAt, now), token) == 1;
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(row.CodeHash), Encoding.ASCII.GetBytes(AccountCodes.Hash(account, purpose, code)))) return false;
+        if (await db.AccountCodes.Where(x => x.Id == row.Id && x.UsedAt == null).ExecuteUpdateAsync(s => s.SetProperty(x => x.UsedAt, now), token) != 1) return false;
+        await shared.DelAsync(pair);
+        return true;
     }
 
     private void Event(AuthDbContext db, Guid account, string kind) =>
         db.AccountEvents.Add(new AccountEvent { Id = Guid.NewGuid(), AccountId = account, Kind = kind, At = _time.GetUtcNow().UtcDateTime });
-
-    private static void Mail(AuthDbContext db, EmailMessage message, DateTime now) =>
-        db.EmailOutbox.Add(new EmailOutboxEntry
-        {
-            Id = Guid.NewGuid(), Recipient = message.To, Subject = message.Subject, Body = message.Body, CreatedAt = now, NextAttemptAt = now,
-        });
 
     // ---- register and confirm ----
 
@@ -176,7 +165,8 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
 #pragma warning disable CA1862 // EF translates ToLower, not Equals with a comparison
         try
         {
-            await db.Accounts.Where(a => !a.EmailConfirmed && a.CreatedAt < stale && (a.Username.ToLower() == name || a.Email.ToLower() == email))
+            await db.Accounts.Where(a => !a.EmailConfirmed && a.CreatedAt < stale && (a.Username.ToLower() == name || a.Email.ToLower() == email) &&
+                !db.AccountCodes.Any(c => c.AccountId == a.Id && c.UsedAt == null && c.ExpiresAt > now))
                 .ExecuteDeleteAsync(call.Token);
         }
         catch (DbUpdateException)
@@ -193,7 +183,7 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
             Language = body.Language is "pt" or "en" ? body.Language : null, CreatedAt = now, UpdatedAt = now, DeleteCode = RandomNumberGenerator.GetInt32(10_000_000).ToString("D7", System.Globalization.CultureInfo.InvariantCulture),
         };
         db.Accounts.Add(account);
-        Mail(db, EmailTexts.ConfirmEmail(account.Email, Lang(body.Language ?? account.Language), Issue(db, account.Id, AccountCode.ConfirmEmail, ConfirmLife)), now);
+        AccountCodes.Mail(db, EmailTexts.ConfirmEmail(account.Email, Lang(body.Language ?? account.Language), AccountCodes.Issue(db, account.Id, AccountCode.ConfirmEmail, ConfirmLife, now)), now, now + ConfirmLife);
         try
         {
             await db.SaveChangesAsync(call.Token);
@@ -217,7 +207,8 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
         if (a is null) return ManagementJson.NotFound("account-not-found");
         if (!await WithinCapsAsync(call, "send-code", id.ToString("N"))) return Reply("too-many-attempts");
         if (a.EmailConfirmed) return Reply("already-confirmed");
-        Mail(db, EmailTexts.ConfirmEmail(a.Email, Lang(body.Language ?? a.Language), Issue(db, id, AccountCode.ConfirmEmail, ConfirmLife)), _time.GetUtcNow().UtcDateTime);
+        var now = _time.GetUtcNow().UtcDateTime;
+        AccountCodes.Mail(db, EmailTexts.ConfirmEmail(a.Email, Lang(body.Language ?? a.Language), AccountCodes.Issue(db, id, AccountCode.ConfirmEmail, ConfirmLife, now)), now, now + ConfirmLife);
         await db.SaveChangesAsync(call.Token);
         return Reply("sent");
     }
@@ -226,11 +217,11 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     {
         var id = Id(call);
         var body = await ManagementJson.ReadAsync<CodeRequest>(call.Http);
-        if (body is null || body.Code is not { Length: > 0 and <= 16 }) return Results.BadRequest();
+        if (body is null || body.Code is not { Length: > 0 and <= 16 } || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address)) return Results.BadRequest();
         var db = call.Services.GetRequiredService<AuthDbContext>();
         if (!await db.Accounts.AnyAsync(a => a.Id == id, call.Token)) return ManagementJson.NotFound("account-not-found");
         if (!await WithinCapsAsync(call, "confirm", id.ToString("N"))) return Reply("too-many-attempts");
-        if (!await RedeemAsync(db, id, AccountCode.ConfirmEmail, body.Code, call.Token)) return Reply("invalid-code");
+        if (!await RedeemAsync(call, db, id, AccountCode.ConfirmEmail, body.Code, address)) return Reply("invalid-code");
         await db.Accounts.Where(a => a.Id == id).ExecuteUpdateAsync(s => s.SetProperty(a => a.EmailConfirmed, true), call.Token);
         Event(db, id, "email-confirmed");
         await db.SaveChangesAsync(call.Token);
@@ -277,12 +268,12 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
         var now = _time.GetUtcNow().UtcDateTime;
         await db.Accounts.Where(a => a.Id == account.Id).ExecuteUpdateAsync(s => s.SetProperty(a => a.Password, hash).SetProperty(a => a.UpdatedAt, now), call.Token);
         Event(db, account.Id, kind);
-        if (EmailAvailable) Mail(db, EmailTexts.PasswordChanged(account.Email, Lang(language ?? account.Language)), now);
+        if (EmailAvailable) AccountCodes.Mail(db, EmailTexts.PasswordChanged(account.Email, Lang(language ?? account.Language)), now);
         await db.SaveChangesAsync(call.Token);
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
         await shared.DelAsync($"account:token:{account.Id}"); // a login token that was not used yet stops working
         await shared.PublishAsync("account:drop-connection", account.Id); // and so does a session that is open
-        return Reply("changed");
+        return Reply("changed", kind == "password-reset" ? account.Id : null); // after a reset the site closes that account's sessions on its side
     }
 
     private async Task<IResult> ChangePasswordAsync(ManagementCall call)
@@ -296,54 +287,52 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
         var a = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, call.Token);
         if (a is null) return ManagementJson.NotFound("account-not-found");
         if (!await WithinCapsAsync(call, "password", id.ToString("N"))) return Reply("too-many-attempts");
-        if (await StaffAsync(call, id) is not { } staff) return Reply("unavailable");
-        if (staff) return Reply("not-allowed");
         var proof = await AuthManagementModule.CheckPasswordAsync(call, a.Id, a.Username, a.Password, body.OldPassword, address);
         if (proof == "busy") return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-        return proof != "ok" ? Reply(proof == "wrong" ? "wrong-password" : proof) : await SetPasswordAsync(call, db, a, body.NewPassword, body.Language, "password-changed");
+        if (proof != "ok") return Reply(proof == "wrong" ? "wrong-password" : proof);
+        // only the owner, who proved the password, is told that the account is staff's: the site cannot use this to find them
+        if (await StaffAsync(call, id) is not { } staff) return Reply("unavailable");
+        return staff ? Reply("not-allowed") : await SetPasswordAsync(call, db, a, body.NewPassword, body.Language, "password-changed");
     }
 
-    private static async Task<Account?> FindAsync(AuthDbContext db, string identifier, CancellationToken token)
-    {
-        var text = identifier.Trim().ToLowerInvariant();
-#pragma warning disable CA1862
-        return text.Contains('@') ? await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Email.ToLower() == text, token)
-            : await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Username.ToLower() == text, token);
-#pragma warning restore CA1862
-    }
-
-    /// <summary>The answer is the same found or not (and the same for staff): the site learns nothing, and the code only goes to the owner's email</summary>
+    /// <summary>
+    /// The request only stores the identifier it was given: finding the account, the caps per account, the code and the email happen after the
+    /// answer, in the outbox worker, so the work (and the answer) is the same for any name. Counters per address come first; the one for the
+    /// whole credential does not block, it raises an alert in the log.
+    /// </summary>
     private async Task<IResult> ForgotPasswordAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<ForgotPasswordRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out _) || string.IsNullOrWhiteSpace(body.Identifier) || body.Identifier.Length > 100)
+        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address) || string.IsNullOrWhiteSpace(body.Identifier) || body.Identifier.Length > 100)
             return Results.BadRequest();
         if (!EmailAvailable) return Reply("email-unavailable");
         if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable"); // the same for every identifier: nothing to learn from it
-        if (!await WithinCapsAsync(call, "forgot", body.Identifier.Trim().ToLowerInvariant())) return Reply("too-many-attempts");
+        var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
+        if (address is not null && await shared.IncrAsync("site-cap:forgot-address:" + LoginFailures.IpKey(address), TimeSpan.FromHours(1)) > PerAccountPerHour) return Reply("too-many-attempts");
+        if (await shared.IncrAsync("site-cap:forgot:all", TimeSpan.FromHours(1)) == PerCredentialPerHour + 1)
+            call.Services.GetRequiredService<ILoggerFactory>().CreateLogger("QuantumCore.Auth.Management")
+                .LogWarning("The site asked for more than {Cap} password recoveries in an hour: check it (requests are still taken)", PerCredentialPerHour);
         var db = call.Services.GetRequiredService<AuthDbContext>();
-        if (await FindAsync(db, body.Identifier, call.Token) is { } a && await StaffAsync(call, a.Id) is false)
+        db.PasswordResetRequests.Add(new PasswordResetRequest
         {
-            Mail(db, EmailTexts.ResetPassword(a.Email, Lang(body.Language ?? a.Language), Issue(db, a.Id, AccountCode.ResetPassword, ResetLife)), _time.GetUtcNow().UtcDateTime);
-            Event(db, a.Id, "reset-requested");
-            await db.SaveChangesAsync(call.Token);
-        }
-
+            Id = Guid.NewGuid(), Identifier = body.Identifier.Trim(), Language = body.Language is "pt" or "en" ? body.Language : "", CreatedAt = _time.GetUtcNow().UtcDateTime,
+        });
+        await db.SaveChangesAsync(call.Token);
         return Reply("accepted");
     }
 
     private async Task<IResult> ResetPasswordAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<ResetPasswordRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out _) || string.IsNullOrWhiteSpace(body.Identifier) ||
+        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address) || string.IsNullOrWhiteSpace(body.Identifier) ||
             body.Identifier.Length > 100 || body.Code is not { Length: > 0 and <= 16 } || !PasswordOk(body.NewPassword))
             return Results.BadRequest();
         if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable");
         if (!await WithinCapsAsync(call, "reset", body.Identifier.Trim().ToLowerInvariant())) return Reply("too-many-attempts");
         var db = call.Services.GetRequiredService<AuthDbContext>();
-        var a = await FindAsync(db, body.Identifier, call.Token);
+        var a = await AccountCodes.FindAsync(db, body.Identifier, call.Token);
         // not found, staff, wrong, expired, used: the same word
-        if (a is null || await StaffAsync(call, a.Id) is not false || !await RedeemAsync(db, a.Id, AccountCode.ResetPassword, body.Code, call.Token)) return Reply("invalid-code");
+        if (a is null || await StaffAsync(call, a.Id) is not false || !await RedeemAsync(call, db, a.Id, AccountCode.ResetPassword, body.Code, address)) return Reply("invalid-code");
         return await SetPasswordAsync(call, db, a, body.NewPassword, body.Language, "password-reset");
     }
 
@@ -374,6 +363,9 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
             a.DeletionDueAt = _time.GetUtcNow().UtcDateTime.AddDays(DeletionDays); // asking again does not move it
             Event(db, a.Id, "deletion-requested");
             await db.SaveChangesAsync(call.Token);
+            var shared = call.Services.GetRequiredService<ICacheManager>().Shared; // the game is closed to it from now on: open sessions go
+            await shared.DelAsync($"account:token:{a.Id}");
+            await shared.PublishAsync("account:drop-connection", a.Id);
         }
 
         return Reply("scheduled", null, DateTime.SpecifyKind(a.DeletionDueAt.Value, DateTimeKind.Utc));

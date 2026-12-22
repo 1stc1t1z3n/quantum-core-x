@@ -16,7 +16,7 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222002645_AddSiteAccounts";
+    public override string LastMigrationId => "20261222005458_AddPasswordResetRequests";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -270,6 +270,9 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<DateTime?>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone");
+
                 b.Property<DateTime>("NextAttemptAt")
                     .HasColumnType("timestamp with time zone");
 
@@ -291,6 +294,32 @@ partial class PostgresqlAuthDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NextAttemptAt");
 
                 b.ToTable("email_outbox");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.PasswordResetRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Identifier")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("Language")
+                    .IsRequired()
+                    .HasMaxLength(2)
+                    .HasColumnType("character varying(2)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedAt");
+
+                b.ToTable("password_reset_requests");
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.Account", b =>

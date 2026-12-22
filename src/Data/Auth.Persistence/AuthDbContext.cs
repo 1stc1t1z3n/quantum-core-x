@@ -15,6 +15,7 @@ public abstract class AuthDbContext : DbContext
     public DbSet<AccountCode> AccountCodes { get; set; } = null!;
     public DbSet<EmailOutboxEntry> EmailOutbox { get; set; } = null!;
     public DbSet<AccountEvent> AccountEvents { get; set; } = null!;
+    public DbSet<PasswordResetRequest> PasswordResetRequests { get; set; } = null!;
 
     protected AuthDbContext(ILoggerFactory loggerFactory)
     {
@@ -66,5 +67,6 @@ public abstract class AuthDbContext : DbContext
         AccountCode.Configure(modelBuilder.Entity<AccountCode>(), Database);
         EmailOutboxEntry.Configure(modelBuilder.Entity<EmailOutboxEntry>(), Database);
         AccountEvent.Configure(modelBuilder.Entity<AccountEvent>(), Database);
+        PasswordResetRequest.Configure(modelBuilder.Entity<PasswordResetRequest>(), Database);
     }
 }

@@ -15,7 +15,7 @@ partial class SqliteAuthDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222002635_AddSiteAccounts";
+    public override string LastMigrationId => "20261222005429_AddPasswordResetRequests";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -263,6 +263,9 @@ partial class SqliteAuthDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTime>("CreatedAt")
                     .HasColumnType("TEXT");
 
+                b.Property<DateTime?>("ExpiresAt")
+                    .HasColumnType("TEXT");
+
                 b.Property<DateTime>("NextAttemptAt")
                     .HasColumnType("TEXT");
 
@@ -284,6 +287,32 @@ partial class SqliteAuthDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NextAttemptAt");
 
                 b.ToTable("email_outbox");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.PasswordResetRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Identifier")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Language")
+                    .IsRequired()
+                    .HasMaxLength(2)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedAt");
+
+                b.ToTable("password_reset_requests");
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.Account", b =>

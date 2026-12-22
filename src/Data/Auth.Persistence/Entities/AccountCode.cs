@@ -43,6 +43,8 @@ public class EmailOutboxEntry
     public DateTime NextAttemptAt { get; set; }
     public short Attempts { get; set; }
     public DateTime? SentAt { get; set; }
+    /// <summary>When what it carries (a code) stops being worth sending; null when it never does</summary>
+    public DateTime? ExpiresAt { get; init; }
 
     internal static void Configure(EntityTypeBuilder<EmailOutboxEntry> builder, DatabaseFacade database)
     {
@@ -63,5 +65,23 @@ public class AccountEvent
     {
         builder.HasOne<Account>().WithMany().HasForeignKey(x => x.AccountId).IsRequired().OnDelete(DeleteBehavior.Cascade);
         builder.HasIndex(x => new { x.AccountId, x.At });
+    }
+}
+
+/// <summary>
+/// A request for a forgotten password, as the site made it: only the identifier it was given. What follows (finding the account, the caps, the
+/// code, the email) happens after the answer, in the worker, so the answer and the work of the request are the same for any name.
+/// </summary>
+[Table("password_reset_requests")]
+public class PasswordResetRequest
+{
+    public Guid Id { get; init; }
+    [StringLength(100)] public required string Identifier { get; init; }
+    [StringLength(2)] public required string Language { get; init; }
+    public DateTime CreatedAt { get; init; }
+
+    internal static void Configure(EntityTypeBuilder<PasswordResetRequest> builder, DatabaseFacade database)
+    {
+        builder.HasIndex(x => x.CreatedAt);
     }
 }

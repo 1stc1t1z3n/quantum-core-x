@@ -28,9 +28,9 @@ public sealed class StaffAccountsPublisher(IServiceScopeFactory scopes, ICacheMa
             {
                 await PublishAsync(stoppingToken);
             }
-            catch (Exception e) when (e is DbUpdateException or InvalidOperationException or IOException)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
-                // the next round tries again; meanwhile the list ages and, if it expires, the login server refuses
+                // any failure (the database, the cache, anything else): the next round tries again; meanwhile the list ages and, if it expires, the login server refuses
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));

@@ -16,6 +16,7 @@ using QuantumCore.Game.Services;
 using QuantumCore;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types;
+using QuantumCore.Auth.Email;
 using QuantumCore.Auth.Packets;
 using QuantumCore.Auth.Persistence;
 using QuantumCore.Auth.Persistence.Entities;
@@ -147,9 +148,16 @@ public sealed partial class ManagementAccountsTests : IDisposable
 
         // an unconfirmed account that is over 24 hours old frees its name and email
         (await RegisterAsync(site, "velho", "velho@exemplo.pt", Old, ct)).Should().Be("created");
+        (await RegisterAsync(site, "vivo", "vivo@exemplo.pt", Old, ct)).Should().Be("created");
         await using (var scope = server.Services.CreateAsyncScope())
-            await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Accounts.Where(a => a.Username == "velho")
-                .ExecuteUpdateAsync(s => s.SetProperty(a => a.CreatedAt, DateTime.UtcNow.AddHours(-25)), ct);
+        {
+            var auth = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            await auth.Accounts.Where(a => a.Username == "velho" || a.Username == "vivo").ExecuteUpdateAsync(s => s.SetProperty(a => a.CreatedAt, DateTime.UtcNow.AddHours(-25)), ct);
+            var velho = await auth.Accounts.Where(a => a.Username == "velho").Select(a => a.Id).SingleAsync(ct);
+            await auth.AccountCodes.Where(c => c.AccountId == velho).ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiresAt, DateTime.UtcNow.AddMinutes(-1)), ct);
+        }
+
+        (await RegisterAsync(site, "vivo", "vivo@exemplo.pt", Old, ct)).Should().Be("name-taken"); // its code can still be used: not freed
         (await RegisterAsync(site, "velho", "velho@exemplo.pt", Old, ct)).Should().Be("created");
         (await site.GetStringAsync($"/management/v1/accounts/mine/{id}", ct)).Should().Contain("no***@exemplo.pt").And.NotContain("novato@exemplo.pt").And.NotContain("$2");
     }
@@ -203,8 +211,8 @@ public sealed partial class ManagementAccountsTests : IDisposable
         var id = await AccountIdAsync(server, "esqueci");
         async Task<string> ForgotAsync(string who) => await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/forgot-password",
             new { identifier = who, playerAddress = Address(), language = "en" }, ct), ct);
-        async Task<string> ResetAsync(string who, string code) => await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/reset-password",
-            new { identifier = who, code, newPassword = New, playerAddress = Address(), language = "en" }, ct), ct);
+        async Task<string> ResetAsync(string who, string code, string? from = null) => await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/reset-password",
+            new { identifier = who, code, newPassword = New, playerAddress = from ?? Address(), language = "en" }, ct), ct);
 
         // found or not (by name or by email), the site gets the same word, and only the owner's email gets a code
         (await ForgotAsync("nao-existe")).Should().Be("accepted");
@@ -221,15 +229,20 @@ public sealed partial class ManagementAccountsTests : IDisposable
         // a few tries and the code is dead, even the right one
         (await ForgotAsync("esqueci")).Should().Be("accepted");
         var second = await MailAsync("esqueci@e2e.test", 3, ct); // the 2nd is the notice of the change
-        for (var i = 0; i < 5; i++) await ResetAsync("esqueci", "1111111" + i);
-        (await ResetAsync("esqueci", Code(second))).Should().Be("invalid-code");
+        var thief = Address(); // the tries count per account AND address: a stranger spends his own
+        for (var i = 0; i < 5; i++) await ResetAsync("esqueci", "1111111" + i, thief);
+        (await ResetAsync("esqueci", Code(second), thief)).Should().Be("invalid-code");
+        var accountId = (await (await site.PostAsJsonAsync("/management/v1/accounts/reset-password", new { identifier = "esqueci", code = Code(second), newPassword = New, playerAddress = Address() }, ct)).Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("accountId").GetGuid();
+        accountId.Should().Be(id); // the owner, from another address, still has the code
+        second.Should().Contain("esqueci"); // the recovery email says the user name
 
         // a short life
         (await ForgotAsync("esqueci")).Should().Be("accepted");
-        var third = await MailAsync("esqueci@e2e.test", 4, ct);
+        var third = await MailAsync("esqueci@e2e.test", 5, ct); // 4 is the notice of the second change
         await using (var scope = server.Services.CreateAsyncScope())
             await scope.ServiceProvider.GetRequiredService<AuthDbContext>().AccountCodes.Where(c => c.AccountId == id && c.UsedAt == null)
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.ExpiresAt, DateTime.UtcNow.AddMinutes(-1)), ct);
+        await server.Services.GetRequiredService<ICacheManager>().Shared.DelAsync("site-cap:reset:esqueci"); // the hourly cap is not what is tested here
         (await ResetAsync("esqueci", Code(third))).Should().Be("invalid-code");
         // nothing readable stays in the database: only a hash
         await using var read = server.Services.CreateAsyncScope();
@@ -275,6 +288,11 @@ public sealed partial class ManagementAccountsTests : IDisposable
         (await ResultAsync(await site.PutAsJsonAsync($"/management/v1/accounts/mine/{admin}/password",
             new { oldPassword = "admin", newPassword = New, playerAddress = Address() }, ct), ct)).Should().Be("not-allowed");
         (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/forgot-password", new { identifier = "admin", playerAddress = Address() }, ct), ct)).Should().Be("accepted");
+        await WaitForAsync(async () =>
+        {
+            await using var s = server.Services.CreateAsyncScope();
+            return !await s.ServiceProvider.GetRequiredService<AuthDbContext>().PasswordResetRequests.AnyAsync(ct);
+        }, ct); // the worker took it
         Mails("admin@test.com").Should().Be(0); // the same answer, no code
         (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/reset-password",
             new { identifier = "admin", code = "12345678", newPassword = New, playerAddress = Address() }, ct), ct)).Should().Be("invalid-code");
@@ -399,6 +417,7 @@ public sealed partial class ManagementAccountsTests : IDisposable
             $"/management/v1/accounts/mine/{account}/password", new { oldPassword = old, newPassword = next, playerAddress = Address() }, ct), ct);
 
         (await ChangeAsync(Account.SeedAccountId, "admin", New)).Should().Be("not-allowed"); // in the list
+        (await ChangeAsync(Account.SeedAccountId, "wrong-one", New)).Should().Be("wrong-password"); // staff or not, a wrong password gets the same word
         (await ChangeAsync(id, TestServer.Password, New)).Should().Be("changed"); // not in it
 
         // the list is gone (the game server stopped, or it expired): everyone is refused, with a word that names the cause
@@ -419,5 +438,86 @@ public sealed partial class ManagementAccountsTests : IDisposable
 
         await publisher.PublishAsync(ct);
         (await ChangeAsync(id, New, Old)).Should().Be("not-allowed");
+    }
+
+    private sealed class ScriptedSender : IEmailSender
+    {
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Sent = new();
+
+        public Task SendAsync(EmailMessage message, CancellationToken token)
+        {
+            if (message.To.StartsWith("b@", StringComparison.Ordinal)) throw new ArgumentException("the provider refused it"); // not an SmtpException
+            Sent.AddOrUpdate(message.To, 1, (_, n) => n + 1);
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task ABatchThatFailsInTheMiddle_DoesNotSendTheOthersAgain_AndWhatCannotBeSentLosesItsContentAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sender = new ScriptedSender();
+        await using var server = await StartAsync(replace: services => { services.RemoveAll<IEmailSender>(); services.AddSingleton<IEmailSender>(sender); });
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            var now = DateTime.UtcNow;
+            foreach (var (to, expires) in new (string, DateTime?)[] { ("a@exemplo.pt", null), ("b@exemplo.pt", null), ("c@exemplo.pt", null), ("d@exemplo.pt", now.AddMinutes(-5)), ("not an address", null) })
+                db.EmailOutbox.Add(new EmailOutboxEntry { Id = Guid.NewGuid(), Recipient = to, Subject = "s", Body = "code 12345678", CreatedAt = now.AddMinutes(-10), NextAttemptAt = now.AddMinutes(-1), ExpiresAt = expires });
+            await db.SaveChangesAsync(ct);
+        }
+
+        await WaitForAsync(() => Task.FromResult(sender.Sent.ContainsKey("a@exemplo.pt") && sender.Sent.ContainsKey("c@exemplo.pt")), ct);
+        await Task.Delay(5000, ct); // two more rounds of the worker
+        sender.Sent["a@exemplo.pt"].Should().Be(1);
+        sender.Sent["c@exemplo.pt"].Should().Be(1);
+        sender.Sent.Keys.Should().BeEquivalentTo("a@exemplo.pt", "c@exemplo.pt"); // not the failing one, not the dead code, not the text that is no address
+        await using var read = server.Services.CreateAsyncScope();
+        var rows = await read.ServiceProvider.GetRequiredService<AuthDbContext>().EmailOutbox.AsNoTracking().ToListAsync(ct);
+        rows.Should().HaveCount(5);
+        rows.Count(r => r.SentAt != null).Should().Be(2);
+        rows.Single(r => r.Attempts == 1).Recipient.Should().Be("b@exemplo.pt"); // tried again later, not at once
+        rows.Where(r => r.SentAt == null && r.Attempts == 8).Should().HaveCount(2).And.OnlyContain(r => r.Body == "" && r.Recipient == "" && r.Subject == "");
+    }
+
+    [Fact]
+    public async Task AnAccountMadeInTheGame_WithAnEmailThatIsNoAddress_ChangesItsPassword_AndTheOtherMailsStillGoOutAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync();
+        using var site = Http(Site);
+        await server.CreateAccountAsync("antigo");
+        var id = await AccountIdAsync(server, "antigo");
+        await using (var scope = server.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Accounts.Where(a => a.Id == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.Email, "Jo\u00e3o <joao@x>"), ct);
+        (await ResultAsync(await site.PutAsJsonAsync($"/management/v1/accounts/mine/{id}/password",
+            new { oldPassword = TestServer.Password, newPassword = New, playerAddress = Address() }, ct), ct)).Should().Be("changed");
+        (await RegisterAsync(site, "recente", "recente@exemplo.pt", Old, ct)).Should().Be("created");
+        (await MailAsync("recente@exemplo.pt", 1, ct)).Should().Contain("To: recente@exemplo.pt");
+        Directory.GetFiles(_mail).Select(File.ReadAllText).Should().NotContain(t => t.Contains("Jo\u00e3o", StringComparison.Ordinal));
+        (await LoginAsync(server, "antigo", New, ct)).Should().Be("OK");
+        // a name that is no address is also refused when it is asked in the registration
+        (await RegisterAsync(site, "estranho", "Jo\u00e3o <joao@x.pt>", Old, ct)).Should().Be("refused");
+    }
+
+    [Fact]
+    public async Task AskingForAForgottenPassword_StoresTheSameThingForKnownAndUnknownNames_AndDoesTheRestAfterTheAnswerAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync(replace: services => services.Remove(services.Single(x => x.ServiceType == typeof(IHostedService) && x.ImplementationType == typeof(EmailOutboxWorker))));
+        using var site = Http(Site);
+        await server.CreateAccountAsync("conhecido");
+        foreach (var who in new[] { "conhecido", "desconhecido" })
+            (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/forgot-password", new { identifier = who, playerAddress = Address(), language = "pt" }, ct), ct)).Should().Be("accepted");
+        await using var scope = server.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        var requests = await db.PasswordResetRequests.AsNoTracking().OrderBy(x => x.Identifier).ToListAsync(ct);
+        requests.Select(r => (r.Language, r.CreatedAt.Kind)).Distinct().Should().HaveCount(1); // one shape
+        requests.Select(r => r.Identifier).Should().Equal("conhecido", "desconhecido");
+        // nothing else happened inside the request: no code, no email, no event
+        (await db.AccountCodes.CountAsync(ct)).Should().Be(0);
+        (await db.EmailOutbox.CountAsync(ct)).Should().Be(0);
+        (await db.AccountEvents.CountAsync(e => e.Kind == "reset-requested", ct)).Should().Be(0);
     }
 }
