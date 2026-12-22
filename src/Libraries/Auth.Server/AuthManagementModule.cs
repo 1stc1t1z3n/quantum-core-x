@@ -135,6 +135,10 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         return true;
     }
 
+    /// <summary>For the routes with limits per address: without one there would be nothing to count</summary>
+    internal static bool TryRequiredAddress(string? text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address) =>
+        TryAddress(text, out address) && address is not null;
+
     private static async Task<IResult> FindByEmailAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<FindEmailRequest>(call.Http);

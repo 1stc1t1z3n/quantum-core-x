@@ -50,7 +50,7 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     public const int BcryptCost = 12, DeletionDays = 30, UnconfirmedHours = 24, RegistrationsPerHourPerAddress = 5;
     public const int PerAccountPerHour = 10, PerCredentialPerHour = 300, MaxCodeAttempts = 5;
     internal static readonly TimeSpan ConfirmLife = TimeSpan.FromHours(24), ResetLife = TimeSpan.FromMinutes(30);
-    internal const int ResetMailsPerAccountPerHour = 3;
+    internal const int ResetMailsPerAccountPerHour = 3, MaxWaitingResets = 1000;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private static readonly Regex UserNameRule = UserNameRegex();
 
@@ -119,11 +119,11 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     /// Counts the try per account AND per address (an hour, 5 tries), so a stranger spends his own tries and cannot burn the owner's code; the
     /// code itself also dies after 20 tries in all. The count of a pair is cleared when the code is right.
     /// </summary>
-    private async Task<bool> RedeemAsync(ManagementCall call, AuthDbContext db, Guid account, short purpose, string code, System.Net.IPAddress? address)
+    private async Task<bool> RedeemAsync(ManagementCall call, AuthDbContext db, Guid account, short purpose, string code, System.Net.IPAddress address)
     {
         var token = call.Token;
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
-        var pair = $"code-tries:{account:N}:{purpose}:{(address is null ? "none" : LoginFailures.IpKey(address))}";
+        var pair = $"code-tries:{account:N}:{purpose}:{LoginFailures.IpKey(address)}";
         if (await shared.IncrAsync(pair, TimeSpan.FromHours(1)) > MaxCodeAttempts) return false;
         var now = _time.GetUtcNow().UtcDateTime;
         var row = await db.AccountCodes.AsNoTracking().Where(x => x.AccountId == account && x.Purpose == purpose && x.UsedAt == null && x.ExpiresAt > now)
@@ -145,7 +145,7 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     private async Task<IResult> RegisterAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<RegisterRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress ?? "", out var address) || address is null) return Results.BadRequest();
+        if (body is null || !AuthManagementModule.TryRequiredAddress(body.PlayerAddress, out var address)) return Results.BadRequest();
         if (!EmailAvailable) return Reply("email-unavailable");
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
         // by address (IPv6 by /64, like the logins), and for the whole credential whatever address the site says
@@ -217,7 +217,7 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     {
         var id = Id(call);
         var body = await ManagementJson.ReadAsync<CodeRequest>(call.Http);
-        if (body is null || body.Code is not { Length: > 0 and <= 16 } || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address)) return Results.BadRequest();
+        if (body is null || body.Code is not { Length: > 0 and <= 16 } || !AuthManagementModule.TryRequiredAddress(body.PlayerAddress, out var address)) return Results.BadRequest();
         var db = call.Services.GetRequiredService<AuthDbContext>();
         if (!await db.Accounts.AnyAsync(a => a.Id == id, call.Token)) return ManagementJson.NotFound("account-not-found");
         if (!await WithinCapsAsync(call, "confirm", id.ToString("N"))) return Reply("too-many-attempts");
@@ -280,7 +280,7 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     {
         var id = Id(call);
         var body = await ManagementJson.ReadAsync<ChangePasswordRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address) || string.IsNullOrEmpty(body.OldPassword) ||
+        if (body is null || !AuthManagementModule.TryRequiredAddress(body.PlayerAddress, out var address) || string.IsNullOrEmpty(body.OldPassword) ||
             body.OldPassword.Length > 72 || !PasswordOk(body.NewPassword))
             return Results.BadRequest();
         var db = call.Services.GetRequiredService<AuthDbContext>();
@@ -303,16 +303,17 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     private async Task<IResult> ForgotPasswordAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<ForgotPasswordRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address) || string.IsNullOrWhiteSpace(body.Identifier) || body.Identifier.Length > 100)
+        if (body is null || !AuthManagementModule.TryRequiredAddress(body.PlayerAddress, out var address) || string.IsNullOrWhiteSpace(body.Identifier) || body.Identifier.Length > 100)
             return Results.BadRequest();
         if (!EmailAvailable) return Reply("email-unavailable");
         if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable"); // the same for every identifier: nothing to learn from it
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
-        if (address is not null && await shared.IncrAsync("site-cap:forgot-address:" + LoginFailures.IpKey(address), TimeSpan.FromHours(1)) > PerAccountPerHour) return Reply("too-many-attempts");
+        if (await shared.IncrAsync("site-cap:forgot-address:" + LoginFailures.IpKey(address), TimeSpan.FromHours(1)) > PerAccountPerHour) return Reply("too-many-attempts");
         if (await shared.IncrAsync("site-cap:forgot:all", TimeSpan.FromHours(1)) == PerCredentialPerHour + 1)
             call.Services.GetRequiredService<ILoggerFactory>().CreateLogger("QuantumCore.Auth.Management")
                 .LogWarning("The site asked for more than {Cap} password recoveries in an hour: check it (requests are still taken)", PerCredentialPerHour);
         var db = call.Services.GetRequiredService<AuthDbContext>();
+        if (await db.PasswordResetRequests.CountAsync(call.Token) >= MaxWaitingResets) return Reply("too-many-attempts"); // the worker is behind
         db.PasswordResetRequests.Add(new PasswordResetRequest
         {
             Id = Guid.NewGuid(), Identifier = body.Identifier.Trim(), Language = body.Language is "pt" or "en" ? body.Language : "", CreatedAt = _time.GetUtcNow().UtcDateTime,
@@ -324,12 +325,12 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     private async Task<IResult> ResetPasswordAsync(ManagementCall call)
     {
         var body = await ManagementJson.ReadAsync<ResetPasswordRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address) || string.IsNullOrWhiteSpace(body.Identifier) ||
+        if (body is null || !AuthManagementModule.TryRequiredAddress(body.PlayerAddress, out var address) || string.IsNullOrWhiteSpace(body.Identifier) ||
             body.Identifier.Length > 100 || body.Code is not { Length: > 0 and <= 16 } || !PasswordOk(body.NewPassword))
             return Results.BadRequest();
         if (await StaffAsync(call, Guid.Empty) is null) return Reply("unavailable");
         // per address, never per identifier: a stranger must not be able to use up the owner's tries. Each code has its own limits too
-        if (address is not null && await call.Services.GetRequiredService<ICacheManager>().Shared
+        if (await call.Services.GetRequiredService<ICacheManager>().Shared
                 .IncrAsync("site-cap:reset-address:" + LoginFailures.IpKey(address), TimeSpan.FromHours(1)) > PerAccountPerHour) return Reply("too-many-attempts");
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var a = await AccountCodes.FindAsync(db, body.Identifier, call.Token);
@@ -344,7 +345,7 @@ public sealed partial class AuthSiteAccountsModule(IConfiguration configuration,
     {
         var id = Id(call);
         var body = await ManagementJson.ReadAsync<PasswordProofRequest>(call.Http);
-        if (body is null || !AuthManagementModule.TryAddress(body.PlayerAddress, out var address) || string.IsNullOrEmpty(body.Password) || body.Password.Length > 72)
+        if (body is null || !AuthManagementModule.TryRequiredAddress(body.PlayerAddress, out var address) || string.IsNullOrEmpty(body.Password) || body.Password.Length > 72)
             return (Results.BadRequest(), null);
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var a = await db.Accounts.FirstOrDefaultAsync(x => x.Id == id, call.Token);

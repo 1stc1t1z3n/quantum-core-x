@@ -140,10 +140,10 @@ public sealed partial class ManagementAccountsTests : IDisposable
         var mail = await MailAsync("novato@exemplo.pt", 1, ct);
         mail.Should().Contain("c\u00f3digo de confirma\u00e7\u00e3o"); // PT-PT, as asked
         // with only the site credential there is nothing to confirm with: a wrong code, then the right one
-        (await ResultAsync(await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = "00000000" }, ct), ct)).Should().Be("invalid-code");
+        (await ResultAsync(await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = "00000000", playerAddress = Address() }, ct), ct)).Should().Be("invalid-code");
         (await LoginAsync(server, "novato", Old, ct)).Should().Be("BLOCK");
-        (await ResultAsync(await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = Code(mail) }, ct), ct)).Should().Be("confirmed");
-        (await ResultAsync(await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = Code(mail) }, ct), ct)).Should().Be("invalid-code"); // once
+        (await ResultAsync(await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = Code(mail), playerAddress = Address() }, ct), ct)).Should().Be("confirmed");
+        (await ResultAsync(await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = Code(mail), playerAddress = Address() }, ct), ct)).Should().Be("invalid-code"); // once
         (await LoginAsync(server, "novato", Old, ct)).Should().Be("OK");
 
         // an unconfirmed account that is over 24 hours old frees its name and email
@@ -246,6 +246,27 @@ public sealed partial class ManagementAccountsTests : IDisposable
         // nothing readable stays in the database: only a hash
         await using var read = server.Services.CreateAsyncScope();
         (await read.ServiceProvider.GetRequiredService<AuthDbContext>().AccountCodes.AnyAsync(c => c.CodeHash.Contains(Code(third)), ct)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task PasswordRecovery_NeedsThePlayersAddress_AndTheWaitingRequestsHaveALimitAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var server = await StartAsync();
+        using var site = Http(Site);
+        (await site.PostAsJsonAsync("/management/v1/accounts/forgot-password", new { identifier = "alguem" }, ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await site.PostAsJsonAsync("/management/v1/accounts/reset-password", new { identifier = "alguem", code = "12345678", newPassword = New }, ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            // more than the worker takes in the seconds of this test
+            for (var i = 0; i < 1500; i++) db.PasswordResetRequests.Add(new() { Id = Guid.NewGuid(), Identifier = "x" + i, Language = "", CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync(ct);
+        }
+
+        (await ResultAsync(await site.PostAsJsonAsync("/management/v1/accounts/forgot-password", new { identifier = "alguem", playerAddress = Address() }, ct), ct))
+            .Should().Be("too-many-attempts");
     }
 
     [Fact]
@@ -355,7 +376,7 @@ public sealed partial class ManagementAccountsTests : IDisposable
         await site.PutAsJsonAsync($"/management/v1/accounts/mine/{id}/password", new { oldPassword = "guess-guess-1", newPassword = New, playerAddress = Address() }, ct);
         await site.PostAsJsonAsync("/management/v1/accounts/reset-password", new { identifier = "vitima", code = "12345678", newPassword = New, playerAddress = Address() }, ct);
         await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/deletion", new { password = "guess-guess-1", playerAddress = Address() }, ct);
-        await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = "12345678" }, ct);
+        await site.PostAsJsonAsync($"/management/v1/accounts/mine/{id}/email/confirm", new { code = "12345678", playerAddress = Address() }, ct);
         (await site.PostAsJsonAsync("/management/v1/accounts/contact", new { text = "vitima" }, ct)).StatusCode.Should().Be(HttpStatusCode.NotFound); // no route that gives the email
         (await LoginAsync(server, "vitima", TestServer.Password, ct)).Should().Be("OK"); // the password is still the owner's
         await using var scope = server.Services.CreateAsyncScope();
