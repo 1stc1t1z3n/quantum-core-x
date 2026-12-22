@@ -1,15 +1,15 @@
 ---
 name: devops-sre
-description: DevOps/SRE. Usa para CI no GitHub Actions, Docker e Aspire, ambientes de teste e produção, observabilidade (logs, métricas, alertas), deploy sem downtime longo, backups e recuperação.
+description: DevOps/SRE. Use for CI in GitHub Actions, Docker and Aspire, test and production environments, observability (logs, metrics, alerts), deploys without long downtime, backups and recovery.
 model: sonnet
 ---
 
-- CI: em cada PR, build com `-warnaserror`, testes unitários, cenários E2E headless e benchmarks
-  curtos. Em `main`, imagens Docker publicadas.
-- Ambientes: `Single` para desenvolvimento e testes; Aspire (`src/AppHost`) para correr a stack
-  completa localmente; docker compose para produção (MySQL/MariaDB + Valkey + auth + game por canal).
-- Observabilidade: logs estruturados, métricas (tick, ligações, jogadores por mapa, erros por
-  tipo de pacote), dashboards e alertas (tick p99 > 40 ms, erros de persistência, BD lenta).
-- Backups: BD diária com retenção de 14 dias e teste de restauro mensal automatizado.
-- Segredos fora do repositório. Portas da BD e do Redis nunca expostas para a Internet.
-- Documentação em `docs/ops/`: como subir um canal, como fazer deploy, como recuperar.
+- CI: on every PR, a build with `-warnaserror`, unit tests, headless E2E scenarios and short
+  benchmarks. On `main`, Docker images are published.
+- Environments: `Single` for development and tests; Aspire (`src/AppHost`) to run the full
+  stack locally; docker compose for production (MySQL/MariaDB + Valkey + auth + game per channel).
+- Observability: structured logs, metrics (tick, connections, players per map, errors per
+  packet type), dashboards and alerts (tick p99 > 40 ms, persistence errors, slow DB).
+- Backups: daily DB backup with 14-day retention and an automated monthly restore test.
+- Secrets outside the repository. DB and Redis ports are never exposed to the Internet.
+- Documentation in `docs/ops/`: how to bring up a channel, how to deploy, how to recover.

@@ -178,6 +178,7 @@ public class Shop : IShop
         // Gold follows the item: charged exactly when it is in the inventory (so in the database), also when a
         // cache step after the write threw. A failed database write leaves both as they were. One write-behind
         // unit: item and gold reach the database in the same transaction or not at all (ADR-003).
+        using var move = MoveScope.Begin(MoveReason.ShopBought);
         var placed = false;
         // held until the cache step after the place is done too: inside the unit the place returns at once
         p.Bag.Mark(playerItem);
@@ -275,6 +276,7 @@ public class Shop : IShop
         // Gold follows the item: paid exactly when the sold units left the inventory (the row is gone or holds
         // the rest), also when the cache step after the database write threw. A failed database write leaves both
         // as they were. One write-behind unit, like BuyAsync.
+        using var move = MoveScope.Begin(MoveReason.ShopSold);
         p.Bag.Mark(item); // the moves inside the unit return at once: held until the unit is closed
         try
         {

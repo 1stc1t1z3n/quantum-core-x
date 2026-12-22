@@ -107,7 +107,34 @@ public class DbPlayerRepository : IDbPlayerRepository
         ArgumentNullException.ThrowIfNull(player);
         if (_writeBehind.IsInPlay(player.Id)) return false;
         await _writeBehind.FlushAsync(); // a queued item insert after the delete would break the foreign key
+        // The movement log keeps what the character had: one line per item and the yang, in the same transaction as the
+        // delete (there is no foreign key, so the lines stay)
+        await using var tx = await _db.Database.BeginTransactionAsync();
+        var now = DateTime.UtcNow;
+        var operation = Guid.NewGuid();
+        var gold = await _db.Players.Where(x => x.Id == player.Id).Select(x => (long)x.Gold).FirstOrDefaultAsync();
+        foreach (var item in await _db.Items.Where(x => x.PlayerId == player.Id)
+                     .Select(x => new { x.Id, x.ItemId, x.Count }).ToListAsync())
+        {
+            _db.ItemMovements.Add(new ItemMovement
+            {
+                At = now, Reason = (short)MoveReason.CharacterDeleted, OperationId = operation, ItemId = item.Id,
+                Vnum = item.ItemId, Count = item.Count, FromPlayerId = player.Id,
+            });
+        }
+
+        if (gold != 0)
+        {
+            _db.YangMovements.Add(new YangMovement
+            {
+                At = now, Reason = (short)MoveReason.CharacterDeleted, OperationId = operation, PlayerId = player.Id,
+                Delta = -gold, BalanceAfter = 0,
+            });
+        }
+
+        await _db.SaveChangesAsync();
         await _db.Players.Where(x => x.Id == player.Id).ExecuteDeleteAsync();
+        await tx.CommitAsync();
         return true;
     }
 

@@ -1,148 +1,148 @@
-# ADR-003 — Persistência write-behind
+# ADR-003 — Write-behind persistence
 
-Estado: **aceite** (dezembro 2026; revisão do PR #39). Item S1-03; passo 2 do plano de migração do ADR-001.
-A sessão, a saída e o warp que usam esta fila estão no [ADR-004](ADR-004-sessao-e-gravacao.md).
+Status: **accepted** (December 2026; review of PR #39). Item S1-03; step 2 of the ADR-001 migration plan.
+The session, the exit and the warp that use this queue are in [ADR-004](ADR-004-session-and-saving.md).
 
-## Contexto
+## Context
 
-- Cada operação de item (`IItemRepository.SaveItemAsync`/`DeleteItemAsync`) faz I/O na BD no handler,
-  à espera da resposta. Com o S1-01 os handlers passam a correr no tick: esse I/O não pode lá ficar (regra 2).
-- O jogador (`players`: posição, ouro, nível...) só é gravado ao sair (`PlayerEntity.OnDespawnAsync`).
-  Um crash perde a sessão inteira.
-- A cache (Valkey) é escrita antes ou depois da BD conforme o sítio: depois de um crash pode ficar à frente
-  ou atrás da BD, e o login lê a cache primeiro.
+- Each item operation (`IItemRepository.SaveItemAsync`/`DeleteItemAsync`) does DB I/O in the handler,
+  waiting for the response. With S1-01 the handlers run in the tick: that I/O cannot stay there (rule 2).
+- The player (`players`: position, gold, level...) is only saved on exit (`PlayerEntity.OnDespawnAsync`).
+  A crash loses the whole session.
+- The cache (Valkey) is written before or after the DB depending on the place: after a crash it can be ahead of
+  or behind the DB, and login reads the cache first.
 
-## Decisão
+## Decision
 
-1. **O que é gravado:** linhas de `items` (por instância, `Guid`), de `players`, os affects, as skills e a barra
-   rápida (`SaveAffects`, `SaveSkill`, `SaveQuickSlotsCommittedAsync`) e o estado das missões (`SaveQuestState`, QM-03). Fora: guildas e permissões (ver "Fora").
-2. **Snapshot:** cópia imutável no momento do pedido. Item: `struct` com id, dono, vnum, janela,
-   posição e quantidade (sem alocação por operação). Jogador: `PlayerData.Clone()`.
-   Sem número de versão: a fila é FIFO com um só consumidor, e a ordem de chegada é a versão.
-3. **Fila:** `WriteBehindQueue` (singleton, `Game.Persistence`), um `Channel<T>` com **um consumidor**.
-   **Não é limitado**, ao contrário do que se previa: quem escreve não pode esperar (o tick) nem perder a
-   escrita (seria um dupe ou uma perda). O tamanho fica controlado à entrada (rate limiting por ligação,
-   S1-01/S1-06) e é medido: `Pending` e um aviso a cada 10 000 alterações atrasadas.
-4. **Coalescência:** o consumidor tira até 256 alterações; dentro do lote fica a última por `Guid` de item e
-   por PID. Um lote, uma transação: `DELETE ... WHERE Id IN`, upsert dos itens (os que já existem são
-   atualizados, os outros inseridos), `UPDATE` dos jogadores, `COMMIT`.
-5. **Ordem e idempotência:** FIFO e um consumidor, por isso os lotes entram pela ordem das alterações. Um
-   crash deixa na BD um **prefixo** das alterações: nunca uma alteração sem as anteriores. Assim não há
-   dupe quando um item muda de dono entre lotes: a troca é a mesma linha (`Guid`) com outro dono; o drop
-   apaga a linha e o pickup insere uma instância nova (S1-12), sempre depois do `DELETE`. O ouro não é um
-   item: cada mudança de ouro põe logo o snapshot do jogador na fila (`AddPoint`/`SetPoint`). Repetir um lote
-   (retry) dá o mesmo resultado: os valores são absolutos e as chaves são o `Guid`/PID.
-5a. **Unidade composta:** o que move valor entre o item e o ouro (compra e venda na loja) é **uma unidade**
-   (`WriteBehindQueue.BeginUnit`, em `Shop.BuyAsync`/`SellAsync`): as alterações feitas até ao fim do `using`,
-   também através de `await`, entram na fila juntas e o lote nunca as parte (o limite de 256 só corta entre
-   unidades, por isso um lote pode ter 257). Item e ouro entram na mesma transação ou nenhum: nem "perde",
-   nem "duplica". Mantém-se a regra do #43 "o ouro segue o item" para o estado em memória.
-5b. **Visível aos outros = BD primeiro:** o que outro jogador vê logo (um item no chão) só aparece depois do
-   commit. `DeleteItemAsync` e `SaveItemToDatabaseAsync` põem na fila e esperam pelo commit da sua alteração
-   (falham se for para a dead letter); o drop só põe o item no chão depois disso (#43). Dentro de uma
-   unidade só se juntam à unidade. O ouro segue a mesma regra (`SavePlayerCommittedAsync`, S1-48):
-   - o `DropGoldAsync` espera pelo commit do ouro mais baixo antes de pôr o ouro no chão; se for recusado,
-     não larga nada;
-   - o pickup de ouro espera pelo commit do ouro mais alto antes de o tirar do chão; se for recusado, o
-     ouro fica no chão para quem o apanhar.
-   Uma `DeadLetterException` quer dizer que nada foi escrito, por isso o pickup de um item que a recebe
-   liberta o item no chão. As outras exceções (a cache depois do commit) mantêm-no preso.
-5c. **Warp:** o core de destino lê o jogador da BD quando o client volta a ligar. A saída do mundo
-   (`World.DespawnPlayerAsync`) grava o jogador (com o tempo de jogo), os affects e as skills e espera pelo commit,
-   que vem depois dos itens já na fila; a barra rápida grava-se a seguir e, se falhar, não impede o warp. Depois o
-   `Warp` espera pelo `FlushAsync` e só então emite a chave de sessão e envia o pacote. Se a gravação do personagem
-   falhar, a sessão fecha sem `Warp` (ADR-004).
-6. **Falhas (lote envenenado):** o lote falhado é repetido inteiro até 5 vezes, com espera a dobrar de 1 s
-   até 30 s. Depois, `SELECT 1` com 5 s de limite:
-   - **A BD responde:** o lote é partido nas suas unidades e cada uma é tentada sozinha até 3 vezes (200 ms,
-     1 s, 2 s), para um timeout passageiro não desligar ninguém; um erro de restrição ou de trigger
-     (`DbUpdateException`) não espera. A que continua a falhar com a BD a responder vai para a **dead letter**: log de erro com as alterações (ids, vnum, quantidade,
-     janela/posição, ouro, nível, posição; nada secreto), contador `WriteBehindDeadLetters` (meter
-     `QuantumCore:Persistence`). Os jogadores afetados são desligados (`PlayerDeadLettered`) e nada mais
-     dessa sessão é gravado, porque a memória tem a alteração recusada:
-     - à entrada da fila (`SavePlayer`/`SaveItem`);
-     - no consumidor, que descarta o que esses jogadores já tinham na fila (também apagar itens deles: o
-       delete leva o dono). Uma unidade com um deles é descartada inteira e os outros jogadores dela vão
-       também para a dead letter;
-     - na sessão antiga: a `PlayerEntity` liga um flag e deixa de gravar (`PersistAsync`, snapshots).
-     O próximo login faz `FlushAsync` (descarta o que a sessão antiga ainda tinha na fila) e só depois
-     `ForgetDeadLetter`, e lê o jogador da BD. As outras unidades seguem.
-   - **A BD não responde:** está em baixo, não é veneno. O lote espera (backoff até 30 s) sem desligar
-     ninguém e sem largar nada.
-   Apagar um personagem ou os seus itens espera primeiro que a fila se esvazie (`FlushAsync`).
-7. **Ler o que se escreveu:** as leituras da BD nos repositórios (`GetItemIdsForPlayerAsync`, `GetItemAsync`,
-   `GetPlayersAsync`, `GetPlayerAsync`) esperam primeiro pelo `FlushAsync`, que acaba quando tudo o que entrou
-   antes está gravado. Sem alterações pendentes, não espera nada.
-8. **Jogador:** snapshot no tick a cada `Game:PlayerSnapshotSeconds` (30 s por omissão; sem I/O: só põe na
-   fila) e a cada mudança de ouro. Ao sair,
-   `SetPlayerAsync` põe na fila e espera pelo commit, como hoje (a transição entre cores não fica pior).
-9. **Cache (melhor esforço):** o consumidor apaga as chaves (`item:{id}`, `player:{pid}`,
-   `players:{conta}:{slot}`) **antes** da transação e volta a escrevê-las **depois** do commit. Se o processo
-   morrer pelo meio, a chave falta e a leitura vai à BD. Uma falha da cache é registada como aviso e nunca
-   repete nem desfaz o lote, nem para a fila: a BD é a verdade (#43). O `PlayerManager.SetPlayerAsync` deixou
-   de escrever a cache do jogador (fá-lo a fila depois do commit), por isso a cache nunca fica à frente da BD,
-   também numa alteração que foi para a dead letter. A seleção de personagem lê o jogador da BD (depois da
-   fila), não da cache: uma cache atrasada não traz rollback nem dupe.
-10. **Shutdown:** a fila é um `IHostedService` registado antes dos servidores, por isso para depois deles.
-    O `StopAsync` fecha a entrada e espera que a fila se esvazie, até ao fim do tempo de shutdown do host.
-    O que ficar (BD em baixo) é registado como crítico. `Dispose` sem `StopAsync` corta logo, como um crash.
-11. **O que fica igual:** os callers chamam os mesmos métodos (`SaveItemAsync`, `DeleteItemAsync`,
-    `PersistAsync`, `SetAsync`, `DestroyAsync`, `SetPlayerAsync`). Só a implementação passa a pôr na fila.
-    `SaveItemAsync` dá o `Guid` ao item logo no pedido (antes era depois do `INSERT`).
-12. **Número de sessão (vários cores):** `players.SessionNumber` (bigint, 0 por omissão) conta as seleções do
-    personagem e só o `SelectGameCharacterHandler` o altera. A seleção faz `FlushAsync`, depois, numa transação,
-    `UPDATE ... SET SessionNumber = SessionNumber + 1` e lê o número; o personagem, os itens, os affects, as skills
-    e a barra leem-se a seguir. O login não o altera. O número vive fora do `PlayerData`: o `PlayerEntity` liga-o ao
-    `PlayerSession` (serviço `scoped` do scope que ele já cria) e o `ItemRepository`, o `DbPlayerRepository` e a
-    `QuickSlotBar` entregam-no à fila em cada alteração, que o guarda no campo `Row` do `Op` (o tamanho do `Op`
-    não muda). Sem sessão no scope (um comando de GM), vale a última sessão do dono neste core, ou 0, que só
-    passa num personagem nunca selecionado; um número "atual" global não serviria, porque uma escrita atrasada da
-    entidade antiga levaria o número da nova. O `WriteBatchAsync` verifica uma só vez, no início da transação: um
-    `UPDATE` sem efeito às linhas dos personagens do lote (ordenadas por id) bloqueia-as e as seleções de outros
-    cores esperam por este commit; depois lê os números. As operações com número antigo saem antes da
-    coalescência. Só sai a unidade antiga (uma unidade com dois jogadores é tudo ou nada; o outro jogador da unidade
-    vai para a dead letter, como em 6) e o resto do lote segue. Registo de aviso com o id e os dois números, contador
-    `WriteBehindStaleSessionWrites`, separado da dead letter. A sessão antiga é desligada (`SessionSuperseded`, que
-    conta também depois do commit do personagem, ao contrário de uma barra recusada: impede o `Warp`) e sai do
-    mundo sem gravar. O estado "morto" e os eventos têm como chave (jogador, número): a recusa da antiga não bloqueia
-    a nova. Se uma tentativa do lote chegou ao commit e falhou, a repetição pode ser recusada sem se saber se a
-    primeira gravou: `WriteOutcomeUnknownException`, que ninguém apanha para desfazer em memória (o item fica preso).
-    A saída (`PersistAsync`, `WarpAsync`) esquece a unidade de escrita do fluxo que a chamou. O warp entre cores e o
-    `/phase_select` seguidos de nova seleção gravam normalmente: a origem grava tudo antes de o destino selecionar.
-    Um personagem sem linha (apagado) não tem sessão: o que um core ainda tem dele conta como sessão antiga e é
-    recusado como as outras (sem esperar pela dead letter da chave estrangeira), e essa sessão sai do mundo.
-    Apagar um personagem (`DeletePlayerAsync`) é recusado enquanto houver uma sessão dele neste core (da seleção até ao
-    fim do scope); noutro core a base de dados não sabe se está em jogo, mas há uma ligação por conta, por isso a
-    sessão de lá já acabou. O client recebe só o `DeleteCharacterFail`.
-    Custo: um `UPDATE` e um `SELECT` por lote. Medido num contentor local (MySQL 9.7 e PostgreSQL 18, mediana de 66
-    lotes por caso, uma unidade com 1 ou 100 snapshots de jogador): MySQL 18,4 para 20,5 ms (1 jogador) e 27,3 para
-    32,2 ms (100); PostgreSQL 4,3 para 5,8 ms (1) e 11,8 para 15,2 ms (100). `ponytail:` se pesar, um `SELECT ... FOR
-    UPDATE` num só passo.
+1. **What is saved:** rows of `items` (per instance, `Guid`), of `players`, the affects, the skills and the quick
+   bar (`SaveAffects`, `SaveSkill`, `SaveQuickSlotsCommittedAsync`) and the quest state (`SaveQuestState`, QM-03). Out: guilds and permissions (see "Out").
+2. **Snapshot:** an immutable copy at the moment of the request. Item: a `struct` with id, owner, vnum, window,
+   position and quantity (no allocation per operation). Player: `PlayerData.Clone()`.
+   No version number: the queue is FIFO with a single consumer, and the order of arrival is the version.
+3. **Queue:** `WriteBehindQueue` (singleton, `Game.Persistence`), a `Channel<T>` with **one consumer**.
+   **It is not bounded**, contrary to what was expected: the writer cannot wait (the tick) nor lose the
+   write (that would be a dupe or a loss). The size is controlled at the entrance (rate limiting per connection,
+   S1-01/S1-06) and measured: `Pending` and a warning every 10,000 delayed changes.
+4. **Coalescing:** the consumer takes up to 256 changes; within the batch the last one per item `Guid` and
+   per PID is kept. One batch, one transaction: `DELETE ... WHERE Id IN`, upsert of the items (existing ones are
+   updated, the others inserted), `UPDATE` of the players, `COMMIT`.
+5. **Order and idempotency:** FIFO and one consumer, so the batches go in in the order of the changes. A
+   crash leaves in the DB a **prefix** of the changes: never a change without the previous ones. So there is no
+   dupe when an item changes owner between batches: the trade is the same row (`Guid`) with another owner; the drop
+   deletes the row and the pickup inserts a new instance (S1-12), always after the `DELETE`. Gold is not an
+   item: each gold change immediately puts the player's snapshot in the queue (`AddPoint`/`SetPoint`). Repeating a batch
+   (retry) gives the same result: the values are absolute and the keys are the `Guid`/PID.
+5a. **Composite unit:** what moves value between the item and gold (buying and selling in the shop) is **one unit**
+   (`WriteBehindQueue.BeginUnit`, in `Shop.BuyAsync`/`SellAsync`): the changes made until the end of the `using`,
+   also across `await`, enter the queue together and the batch never splits them (the 256 limit only cuts between
+   units, so a batch can have 257). Item and gold go in the same transaction or neither does: neither "loses"
+   nor "duplicates". The rule from #43 "gold follows the item" is kept for the in-memory state.
+5b. **Visible to others = DB first:** what another player sees right away (an item on the ground) only appears after the
+   commit. `DeleteItemAsync` and `SaveItemToDatabaseAsync` put it in the queue and wait for the commit of their change
+   (they fail if it goes to the dead letter); the drop only puts the item on the ground after that (#43). Inside a
+   unit they only join the unit. Gold follows the same rule (`SavePlayerCommittedAsync`, S1-48):
+   - `DropGoldAsync` waits for the commit of the lower gold before putting gold on the ground; if it is refused,
+     it drops nothing;
+   - the gold pickup waits for the commit of the higher gold before taking it off the ground; if it is refused, the
+     gold stays on the ground for whoever picks it up.
+   A `DeadLetterException` means nothing was written, so the pickup of an item that receives it
+   releases the item on the ground. The other exceptions (the cache after the commit) keep it held.
+5c. **Warp:** the destination core reads the player from the DB when the client connects again. The exit from the world
+   (`World.DespawnPlayerAsync`) saves the player (with the play time), the affects and the skills and waits for the commit,
+   which comes after the items already in the queue; the quick bar is saved next and, if it fails, does not prevent the warp. Then
+   `Warp` waits for `FlushAsync` and only then issues the session key and sends the packet. If saving the character
+   fails, the session closes without `Warp` (ADR-004).
+6. **Failures (poisoned batch):** the failed batch is repeated whole up to 5 times, with a wait that doubles from 1 s
+   up to 30 s. After that, `SELECT 1` with a 5 s limit:
+   - **The DB responds:** the batch is split into its units and each one is tried alone up to 3 times (200 ms,
+     1 s, 2 s), so that a passing timeout does not disconnect anyone; a constraint or trigger error
+     (`DbUpdateException`) does not wait. The one that keeps failing with the DB responding goes to the **dead letter**: an error log with the changes (ids, vnum, quantity,
+     window/position, gold, level, position; nothing secret), the `WriteBehindDeadLetters` counter (meter
+     `QuantumCore:Persistence`). The affected players are disconnected (`PlayerDeadLettered`) and nothing else
+     from that session is saved, because memory holds the refused change:
+     - at the entrance of the queue (`SavePlayer`/`SaveItem`);
+     - in the consumer, which discards what those players already had in the queue (including the deletes of their items:
+       a delete carries its owner). A unit with one of them is discarded whole and the other players in it go
+       to the dead letter too;
+     - in the old session: the `PlayerEntity` turns on a flag and stops saving (`PersistAsync`, snapshots).
+     The next login does `FlushAsync` (discards what the old session still had in the queue) and only then
+     `ForgetDeadLetter`, and reads the player from the DB. The other units carry on.
+   - **The DB does not respond:** it is down, it is not poison. The batch waits (backoff up to 30 s) without disconnecting
+     anyone and without dropping anything.
+   Deleting a character or its items first waits for the queue to drain (`FlushAsync`).
+7. **Reading what was written:** the DB reads in the repositories (`GetItemIdsForPlayerAsync`, `GetItemAsync`,
+   `GetPlayersAsync`, `GetPlayerAsync`) first wait for `FlushAsync`, which ends when everything that came in
+   before is saved. With no pending changes, it waits for nothing.
+8. **Player:** snapshot in the tick every `Game:PlayerSnapshotSeconds` (30 s by default; no I/O: it only puts it in the
+   queue) and on each gold change. On exit,
+   `SetPlayerAsync` puts it in the queue and waits for the commit, as today (the transition between cores does not get worse).
+9. **Cache (best effort):** the consumer deletes the keys (`item:{id}`, `player:{pid}`,
+   `players:{account}:{slot}`) **before** the transaction and writes them again **after** the commit. If the process
+   dies in the middle, the key is missing and the read goes to the DB. A cache failure is logged as a warning and never
+   repeats or undoes the batch, nor stops the queue: the DB is the truth (#43). `PlayerManager.SetPlayerAsync` stopped
+   writing the player's cache (the queue does it after the commit), so the cache is never ahead of the DB,
+   also in a change that went to the dead letter. Character selection reads the player from the DB (after the
+   queue), not from the cache: a stale cache brings no rollback or dupe.
+10. **Shutdown:** the queue is an `IHostedService` registered before the servers, so it stops after them.
+    `StopAsync` closes the entrance and waits for the queue to drain, until the end of the host's shutdown time.
+    What is left (DB down) is recorded as critical. `Dispose` without `StopAsync` cuts immediately, like a crash.
+11. **What stays the same:** the callers call the same methods (`SaveItemAsync`, `DeleteItemAsync`,
+    `PersistAsync`, `SetAsync`, `DestroyAsync`, `SetPlayerAsync`). Only the implementation now puts things in the queue.
+    `SaveItemAsync` gives the item its `Guid` right at the request (before it was after the `INSERT`).
+12. **Session number (several cores):** `players.SessionNumber` (bigint, 0 by default) counts the selections of the
+    character and only `SelectGameCharacterHandler` changes it. The selection does `FlushAsync`, then, in a transaction,
+    `UPDATE ... SET SessionNumber = SessionNumber + 1` and reads the number; the character, the items, the affects, the skills
+    and the bar are read next. Login does not change it. The number lives outside `PlayerData`: the `PlayerEntity` binds it to
+    the `PlayerSession` (a `scoped` service of the scope it already creates) and the `ItemRepository`, the `DbPlayerRepository` and the
+    `QuickSlotBar` hand it to the queue on each change, which keeps it in the `Op`'s `Row` field (the size of `Op`
+    does not change). Without a session in the scope (a GM command), the owner's last session on this core applies, or 0, which only
+    passes on a character never selected; a global "current" number would not do, because a late write from the
+    old entity would carry the new one's number. `WriteBatchAsync` checks only once, at the start of the transaction: an
+    `UPDATE` with no effect on the rows of the batch's characters (ordered by id) locks them and the selections of other
+    cores wait for this commit; then it reads the numbers. Operations with an old number leave before
+    coalescing. Only the old unit leaves (a unit with two players is all or nothing; the other player in the unit
+    goes to the dead letter, as in 6) and the rest of the batch carries on. A warning log with the id and the two numbers, the counter
+    `WriteBehindStaleSessionWrites`, separate from the dead letter. The old session is disconnected (`SessionSuperseded`, which
+    also counts after the character commit, unlike a refused bar: it prevents `Warp`) and leaves the
+    world without saving. The "dead" state and the events are keyed by (player, number): the refusal of the old one does not block
+    the new one. If an attempt of the batch reached the commit and failed, the repeat may be refused without knowing whether the
+    first one saved: `WriteOutcomeUnknownException`, which nobody catches to undo in memory (the item stays held).
+    The exit (`PersistAsync`, `WarpAsync`) forgets the write unit of the flow that called it. A warp between cores and
+    `/phase_select` followed by a new selection save normally: the origin saves everything before the destination selects.
+    A character without a row (deleted) has no session: what a core still has of it counts as an old session and is
+    refused like the others (without waiting for the foreign key's dead letter), and that session leaves the world.
+    Deleting a character (`DeletePlayerAsync`) is refused while there is a session of it on this core (from the selection until the
+    end of the scope); on another core the database does not know whether it is in game, but there is one connection per account, so the
+    session there has already ended. The client receives only `DeleteCharacterFail`.
+    Cost: one `UPDATE` and one `SELECT` per batch. Measured in a local container (MySQL 9.7 and PostgreSQL 18, median of 66
+    batches per case, one unit with 1 or 100 player snapshots): MySQL 18.4 to 20.5 ms (1 player) and 27.3 to
+    32.2 ms (100); PostgreSQL 4.3 to 5.8 ms (1) and 11.8 to 15.2 ms (100). `ponytail:` if it weighs, a `SELECT ... FOR
+    UPDATE` in a single step.
 
-## Garantia
+## Guarantee
 
-Matar o processo perde as alterações ainda não gravadas: o lote em curso (rollback) e as que estão na fila.
-Enquanto a BD acompanha o jogo, são no máximo um lote (256 alterações; o consumidor grava assim que há alterações, sem esperar por um intervalo). Se a BD não
-acompanhar, a fila cresce (aviso no log) e a perda num crash cresce com ela. Nunca há dupe nem meio lote.
+Killing the process loses the changes not yet saved: the batch in progress (rollback) and those in the queue.
+While the DB keeps up with the game, that is at most one batch (256 changes; the consumer saves as soon as there are changes, without waiting for an interval). If the DB does not
+keep up, the queue grows (a warning in the log) and the loss in a crash grows with it. There is never a dupe or half a batch.
 
-## Fora (por agora)
+## Out (for now)
 
-- Guildas e permissões continuam com I/O direto, fora da fila; os handlers esperam por ele sem parar o tick. A
-  doação de experiência grava primeiro o jogador pela fila (ADR-004, ponto 8).
-- Os jogadores online no shutdown são gravados pelo fecho de cada ligação, que o `StopAsync` do servidor espera até
-  10 s; o que passar disso fica registado como aviso.
-- A lista `items:{pid}:{janela}` na cache foi removida (S1-79): o login refazia-a sempre a partir da BD, por
-  isso só era escrita.
-- A troca entre jogadores (quando existir) tem de ser uma unidade com os dois jogadores, para o descarte da
-  dead letter a apanhar inteira.
-- `ponytail:` recusar logins e trocas acima de um limite de alterações pendentes (hoje só há o aviso).
-- O upsert também atualiza o `ItemId` (vnum), para o refine que muda o vnum da mesma instância.
-- `ponytail:` o snapshot periódico e os handlers correm os dois no tick, mas um handler cede o tick nos seus
-  `await`; um snapshot pedido a meio de uma unidade entra na fila antes dela.
-- `ponytail:` o `Warp` esvazia a fila toda, não só a do jogador; flush por jogador se os warps esperarem demais.
-- `ponytail:` os movimentos no inventário (`SetPositionAsync`) esperam pelo commit, como no #43; passar para
-  `SaveItemAsync` (sem esperar) se a latência pesar.
-- O caso "BD em baixo" (espera sem desligar) não tem teste automático (SQLite não cai); o veneno tem.
-- Sem log de auditoria das trocas (agente `persistence-engineer`); vem com a troca entre jogadores.
-- Lote de 256 fixo no código.
-- O pipeline da cache (uma ida ao Redis por chave, duas vezes por lote).
+- Guilds and permissions keep direct I/O, outside the queue; the handlers wait for it without stopping the tick. The
+  experience donation first saves the player through the queue (ADR-004, point 8).
+- The players online at shutdown are saved by the closing of each connection, which the server's `StopAsync` waits for up to
+  10 s; what goes beyond that is recorded as a warning.
+- The `items:{pid}:{window}` list in the cache was removed (S1-79): login always rebuilt it from the DB, so
+  it was only written.
+- Trade between players (when it exists) has to be a unit with both players, so the dead letter's discard
+  catches it whole.
+- `ponytail:` refuse logins and trades above a limit of pending changes (today there is only the warning).
+- The upsert also updates the `ItemId` (vnum), for the refine that changes the vnum of the same instance.
+- `ponytail:` the periodic snapshot and the handlers both run in the tick, but a handler yields the tick at its
+  `await`s; a snapshot requested in the middle of a unit goes in the queue before it.
+- `ponytail:` `Warp` drains the whole queue, not just the player's; flush per player if warps wait too much.
+- `ponytail:` the inventory moves (`SetPositionAsync`) wait for the commit, as in #43; switch to
+  `SaveItemAsync` (without waiting) if latency weighs.
+- The "DB down" case (wait without disconnecting) has no automatic test (SQLite does not go down); the poison one does.
+- No audit log of trades (agent `persistence-engineer`); it comes with trade between players.
+- A fixed batch of 256 in the code.
+- The cache pipeline (one trip to Redis per key, twice per batch).

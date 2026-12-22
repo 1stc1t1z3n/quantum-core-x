@@ -267,6 +267,7 @@ public abstract class Quest : IQuest
             placed.Add(item);
         }
 
+        using var move = MoveScope.Begin(MoveReason.Quest);
         Task? commit = null;
         player.RewardPending = true;
         foreach (var item in items) bag.Mark(item); // not the player's to drop, sell, give or use until it is decided

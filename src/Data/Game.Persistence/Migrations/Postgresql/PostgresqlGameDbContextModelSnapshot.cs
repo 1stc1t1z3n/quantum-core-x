@@ -16,7 +16,7 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221220705_AddGmCommandLog";
+    public override string LastMigrationId => "20261221225501_AddMovementLog";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -376,6 +376,60 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("PlayerId");
 
                 b.ToTable("Items");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.ItemMovement", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<int>("Count")
+                    .HasColumnType("integer");
+
+                b.Property<int>("Events")
+                    .HasColumnType("integer");
+
+                b.Property<long?>("FromPlayerId")
+                    .HasColumnType("bigint");
+
+                b.Property<Guid>("ItemId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("uuid");
+
+                b.Property<long?>("PreviousVnum")
+                    .HasColumnType("bigint");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("smallint");
+
+                b.Property<Guid?>("RelatedItemId")
+                    .HasColumnType("uuid");
+
+                b.Property<long?>("ToPlayerId")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("Vnum")
+                    .HasColumnType("bigint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("FromPlayerId", "At");
+
+                b.HasIndex("ItemId", "Id");
+
+                b.HasIndex("ToPlayerId", "At");
+
+                b.ToTable("ItemMovements");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PermAuth", b =>
@@ -740,6 +794,44 @@ partial class PostgresqlGameDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("PlayerSkills");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.YangMovement", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<long>("BalanceAfter")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("Delta")
+                    .HasColumnType("bigint");
+
+                b.Property<int>("Events")
+                    .HasColumnType("integer");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("uuid");
+
+                b.Property<long>("PlayerId")
+                    .HasColumnType("bigint");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("smallint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("PlayerId", "At");
+
+                b.ToTable("YangMovements");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.Guilds.Guild", b =>
