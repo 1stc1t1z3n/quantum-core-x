@@ -185,7 +185,11 @@ public partial class ItemDropPersistenceTests
     public async Task Complete_WhileTheWriteIsHeld_TheItemIsHeldTheClientSawNothingAndAChainedStepWaitsAsync()
     {
         var quest = NewRewardQuest();
-        var hold = HoldWrites("INSERT", "PlayerQuests");
+        // The row of the quest is written first and awaited, so the write that is held below is always the same one: the
+        // UPDATE of the step. Held on the INSERT it raced with the consumer (a descheduled test thread let the first
+        // write through before the hold, and the hold was never reached).
+        await Queue.FlushAsync();
+        var hold = HoldWrites("UPDATE", "PlayerQuests");
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         quest.State.AddFlag("kills", 1); // only queued: the tick does not wait
