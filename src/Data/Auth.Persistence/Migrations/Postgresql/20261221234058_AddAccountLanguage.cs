@@ -1,0 +1,36 @@
+using System;
+using Microsoft.EntityFrameworkCore.Migrations;
+
+#nullable disable
+
+namespace QuantumCore.Auth.Persistence.Migrations.Postgresql;
+
+/// <inheritdoc />
+public partial class AddAccountLanguage : Migration
+{
+    /// <inheritdoc />
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.AddColumn<string>(
+            name: "Language",
+            table: "accounts",
+            type: "character varying(2)",
+            maxLength: 2,
+            nullable: true);
+
+        migrationBuilder.UpdateData(
+            table: "accounts",
+            keyColumn: "Id",
+            keyValue: new Guid("e34fd5ab-fb3b-428e-935b-7db5bd08a3e5"),
+            column: "Language",
+            value: null);
+    }
+
+    /// <inheritdoc />
+    protected override void Down(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropColumn(
+            name: "Language",
+            table: "accounts");
+    }
+}

@@ -45,6 +45,8 @@ public static class SingleHost
         hostBuilder.Services.AddScoped<IDeleteCodeChecker, DeleteCodeVerifier>();
         hostBuilder.Services.RemoveAll<ISanctionService>();
         hostBuilder.Services.AddScoped<ISanctionService, SanctionService>();
+        hostBuilder.Services.RemoveAll<IAccountLanguageWriter>();
+        hostBuilder.Services.AddScoped<IAccountLanguageWriter, AccountLanguageWriter>();
         hostBuilder.Services.Replace(new ServiceDescriptor(typeof(IRedisStore), CacheStoreType.SHARED,
             typeof(InMemoryRedisStore), ServiceLifetime.Singleton));
         hostBuilder.Services.Replace(new ServiceDescriptor(typeof(IRedisStore), CacheStoreType.SERVER,

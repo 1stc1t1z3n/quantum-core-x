@@ -16,7 +16,7 @@ public static class AccountServiceEndpoints
     private const int MaxBody = 1024;
 
     /// <summary>
-    /// The calls of the game to the auth server: the check of a delete code. Outside Development they exist only with a
+    /// The calls of the game to the auth server: the check of a delete code, the language of an account. Outside Development they exist only with a
     /// credential (<see cref="ServiceCredential"/>); without one they are not mapped and the start says so. In
     /// Development without a credential they answer without one, to this machine only (loopback).
     /// </summary>
@@ -42,6 +42,15 @@ public static class AccountServiceEndpoints
             if (body is null || body.AccountId == Guid.Empty || body.Code is null || body.Code.Length > 32)
                 return Results.BadRequest();
             return Results.Json(new DeleteCodeCheckResponse(await checker.MatchesAsync(body.AccountId, body.Code, http.RequestAborted)));
+        });
+        app.MapPost(ServiceCredential.AccountLanguagePath, async (HttpContext http, IAccountLanguageWriter writer) =>
+        {
+            if (!Authorized(http, credential)) return Results.Unauthorized();
+            var body = await ReadAsync<AccountLanguageRequest>(http, MaxBody);
+            if (body is null || body.AccountId == Guid.Empty || Languages.Parse(body.Language) is not { } language)
+                return Results.BadRequest();
+            await writer.SaveAsync(body.AccountId, language, http.RequestAborted);
+            return Results.NoContent();
         });
         MapSanctions(app, credential);
         return app;

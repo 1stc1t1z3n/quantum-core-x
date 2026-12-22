@@ -38,6 +38,10 @@ namespace QuantumCore.Auth.Persistence.Migrations.Sqlite
                         .HasMaxLength(100)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Language")
+                        .HasMaxLength(2)
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("LastLogin")
                         .HasColumnType("TEXT");
 

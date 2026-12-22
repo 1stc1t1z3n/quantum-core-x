@@ -25,7 +25,8 @@ public static class SessionKeys
         // with its TTL in one command: a crash in between left a reusable key forever
         await cacheManager.Server.SetAsync(key, new Token
         {
-            Username = connection.Username, AccountId = accountId, Ip = connection.RemoteIpAddress.ToString()
+            Username = connection.Username, AccountId = accountId, Ip = connection.RemoteIpAddress.ToString(),
+            Language = connection.Locale,
         }, ExpiresIn.ThirtySeconds);
     }
 

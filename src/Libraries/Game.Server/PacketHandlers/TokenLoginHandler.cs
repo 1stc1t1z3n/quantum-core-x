@@ -25,10 +25,13 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
     private readonly IGuildManager _guildManager;
     private readonly IOptionsMonitor<HostingOptions> _hosting;
     private readonly ISanctionService? _sanctions;
+    private readonly Language _defaultLanguage;
 
     public TokenLoginHandler(ILogger<TokenLoginHandler> logger, ICacheManager cacheManager, IWorld world,
-        IPlayerManager playerManager, IGuildManager guildManager, IOptionsMonitor<HostingOptions> hosting, ISanctionService? sanctions = null)
+        IPlayerManager playerManager, IGuildManager guildManager, IOptionsMonitor<HostingOptions> hosting,
+        ISanctionService? sanctions = null, IOptions<GameOptions>? game = null)
     {
+        _defaultLanguage = Languages.Parse(game?.Value.DefaultLanguage) ?? Language.Pt;
         _logger = logger;
         _cacheManager = cacheManager;
         _world = world;
@@ -150,6 +153,7 @@ public class TokenLoginHandler : IGamePacketHandler<TokenLogin>
         ctx.Connection.Username = token.Username;
         ctx.Connection.AccountId = token.AccountId;
         ctx.Connection.SessionKey = ctx.Packet.Key;
+        ctx.Connection.Locale = Languages.Code(Languages.Parse(token.Language) ?? _defaultLanguage);
         (ctx.Connection as QuantumCore.Core.Networking.Connection)?.NoteLogin(); // the interface is the API of the plugins: not changed for this
 
         _logger.LogDebug("Logged in user {UserName} ({AccountId})", token.Username, token.AccountId);

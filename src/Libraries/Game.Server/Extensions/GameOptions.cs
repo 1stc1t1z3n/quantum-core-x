@@ -41,6 +41,9 @@ public class GameOptions
     /// </summary>
     public int TickRate { get; set; } = 100;
 
+    /// <summary>The language of an account that never chose one (<c>/language</c>): "pt" or "en"</summary>
+    public string DefaultLanguage { get; set; } = "pt";
+
     /// <summary>The original's PASSES_PER_SEC</summary>
     public const int MinTickRate = 25;
 

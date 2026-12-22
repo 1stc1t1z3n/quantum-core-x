@@ -160,7 +160,8 @@ public class LoginRequestHandler : IAuthPacketHandler<LoginRequest>
         await _cacheManager.Server.SetAsync($"token:{authToken}",
             new Token
             {
-                Username = account.Username, AccountId = account.Id, Ip = ctx.Connection.RemoteIpAddress.ToString()
+                Username = account.Username, AccountId = account.Id, Ip = ctx.Connection.RemoteIpAddress.ToString(),
+                Language = account.Language,
             }, ExpiresIn.ThirtySeconds);
         await _cacheManager.Shared.SetAsync($"account:token:{account.Id}", authToken, ExpiresIn.ThirtySeconds);
 

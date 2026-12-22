@@ -43,6 +43,10 @@ namespace QuantumCore.Auth.Persistence.Migrations.Mysql
                         .HasMaxLength(100)
                         .HasColumnType("varchar(100)");
 
+                    b.Property<string>("Language")
+                        .HasMaxLength(2)
+                        .HasColumnType("varchar(2)");
+
                     b.Property<DateTime?>("LastLogin")
                         .HasColumnType("datetime(6)");
 

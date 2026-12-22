@@ -10,6 +10,9 @@ public sealed record DeleteCodeCheckRequest(Guid AccountId, string Code);
 /// <summary>The answer: only whether the code is the account's</summary>
 public sealed record DeleteCodeCheckResponse(bool Match);
 
+/// <summary>The request of the game to keep the language of an account ("pt" or "en")</summary>
+public sealed record AccountLanguageRequest(Guid AccountId, string Language);
+
 /// <summary>
 /// The credential the game and the auth server share for the calls between them (<c>Auth:Credential</c>, or
 /// <c>Auth:CredentialFile</c> with the path of a file that holds it, like a mounted secret). There is no default value:
@@ -18,6 +21,7 @@ public sealed record DeleteCodeCheckResponse(bool Match);
 public static class ServiceCredential
 {
     public const string CheckDeleteCodePath = "/internal/delete-code/check";
+    public const string AccountLanguagePath = "/internal/account/language";
     public const int MinLength = 32;
     public const int MaxLength = 256;
 

@@ -26,6 +26,9 @@ public class Account
     public required DateTime UpdatedAt { get; init; }
     [StringLength(7)] public required string DeleteCode { get; init; } = "";
 
+    /// <summary>The language the player reads the game in, "pt" or "en"; null: the game's default</summary>
+    [StringLength(2)] public string? Language { get; set; }
+
     public AccountStatus AccountStatus { get; init; } = null!;
 
     internal static void Configure(EntityTypeBuilder<Account> builder, DatabaseFacade database)
