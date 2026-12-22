@@ -99,7 +99,7 @@ public class ChatOptions
     /// <summary>
     /// The chat line (normal or shout) that makes this many in <see cref="WindowSeconds"/> is a flood:
     /// it and the next ones in the window are dropped, and <see cref="FloodAction"/> says what else happens. The
-    /// original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands do not count, as there. 0: no limit
+    /// original's CHAT_HACK counter: 10 in 5 s, so 9 pass. Commands do not count, as there (they have <see cref="CommandsPerWindow"/>). 0: no limit
     /// </summary>
     public int FloodLinesPerWindow { get; set; } = 10;
 
@@ -107,6 +107,14 @@ public class ChatOptions
     public int WindowSeconds { get; set; } = 5;
 
     public ChatFloodAction FloodAction { get; set; } = ChatFloodAction.Disconnect;
+
+    /// <summary>
+    /// Chat commands a player may send in <see cref="WindowSeconds"/>; the ones past it are dropped silently and
+    /// count as <see cref="DroppedMessagesToKick"/> says. The client sends some in bursts (the status buttons, one
+    /// "/stat_val" per click; the skill "+" buttons; the cube's "/cube r_info" pages), so the default leaves room
+    /// for those: 50 in 5 s. Players in a permission group (GMs) have no limit. 0: no limit
+    /// </summary>
+    public int CommandsPerWindow { get; set; } = 50;
 
     /// <summary>
     /// With <see cref="ChatFloodAction.Drop"/>: the dropped lines count on the movement's abuse counter (S2-04),

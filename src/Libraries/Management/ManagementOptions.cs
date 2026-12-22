@@ -34,7 +34,7 @@ public sealed class ManagementOptions
         var text = configuration["Management:Address"];
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
-            uri.AbsolutePath != "/" || uri.Port <= 0)
+            uri.AbsolutePath != "/" || uri.Port < 0) // 0: any free port, for the tests
         {
             throw new InvalidOperationException("Management:Address: an address like http://127.0.0.1:8480");
         }

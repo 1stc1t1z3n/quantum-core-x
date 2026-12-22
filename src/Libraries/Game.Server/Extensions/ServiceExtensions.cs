@@ -45,9 +45,9 @@ public static class ServiceExtensions
             .Validate(o => o.Battle.FastAttacksToKick >= 0, "Game:Battle:FastAttacksToKick cannot be negative")
             .Validate(o => o.Battle.SpeedHackLimitBonus is > 0 and <= 10_000_000,
                 "Game:Battle:SpeedHackLimitBonus must be between 1 and 10000000")
-            .Validate(o => o.Chat.FloodLinesPerWindow >= 0 && o.Chat.ShoutCooldownSeconds >= 0 &&
+            .Validate(o => o.Chat.FloodLinesPerWindow >= 0 && o.Chat.CommandsPerWindow >= 0 && o.Chat.ShoutCooldownSeconds >= 0 &&
                            o.Chat.ShoutMinLevel >= 0,
-                "Game:Chat:FloodLinesPerWindow, ShoutCooldownSeconds and ShoutMinLevel cannot be negative")
+                "Game:Chat:FloodLinesPerWindow, CommandsPerWindow, ShoutCooldownSeconds and ShoutMinLevel cannot be negative")
             .Validate(o => Enum.IsDefined(o.Chat.FloodAction), "Game:Chat:FloodAction is Disconnect or Drop")
             .Validate(o => o.Chat.WhispersPerBurst >= 0 && o.Chat.WhisperBurstSeconds > 0 &&
                            Enum.IsDefined(o.Chat.WhisperFloodAction),
