@@ -83,6 +83,9 @@ public partial class PlayerSkills
 
         public int ChainMax { get; set; }
 
+        /// <summary>Which use of the skill this is: what a use left for later ends when the skill is used again</summary>
+        public int Use { get; private set; }
+
         public bool Has(uint vid)
         {
             foreach (var (target, _) in _targets)
@@ -109,6 +112,7 @@ public partial class PlayerSkills
             Used = true;
             Chain = 0;
             ChainMax = 0;
+            Use++;
             _targets.Clear();
         }
 
@@ -152,7 +156,7 @@ public partial class PlayerSkills
     /// The skill was just used (paid, cooldown running): opens its cast, so its hits can follow. A skill that hits
     /// around the one who used it hits now.
     /// </summary>
-    private void OpenCast(ESkill skillId, SkillData proto, int level, bool grandMaster, int cooldownMs, uint target)
+    internal void OpenCast(ESkill skillId, SkillData proto, int level, bool grandMaster, int cooldownMs, uint target)
     {
         if ((proto.Flags & DamageFlags) == 0) return;
 
@@ -226,7 +230,9 @@ public partial class PlayerSkills
         if (victim is null) return;
 
         // each strike has the budget of a new cast: it is the skill's own, not the user's attack
+        var lastSkill = _lastSkillMs;
         OpenCast(ESkill.FLAME_SPIRIT, proto, level, grandMaster, 0, victim.Vid);
+        _lastSkillMs = lastSkill; // nobody pressed a key: the time for the packets of another skill does not start again
         HitAround(_casts[ESkill.FLAME_SPIRIT], victim, victim);
     }
 
@@ -323,10 +329,11 @@ public partial class PlayerSkills
     private void ChainFrom(SkillCast cast, Entity from)
     {
         cast.Chain++;
+        var use = cast.Use;
         var delay = TimeSpan.FromMilliseconds(Math.Max(1, _skillsOptions.ChainLightningDelayMs));
         _player.Events.EnqueueEvent(() =>
         {
-            if (!cast.Used || cast.HitsLeft <= 0 || _player.Map is null || _player.Dead || from.Map != _player.Map)
+            if (cast.Use != use || cast.HitsLeft <= 0 || _player.Map is null || _player.Dead || from.Map != _player.Map)
             {
                 return TimeSpan.Zero;
             }

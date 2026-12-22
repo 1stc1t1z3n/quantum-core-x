@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using QuantumCore.API;
 using QuantumCore.API.Game.Types;
 using QuantumCore.API.Game.Types.Entities;
 using QuantumCore.API.Game.Types.Players;
@@ -86,5 +88,37 @@ public sealed class ClassSkillTests(TestServer server) : IClassFixture<TestServe
         await Task.Delay(1000, ct);
         dogs.Count(d => d.Health < (int)d.Proto.Hp).Should().Be(4, "three leaps at skill level 17, and no more");
         dogs[0].Health.Should().BeLessThan(dogs.Where(d => d != dogs[0]).Min(d => d.Health) + 1, "the first hit is the strongest");
+    }
+
+    [Fact]
+    public async Task ChainLightning_UsedAgain_EndsTheLeapsOfTheUseBeforeAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (bot, _) = await server.EnterGameAsync("relampagob", "RelampagoB", ct, EPlayerClassGendered.SHAMAN_MALE);
+        await using var _ = bot;
+        var player = (PlayerEntity)server.Player("RelampagoB");
+        var dogs = new List<MonsterEntity>();
+        for (var i = 0; i < 6; i++)
+        {
+            var dog = server.SpawnMonster(TestServer.WildDog, player.PositionX + 200 + i * 60, player.PositionY);
+            dogs.Add(dog);
+            _spawned.Add(dog);
+        }
+
+        await bot.WaitForAsync<SpawnCharacter>(s => s.Vid == dogs[5].Vid, HeadlessClient.DefaultTimeout, ct);
+        await server.OnTheTickAsync(() =>
+        {
+            player.SetPoint(EPoint.LEVEL, 30);
+            player.Skills.SetSkillGroup(ESkillGroup.BRANCH_B);
+            player.Skills.SetLevel(ESkill.LIGHTNING_CLAW, ESkillLevel.NORMAL17);
+            var skills = (PlayerSkills)player.Skills;
+            var claw = server.Services.GetRequiredService<ISkillManager>().GetSkill(ESkill.LIGHTNING_CLAW)!;
+            skills.OpenCast(ESkill.LIGHTNING_CLAW, claw, (int)ESkillLevel.NORMAL17, false, 0, dogs[0].Vid);
+            skills.HitWithSkill(ESkill.LIGHTNING_CLAW, dogs[0], true); // its first leap is on its way
+            skills.OpenCast(ESkill.LIGHTNING_CLAW, claw, (int)ESkillLevel.NORMAL17, false, 0, dogs[0].Vid); // used again, and nobody is hit yet
+        });
+
+        await Task.Delay(1000, ct);
+        dogs.Count(d => d.Health < (int)d.Proto.Hp).Should().Be(1, "the leap belonged to the use before");
     }
 }
