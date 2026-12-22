@@ -95,16 +95,61 @@ permissions (those of a permission group: the `RankedSanctions` rule). Every sig
 
 ### 5. Player account (credential `Site`)
 
-Register, confirm email, change password, ask for and give up deletion: they belong to the auth server and to the accounts table (new
-columns and migration). **They come in their own PR, right after this one.**
+Principle: whoever holds the site process must not be able to take over accounts. The Site credential alone can neither set a password,
+nor confirm an email, nor close an account, nor read an email. **The auth server issues and checks the proof itself**; the rate limits
+only slow things down. The routes (all under `/management/v1`, answers are `{"result": "..."}`; a missing account is a 404 with
+`{"error":"account-not-found"}`):
+
+| Route | Body | Results |
+|---|---|---|
+| `POST /accounts` | `userName`, `email`, `password`, `playerAddress`, `language` | `created`, `refused`, `name-taken`, `email-taken`, `too-many-attempts`, `email-unavailable` |
+| `GET /accounts/mine/{id}` | | the owner's view: masked email, state, active sanctions (no characters, no raw email) |
+| `POST /accounts/mine/{id}/email/send-code` | `language` | `sent`, `already-confirmed`, `too-many-attempts`, `email-unavailable` |
+| `POST /accounts/mine/{id}/email/confirm` | `code` | `confirmed`, `invalid-code`, `too-many-attempts` |
+| `PUT /accounts/mine/{id}/password` | `oldPassword`, `newPassword`, `playerAddress`, `language` | `changed`, `wrong-password`, `too-many-attempts`, `not-allowed` |
+| `POST /accounts/forgot-password` | `identifier` (name or email), `playerAddress`, `language` | `accepted` (the same for any name; only the identifier is stored, the lookup and the mail happen after the answer), `too-many-attempts`, `email-unavailable`, `unavailable` |
+| `POST /accounts/reset-password` | `identifier`, `code`, `newPassword`, `playerAddress`, `language` | `changed` (with `accountId`, so that the site closes that account's sessions on its side), `invalid-code`, `too-many-attempts`, `unavailable` |
+| `POST /accounts/mine/{id}/deletion` | `password`, `playerAddress` | `scheduled` (with `dueUtc`), `wrong-password`, `too-many-attempts` |
+| `POST /accounts/mine/{id}/deletion/cancel` | `password`, `playerAddress` | `cancelled`, `wrong-password`, `too-many-attempts` |
+| `GET /accounts/mine/{id}/characters` (game) | | id, name, level, class, kingdom of each character: no items, no yang |
+
+- **Proofs.** The old password is checked against the login's own failure counters (per account and per address), so the site is no
+  shortcut to guess passwords. A forgotten password and an email confirmation use a **one-time code** the auth server creates and sends to
+  the owner's email itself: 8 digits, stored only as a hash, valid 30 minutes (24 hours for the confirmation), used once, dead after 5
+  wrong tries (counted per account and per address, so a stranger spends his own tries and cannot burn the owner's code). The recovery email names the account's user name. The answer to the site never says whether the account exists. Asking for or giving up a deletion needs the password. A
+  deletion can be given up for as long as the deletion itself does not exist, also after the 30 days.
+- **Accounts with GM permissions** (a character of the account has command permissions) are refused a password change through the site (`not-allowed`, only said after the old password was proved: before that a wrong password gets `wrong-password` as for anybody). For a forgotten password and a reset a staff account gets the same answers as everybody and no mail. In a single process the auth server asks the game's `IStaffAccounts` directly. With the two apart, the game server
+  publishes the set of staff account ids in the shared cache (`staff:accounts`) at start and every `Management:StaffList:RefreshSeconds`
+  (30), with an expiry of three times that, and the auth server reads it. **A permission given in the database reaches the auth server
+  within one refresh (30 s by default): a new staff account can be reached through the site for that long at most.** A missing or expired
+  list (the game server is down) is never read as "nobody is staff": the routes answer `unavailable` (the same for every identifier) and the
+  auth server logs a warning, so an operator sees the cause.
+- **Email.** A small outbox in the auth database: a row is saved in the same unit as the change that asks for it, a background worker
+  sends it, tries again with a growing delay, and **erases the content once sent** (recipient, subject, body: the code is in it). Behind one
+  interface with two implementations, chosen by configuration: SMTP (`Email:Smtp:Host|Port|User|Password|PasswordFile|From`, with .NET's own
+  `SmtpClient`, STARTTLS always on: no new dependency; it does not do OAuth or provider APIs, a sender for one replaces it when a provider is
+  chosen) and a local folder (`Email:Folder`), for development and tests. Without either, the routes that need email answer
+  `email-unavailable`. Every password change sends a notice to the owner. An address is used only if `MailAddress` parses it to exactly the same text (accounts made in the game may hold any text as their email): otherwise the row is given up. A row that gave up, or whose code expired, loses its content. Each row is saved right after it is sent, and any failure except cancellation is caught per row. Codes and addresses never go to logs. Texts are in PT-PT and EN,
+  together in one file (`EmailTexts`); the language comes in the request.
+- **Caps that do not depend on `playerAddress`** (the site declares it): 10 per hour per account and per purpose, and per hour for the whole
+  credential (300 per purpose, 200 registrations), besides 5 registrations an hour per address; for a forgotten password the counter per address comes first, then at most 3 mails an hour per account, and the cap for the whole credential only raises a warning in the log instead of blocking everybody. The player's address is required on every account route, and at most 1000 recovery requests wait at a time. Using a code is limited per address and per code, never per account, so that a stranger cannot use up the owner's tries. The login's failure limits also apply.
+- **Record.** What is done through the site (password changed or reset, email confirmed, deletion asked or given up) is kept in
+  `account_events`, in the database: no address, no code.
+- **Rules still provisional (owner of the project):** a new account is born unconfirmed and does not enter the game until it confirms
+  (the site still identifies it); after 24 hours unconfirmed, the name and email are free again; asking for deletion closes the game at once
+  and gives 30 days (asking again does not move it); bcrypt cost 12; every change, and asking for a deletion, drops the unused login token and open sessions. An unconfirmed account is freed only when it has no unused code that is still valid. The codes are hashed with SHA-256 without a server secret: the configuration has no secret that fits (the credentials belong to the site), so a keyed hash waits for one.
+- **Two-factor login** lives in the site's database and stays there. It protects the site session, not the game login: someone who knows
+  the password still logs in to the game without it, and this server does not see it. That is one more reason the proofs above are
+  checked here and not in the site.
+- The route that returned an account's email by name or email was removed: nothing needs it.
 
 ## Delivery in parts
 
 1. **Reads and base:** internal server, credentials, limits per scope (the Site's much higher), `/status`, `/health`,
    `/characters/{id}`, `/accounts/{id}`, sanctions, `/players`, `/accounts/find-by-email`, `/gm-commands` (paged by instant and `id`),
    `/accounts/verify`.
-2. **Commands** (this one): signature, receipts, queue, the four types, limits.
-3. **Player account:** register, email, password, delete.
+2. **Commands:** signature, receipts, queue, the four types, limits.
+3. **Player account** (this one, on top of 2): register, email, password, forgotten password, delete, characters of an account.
 4. **Later:** accesses, personal data, rankings, item movements (S2-48).
 
 ## Alternatives

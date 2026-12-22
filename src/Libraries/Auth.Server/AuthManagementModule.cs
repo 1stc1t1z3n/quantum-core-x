@@ -12,20 +12,20 @@ using QuantumCore.Management;
 
 namespace QuantumCore.Auth;
 
-public sealed record ManagedAccount(Guid Id, string UserName, string MaskedEmail, bool LoginAllowed, DateTime CreatedUtc, DateTime? LastLoginUtc);
+public sealed record ManagedAccount(Guid Id, string UserName, string MaskedEmail, bool LoginAllowed, DateTime CreatedUtc);
 
 public sealed record ManagedSanction(Guid Id, Guid AccountId, string Kind, string Reason, string Author, DateTime StartsAtUtc,
     DateTime? EndsAtUtc, DateTime? RevokedAtUtc, string? RevokedBy, string? RevokeReason);
 
 public sealed record ManagedSanctionOf(string UserName, ManagedSanction Sanction);
 
-public sealed record ManagedAccountHit(Guid AccountId, string UserName, string State, DateTime? LastLoginUtc);
+public sealed record ManagedAccountHit(Guid AccountId, string UserName, string State);
 
 public sealed record ManagedAccountPage(IReadOnlyList<ManagedAccountHit> Hits, int Total);
 
 public sealed record VerifyPasswordRequest(string UserName, string Password, string? PlayerAddress);
 
-public sealed record VerifyPasswordResponse(string Outcome, Guid? AccountId = null, string? UserName = null, bool? EmailConfirmed = null);
+public sealed record VerifyPasswordResponse(string Outcome, Guid? AccountId = null, string? UserName = null, bool? LoginAllowed = null, bool? EmailConfirmed = null);
 
 public sealed record FindEmailRequest(string Email);
 
@@ -55,27 +55,43 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         if (body is null || string.IsNullOrEmpty(body.UserName) || body.UserName.Length > 30 || string.IsNullOrEmpty(body.Password) ||
             body.Password.Length > 72 || !TryAddress(body.PlayerAddress, out var address))
             return Results.BadRequest();
+        var account = await call.Services.GetRequiredService<AuthDbContext>().Accounts.AsNoTracking().Include(a => a.AccountStatus)
+            .FirstOrDefaultAsync(a => a.Username == body.UserName, call.Token);
+        var outcome = await CheckPasswordAsync(call, account?.Id, body.UserName, account?.Password, body.Password, address);
+        if (outcome == "busy") return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        if (outcome != "ok") return Reply(outcome);
+        // an account that is sanctioned, unconfirmed or waiting to be deleted identifies itself all the same: it can appeal, confirm or give up
+        var blocked = await call.Services.GetRequiredService<ISanctionService>().GetLoginBlockAsync(account!.Id, call.Token) is not null;
+        var allowed = account.AccountStatus.AllowLogin && !blocked && account.EmailConfirmed && account.DeletionDueAt is null;
+        return Reply("ok", account.Id, account.Username, allowed, account.EmailConfirmed);
+
+        static IResult Reply(string outcome, Guid? id = null, string? name = null, bool? allowed = null, bool? confirmed = null) =>
+            Results.Json(new VerifyPasswordResponse(outcome, id, name, allowed, confirmed), ManagementJson.Strict);
+    }
+
+    /// <summary>
+    /// Checks a password against the counters of the login (shared cache, per account and per address): "ok", "wrong", "too-many-attempts" or
+    /// "busy" (too many hashes at once). Always hashes, found or not (<paramref name="hash"/> null), and counts a failure for a name that does not exist.
+    /// </summary>
+    internal static async Task<string> CheckPasswordAsync(ManagementCall call, Guid? accountId, string name, string? hash, string password, IPAddress? address)
+    {
         var limits = call.Services.GetRequiredService<IOptionsMonitor<HostingOptions>>().Get(HostingOptions.MODE_AUTH);
         var shared = call.Services.GetRequiredService<ICacheManager>().Shared;
-        var accounts = call.Services.GetRequiredService<IAccountRepository>();
-
         var ipKey = address is null ? null : LoginFailures.IpKey(address);
         if (ipKey is not null && limits.MaxLoginFailuresPerIp > 0 &&
             await LoginFailures.FailuresAsync(shared, ipKey, limits.MaxLoginFailuresPerIp) >= limits.MaxLoginFailuresPerIp)
-            return Reply("too-many-attempts");
+            return "too-many-attempts";
 
-        var account = await accounts.FindByNameAsync(body.UserName);
-        var hash = account?.Password ?? DummyHash;
-        var accountKey = account is null ? LoginFailures.NameKey(body.UserName) : LoginFailures.AccountKey(account.Id);
+        var accountKey = accountId is { } id ? LoginFailures.AccountKey(id) : LoginFailures.NameKey(name);
         if (limits.MaxLoginFailuresPerAccount > 0 &&
             await LoginFailures.FailuresAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount) >= limits.MaxLoginFailuresPerAccount)
-            return Reply("too-many-attempts");
+            return "too-many-attempts";
 
         bool valid;
-        if (!await Hashing.WaitAsync(HashWait, call.Token)) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        if (!await Hashing.WaitAsync(HashWait, call.Token)) return "busy";
         try
         {
-            valid = BCrypt.Net.BCrypt.Verify(body.Password, hash) && account is not null; // always hashes, found or not
+            valid = BCrypt.Net.BCrypt.Verify(password, hash ?? DummyHash) && accountId is not null; // always hashes, found or not
         }
         catch (Exception e) when (e is ArgumentException or BCrypt.Net.SaltParseException)
         {
@@ -90,21 +106,18 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         {
             if (ipKey is not null) await LoginFailures.CountAsync(shared, ipKey, limits.MaxLoginFailuresPerIp, limits.LoginLockout);
             await LoginFailures.CountAsync(shared, accountKey, limits.MaxLoginFailuresPerAccount, limits.LoginLockout);
-            return Reply("wrong");
+            return "wrong";
         }
 
         if (limits.MaxLoginFailuresPerAccount > 0) await shared.DelAsync(accountKey);
-        return Reply("ok", account!.Id, account.Username, false);
-
-        static IResult Reply(string outcome, Guid? id = null, string? name = null, bool? confirmed = null) =>
-            Results.Json(new VerifyPasswordResponse(outcome, id, name, confirmed), ManagementJson.Strict);
+        return "ok";
     }
 
     private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword("not-a-password");
 
     // a hash takes a whole core for a while: the site never gets more than a quarter of them at once
-    private static readonly SemaphoreSlim Hashing = new(Math.Max(1, Environment.ProcessorCount / 4));
-    private static readonly TimeSpan HashWait = TimeSpan.FromSeconds(2);
+    internal static readonly SemaphoreSlim Hashing = new(Math.Max(1, Environment.ProcessorCount / 4));
+    internal static readonly TimeSpan HashWait = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// The address of the player, written in full. One that cannot be a player's (this machine, 0.0.0.0) is refused: a
@@ -121,6 +134,10 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         address = parsed;
         return true;
     }
+
+    /// <summary>For the routes with limits per address: without one there would be nothing to count</summary>
+    internal static bool TryRequiredAddress(string? text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IPAddress? address) =>
+        TryAddress(text, out address) && address is not null;
 
     private static async Task<IResult> FindByEmailAsync(ManagementCall call)
     {
@@ -141,7 +158,7 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
         var db = call.Services.GetRequiredService<AuthDbContext>();
         var a = await db.Accounts.AsNoTracking().Include(x => x.AccountStatus).FirstOrDefaultAsync(x => x.Id == id, call.Token);
         if (a is null) return ManagementJson.NotFound("account-not-found");
-        return Results.Json(new ManagedAccount(a.Id, a.Username, Mask(a.Email), a.AccountStatus.AllowLogin, Utc(a.CreatedAt), Utc(a.LastLogin)),
+        return Results.Json(new ManagedAccount(a.Id, a.Username, Mask(a.Email), a.AccountStatus.AllowLogin, Utc(a.CreatedAt)),
             ManagementJson.Strict);
     }
 
@@ -197,19 +214,16 @@ public sealed class AuthManagementModule(TimeProvider? time = null) : IManagemen
             _ => accounts
         };
 
-        var asc = q["order"].ToString() is "name" or "last-login-asc";
-        var ordered = q["order"].ToString() is "name"
-            ? accounts.OrderBy(a => a.Username)
-            : asc ? accounts.OrderBy(a => a.LastLogin).ThenBy(a => a.Username) : accounts.OrderByDescending(a => a.LastLogin).ThenBy(a => a.Username);
+        var ordered = accounts.OrderBy(a => a.Username);
         var total = await accounts.CountAsync(call.Token);
-        var rows = await ordered.Skip((page - 1) * size).Take(size).Select(a => new { a.Id, a.Username, a.LastLogin }).ToListAsync(call.Token);
+        var rows = await ordered.Skip((page - 1) * size).Take(size).Select(a => new { a.Id, a.Username }).ToListAsync(call.Token);
         var ids = rows.Select(r => r.Id).ToList();
         var inForce = await db.AccountSanctions.AsNoTracking().Where(x => ids.Contains(x.AccountId) && x.RevokedAt == null && x.StartsAt <= now &&
             (x.EndsAt == null || x.EndsAt > now) && (x.Kind == SanctionKind.BAN || x.Kind == SanctionKind.SUSPEND))
             .Select(x => new { x.AccountId, x.Kind }).ToListAsync(call.Token);
         string StateOf(Guid id) => inForce.Any(x => x.AccountId == id && x.Kind == SanctionKind.BAN) ? "banned"
             : inForce.Any(x => x.AccountId == id) ? "suspended" : "active";
-        return Results.Json(new ManagedAccountPage([.. rows.Select(r => new ManagedAccountHit(r.Id, r.Username, StateOf(r.Id), Utc(r.LastLogin)))], total),
+        return Results.Json(new ManagedAccountPage([.. rows.Select(r => new ManagedAccountHit(r.Id, r.Username, StateOf(r.Id)))], total),
             ManagementJson.Strict);
     }
 

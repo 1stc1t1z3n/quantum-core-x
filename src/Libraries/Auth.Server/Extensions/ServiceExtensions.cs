@@ -1,4 +1,5 @@
 using QuantumCore.API;
+using QuantumCore.Auth.Email;
 using QuantumCore.API.PluginTypes;
 using QuantumCore.Auth.Persistence.Extensions;
 using QuantumCore.Caching.Extensions;
@@ -20,6 +21,11 @@ public static class ServiceExtensions
         services.AddAuthDatabase();
         services.AddManagement();
         services.AddSingleton<IManagementModule, AuthManagementModule>();
+        services.AddSingleton<IManagementModule, AuthSiteAccountsModule>();
+        services.AddSingleton<IEmailSender>(provider => provider.GetRequiredService<IConfiguration>()["Email:Folder"] is { Length: > 0 }
+            ? ActivatorUtilities.CreateInstance<FolderEmailSender>(provider) : ActivatorUtilities.CreateInstance<SmtpEmailSender>(provider));
+        services.AddHostedService<EmailOutboxWorker>();
+        services.AddScoped<CacheStaffAccounts>();
         services.AddSingleton(provider => new DeleteCodeAttempts(provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IDeleteCodeChecker, DeleteCodeVerifier>();
         services.AddQuantumCoreCaching();

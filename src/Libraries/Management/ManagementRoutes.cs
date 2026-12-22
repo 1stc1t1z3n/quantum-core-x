@@ -46,9 +46,6 @@ public sealed class ManagementRoutes
     public void Put(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler, int maxBody = DefaultMaxBody) =>
         Map(_app.MapPut, path, scope, maxBody, handler);
 
-    public void Delete(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler) =>
-        Map(_app.MapDelete, path, scope, DefaultMaxBody, handler);
-
     private void Map(Func<string, Delegate, RouteHandlerBuilder> map, string path, ManagementScope scope, int maxBody,
         Func<ManagementCall, Task<IResult>> handler)
     {

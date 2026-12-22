@@ -16,7 +16,7 @@ partial class MySqlAuthDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222001944_AddSanctionCommandIds";
+    public override string LastMigrationId => "20261222005445_AddPasswordResetRequests";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -43,10 +43,16 @@ partial class MySqlAuthDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(7)
                     .HasColumnType("varchar(7)");
 
+                b.Property<DateTime?>("DeletionDueAt")
+                    .HasColumnType("datetime(6)");
+
                 b.Property<string>("Email")
                     .IsRequired()
                     .HasMaxLength(100)
                     .HasColumnType("varchar(100)");
+
+                b.Property<bool>("EmailConfirmed")
+                    .HasColumnType("tinyint(1)");
 
                 b.Property<string>("Language")
                     .HasMaxLength(2)
@@ -86,11 +92,72 @@ partial class MySqlAuthDbContextModelSnapshot : ModelSnapshot
                         CreatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified),
                         DeleteCode = "1234567",
                         Email = "admin@test.com",
+                        EmailConfirmed = true,
                         Password = "$2y$10$5e9nP50E64iy8vaSMwrRWO7vCfnA7.p5XpIDHC3hPdi6BCtTF7rBS",
                         Status = (short)1,
                         UpdatedAt = new DateTime(1, 1, 1, 0, 0, 0, 0, DateTimeKind.Unspecified),
                         Username = "admin"
                     });
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountCode", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("char(36)");
+
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("char(36)");
+
+                b.Property<short>("Attempts")
+                    .HasColumnType("smallint");
+
+                b.Property<string>("CodeHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<short>("Purpose")
+                    .HasColumnType("smallint");
+
+                b.Property<DateTime?>("UsedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AccountId", "Purpose");
+
+                b.ToTable("account_codes");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountEvent", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("char(36)");
+
+                b.Property<Guid>("AccountId")
+                    .HasColumnType("char(36)");
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("varchar(32)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AccountId", "At");
+
+                b.ToTable("account_events");
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountSanction", b =>
@@ -186,6 +253,75 @@ partial class MySqlAuthDbContextModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.EmailOutboxEntry", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("char(36)");
+
+                b.Property<short>("Attempts")
+                    .HasColumnType("smallint");
+
+                b.Property<string>("Body")
+                    .IsRequired()
+                    .HasMaxLength(4000)
+                    .HasColumnType("varchar(4000)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<DateTime?>("ExpiresAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<DateTime>("NextAttemptAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Recipient")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<DateTime?>("SentAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Subject")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("varchar(200)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("NextAttemptAt");
+
+                b.ToTable("email_outbox");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.PasswordResetRequest", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("char(36)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Identifier")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("varchar(100)");
+
+                b.Property<string>("Language")
+                    .IsRequired()
+                    .HasMaxLength(2)
+                    .HasColumnType("varchar(2)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CreatedAt");
+
+                b.ToTable("password_reset_requests");
+            });
+
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.Account", b =>
             {
                 b.HasOne("QuantumCore.Auth.Persistence.Entities.AccountStatus", "AccountStatus")
@@ -195,6 +331,24 @@ partial class MySqlAuthDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("AccountStatus");
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountCode", b =>
+            {
+                b.HasOne("QuantumCore.Auth.Persistence.Entities.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountEvent", b =>
+            {
+                b.HasOne("QuantumCore.Auth.Persistence.Entities.Account", null)
+                    .WithMany()
+                    .HasForeignKey("AccountId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("QuantumCore.Auth.Persistence.Entities.AccountSanction", b =>
