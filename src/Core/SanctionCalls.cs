@@ -12,15 +12,18 @@ public static class SanctionCalls
     public const string BlockedAmong = Prefix + "/blocked-among";
     public const string History = Prefix + "/history";
     public const string FindAccount = Prefix + "/find-account";
+    public const string FindByCommand = Prefix + "/find-by-command";
 
     /// <summary>The most accounts one call of the check of open sessions may bring</summary>
     public const int MaxAccounts = 20_000;
 }
 
 public sealed record ApplySanctionRequest(Guid AccountId, API.SanctionKind Kind, string Reason, string Author,
-    DateTime? EndsAt);
+    DateTime? EndsAt, Guid? CommandId = null);
 
-public sealed record LiftSanctionRequest(Guid SanctionId, string Author, string? Reason);
+public sealed record LiftSanctionRequest(Guid SanctionId, string Author, string? Reason, Guid? CommandId = null);
+
+public sealed record FindByCommandRequest(Guid CommandId);
 
 public sealed record LiftAllSanctionsRequest(Guid AccountId, string Author, string? Reason, API.SanctionKind? Kind);
 

@@ -16,7 +16,7 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221225502_AddMovementLog";
+    public override string LastMigrationId => "20261222001935_AddManagementCommands";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -431,42 +431,83 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("ItemMovements");
             });
 
-        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.YangMovement", b =>
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.ManagementCommandEntry", b =>
             {
-                var id = b.Property<long>("Id")
+                b.Property<Guid>("Id")
                     .ValueGeneratedOnAdd()
-                    .HasColumnType("bigint");
-
-                MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(id);
-
-                b.Property<DateTime>("At")
-                    .HasColumnType("datetime(6)");
-
-                b.Property<long>("BalanceAfter")
-                    .HasColumnType("bigint");
-
-                b.Property<long>("Delta")
-                    .HasColumnType("bigint");
-
-                b.Property<int>("Events")
-                    .HasColumnType("int");
-
-                b.Property<Guid>("OperationId")
                     .HasColumnType("char(36)");
 
-                b.Property<uint>("PlayerId")
-                    .HasColumnType("int unsigned");
+                b.Property<string>("AuditHash")
+                    .IsRequired()
+                    .HasMaxLength(128)
+                    .HasColumnType("varchar(128)");
 
-                b.Property<short>("Reason")
+                b.Property<long>("AuditSeq")
+                    .HasColumnType("bigint");
+
+                b.Property<string>("AuthorId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<string>("AuthorName")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<int?>("Channel")
+                    .HasColumnType("int");
+
+                b.Property<string>("ContentHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Detail")
+                    .HasMaxLength(300)
+                    .HasColumnType("varchar(300)");
+
+                b.Property<DateTime>("ExpiresAt")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<string>("Owner")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<string>("Permission")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("varchar(64)");
+
+                b.Property<string>("Reason")
+                    .IsRequired()
+                    .HasMaxLength(500)
+                    .HasColumnType("varchar(500)");
+
+                b.Property<short>("State")
                     .HasColumnType("smallint");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(32)
+                    .HasColumnType("varchar(32)");
+
+                b.Property<DateTime>("UpdatedAt")
+                    .HasColumnType("datetime(6)");
 
                 b.HasKey("Id");
 
-                b.HasIndex("OperationId");
+                b.HasIndex("CreatedAt");
 
-                b.HasIndex("PlayerId", "At");
+                b.HasIndex("State", "Owner");
 
-                b.ToTable("YangMovements");
+                b.HasIndex("AuthorId", "Type", "CreatedAt");
+
+                b.ToTable("management_commands");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.PermAuth", b =>
@@ -829,6 +870,44 @@ partial class MySqlGameDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("PlayerSkills");
+            });
+
+        modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.YangMovement", b =>
+            {
+                var id = b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint");
+
+                MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(id);
+
+                b.Property<DateTime>("At")
+                    .HasColumnType("datetime(6)");
+
+                b.Property<long>("BalanceAfter")
+                    .HasColumnType("bigint");
+
+                b.Property<long>("Delta")
+                    .HasColumnType("bigint");
+
+                b.Property<int>("Events")
+                    .HasColumnType("int");
+
+                b.Property<Guid>("OperationId")
+                    .HasColumnType("char(36)");
+
+                b.Property<uint>("PlayerId")
+                    .HasColumnType("int unsigned");
+
+                b.Property<short>("Reason")
+                    .HasColumnType("smallint");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OperationId");
+
+                b.HasIndex("PlayerId", "At");
+
+                b.ToTable("YangMovements");
             });
 
         modelBuilder.Entity("QuantumCore.Game.Persistence.Entities.Guilds.Guild", b =>

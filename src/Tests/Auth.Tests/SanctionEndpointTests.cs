@@ -68,7 +68,7 @@ public sealed class SanctionEndpointTests : IAsyncLifetime
             .Should().Be(HttpStatusCode.BadRequest, "no such kind");
         (await _http.PostAsync(SanctionCalls.LoginBlock, new StringContent("não é json"), ct)).StatusCode
             .Should().Be(HttpStatusCode.BadRequest);
-        _sanctions.ApplyAsync(Account, SanctionKind.SUSPEND, "x", "GM", Arg.Any<DateTime?>(), Arg.Any<CancellationToken>())
+        _sanctions.ApplyAsync(Account, SanctionKind.SUSPEND, "x", "GM", Arg.Any<DateTime?>(), Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
             .Returns<SanctionData>(_ => throw new ArgumentOutOfRangeException("endsAt"));
         (await _http.PostAsJsonAsync(SanctionCalls.Apply,
                 new ApplySanctionRequest(Account, SanctionKind.SUSPEND, "x", "GM", DateTime.UtcNow.AddDays(-1)), ct))

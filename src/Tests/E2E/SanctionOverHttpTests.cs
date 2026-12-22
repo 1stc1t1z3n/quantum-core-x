@@ -120,11 +120,14 @@ public sealed class SanctionOverHttpTests
         }
 
         public Task<SanctionData> ApplyAsync(Guid accountId, SanctionKind kind, string reason, string author,
-            DateTime? endsAt = null, CancellationToken token = default) =>
-            RunAsync(s => s.ApplyAsync(accountId, kind, reason, author, endsAt, token));
+            DateTime? endsAt = null, Guid? commandId = null, CancellationToken token = default) =>
+            RunAsync(s => s.ApplyAsync(accountId, kind, reason, author, endsAt, commandId, token));
 
-        public Task<bool> LiftAsync(Guid sanctionId, string author, string? reason = null, CancellationToken token = default) =>
-            RunAsync(s => s.LiftAsync(sanctionId, author, reason, token));
+        public Task<SanctionData?> FindByCommandAsync(Guid commandId, CancellationToken token = default) =>
+            RunAsync(s => s.FindByCommandAsync(commandId, token));
+
+        public Task<bool> LiftAsync(Guid sanctionId, string author, string? reason = null, Guid? commandId = null, CancellationToken token = default) =>
+            RunAsync(s => s.LiftAsync(sanctionId, author, reason, commandId, token));
 
         public Task<int> LiftAllAsync(Guid accountId, string author, string? reason = null, SanctionKind? kind = null,
             CancellationToken token = default) => RunAsync(s => s.LiftAllAsync(accountId, author, reason, kind, token));

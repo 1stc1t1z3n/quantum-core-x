@@ -25,7 +25,7 @@ public readonly record struct ManagementCall(HttpContext Http, IServiceProvider 
 
 public sealed class ManagementRoutes
 {
-    public const string Prefix = "/gestao/v1";
+    public const string Prefix = "/management/v1";
     private const int DefaultMaxBody = 1024;
 
     private readonly IEndpointRouteBuilder _app;
@@ -42,6 +42,12 @@ public sealed class ManagementRoutes
 
     public void Post(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler, int maxBody = DefaultMaxBody) =>
         Map(_app.MapPost, path, scope, maxBody, handler);
+
+    public void Put(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler, int maxBody = DefaultMaxBody) =>
+        Map(_app.MapPut, path, scope, maxBody, handler);
+
+    public void Delete(string path, ManagementScope scope, Func<ManagementCall, Task<IResult>> handler) =>
+        Map(_app.MapDelete, path, scope, DefaultMaxBody, handler);
 
     private void Map(Func<string, Delegate, RouteHandlerBuilder> map, string path, ManagementScope scope, int maxBody,
         Func<ManagementCall, Task<IResult>> handler)
@@ -63,9 +69,14 @@ public sealed class ManagementRoutes
 
 public static class ManagementJson
 {
+    /// <summary>A missing entity: 404 with a stable code, so a client can tell it from a missing route (an empty 404)</summary>
+    public static IResult NotFound(string code) => Results.Json(new { error = code }, Strict, statusCode: StatusCodes.Status404NotFound);
+
     /// <summary>The same strict reading as the signed commands: no unknown or repeated members, no depth</summary>
     public static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
     {
+        PropertyNameCaseInsensitive = false,
+        AllowOutOfOrderMetadataProperties = true,
         AllowDuplicateProperties = false,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         RespectNullableAnnotations = true,

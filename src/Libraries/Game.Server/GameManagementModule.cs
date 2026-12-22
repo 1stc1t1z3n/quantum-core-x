@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using QuantumCore.Game.Extensions;
+using QuantumCore.Game.Management;
 using QuantumCore.API;
 using QuantumCore.API.Game.Types.Players;
 using QuantumCore.Game.Persistence;
@@ -31,22 +32,27 @@ public sealed record ManagedCharacter(uint Id, Guid AccountId, string Name, int 
 public sealed record ManagedGmCommand(long Id, DateTime AtUtc, string Author, string Command, string? Target, string Result);
 
 /// <summary>The part of the management API (ADR-007) that belongs to the game: status, health, character sheets, the GM command log</summary>
-public sealed class GameManagementModule(IConfiguration configuration, TickStats tickStats, IOptions<GameOptions>? game = null,
-    TimeProvider? time = null) : IManagementModule
+public sealed class GameManagementModule(IConfiguration configuration, TickStats tickStats, ManagementCommandService commands,
+    IOptions<GameOptions>? game = null, TimeProvider? time = null) : IManagementModule
 {
     /// <summary>The time one tick may take: a second divided by the tick rate</summary>
     private readonly double _tickLimitMs = 1000.0 / (game?.Value ?? new GameOptions()).TickRate;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly string _channel = configuration["Management:ChannelName"] is { Length: > 0 and <= 32 } name ? name : "game";
-    private readonly string _realm = configuration["Management:Realm"] is { Length: > 0 and <= 32 } realm ? realm : "reino";
+    private readonly string _realm = configuration["Management:Realm"] is { Length: > 0 and <= 32 } realm ? realm : "realm";
 
     public void Map(ManagementRoutes routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        routes.Get("/estado", ManagementScope.Site, call => Task.FromResult(Status(call)));
-        routes.Get("/saude", ManagementScope.Read, call => Task.FromResult(Health(call)));
-        routes.Get("/personagens/{id:long}", ManagementScope.Read, CharacterAsync);
-        routes.Get("/comandos-gm", ManagementScope.Read, GmCommandsAsync);
+        routes.Get("/status", ManagementScope.Site, call => Task.FromResult(Status(call)));
+        routes.Get("/health", ManagementScope.Read, call => Task.FromResult(Health(call)));
+        routes.Get("/characters/{id:long}", ManagementScope.Read, CharacterAsync);
+        routes.Get("/gm-commands", ManagementScope.Read, GmCommandsAsync);
+        if (!commands.Enabled) return; // without a public key there is no command route
+        routes.Post("/commands", ManagementScope.Command, SendCommandAsync, ManagementOptions.MaxBodyBytes);
+        routes.Get("/commands/{id:guid}", ManagementScope.Read, async call =>
+            await commands.ReceiptAsync(Guid.Parse((string)call.Http.Request.RouteValues["id"]!), call.Token) is { } receipt
+                ? Results.Json(receipt, ManagementJson.Strict) : ManagementJson.NotFound("command-not-found"));
     }
 
     private int Online() => tickStats.Online.Count;
@@ -66,14 +72,49 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
             [new ManagedChannelHealth(_channel, p99 is null ? "offline" : "online", online, p99, null, null)]), ManagementJson.Strict);
     }
 
+    /// <summary>Without a valid signature: 403 and no receipt. With one, the server decides again and answers with the receipt</summary>
+    private async Task<IResult> SendCommandAsync(ManagementCall call)
+    {
+        var http = call.Http;
+        if (!http.Request.Headers.TryGetValue("X-Qcx-Signature", out var header) || header.ToString() is not { Length: <= 128 } text) return Results.StatusCode(403);
+        byte[] signature;
+        try
+        {
+            signature = Convert.FromBase64String(text);
+        }
+        catch (FormatException)
+        {
+            return Results.StatusCode(403);
+        }
+
+        byte[] body;
+        try
+        {
+            using var buffer = new MemoryStream();
+            await http.Request.Body.CopyToAsync(buffer, call.Token);
+            body = buffer.ToArray();
+        }
+        catch (BadHttpRequestException)
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+
+        var (signed, request) = commands.Open(body, signature);
+        if (!signed) return Results.StatusCode(403);
+        if (request is null) return Results.BadRequest();
+        var result = await commands.SubmitAsync(request, body, signature, call.Token);
+        var status = result.Status == 200 && result.Receipt is { IsFinal: false } ? 202 : result.Status;
+        return Results.Json(result.Receipt, ManagementJson.Strict, statusCode: status);
+    }
+
     private async Task<IResult> CharacterAsync(ManagementCall call)
     {
-        if (!uint.TryParse((string)call.Http.Request.RouteValues["id"]!, out var id)) return Results.NotFound();
+        if (!uint.TryParse((string)call.Http.Request.RouteValues["id"]!, out var id)) return ManagementJson.NotFound("character-not-found");
         var db = call.Services.GetRequiredService<GameDbContext>();
         var p = await db.Players.AsNoTracking().Where(x => x.Id == id)
             .Select(x => new { x.Id, x.AccountId, x.Name, x.Level, x.PlayerClass, x.Gold, Guild = x.Guild == null ? null : x.Guild.Name })
             .FirstOrDefaultAsync(call.Token);
-        if (p is null) return Results.NotFound();
+        if (p is null) return ManagementJson.NotFound("character-not-found");
         var items = await db.Items.AsNoTracking().Where(i => i.PlayerId == id).OrderBy(i => i.Window).ThenBy(i => i.Position).ToListAsync(call.Token);
         var itemManager = call.Services.GetService<IItemManager>();
         var snapshot = tickStats.Online; // from the tick, up to a second old
@@ -99,9 +140,9 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
     {
         var q = call.Http.Request.Query;
         DateTime? before = null;
-        if (q.ContainsKey("antes-de"))
+        if (q.ContainsKey("before"))
         {
-            if (!DateTime.TryParse(q["antes-de"], System.Globalization.CultureInfo.InvariantCulture,
+            if (!DateTime.TryParse(q["before"], System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed))
                 return Results.BadRequest();
             before = parsed;
@@ -110,7 +151,7 @@ public sealed class GameManagementModule(IConfiguration configuration, TickStats
         var max = Math.Clamp(int.TryParse(q["max"], out var n) ? n : 100, 1, 200);
         var db = call.Services.GetRequiredService<GameDbContext>();
         // the page after (OccurredAt, Id): entries of the same instant are not lost between two pages
-        long? beforeId = long.TryParse(q["antes-de-id"], out var bid) ? bid : null;
+        long? beforeId = long.TryParse(q["before-id"], out var bid) ? bid : null;
         var rows = await db.GmCommandLog.AsNoTracking()
             .Where(e => before == null || e.OccurredAt < before || (beforeId != null && e.OccurredAt == before && e.Id < beforeId))
             .OrderByDescending(e => e.OccurredAt).ThenByDescending(e => e.Id).Take(max)

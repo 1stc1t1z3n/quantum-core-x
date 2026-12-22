@@ -40,7 +40,7 @@ public sealed class RankedSanctions(ISanctionService sanctions, GameDbContext db
         SanctionKind kind, string reason, DateTime? endsAt = null, CancellationToken token = default)
     {
         await CheckAsync(authorAccountId, accountId, token);
-        return await sanctions.ApplyAsync(accountId, kind, reason, authorName, endsAt, token);
+        return await sanctions.ApplyAsync(accountId, kind, reason, authorName, endsAt, token: token);
     }
 
     public async Task<int> LiftAllAsync(Guid? authorAccountId, string authorName, Guid accountId, string? reason = null,

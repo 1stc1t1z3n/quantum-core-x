@@ -20,6 +20,15 @@ compilado contra uma versão antiga pode falhar ao carregar ou dar `MissingMetho
 
 The default of `GameConnection.Locale` goes from `en` to `pt` (it is set at login from the account, `Game:DefaultLanguage` when it never chose one), and the `/locale` command is gone: `/language pt|en` replaces it and is kept with the account.
 
+## Management API (ADR-007): `ISanctionService`
+
+- `ISanctionService.ApplyAsync` and `LiftAsync` gained the optional parameter `Guid? commandId`, **before** the `CancellationToken` (which is
+  still the last one). The same `commandId` returns the same sanction, or `true` again, without repeating the effect. Whoever passes the
+  token by position has to pass it by name (`token: ct`).
+- New member on the interface: `ISanctionService.FindByCommandAsync(Guid commandId, CancellationToken)`, which returns the sanction given or
+  lifted by that command, or null. Whoever implements the interface has to add it.
+- `ApplyAsync` throws `KeyNotFoundException` for an account that does not exist (it used to fail with a `DbUpdateException`).
+
 ## Estado persistente das missões (QM-03)
 
 `QuestState` passa a `sealed`: um plugin que a estendia deixa de compilar. Deixou de ser uma classe vazia: tem nome de estado e flags inteiras (`SetName`, `TryTransition`, `GetFlag`,
