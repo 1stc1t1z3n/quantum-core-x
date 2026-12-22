@@ -275,6 +275,9 @@ public partial class PlayerEntity : Entity, IPlayerEntity, IDisposable
     private readonly ICacheManager _cacheManager;
     private readonly IWorld _world;
     private readonly EventSystem _events;
+
+    /// <summary>The timer of this player's events, for the skills that act on their own</summary>
+    internal EventSystem Events => _events;
     private readonly ILogger<PlayerEntity> _logger;
     private readonly IServiceScope _scope;
     private readonly IItemRepository _itemRepository;

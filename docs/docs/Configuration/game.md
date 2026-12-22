@@ -63,6 +63,12 @@ Section: `Game:Skills`
 |`PoisonLevelChance`|`int[]`|`[100,90,80,70,50,30,10,5,0]`|`false`||Percent chance a poison takes on a victim of a higher level, by levels of difference (the last entry for more). The same level or lower always takes|
 |`SlowPoints`|`int`|`30`|`false`|`30`|Movement speed points a slow takes away|
 |`CrushStunSeconds`|`int`|`4`|`false`|`4`|Seconds a skill that throws its victim stuns the one it was aimed at|
+|`ChainLightningSteps`|`map int to int`|`{1:2, 9:3, 19:4, 24:5}`|`false`|`{"1": 2}`|How many victims one use of the chain lightning strikes, by skill level: the lowest level of each step and its count. Below the first step: none|
+|`ChainLightningDelayMs`|`int`|`200`|`false`|`200`|Wait between one victim of the chain lightning and the next, in milliseconds|
+|`ChainLightningRange`|`int`|`1000`|`false`|`1000`|How far from the last victim the chain lightning looks for the next, in units|
+|`MuyeongFirstPulseMs`|`int`|`1000`|`false`|`1000`|Wait before the toggle that strikes on its own (Muyeong) first strikes, in milliseconds|
+|`MuyeongPulseMs`|`int`|`3000`|`false`|`3000`|Wait between its strikes, in milliseconds|
+|`MuyeongRange`|`int`|`1000`|`false`|`1000`|How far from its user it looks for a victim, in units|
 |`CrushSlideLength`|`int`|`200`|`false`|`200`|Units a skill that throws its victim throws it, away from the user, or as far as the ground allows|
 |`CrushLongMultiplier`|`int`|`2`|`false`|`2`|How many times as far a long throw goes|
 |`AmbushBehindAngle`|`int`|`35`|`false`|`35`|Degrees between the two facings under which a hit counts as from behind|
